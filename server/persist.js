@@ -45,7 +45,9 @@ function serializeForPersistence(room) {
     messages: room.messages.slice(),
     // 围猎对局状态与结构化事件日志（对局中断重启后可继续/复盘）
     hunt: room.hunt ? JSON.parse(JSON.stringify(room.hunt)) : null,
-    eventLog: (room.eventLog || []).slice()
+    eventLog: (room.eventLog || []).slice(),
+    // 离线玩家生存状态（按 name 存，供回归时补算消耗并生成简报）
+    offlineLifeStates: room.offlineLifeStates ? JSON.parse(JSON.stringify(room.offlineLifeStates)) : {}
   };
 }
 
@@ -61,6 +63,7 @@ function deserializeFromPersistence(data) {
     messages: (data.messages || []).slice(),
     hunt: data.hunt || null,
     eventLog: data.eventLog || [],
+    offlineLifeStates: data.offlineLifeStates || {},
     createdAt: data.createdAt || Date.now(),
     lastActiveAt: data.lastActiveAt || Date.now()
   };

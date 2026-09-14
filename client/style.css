@@ -368,6 +368,51 @@ select {
   border-radius: 3px;
   font-size: 11px;
 }
+/* 生存简报（育婴日志卡片） */
+.life-briefing {
+  background: rgba(184, 151, 112, 0.08);
+  border: 1px solid rgba(184, 151, 112, 0.3);
+  border-left: 3px solid #C8763E;
+  border-radius: 4px;
+  padding: 8px 10px;
+  margin-bottom: 6px;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.life-briefing-title {
+  font-weight: bold;
+  color: #E6D8C4;
+  margin-bottom: 2px;
+}
+.life-briefing-duration {
+  color: rgba(200, 184, 158, 0.6);
+  font-size: 11px;
+  margin-bottom: 4px;
+}
+.life-briefing-summary {
+  color: #C8B89E;
+  margin-bottom: 6px;
+}
+.life-briefing-timeline {
+  border-top: 1px dashed rgba(184, 151, 112, 0.2);
+  padding-top: 4px;
+  margin-bottom: 4px;
+}
+.life-log-item {
+  font-size: 11px;
+  color: rgba(200, 184, 158, 0.75);
+  margin: 1px 0;
+}
+.life-log-time {
+  color: rgba(200, 184, 158, 0.45);
+  margin-right: 6px;
+}
+.life-briefing-suggestion {
+  color: #A8C490;
+  font-size: 11px;
+  border-top: 1px dashed rgba(184, 151, 112, 0.2);
+  padding-top: 4px;
+}
 .hunt-guide {
   margin: 8px 0 0;
   font-size: 12px;

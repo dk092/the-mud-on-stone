@@ -395,6 +395,10 @@ io.on('connection', (socket) => {
     }
     socket.join(result.roomId);
     socket.emit('room:state', game.getRoomState(result.roomId));
+    // 推送新成员生存简报（育婴日志）到该玩家"邮箱"
+    if (result.briefing) {
+      socket.emit('life:briefing', result.briefing);
+    }
     persist.saveDebounced(result.roomId);  // 新建 房间 立即持久化
     console.log(`[room:create] ${socket.id} -> 房间 ${result.roomId}`);
     if (typeof ack === 'function') ack(result);
@@ -415,6 +419,29 @@ io.on('connection', (socket) => {
     // 给加入者回全量快照
     socket.emit('room:state', game.getRoomState(roomId));
     persist.saveDebounced(roomId);  // 玩家加入后 持久化
+    // 推送生存简报（育婴日志）到该玩家"邮箱"
+    if (result.briefing) {
+      socket.emit('life:briefing', result.briefing);
+      // 简报摘要写入房间消息历史，作为邮箱存档（所有人可见）
+      const room = game.getRoom(roomId);
+      if (room) {
+        game.pushSystemMessage(
+          room,
+          `【生存日志】${result.briefing.title}：${result.briefing.summary} ${result.briefing.suggestion}`,
+          player.name,
+          'life',
+          { fromId: socket.id, fromKind: 'human' }
+        );
+        io.to(roomId).emit('system:message', {
+          id: 'm_' + Math.random().toString(36).slice(2, 10),
+          type: 'life',
+          from: player.name,
+          fromKind: 'human',
+          text: `【生存日志】${result.briefing.title}：${result.briefing.summary}`,
+          ts: Date.now()
+        });
+      }
+    }
     // 广播系统消息到房内全员（含分工角色）
     io.to(roomId).emit('system:message', {
       id: 'm_' + Math.random().toString(36).slice(2, 10),

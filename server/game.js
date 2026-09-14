@@ -322,6 +322,7 @@ function createRoom(socket, { playerName, role } = {}) {
     messages: [],
     hunt: null,                    // 围猎对局状态（startHunt 后挂载）
     eventLog: [],                  // 结构化剧情事件日志（供复盘使用）
+    offlineLifeStates: {},         // 离线玩家生存状态（按 name 存，含 life + leftAt，供回归简报）
     createdAt: now,
     lastActiveAt: now
   };
@@ -337,8 +338,14 @@ function createRoom(socket, { playerName, role } = {}) {
   room.players.set(socket.id, player);
   rooms.set(roomId, room);
   socketToRoom.set(socket.id, roomId);
+  // 新成员简报
+  const briefing = life.generateBriefing(player.life, {
+    offlineMs: 0,
+    isNewMember: true,
+    name: player.name
+  });
   pushSystemMessage(room, `房间 ${roomId} 已创建，${player.name} 是创建者`);
-  return { ok: true, roomId };
+  return { ok: true, roomId, briefing };
 }
 
 /**
@@ -361,20 +368,53 @@ function joinRoom(socket, { roomId, playerName, role } = {}) {
     leaveRoom(socket);
   }
   // 重名处理
-  const finalName = dedupeName(room, playerName.trim().slice(0, 20));
+  const rawName = playerName.trim().slice(0, 20);
+  const finalName = dedupeName(room, rawName);
   const now = Date.now();
+
+  // 离线恢复：如果该名字之前在房间里留过 life 状态，则恢复并补算离线消耗
+  const offline = room.offlineLifeStates && room.offlineLifeStates[rawName];
+  let playerLife;
+  let briefing;
+  if (offline && offline.life) {
+    // 恢复 life（深拷贝，避免污染离线存档）
+    playerLife = JSON.parse(JSON.stringify(offline.life));
+    const offlineMs = now - (offline.leftAt || now);
+    // 保存离线前快照用于简报对比
+    const before = life.snapshot(playerLife);
+    // 补算离线期间的真实消耗（1:1 时间）
+    life.tickLife(playerLife, offlineMs);
+    // 生成回归简报（v1 模板；v2 替换为 AI）
+    briefing = life.generateBriefing(playerLife, {
+      offlineMs,
+      isNewMember: false,
+      name: finalName,
+      before
+    });
+    // 从离线存档移除（已恢复）
+    delete room.offlineLifeStates[rawName];
+  } else {
+    // 新成员：新建 life 状态
+    playerLife = life.createLifeState();
+    briefing = life.generateBriefing(playerLife, {
+      offlineMs: 0,
+      isNewMember: true,
+      name: finalName
+    });
+  }
+
   const player = {
     id: socket.id,
     name: finalName,
     role: normalizeRole(role),
     joinedAt: now,
-    life: life.createLifeState(),  // 生存状态托管
+    life: playerLife,
     ...randomPosition()
   };
   room.players.set(socket.id, player);
   socketToRoom.set(socket.id, roomId);
   touchRoom(room);
-  return { ok: true, room };
+  return { ok: true, room, briefing };
 }
 
 /**
@@ -392,6 +432,13 @@ function leaveRoom(socket) {
   }
   const player = room.players.get(socket.id);
   if (player) {
+    // 离线保留：按 name 存储 life 状态 + 离开时间，供回归时补算消耗并生成简报
+    if (player.life) {
+      room.offlineLifeStates[player.name] = {
+        life: JSON.parse(JSON.stringify(player.life)),
+        leftAt: Date.now()
+      };
+    }
     room.players.delete(socket.id);
     pushSystemMessage(room, `${player.name} 离开了房间`, player.id);
   }

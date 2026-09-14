@@ -378,6 +378,30 @@ function connectSocket() {
     }
   });
 
+  // 生存简报（育婴日志）：玩家上线时服务器推送离线期间的生存记录
+  socket.on('life:briefing', (briefing) => {
+    if (!briefing) return;
+    // 以育婴日志卡片形式插入消息面板顶部
+    const li = document.createElement('li');
+    li.className = 'life-briefing';
+    const timelineHtml = (briefing.timeline || [])
+      .map(t => `<div class="life-log-item"><span class="life-log-time">${escapeHtml(t.time || '')}</span> <span class="life-log-text">${escapeHtml(t.text || '')}</span></div>`)
+      .join('');
+    li.innerHTML = `
+      <div class="life-briefing-title">${escapeHtml(briefing.title || '生存日志')}</div>
+      <div class="life-briefing-duration">离线时长：${escapeHtml(briefing.offlineDuration || '—')}</div>
+      <div class="life-briefing-summary">${escapeHtml(briefing.summary || '')}</div>
+      <div class="life-briefing-timeline">${timelineHtml}</div>
+      <div class="life-briefing-suggestion">💡 ${escapeHtml(briefing.suggestion || '')}</div>
+    `;
+    // 插入到消息面板最顶部
+    const placeholder = els.messages.querySelector('.muted:only-child');
+    if (placeholder) els.messages.innerHTML = '';
+    els.messages.insertBefore(li, els.messages.firstChild);
+    els.messages.scrollTop = 0;
+    trimMessages();
+  });
+
   // 单个 actor 位置移动
   socket.on('actor:move', ({ actorId, kind, name, x, y }) => {
     const prev = actorPositions.get(actorId) || {};
