@@ -10,6 +10,22 @@ const BOT_LIMIT_PER_ROOM = 10;    // 单房间 bot 数量上限
 const CLEANUP_INTERVAL_MS = 60 * 1000; // 清理周期 1 分钟
 const CANVAS_W = 800;             // Canvas 宽度（与前端一致）
 const CANVAS_H = 500;             // Canvas 高度（与前端一致）
+const INTERACT_RANGE = 40;        // 交互有效距离（像素，actor 与元素距离需 <= 此值）
+const INITIAL_ELEMENTS = 8;       // 每个房间初始生成的场景元素数量
+
+// 场景元素类型库（按权重随机抽取）
+// terrain：地形（侦查返回描述，不可消耗）
+// resource：资源点（可采集，有库存）
+// trap：陷阱（可被布置/触发）
+const ELEMENT_TEMPLATES = [
+  { type: 'terrain', subtype: 'rock',    name: '岩石',     desc: '一块风化的花岗岩，表面有远古刻痕。' },
+  { type: 'terrain', subtype: 'bush',    name: '灌木丛',   desc: '低矮的灌木，可能藏着小动物。' },
+  { type: 'terrain', subtype: 'spring',  name: '泉眼',     desc: '冰凉的泉水从岩缝渗出，是救命的水源。' },
+  { type: 'resource', subtype: 'berry',  name: '浆果丛',   desc: '酸涩的红浆果，聊胜于无。',     stock: 5, maxStock: 5 },
+  { type: 'resource', subtype: 'wood',   name: '枯木堆',   desc: '干燥的枯枝，过冬的柴火。',     stock: 4, maxStock: 4 },
+  { type: 'resource', subtype: 'flint',  name: '燧石矿脉', desc: '灰白色的燧石，可打制石器。',   stock: 3, maxStock: 3 },
+  { type: 'trap',     subtype: 'pit',    name: '陷阱坑',   desc: '一个浅坑，可改造为陷阱。',     state: 'idle' }
+];
 
 // ============ 内存存储 ============
 // Map<roomId, RoomState>
@@ -43,6 +59,56 @@ function randomPosition() {
   };
 }
 
+// 生成元素 id
+function generateElementId() {
+  return 'el_' + Math.random().toString(36).slice(2, 8);
+}
+
+// 在 Canvas 边缘区域随机生成元素坐标（避开中心出生区，避免立即堆叠）
+function randomElementPosition() {
+  // 在四周边带随机分散，远离中心
+  const margin = 40;
+  let x, y;
+  // 50% 概率分布在左右边带，50% 概率分布在上下边带
+  if (Math.random() < 0.5) {
+    x = Math.random() < 0.5
+      ? Math.floor(margin + Math.random() * 120)             // 左边带
+      : Math.floor(CANVAS_W - margin - Math.random() * 120); // 右边带
+    y = Math.floor(margin + Math.random() * (CANVAS_H - margin * 2));
+  } else {
+    x = Math.floor(margin + Math.random() * (CANVAS_W - margin * 2));
+    y = Math.random() < 0.5
+      ? Math.floor(margin + Math.random() * 80)              // 上边带
+      : Math.floor(CANVAS_H - margin - Math.random() * 80);  // 下边带
+  }
+  return { x, y };
+}
+
+// 为房间生成初始场景元素
+function generateElements(room) {
+  const elements = new Map();
+  for (let i = 0; i < INITIAL_ELEMENTS; i++) {
+    const tpl = ELEMENT_TEMPLATES[Math.floor(Math.random() * ELEMENT_TEMPLATES.length)];
+    const el = {
+      id: generateElementId(),
+      type: tpl.type,
+      subtype: tpl.subtype,
+      name: tpl.name,
+      desc: tpl.desc,
+      ...randomElementPosition()
+    };
+    // 资源点带库存；陷阱带状态
+    if (tpl.type === 'resource') {
+      el.stock = tpl.stock;
+      el.maxStock = tpl.maxStock;
+    } else if (tpl.type === 'trap') {
+      el.state = tpl.state; // 'idle' | 'armed' | 'triggered'
+    }
+    elements.set(el.id, el);
+  }
+  return elements;
+}
+
 // 房间内重名处理：若 players / bots 中已存在同名，自动加 _2 / _3 后缀
 function dedupeName(room, name) {
   const used = new Set([
@@ -60,10 +126,12 @@ function serializeRoom(room) {
   if (!room) return null;
   const players = [...room.players.values()].map(p => ({ ...p, kind: 'human' }));
   const bots = [...room.bots.values()].map(b => ({ ...b, kind: 'bot' }));
+  const elements = room.elements ? [...room.elements.values()] : [];
   return {
     roomId: room.roomId,
     creatorId: room.creatorId,
     actors: [...players, ...bots].sort((a, b) => a.joinedAt - b.joinedAt),
+    elements,
     messages: room.messages.slice(),
     createdAt: room.createdAt
   };
@@ -119,6 +187,7 @@ function createRoom(socket, { playerName } = {}) {
     creatorId: socket.id,
     players: new Map(),
     bots: new Map(),
+    elements: generateElements(),  // 房间初始场景元素
     messages: [],
     createdAt: now,
     lastActiveAt: now
@@ -346,6 +415,19 @@ function botAction({ roomId, botId, action, payload } = {}) {
     bot.y = ny;
     return { ok: true, delivered, x: nx, y: ny };
   }
+  if (action === 'interact') {
+    // bot 与场景元素交互；payload 需含 elementId
+    const elementId = payload && payload.elementId;
+    if (!elementId) return { ok: false, error: 'invalid_params', message: 'payload.elementId 必填' };
+    const r = interactElement({
+      roomId,
+      actorId: botId,
+      actorName: bot.name,
+      elementId
+    });
+    if (!r.ok) return r;
+    return { ok: true, delivered, result: r.result };
+  }
   return { ok: false, error: 'unknown_action' };
 }
 
@@ -376,6 +458,88 @@ function movePlayer(socket, payload = {}) {
   stored.y = ny;
   touchRoom(room);
   return { ok: true, roomId, x: nx, y: ny };
+}
+
+/**
+ * 与场景元素交互（真人或 bot 都可调用）
+ * @param {{roomId:string, actorId:string, actorName:string, elementId?:string}} param0
+ * @returns {{ok:boolean, result?:{elementId, type, subtype, name, text}, error?:string}}
+ *  - terrain：返回描述（侦查）
+ *  - resource：采集，库存 -1，库存为 0 后从场景移除
+ *  - trap：armed → triggered（陷阱被触发）
+ */
+function interactElement({ roomId, actorId, actorName, elementId } = {}) {
+  if (!roomId || !actorId || !elementId) {
+    return { ok: false, error: 'invalid_params' };
+  }
+  const room = rooms.get(roomId);
+  if (!room) return { ok: false, error: 'room_not_found' };
+  if (!room.elements) return { ok: false, error: 'no_elements' };
+  const el = room.elements.get(elementId);
+  if (!el) return { ok: false, error: 'element_not_found' };
+
+  // 查找 actor 当前位置（真人或 bot）
+  let actor = room.players.get(actorId);
+  let actorKind = 'human';
+  if (!actor) {
+    actor = room.bots.get(actorId);
+    actorKind = 'bot';
+  }
+  if (!actor) return { ok: false, error: 'actor_not_found' };
+
+  // 距离校验
+  const dx = (actor.x || 0) - el.x;
+  const dy = (actor.y || 0) - el.y;
+  const dist = Math.sqrt(dx * dx + dy * dy);
+  if (dist > INTERACT_RANGE) {
+    return { ok: false, error: 'out_of_range', distance: Math.floor(dist) };
+  }
+  touchRoom(room);
+
+  const who = actorName || actor.name;
+
+  // terrain：返回描述
+  if (el.type === 'terrain') {
+    const text = `${who} 侦查了${el.name}：${el.desc}`;
+    return { ok: true, result: { elementId: el.id, type: el.type, subtype: el.subtype, name: el.name, text, removed: false } };
+  }
+
+  // resource：采集，库存 -1
+  if (el.type === 'resource') {
+    if (el.stock <= 0) {
+      // 库存耗尽，从场景移除
+      room.elements.delete(el.id);
+      const text = `${who} 想采集${el.name}，但已经枯竭了。`;
+      return { ok: true, result: { elementId: el.id, type: el.type, subtype: el.subtype, name: el.name, text, removed: true } };
+    }
+    el.stock -= 1;
+    const text = `${who} 从${el.name}采集了 1 份资源（剩余 ${el.stock}/${el.maxStock}）。`;
+    if (el.stock <= 0) {
+      // 库存归零后从场景移除（最终文本追加一句枯竭提示）
+      room.elements.delete(el.id);
+      return { ok: true, result: { elementId: el.id, type: el.type, subtype: el.subtype, name: el.name, text: text + `${el.name}已枯竭，从场景消失。`, removed: true } };
+    }
+    return { ok: true, result: { elementId: el.id, type: el.type, subtype: el.subtype, name: el.name, text, removed: false, stock: el.stock, maxStock: el.maxStock } };
+  }
+
+  // trap：state 流转 armed → triggered
+  if (el.type === 'trap') {
+    if (el.state === 'idle') {
+      el.state = 'armed';
+      const text = `${who} 把${el.name}改造为陷阱（已布设）。`;
+      return { ok: true, result: { elementId: el.id, type: el.type, subtype: el.subtype, name: el.name, text, state: el.state, removed: false } };
+    }
+    if (el.state === 'armed') {
+      el.state = 'triggered';
+      const text = `${who} 触发了${el.name}！陷阱被激活。`;
+      return { ok: true, result: { elementId: el.id, type: el.type, subtype: el.subtype, name: el.name, text, state: el.state, removed: false } };
+    }
+    // triggered 状态：已失效
+    const text = `${el.name} 已经触发过了，没什么可做的。`;
+    return { ok: true, result: { elementId: el.id, type: el.type, subtype: el.subtype, name: el.name, text, state: el.state, removed: false } };
+  }
+
+  return { ok: false, error: 'unknown_element_type' };
 }
 
 /**
@@ -438,6 +602,7 @@ module.exports = {
   botLeave,
   botAction,
   movePlayer,
+  interactElement,
   listRooms,
   serializeRoom,
   socketRoomOf,

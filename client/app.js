@@ -11,6 +11,8 @@ let currentActorId = null;   // 当前玩家 id（= socket.id）
 const MSG_VIEW_CAP = 100;    // 消息面板最多保留 100 条
 // Canvas 上所有 actor 的最新位置缓存：actorId -> {x, y, name, kind}
 const actorPositions = new Map();
+// Canvas 上所有场景元素的最新状态缓存：elementId -> element
+const elementPositions = new Map();
 
 // ============ DOM 引用 ============
 const $ = (id) => document.getElementById(id);
@@ -65,7 +67,7 @@ function drawBackground() {
   // 提示文字
   ctx.fillStyle = 'rgba(139, 129, 112, 0.6)';
   ctx.font = '12px serif';
-  ctx.fillText('荒原地图（WASD / 方向键移动你的位置点）', 16, h - 16);
+  ctx.fillText('荒原地图（WASD/方向键移动，E 键与最近元素交互）', 16, h - 16);
 }
 
 // 绘制所有 actor 位置点
@@ -96,9 +98,60 @@ function drawActors() {
   }
 }
 
-// 整体重绘
+// 绘制所有场景元素
+// terrain（地形）：空心方块 + 描述
+// resource（资源点）：实心圆 + 库存数字
+// trap（陷阱）：三角，按 state 上色（idle=灰 / armed=暗红 / triggered=亮红）
+function drawElements() {
+  if (!ctx) return;
+  for (const el of elementPositions.values()) {
+    if (typeof el.x !== 'number' || typeof el.y !== 'number') continue;
+    const cx = el.x;
+    const cy = el.y;
+    if (el.type === 'terrain') {
+      // 空心方块
+      ctx.strokeStyle = 'rgba(184, 151, 112, 0.7)';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(cx - 8, cy - 8, 16, 16);
+      ctx.fillStyle = 'rgba(200, 184, 158, 0.8)';
+      ctx.font = '10px sans-serif';
+      ctx.fillText(el.name, cx + 12, cy + 4);
+    } else if (el.type === 'resource') {
+      // 实心圆 + 库存
+      const color = el.stock > 0 ? '#8A9A7B' : '#5C5448';
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 7, 0, Math.PI * 2);
+      ctx.fill();
+      // 库存数字
+      ctx.fillStyle = 'rgba(31, 27, 23, 0.95)';
+      ctx.font = 'bold 10px sans-serif';
+      ctx.fillText(String(el.stock), cx - 3, cy + 3);
+      ctx.fillStyle = 'rgba(200, 184, 158, 0.8)';
+      ctx.font = '10px sans-serif';
+      ctx.fillText(el.name, cx + 12, cy + 4);
+    } else if (el.type === 'trap') {
+      // 三角，按 state 上色
+      const colorMap = { idle: '#5C5448', armed: '#8A3B2E', triggered: '#E65B3E' };
+      const color = colorMap[el.state] || '#5C5448';
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy - 9);
+      ctx.lineTo(cx - 8, cy + 6);
+      ctx.lineTo(cx + 8, cy + 6);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = 'rgba(200, 184, 158, 0.8)';
+      ctx.font = '10px sans-serif';
+      ctx.fillText(`${el.name}[${el.state}]`, cx + 12, cy + 4);
+    }
+  }
+}
+
+// 整体重绘：背景 → 元素 → actor（actor 在最上层）
 function drawScene() {
   drawBackground();
+  drawElements();
   drawActors();
 }
 
@@ -164,6 +217,11 @@ function connectSocket() {
     actorPositions.clear();
     for (const a of (snapshot.actors || [])) {
       actorPositions.set(a.id, { ...a });
+    }
+    // 同步场景元素缓存（全量替换，含库存/状态变化）
+    elementPositions.clear();
+    for (const el of (snapshot.elements || [])) {
+      elementPositions.set(el.id, { ...el });
     }
     renderRoomInfo(snapshot);
     renderActors(snapshot.actors || []);
@@ -370,6 +428,7 @@ function bindRoomUI() {
     socket.emit('room:leave');
     currentRoomId = null;
     actorPositions.clear();
+    elementPositions.clear();
     drawBackground();  // 退房后只保留背景
     els.actors.innerHTML = '<li class="muted">尚无成员</li>';
     els.actorCount.textContent = '0';
@@ -402,15 +461,51 @@ function bindRoomUI() {
   });
 }
 
-// ============ 键盘控制：WASD / 方向键移动 ============
+// ============ 键盘控制：WASD / 方向键移动 + E 键交互 ============
 function bindKeyboard() {
   const STEP = 12; // 每次移动步长（像素）
+  const INTERACT_RANGE = 40; // 交互有效距离（与服务端 INTERACT_RANGE 一致）
   document.addEventListener('keydown', (e) => {
-    // 在输入框中时不触发移动
+    // 在输入框中时不触发游戏操作
     const tag = (e.target && e.target.tagName) || '';
     if (tag === 'INPUT' || tag === 'TEXTAREA') return;
     // 未在房内不响应
     if (!currentRoomId || !socket) return;
+
+    // E 键：与最近的场景元素交互
+    if (e.key === 'e' || e.key === 'E') {
+      e.preventDefault();
+      const me = actorPositions.get(currentActorId);
+      if (!me) return;
+      // 查找距离最近的元素
+      let nearest = null;
+      let nearestDist = Infinity;
+      for (const el of elementPositions.values()) {
+        const dx = (me.x || 0) - el.x;
+        const dy = (me.y || 0) - el.y;
+        const d = Math.sqrt(dx * dx + dy * dy);
+        if (d < nearestDist) {
+          nearestDist = d;
+          nearest = el;
+        }
+      }
+      if (!nearest) {
+        console.log('[interact] 房间内没有可交互的场景元素');
+        return;
+      }
+      if (nearestDist > INTERACT_RANGE) {
+        console.log(`[interact] 最近元素 ${nearest.name} 距离 ${Math.floor(nearestDist)}，需靠近至 ${INTERACT_RANGE} 内`);
+        return;
+      }
+      socket.emit('player:interact', { elementId: nearest.id }, (ack) => {
+        if (!ack || !ack.ok) {
+          console.log('[interact] 失败：', ack);
+        }
+      });
+      return;
+    }
+
+    // WASD / 方向键：移动
     let dx = 0, dy = 0;
     switch (e.key) {
       case 'ArrowUp': case 'w': case 'W': dy = -STEP; break;

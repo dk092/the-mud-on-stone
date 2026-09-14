@@ -130,6 +130,21 @@ app.post('/api/bot/action', (req, res) => {
       y: result.y,
       ts: Date.now()
     });
+  } else if (action === 'interact') {
+    // bot 与场景元素交互；interactElement 已更新元素状态并返回文本
+    // 这里统一广播交互文本（system:message）+ 全量 room:state（含元素库存/状态变更）
+    if (result.result && result.result.text) {
+      io.to(roomId).emit('system:message', {
+        id: 'm_' + Math.random().toString(36).slice(2, 10),
+        type: 'system',
+        from: bot.name,
+        fromId: botId,
+        fromKind: 'bot',
+        text: result.result.text,
+        ts: Date.now()
+      });
+    }
+    io.to(roomId).emit('room:state', game.getRoomState(roomId));
   }
   res.json(result);
 });
@@ -226,6 +241,45 @@ io.on('connection', (socket) => {
       ts: Date.now()
     });
     if (typeof ack === 'function') ack({ ok: true, x: result.x, y: result.y });
+  });
+
+  // 玩家与场景元素交互（键盘 E 触发；payload 含 elementId）
+  socket.on('player:interact', (payload = {}, ack) => {
+    const info = game.playerOf(socket.id);
+    if (!info) {
+      if (typeof ack === 'function') ack({ ok: false, error: 'not_in_room' });
+      return;
+    }
+    const { roomId, player } = info;
+    const elementId = payload && payload.elementId;
+    if (!elementId) {
+      if (typeof ack === 'function') ack({ ok: false, error: 'invalid_params', message: 'payload.elementId 必填' });
+      return;
+    }
+    const result = game.interactElement({
+      roomId,
+      actorId: socket.id,
+      actorName: player.name,
+      elementId
+    });
+    if (!result.ok) {
+      if (typeof ack === 'function') ack(result);
+      return;
+    }
+    // 广播交互结果文本 + 全量 room:state（含元素状态变更）
+    if (result.result && result.result.text) {
+      io.to(roomId).emit('system:message', {
+        id: 'm_' + Math.random().toString(36).slice(2, 10),
+        type: 'system',
+        from: player.name,
+        fromId: socket.id,
+        fromKind: 'human',
+        text: result.result.text,
+        ts: Date.now()
+      });
+    }
+    io.to(roomId).emit('room:state', game.getRoomState(roomId));
+    if (typeof ack === 'function') ack({ ok: true, result: result.result });
   });
 
   // 断线

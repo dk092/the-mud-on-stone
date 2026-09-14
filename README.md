@@ -130,12 +130,13 @@ docker run -d -e PORT=8080 -p 8080:8080 the-mud-on-stone
 | `room:leave` | `{}` | 离开房间 |
 | `chat:message` | `{text}` | 房内广播聊天消息 |
 | `player:move` | `{dx, dy}` 或 `{x, y}` | 玩家在 Canvas 上移动（WASD/方向键触发） |
+| `player:interact` | `{elementId}` | 与场景元素交互（E 键触发；terrain 侦查、resource 采集、trap 布设/触发） |
 
 ### 服务端 → 客户端
 
 | 事件 | Payload | 说明 |
 |---|---|---|
-| `room:state` | `{roomId, creatorId, actors[], messages[], createdAt}` | 全量快照（actors 含 x/y 坐标） |
+| `room:state` | `{roomId, creatorId, actors[], elements[], messages[], createdAt}` | 全量快照（actors 含 x/y 坐标 + elements 含库存/状态） |
 | `player:joined` | `{player:{id, name, kind}}` | 增量通知 |
 | `player:left` | `{playerId, kind}` | 增量通知 |
 | `system:message` | `{id, type, from, fromKind, text, ts}` | 系统消息 / 聊天 |
@@ -143,6 +144,11 @@ docker run -d -e PORT=8080 -p 8080:8080 the-mud-on-stone
 | `actor:move` | `{actorId, kind, name?, x, y, ts}` | actor 位置移动（真人或 bot） |
 
 `actors[]` 中每项带 `kind` 字段：`'human'`（真人）或 `'bot'`（AI 控制），并含 `x`/`y` 坐标。
+
+`elements[]` 中每项为场景元素：`{id, type, subtype, name, desc, x, y, ...}`。
+- `type='terrain'`（地形，侦查返回描述）
+- `type='resource'`（资源点，含 `stock`/`maxStock`，采集后 -1，归 0 后从场景移除）
+- `type='trap'`（陷阱，含 `state`：`'idle'` | `'armed'` | `'triggered'`）
 
 ---
 
@@ -220,9 +226,9 @@ AI bot 发起动作。
 **action 枚举**：
 - `speak`：说话，payload.text → 转译为房内聊天广播
 - `move`：移动，payload 支持 `{x, y}`（绝对坐标）或 `{dx, dy}`（相对偏移）；服务端边界裁剪到 0..800/0..500，广播 `actor:move` 让房内 Canvas 实时移动 bot 位置点
-- `interact`：与场景/玩家交互（留 TODO）
+- `interact`：与场景元素交互，payload.elementId 必填；调 `interactElement` 处理（terrain 侦查、resource 采集、trap 状态流转）；广播 `system:message`（交互文本） + `room:state`（元素状态同步）
 
-**响应**：`200 {ok:true, delivered:N, x?, y?}` 或 `400 unknown_action`
+**响应**：`200 {ok:true, delivered:N, x?, y?, result?}` 或 `400 unknown_action`
 
 ### 鉴权（占位）
 
@@ -244,6 +250,9 @@ AI bot 发起动作。
 - [x] `/api/bot/*` AI bot 加入/退出/动作三接口可用
 - [x] 玩家键盘 WASD / 方向键可在 Canvas 上实时移动位置点
 - [x] AI bot 通过 `/api/bot/action move` 可在 Canvas 上实时移动位置点
+- [x] 房间创建时生成 8 个场景元素（地形/资源点/陷阱）分布在 Canvas 边带
+- [x] 玩家 E 键可与最近元素交互（侦查/采集/布设/触发）
+- [x] AI bot 通过 `/api/bot/action interact` 可与场景元素交互
 - [x] Docker 镜像可构建并启动
 - [x] 端口环境变量 `PORT` 生效
 
@@ -251,9 +260,13 @@ AI bot 发起动作。
 
 进入房间后：
 - **WASD / 方向键**：移动自己在荒原上的位置点（绿色高亮，带名字标签）
+- **E 键**：与最近的场景元素交互（距离 ≤ 40 像素）
+  - `terrain`（岩石/灌木丛/泉眼）：侦查，返回描述
+  - `resource`（浆果/枯木/燧石）：采集，库存 -1，归 0 后元素从场景消失
+  - `trap`（陷阱坑）：第一次布设（idle→armed），第二次触发（armed→triggered）
 - **聊天输入框**：发消息（Enter 发送）
 - **房内成员列表**：实时刷新（AI 成员前缀 `[AI]`）
-- **Canvas**：所有成员的位置点实时同步；AI bot 通过 `/api/bot/action move` 接口移动
+- **Canvas**：所有成员位置点 + 场景元素实时同步；AI bot 通过 `/api/bot/action move` 移动、`/api/bot/action interact` 交互
 
 ---
 
