@@ -39,10 +39,13 @@ function serializeForPersistence(room) {
     // 玩家不持久化（socket.id 会话级别，重启后所有人需重新加入）
     // bots 持久化（外部 AI 控制实体）
     bots: [...room.bots.values()].map(b => ({ ...b })),
-    // 元素状态持久化（库存/陷阱状态演化）
+    // 元素状态持久化（库存/陷阱状态演化，含对局期间动态生成的足迹 track）
     elements: [...(room.elements ? room.elements.values() : [])].map(el => ({ ...el })),
     // 消息历史持久化
-    messages: room.messages.slice()
+    messages: room.messages.slice(),
+    // 围猎对局状态与结构化事件日志（对局中断重启后可继续/复盘）
+    hunt: room.hunt ? JSON.parse(JSON.stringify(room.hunt)) : null,
+    eventLog: (room.eventLog || []).slice()
   };
 }
 
@@ -56,6 +59,8 @@ function deserializeFromPersistence(data) {
     bots: new Map((data.bots || []).map(b => [b.id, b])),
     elements: new Map((data.elements || []).map(el => [el.id, el])),
     messages: (data.messages || []).slice(),
+    hunt: data.hunt || null,
+    eventLog: data.eventLog || [],
     createdAt: data.createdAt || Date.now(),
     lastActiveAt: data.lastActiveAt || Date.now()
   };

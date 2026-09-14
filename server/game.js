@@ -3,6 +3,7 @@
 // 地图元数据从 map.json 加载，所有房间共用同一片荒原
 
 const fs = require('fs');  // 用于加载 map.json
+const hunt = require('./hunt');  // 围猎对局状态机与复盘（仅操作 RoomState，无循环依赖）
 
 // ============ 常量配置 ============
 const ROOM_ID_LENGTH = 6;          // 房间号长度
@@ -29,10 +30,6 @@ const ELEMENT_TEMPLATES = [
   { type: 'resource', subtype: 'flint',  name: '燧石矿脉', desc: '灰白色的燧石，可打制石器。',   stock: 3, maxStock: 3 },
   { type: 'trap',     subtype: 'pit',    name: '陷阱坑',   desc: '一个浅坑，可改造为陷阱。',     state: 'idle' }
 ];
-
-// ============ 初始化 ============
-// 启动时同步加载 map.json；房间创建时从 mapState.elementTemplates 拷贝元素初始状态
-loadMap();
 
 // ============ 内存存储 ============
 // Map<roomId, RoomState>
@@ -248,6 +245,8 @@ function serializeRoom(room) {
     elements,
     messages: room.messages.slice(),
     createdAt: room.createdAt,
+    // 围猎对局快照（未开始时为 null；eventLog 过大不进快照，复盘时单独取）
+    hunt: hunt.huntSnapshot(room),
     // 附带全局地图元数据（前端 drawBackground 按 regions 绘制分区色带与名称）
     mapMeta: {
       loaded: mapState.loaded,
@@ -281,13 +280,18 @@ function pushSystemMessage(room, text, from, type = 'system', extra = {}) {
 
 // ============ 核心函数 ============
 
+// 角色白名单校验：追踪者/工匠/矛手/首领/族人（默认）
+function normalizeRole(role) {
+  return hunt.ROLES.includes(role) ? role : 'member';
+}
+
 /**
  * 创建房间
  * @param {Socket} socket
- * @param {{playerName:string}} param1
+ * @param {{playerName:string, role?:string}} param1
  * @returns {{ok:boolean, roomId?:string, error?:string}}
  */
-function createRoom(socket, { playerName } = {}) {
+function createRoom(socket, { playerName, role } = {}) {
   if (!playerName || typeof playerName !== 'string' || !playerName.trim()) {
     return { ok: false, error: 'invalid_player_name' };
   }
@@ -310,6 +314,8 @@ function createRoom(socket, { playerName } = {}) {
     bots: new Map(),
     elements: cloneMapElements(),  // 从全局地图拷贝元素初始状态（库存/陷阱状态重置）
     messages: [],
+    hunt: null,                    // 围猎对局状态（startHunt 后挂载）
+    eventLog: [],                  // 结构化剧情事件日志（供复盘使用）
     createdAt: now,
     lastActiveAt: now
   };
@@ -317,6 +323,7 @@ function createRoom(socket, { playerName } = {}) {
   const player = {
     id: socket.id,
     name: playerName.trim().slice(0, 20),
+    role: normalizeRole(role),
     joinedAt: now,
     ...randomPosition()
   };
@@ -330,10 +337,10 @@ function createRoom(socket, { playerName } = {}) {
 /**
  * 加入房间
  * @param {Socket} socket
- * @param {{roomId:string, playerName:string}} param1
+ * @param {{roomId:string, playerName:string, role?:string}} param1
  * @returns {{ok:boolean, error?:string, room?:object}}
  */
-function joinRoom(socket, { roomId, playerName } = {}) {
+function joinRoom(socket, { roomId, playerName, role } = {}) {
   if (!roomId || !playerName || !playerName.trim()) {
     return { ok: false, error: 'invalid_params' };
   }
@@ -352,6 +359,7 @@ function joinRoom(socket, { roomId, playerName } = {}) {
   const player = {
     id: socket.id,
     name: finalName,
+    role: normalizeRole(role),
     joinedAt: now,
     ...randomPosition()
   };
@@ -446,7 +454,7 @@ function botJoin({ roomId, name, role } = {}) {
   const bot = {
     id: generateBotId(),
     name: finalName,
-    role: role || 'npc',
+    role: hunt.ROLES.includes(role) ? role : 'member',  // 归一化到围猎角色白名单
     joinedAt: Date.now(),
     kind: 'bot',
     controller: 'external',
@@ -724,6 +732,10 @@ setInterval(() => {
     }
   }
 }, CLEANUP_INTERVAL_MS);
+
+// ============ 模块初始化 ============
+// 所有 const（mapState / rooms 等）声明完成后再加载地图，避免暂时性死区
+loadMap();
 
 // ============ 模块导出 ============
 module.exports = {

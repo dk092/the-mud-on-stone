@@ -8,6 +8,8 @@ const http = require('http');
 const { Server: SocketIOServer } = require('socket.io');
 const game = require('./game');
 const persist = require('./persist');
+const hunt = require('./hunt');
+const chronicle = require('./chronicle');
 
 // ============ 应用初始化 ============
 const app = express();
@@ -20,8 +22,14 @@ const io = new SocketIOServer(server, {
 
 // 静态托管前端：从项目根的 client 目录
 app.use(express.static(path.join(__dirname, '..', 'client')));
+// 世界史册页路由（需求固定 /chronicle；实际文件为 chronicle.html）
+app.get('/chronicle', (_req, res) => {
+  res.sendFile(path.join(__dirname, '..', 'client', 'chronicle.html'));
+});
+// 静态托管 AI 生成的四格漫画图片：.data/chronicles/images/<chronicleId>/panel-N.ext
+app.use('/chronicle-assets', express.static(chronicle.IMAGES_DIR));
 // 解析 JSON body
-app.use(express.json({ limit: '1mb' }));
+app.use(express.json({ limit: '2mb' }));
 
 // 端口：本地默认 3000；腾讯云 Cloud Run / TKE 注入 PORT 时自动适配
 const PORT = process.env.PORT || 3000;
@@ -37,6 +45,146 @@ function broadcastRoomState(roomId) {
   persist.saveDebounced(roomId);
 }
 
+// ============ 编年史模块初始化 ============
+// AI 流水线进度（文本/每格漫画完成）实时推送给对应房间
+chronicle.init({
+  onUpdate: (entry) => {
+    io.to(entry.roomId).emit('chronicle:update', {
+      id: entry.id,
+      expeditionNo: entry.expeditionNo,
+      zh: entry.zh,
+      en: entry.en,
+      textSource: entry.textSource,
+      comic: entry.comic,
+      createdAt: entry.createdAt
+    });
+  }
+});
+
+// ============ 围猎对局辅助 ============
+// interact 完成后的 hunt 钩子：足迹侦查 / 灌木伪装 / 陷阱布设
+// 返回 true 表示触发了 hunt 状态变化（调用方随后会 broadcastRoomState）
+function hookAfterInteract(room, actorInfo, result) {
+  if (!room || !room.hunt || !result || !result.result) return false;
+  const r = result.result;
+  const common = {
+    actorName: actorInfo.name,
+    actorKind: actorInfo.kind,
+    role: actorInfo.role
+  };
+  let changed = false;
+  // 足迹侦查 / 灌木伪装
+  const n1 = hunt.noteInteraction(room, { ...common, subtype: r.subtype, elementId: r.elementId });
+  if (n1 && n1.matched) {
+    changed = true;
+    if (n1.advanced) announcePhase(room.roomId, room.hunt.phase);
+  }
+  // 陷阱布设（idle→armed 的那次）
+  if (r.type === 'trap' && r.state === 'armed') {
+    const el = room.elements.get(r.elementId);
+    const n2 = hunt.noteTrapArmed(room, {
+      ...common,
+      elementId: r.elementId,
+      x: el ? el.x : null,
+      y: el ? el.y : null
+    });
+    if (n2 && n2.matched) {
+      changed = true;
+      if (n2.advanced) announcePhase(room.roomId, room.hunt.phase);
+    }
+  }
+  return changed;
+}
+
+// 阶段自动推进时广播系统消息
+function announcePhase(roomId, phase) {
+  const textMap = {
+    preparing: '足迹已辨，兽群动向明了。进入筹备阶段：布设陷阱、以灌木伪装。',
+    confronting: '陷阱就位，伪装已成。进入对峙阶段：靠近兽群（90 步内）惊扰它。',
+    finale: '兽群被分割！围猎进入收官。'
+  };
+  if (!textMap[phase]) return;
+  io.to(roomId).emit('system:message', {
+    id: 'm_' + Math.random().toString(36).slice(2, 10),
+    type: 'system', from: null, fromKind: 'system',
+    text: textMap[phase],
+    ts: Date.now()
+  });
+}
+
+// 结算后的统一处理：成功触发编年史流水线，失败仅写日志
+function afterSettled(roomId, settled) {
+  const room = game.getRoom(roomId);
+  if (!room || !settled || !settled.ok) return;
+  if (settled.result === 'success' && settled.replay) {
+    // 回填远征编号到对局状态（chronicle 内部生成编号）
+    const entry = chronicle.processSuccessfulHunt(settled.replay);
+    room.hunt.expeditionNo = entry.expeditionNo;
+    io.to(roomId).emit('system:message', {
+      id: 'm_' + Math.random().toString(36).slice(2, 10),
+      type: 'system',
+      from: null,
+      fromKind: 'system',
+      text: `围猎成功！荒原第 ${entry.expeditionNo} 次远征载入史册，编年史记与四格岩画正在生成中……`,
+      ts: Date.now()
+    });
+  } else if (settled.result === 'failed' && settled.replay) {
+    chronicle.logFailedHunt(settled.replay);
+    io.to(roomId).emit('system:message', {
+      id: 'm_' + Math.random().toString(36).slice(2, 10),
+      type: 'system',
+      from: null,
+      fromKind: 'system',
+      text: '围猎失败，本次撤离仅记录于部族口述，不刻入磐石。',
+      ts: Date.now()
+    });
+  }
+  broadcastRoomState(roomId);
+}
+
+// 开始远征（Socket 与 HTTP 共用）
+function startHuntForRoom(roomId) {
+  const room = game.getRoom(roomId);
+  if (!room) return { ok: false, error: 'room_not_found' };
+  const r = hunt.startHunt(room);
+  if (!r.ok) return r;
+  io.to(roomId).emit('system:message', {
+    id: 'm_' + Math.random().toString(36).slice(2, 10),
+    type: 'system', from: null, fromKind: 'system',
+    text: '远征开始：猛犸象群已在北境现身，追踪者请沿冻土足迹侦查。',
+    ts: Date.now()
+  });
+  broadcastRoomState(roomId);
+  return { ok: true, hunt: hunt.huntSnapshot(room) };
+}
+
+// 惊扰兽群（Socket 真人 / HTTP bot 共用）
+function startleForRoom(roomId, actor) {
+  const room = game.getRoom(roomId);
+  if (!room) return { ok: false, error: 'room_not_found' };
+  const r = hunt.startleHerd(room, actor);
+  if (!r.ok) return r;
+  io.to(roomId).emit('system:message', {
+    id: 'm_' + Math.random().toString(36).slice(2, 10),
+    type: 'system', from: actor.actorName, fromKind: actor.actorKind || 'human',
+    text: `${actor.actorName} 逼近惊扰兽群（第 ${r.startleCount} 次），象群${{ alert: '警觉', panic: '慌乱', split: '被分割' }[r.herdState] || '平静'}。`,
+    ts: Date.now()
+  });
+  broadcastRoomState(roomId);
+  if (r.settled) afterSettled(roomId, r.settled);
+  return r;
+}
+
+// 手动结算（撤离/失败演示；成功走自动结算，手动成功需满足全部条件）
+function settleHuntForRoom(roomId, result, reason) {
+  const room = game.getRoom(roomId);
+  if (!room) return { ok: false, error: 'room_not_found' };
+  const r = hunt.settleHunt(room, { result, reason, forcedBy: result === 'success' ? 'manual' : 'manual' });
+  if (!r.ok) return r;
+  afterSettled(roomId, r);
+  return r;
+}
+
 // 健康检查（腾讯云容器探针可用）
 app.get('/health', (req, res) => {
   res.json({ ok: true, uptime: process.uptime(), rooms: game.listRooms().length });
@@ -50,6 +198,61 @@ app.get('/api/rooms', (req, res) => {
 // 全局地图元数据（所有房间共用同一片荒原）
 app.get('/api/map', (req, res) => {
   res.json({ ok: true, map: game.getMapMeta() });
+});
+
+// ============ 围猎对局 HTTP 接口（外部 AI / bot / 调试用） ============
+// 开始远征
+app.post('/api/hunt/start', (req, res) => {
+  const { roomId } = req.body || {};
+  if (!roomId) return res.status(400).json({ ok: false, error: 'invalid_params' });
+  const r = startHuntForRoom(roomId);
+  if (!r.ok) return res.status(400).json(r);
+  res.json(r);
+});
+
+// 惊扰兽群（外部 bot：actorId 必填，需在兽群 90 像素内）
+app.post('/api/hunt/startle', (req, res) => {
+  const { roomId, actorId } = req.body || {};
+  if (!roomId || !actorId) return res.status(400).json({ ok: false, error: 'invalid_params' });
+  const room = game.getRoom(roomId);
+  if (!room) return res.status(404).json({ ok: false, error: 'room_not_found' });
+  const bot = room.bots.get(actorId);
+  const player = room.players.get(actorId);
+  const who = bot || player;
+  if (!who) return res.status(404).json({ ok: false, error: 'actor_not_found' });
+  const r = startleForRoom(roomId, {
+    actorId,
+    actorName: who.name,
+    actorKind: bot ? 'bot' : 'human',
+    role: who.role
+  });
+  if (!r.ok) return res.status(400).json(r);
+  res.json(r);
+});
+
+// 手动结算（撤离=失败 / 强制成功；成功需满足全部条件）
+app.post('/api/hunt/settle', (req, res) => {
+  const { roomId, result, reason } = req.body || {};
+  if (!roomId || !['success', 'failed'].includes(result)) {
+    return res.status(400).json({ ok: false, error: 'invalid_params' });
+  }
+  const r = settleHuntForRoom(roomId, result, reason || (result === 'failed' ? 'manual_abort' : null));
+  if (!r.ok) return res.status(400).json(r);
+  // 手动结算返回轻量结果（replay 较大，剥离原始 eventLog 输出）
+  const { eventLog, ...replayLite } = r.replay || {};
+  res.json({ ok: true, result: r.result, durationMs: r.durationMs, replay: replayLite });
+});
+
+// ============ 编年史 HTTP 接口 ============
+// 史册列表（时序倒序）
+app.get('/api/chronicle', (req, res) => {
+  res.json({ ok: true, chronicles: chronicle.listEntries() });
+});
+// 单篇详情
+app.get('/api/chronicle/:id', (req, res) => {
+  const entry = chronicle.getEntry(req.params.id);
+  if (!entry) return res.status(404).json({ ok: false, error: 'not_found' });
+  res.json({ ok: true, chronicle: entry });
 });
 
 // 外部 JSON 指令通道（预留 MediaPipe 真人动作 / 系统消息 / 调试用）
@@ -149,8 +352,8 @@ app.post('/api/bot/action', (req, res) => {
   } else if (action === 'interact') {
     // bot 与场景元素交互；interactElement 已更新元素状态并返回文本
     // 把交互文本写入消息历史 + 广播到房内全员
+    const room = game.getRoom(roomId);
     if (result.result && result.result.text) {
-      const room = game.getRoom(roomId);
       const msg = game.pushSystemMessage(
         room,
         result.result.text,
@@ -160,6 +363,8 @@ app.post('/api/bot/action', (req, res) => {
       );
       io.to(roomId).emit('system:message', msg);
     }
+    // 围猎钩子：足迹侦查 / 灌木伪装 / 陷阱布设进度
+    hookAfterInteract(room, { name: bot.name, kind: 'bot', role: bot.role }, result);
     broadcastRoomState(roomId);  // 广播 房间快照 + 持久化
   }
   res.json(result);
@@ -170,9 +375,9 @@ app.post('/api/bot/action', (req, res) => {
 io.on('connection', (socket) => {
   console.log(`[+] ${socket.id} 已连接`);
 
-  // 创建房间
-  socket.on('room:create', ({ playerName } = {}, ack) => {
-    const result = game.createRoom(socket, { playerName });
+  // 创建房间（payload 可带 role：scout/crafter/spearer/leader/member）
+  socket.on('room:create', ({ playerName, role } = {}, ack) => {
+    const result = game.createRoom(socket, { playerName, role });
     if (!result.ok) {
       console.log(`[room:create] 失败 ${socket.id} ${result.error}`);
       if (typeof ack === 'function') ack(result);
@@ -185,9 +390,9 @@ io.on('connection', (socket) => {
     if (typeof ack === 'function') ack(result);
   });
 
-  // 加入房间
-  socket.on('room:join', ({ roomId, playerName } = {}, ack) => {
-    const result = game.joinRoom(socket, { roomId, playerName });
+  // 加入房间（payload 可带 role）
+  socket.on('room:join', ({ roomId, playerName, role } = {}, ack) => {
+    const result = game.joinRoom(socket, { roomId, playerName, role });
     if (!result.ok) {
       console.log(`[room:join] 失败 ${socket.id} -> ${roomId} ${result.error}`);
       if (typeof ack === 'function') ack(result);
@@ -200,12 +405,12 @@ io.on('connection', (socket) => {
     // 给加入者回全量快照
     socket.emit('room:state', game.getRoomState(roomId));
     persist.saveDebounced(roomId);  // 玩家加入后 持久化
-    // 广播系统消息到房内全员
+    // 广播系统消息到房内全员（含分工角色）
     io.to(roomId).emit('system:message', {
       id: 'm_' + Math.random().toString(36).slice(2, 10),
       type: 'system',
       from: null,
-      text: `${player.name} 加入了房间`,
+      text: `${player.name}（${hunt.ROLE_NAMES[player.role] || '族人'}）加入了房间`,
       ts: Date.now()
     });
     console.log(`[room:join] ${socket.id}(${player.name}) -> 房间 ${roomId}`);
@@ -286,8 +491,8 @@ io.on('connection', (socket) => {
       return;
     }
     // 把交互文本写入消息历史 + 广播到房内全员
+    const room = game.getRoom(roomId);
     if (result.result && result.result.text) {
-      const room = game.getRoom(roomId);
       const msg = game.pushSystemMessage(
         room,
         result.result.text,
@@ -297,8 +502,49 @@ io.on('connection', (socket) => {
       );
       io.to(roomId).emit('system:message', msg);
     }
+    // 围猎钩子：足迹侦查 / 灌木伪装 / 陷阱布设进度（可能自动推进阶段）
+    hookAfterInteract(room, { name: player.name, kind: 'human', role: player.role }, result);
     broadcastRoomState(roomId);  // 广播 房间快照 + 持久化
     if (typeof ack === 'function') ack({ ok: true, result: result.result });
+  });
+
+  // ============ 围猎对局：玩家 Socket 事件 ============
+  // 开始远征（任意房内成员可发起）
+  socket.on('hunt:start', (_payload = {}, ack) => {
+    const info = game.playerOf(socket.id);
+    if (!info) {
+      if (typeof ack === 'function') ack({ ok: false, error: 'not_in_room' });
+      return;
+    }
+    const r = startHuntForRoom(info.roomId);
+    if (typeof ack === 'function') ack(r);
+  });
+
+  // 惊扰兽群（需移动到兽群 90 像素内后触发）
+  socket.on('hunt:startle', (_payload = {}, ack) => {
+    const info = game.playerOf(socket.id);
+    if (!info) {
+      if (typeof ack === 'function') ack({ ok: false, error: 'not_in_room' });
+      return;
+    }
+    const r = startleForRoom(info.roomId, {
+      actorId: socket.id,
+      actorName: info.player.name,
+      actorKind: 'human',
+      role: info.player.role
+    });
+    if (typeof ack === 'function') ack(r);
+  });
+
+  // 撤离（结算失败；仅记录日志，不生成史记/漫画）
+  socket.on('hunt:abort', (_payload = {}, ack) => {
+    const info = game.playerOf(socket.id);
+    if (!info) {
+      if (typeof ack === 'function') ack({ ok: false, error: 'not_in_room' });
+      return;
+    }
+    const r = settleHuntForRoom(info.roomId, 'failed', 'team_abort');
+    if (typeof ack === 'function') ack(r);
   });
 
   // 断线
@@ -318,6 +564,8 @@ io.on('connection', (socket) => {
 // ============ 启动服务 ============
 // 启动时从磁盘恢复已持久化的房间（地图元数据由 game.js 加载 map.json）
 persist.restoreAll();
+// 恢复历史编年史记与漫画归档
+chronicle.restoreAll();
 
 server.listen(PORT, HOST, () => {
   console.log(`The Mud on Stone｜石上泥痕 服务已启动`);

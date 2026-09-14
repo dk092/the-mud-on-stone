@@ -13,10 +13,11 @@
 
 ## 技术栈
 
-- **后端**：Node.js + Express + Socket.IO（内存为主，房间状态持久化到 .data/ 目录）
+- **后端**：Node.js + Express + Socket.IO（内存为主，房间与编年史持久化到 .data/ 目录）
 - **前端**：原生 HTML / CSS / JavaScript + Canvas（无前端框架）
-- **通信**：Socket.IO 实时双向通信 + HTTP REST 接口（外部指令 / AI bot 控制 / 地图元数据）
+- **通信**：Socket.IO 实时双向通信 + HTTP REST 接口（外部指令 / AI bot / 围猎对局 / 编年史）
 - **地图**：Tiled 兼容 JSON 格式（server/map.json），所有房间共用同一片荒原
+- **AI**：可配置 OpenAI 兼容 LLM（中英双语文史记，无 key 时模板降级）+ 文生图四格岩画（失败 SVG 占位降级）
 
 ## 目录结构
 
@@ -25,13 +26,17 @@ TheMudOnStone/
 ├── server/
 │   ├── index.js        # 服务入口：Express + Socket.IO + HTTP 路由 + 优雅关闭
 │   ├── game.js         # 房间状态、玩家管理、bot 容器、地图加载
-│   ├── persist.js      # 房间状态持久化模块（.data/rooms/<roomId>.json）
+│   ├── hunt.js         # 围猎对局状态机 + 结构化事件日志 + 四阶段复盘
+│   ├── ai.js           # LLM 史记（可配置/模板降级）+ 文生图下载/SVG 占位
+│   ├── chronicle.js    # 复盘→史记→四格漫画异步流水线 + 编年史归档
+│   ├── persist.js      # 房间状态持久化（.data/rooms/<roomId>.json）
 │   ├── map.json        # 全局地图文件（Tiled 兼容，所有房间共用）
 │   └── package.json    # 依赖声明
 ├── client/
-│   ├── index.html      # 首页骨架
+│   ├── index.html      # 首页：房间 + 围猎对局
+│   ├── chronicle.html  # 世界史册页（/chronicle）：前传编年史 + 动态史记 + 四格漫画
 │   ├── style.css       # 岩画/荒原低饱和风格
-│   └── app.js          # socket 连接、UI 绑定、canvas 绘制（含 map regions 渲染）
+│   └── app.js          # socket、UI、Canvas（地图/兽群/足迹/角色）
 ├── Dockerfile          # 容器化部署
 ├── .dockerignore
 ├── .gitignore
@@ -281,9 +286,14 @@ AI bot 发起动作。
 - [x] `/api/bot/*` AI bot 加入/退出/动作三接口可用
 - [x] 玩家键盘 WASD / 方向键可在 Canvas 上实时移动位置点
 - [x] AI bot 通过 `/api/bot/action move` 可在 Canvas 上实时移动位置点
-- [x] 房间创建时生成 8 个场景元素（地形/资源点/陷阱）分布在 Canvas 边带
+- [x] 房间创建时从全局地图拷贝 20 个场景元素（地形/资源点/陷阱）
 - [x] 玩家 E 键可与最近元素交互（侦查/采集/布设/触发）
 - [x] AI bot 通过 `/api/bot/action interact` 可与场景元素交互
+- [x] 围猎对局四阶段闭环：侦查足迹 → 设伏伪装 → 惊扰分割 → 成功/失败结算
+- [x] 仅成功对局生成中英双语编年史记 + 四格岩画；失败仅写日志
+- [x] 史记/漫画生成全程异步，逐格推送 `chronicle:update`，不阻塞结算
+- [x] `/chronicle` 世界史册页展示前传编年史 + 动态史记 + 竖排四格漫画（含生成中占位、移动端适配）
+- [x] LLM 无 key 时模板降级、文生图失败时 SVG 占位，全链路可用
 - [x] Docker 镜像可构建并启动
 - [x] 端口环境变量 `PORT` 生效
 
@@ -295,9 +305,95 @@ AI bot 发起动作。
   - `terrain`（岩石/灌木丛/泉眼）：侦查，返回描述
   - `resource`（浆果/枯木/燧石）：采集，库存 -1，归 0 后元素从场景消失
   - `trap`（陷阱坑）：第一次布设（idle→armed），第二次触发（armed→triggered）
+- **F 键 /「惊扰兽群」按钮**：对峙阶段在象群 90 步内惊扰（`hunt:startle`）
 - **聊天输入框**：发消息（Enter 发送）
-- **房内成员列表**：实时刷新（AI 成员前缀 `[AI]`）
-- **Canvas**：所有成员位置点 + 场景元素实时同步；AI bot 通过 `/api/bot/action move` 移动、`/api/bot/action interact` 交互
+- **房内成员列表**：实时刷新（含分工角色；AI 成员前缀 `[AI]`）
+- **Canvas**：成员位置点 + 场景元素 + 猛犸象群 + 足迹实时同步
+
+### 围猎远征流程（成功才写入编年史）
+
+1. **分工**：创建/加入房间时选择角色——追踪者 scout / 工匠 crafter / 矛手 spearer / 首领 leader / 族人 member
+2. **开始远征**：点「开始远征」（或 `POST /api/hunt/start`）。象群（5 头）出现于北境，荒原生成 3 处猛犸足迹
+3. **侦查寻迹**（scouting）：靠近椭圆足迹按 E，辨明 2 处 → 自动进入筹备
+4. **设伏伪装**（preparing）：靠近陷阱坑按 E 布设 1 处；靠近灌木丛按 E 伪装 1 次 → 自动进入对峙
+5. **惊扰对峙**（confronting）：走到象群 90 步内按 F，共 3 次。兽群 平静→警觉→慌乱→被分割，自动收官结算
+6. **成功结算**：触发陷阱、生成中英双语编年史记与 AI 四格岩画，可在 `/chronicle` 世界史册查看
+7. **撤离**：「撤离」按钮按失败结算——仅写对局日志，**不生成史记、不生成漫画**
+
+> 成功条件为服务端强校验（足迹≥2 + 陷阱≥1 + 伪装≥1 + 兽群 split），无法手动伪造成功。
+
+## AI 内容生成配置
+
+通过环境变量配置（均可选；不配置时史记走编年体模板、漫画走 SVG 岩画占位）：
+
+| 变量 | 说明 | 示例 |
+|---|---|---|
+| `LLM_BASE_URL` | OpenAI 兼容服务地址 | `https://ark.cn-beijing.volces.com/api/v3` |
+| `LLM_API_KEY` | API 密钥 | `xxxxxxxx` |
+| `LLM_MODEL` | 模型名 | `doubao-seed-1-6-250615` |
+| `IMAGE_API_URL` | 文生图接口，含 `{prompt}`/`{image_size}` 占位 | 默认 trae text_to_image |
+
+LLM 要求输出严格 JSON `{zh, en}`；调用失败自动降级为基于真实复盘数据的模板生成（嵌入参与者、足迹/陷阱/惊扰次数、时长，非套话）。
+
+---
+
+## 围猎对局与编年史接口
+
+### Socket 事件（C → S）
+
+| 事件 | payload | 说明 |
+|---|---|---|
+| `room:create` / `room:join` | `{playerName, role?}` | role：scout/crafter/spearer/leader/member |
+| `hunt:start` | `{}` | 开始远征（象群 + 3 足迹入场，进入 scouting） |
+| `hunt:startle` | `{}` | 惊扰兽群（服务端校验 90 步距离；3 次后 split 自动结算） |
+| `hunt:abort` | `{}` | 撤离，失败结算（仅日志，不生成史记/漫画） |
+
+### Socket 事件（S → C 新增）
+
+| 事件 | payload | 说明 |
+|---|---|---|
+| `room:state` | 含 `hunt` 快照 | 阶段/足迹/陷阱/伪装/惊扰进度/兽群坐标与状态 |
+| `chronicle:update` | `{id, expeditionNo, zh, en, comic, ...}` | 史记文本与四格漫画逐格生成进度推送 |
+
+### HTTP 接口（外部 AI / bot / 调试）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| POST | `/api/hunt/start` | `{roomId}` 开始远征 |
+| POST | `/api/hunt/startle` | `{roomId, actorId}` bot/真人惊扰兽群 |
+| POST | `/api/hunt/settle` | `{roomId, result:'success'\|'failed', reason?}` 手动结算 |
+| GET | `/api/chronicle` | 编年史列表（时序倒序，含漫画状态） |
+| GET | `/api/chronicle/:id` | 单篇详情 |
+| GET | `/chronicle` | 世界史册页面 |
+| GET | `/chronicle-assets/<id>/panel-N.ext` | AI 生成漫画静态资源 |
+
+bot 完整参与围猎：`/api/bot/join`（带 role）→ `/api/bot/action move` 靠近足迹/陷阱/兽群 → `/api/bot/action interact` 侦查/设伏/伪装 → `/api/hunt/startle` 惊扰。
+
+### 内容流水线（成功对局，异步不阻塞结算）
+
+```
+settle success
+  → hunt.buildReplay()        四阶段结构化复盘（eventLog：phase/scout/trap/camouflage/startle/herd/settle）
+  → chronicle 条目 pending 入库（远征编号自增，.data/chronicles/meta.json）
+  → ai.generateChronicle()    LLM（OpenAI 兼容）双语史记，失败降级模板
+  → ai.buildComicPanels()     固定四格：侦查寻迹/地形设伏/惊扰对峙/收官存续
+  → ai.fetchPanelImage() ×4   trae 文生图，失败逐格 SVG 岩画占位
+  → 逐格广播 chronicle:update，全部落盘
+```
+
+归档目录（均被 .gitignore / .dockerignore 排除）：
+
+```
+server/.data/
+├── rooms/<roomId>.json          # 房间状态（含 hunt/eventLog）
+├── chronicles/
+│   ├── meta.json                # 远征编号自增
+│   ├── <chr_id>.json            # 史记条目（中英正文 + 四格状态 + 复盘摘要）
+│   └── images/<chr_id>/panel-1..4.<png|svg>
+└── hunt-logs/<huntId>.json      # 失败对局简易日志
+```
+
+失败对局仅写 `hunt-logs`，不产生编年史条目；进程重启后史记与漫画自动恢复（生成中断的条目标记 `interrupted`）。
 
 ---
 

@@ -1,0 +1,260 @@
+// chronicle.js - 对局自动复盘 → 双语编年史记 → AI 四格岩画漫画 异步流水线
+//
+// 触发规则（强制）：
+//   - 仅狩猎成功对局触发完整流水线；
+//   - 失败对局仅写简易对局日志（.data/hunt-logs/<huntId>.json），不生成史记/漫画。
+//
+// 归档：
+//   - 史记条目：.data/chronicles/<id>.json（内存 Map + 文件双份）
+//   - 漫画图片：.data/chronicles/images/<id>/panel-1..4.<ext>
+//   - 远征编号：.data/chronicles/meta.json 自增
+//
+// 全流程异步（setImmediate 启动 async 任务），不阻塞对局结算。
+
+const fs = require('fs');
+const path = require('path');
+const ai = require('./ai');
+
+// ============ 存储路径 ============
+const DATA_DIR = path.join(__dirname, '.data');
+const CHRONICLES_DIR = path.join(DATA_DIR, 'chronicles');
+const IMAGES_DIR = path.join(CHRONICLES_DIR, 'images');
+const HUNT_LOGS_DIR = path.join(DATA_DIR, 'hunt-logs');
+const META_FILE = path.join(CHRONICLES_DIR, 'meta.json');
+
+// 内存归档：chronicleId -> entry
+const chronicles = new Map();
+
+// 广播回调（由 index.js init 注入；接收 {type, chronicle}）
+let broadcast = null;
+function init({ onUpdate } = {}) {
+  broadcast = onUpdate || null;
+  ensureDirs();
+}
+function emitUpdate(entry) {
+  if (broadcast) {
+    try { broadcast(entry); } catch (err) { console.warn(`[chronicle] 广播失败：${err.message}`); }
+  }
+}
+
+function ensureDirs() {
+  for (const d of [DATA_DIR, CHRONICLES_DIR, IMAGES_DIR, HUNT_LOGS_DIR]) {
+    if (!fs.existsSync(d)) fs.mkdirSync(d, { recursive: true });
+  }
+}
+
+// ============ 远征编号自增 ============
+function readMeta() {
+  try {
+    return JSON.parse(fs.readFileSync(META_FILE, 'utf-8'));
+  } catch {
+    return { nextExpeditionNo: 1 };
+  }
+}
+function writeMeta(meta) {
+  fs.writeFileSync(META_FILE, JSON.stringify(meta, null, 2), 'utf-8');
+}
+// 取下一个远征编号并持久化
+function nextExpeditionNo() {
+  const meta = readMeta();
+  const no = meta.nextExpeditionNo || 1;
+  meta.nextExpeditionNo = no + 1;
+  writeMeta(meta);
+  return no;
+}
+
+// ============ 持久化 ============
+function saveEntry(entry) {
+  ensureDirs();
+  fs.writeFileSync(
+    path.join(CHRONICLES_DIR, `${entry.id}.json`),
+    JSON.stringify(entry, null, 2),
+    'utf-8'
+  );
+}
+
+// 启动恢复：扫描 chronicles 目录
+function restoreAll() {
+  ensureDirs();
+  const files = fs.readdirSync(CHRONICLES_DIR).filter(f => f.endsWith('.json') && f !== 'meta.json');
+  for (const f of files) {
+    try {
+      const entry = JSON.parse(fs.readFileSync(path.join(CHRONICLES_DIR, f), 'utf-8'));
+      // 进程崩溃在生成中途的条目标记为 interrupted，前端可显示"刻痕中断"
+      if (entry.comic && entry.comic.status === 'generating') {
+        entry.comic.status = 'interrupted';
+      }
+      chronicles.set(entry.id, entry);
+    } catch (err) {
+      console.warn(`[chronicle] 恢复 ${f} 失败：${err.message}`);
+    }
+  }
+  console.log(`[chronicle] 恢复史记 ${chronicles.size} 篇`);
+  return chronicles.size;
+}
+
+// ============ 查询 ============
+function listEntries() {
+  // 时序倒序（新远征在前），剥离重字段
+  return [...chronicles.values()]
+    .sort((a, b) => b.expeditionNo - a.expeditionNo)
+    .map(lightEntry);
+}
+function getEntry(id) {
+  return chronicles.get(id) || null;
+}
+// 对外列表轻量结构（保留漫画展示所需全部字段，仅剥离完整 replay.eventLog）
+function lightEntry(e) {
+  return {
+    id: e.id,
+    huntId: e.huntId,
+    roomId: e.roomId,
+    year: e.year,
+    expeditionNo: e.expeditionNo,
+    createdAt: e.createdAt,
+    durationSec: e.durationSec,
+    memberCount: e.memberCount,
+    members: e.members,
+    herdSize: e.herdSize,
+    highlights: e.highlights,
+    zh: e.zh,
+    en: e.en,
+    textSource: e.textSource,
+    comic: e.comic
+  };
+}
+
+// ============ 失败对局：仅简易日志 ============
+function logFailedHunt(replay) {
+  try {
+    ensureDirs();
+    const file = path.join(HUNT_LOGS_DIR, `${replay.huntId}.json`);
+    fs.writeFileSync(file, JSON.stringify({
+      huntId: replay.huntId,
+      roomId: replay.roomId,
+      result: 'failed',
+      failReason: replay.failReason,
+      startedAt: replay.startedAt,
+      endedAt: replay.endedAt,
+      durationSec: replay.durationSec,
+      members: replay.members,
+      tracksFound: replay.stages.scout.tracksFound,
+      trapsArmed: replay.stages.prepare.trapsArmed,
+      camouflage: replay.stages.prepare.camouflage,
+      startleCount: replay.stages.confront.startleCount,
+      eventCount: replay.eventLog.length
+    }, null, 2), 'utf-8');
+    console.log(`[chronicle] 失败对局仅记录日志：${replay.huntId}（${replay.failReason || 'unknown'}）`);
+  } catch (err) {
+    console.warn(`[chronicle] 失败日志写入失败：${err.message}`);
+  }
+}
+
+// ============ 成功对局：完整异步流水线 ============
+/**
+ * 处理一局成功狩猎（异步，不阻塞调用方）
+ * @param {object} replay hunt.buildReplay(room) 的输出
+ * @returns {object} 立即返回的 pending 条目
+ */
+function processSuccessfulHunt(replay) {
+  const expeditionNo = nextExpeditionNo();
+  const id = 'chr_' + replay.huntId.replace(/^hunt_/, '');
+  const panels = ai.buildComicPanels(replay);
+
+  const entry = {
+    id,
+    huntId: replay.huntId,
+    roomId: replay.roomId,
+    year: '39000BP',
+    expeditionNo,
+    createdAt: Date.now(),
+    durationSec: replay.durationSec,
+    memberCount: replay.memberCount,
+    members: replay.members,
+    herdSize: replay.herd.size,
+    highlights: replay.highlights,
+    // 轻量复盘摘要（完整 eventLog 不进史记归档，避免膨胀）
+    digest: {
+      tracksFound: replay.stages.scout.tracksFound,
+      trapsArmed: replay.stages.prepare.trapsArmed,
+      camouflage: replay.stages.prepare.camouflage,
+      startleCount: replay.stages.confront.startleCount,
+      herdFinalState: replay.herd.finalState
+    },
+    zh: null,
+    en: null,
+    textSource: null,  // 'llm' | 'template'
+    comic: {
+      status: 'generating',  // generating | ready | failed | interrupted
+      panels: panels.map((p, i) => ({
+        index: i + 1,
+        key: p.key,
+        captionZh: p.captionZh,
+        captionEn: p.captionEn,
+        prompt: p.prompt,
+        src: null,
+        status: 'pending'  // pending | ready | placeholder
+      }))
+    }
+  };
+
+  chronicles.set(id, entry);
+  saveEntry(entry);
+  emitUpdate(entry);
+
+  // 异步执行：先文本后四格图片，逐步落盘 + 广播，前端「荒原刻痕生成中...」逐步刷新
+  setImmediate(() => runPipeline(entry, replay).catch(err => {
+    console.error(`[chronicle] 流水线异常：${err.stack || err.message}`);
+  }));
+
+  return entry;
+}
+
+async function runPipeline(entry, replay) {
+  // 1) 双语编年史记
+  try {
+    const text = await ai.generateChronicle(replay, entry.expeditionNo);
+    entry.zh = text.zh;
+    entry.en = text.en;
+    entry.textSource = text.source;
+    saveEntry(entry);
+    emitUpdate(entry);
+    console.log(`[chronicle] 史记 ${entry.id} 文本完成（${text.source}）`);
+  } catch (err) {
+    console.warn(`[chronicle] 史记文本失败：${err.message}`);
+  }
+
+  // 2) 四格岩画漫画（逐格生成，失败的格子降级占位图）
+  const imgDir = path.join(IMAGES_DIR, entry.id);
+  if (!fs.existsSync(imgDir)) fs.mkdirSync(imgDir, { recursive: true });
+
+  let anyOk = false;
+  for (const panel of entry.comic.panels) {
+    const outNoExt = path.join(imgDir, `panel-${panel.index}`);
+    const r = await ai.fetchPanelImage(panel.prompt, outNoExt);
+    if (r.ok) {
+      panel.status = 'ready';
+      anyOk = true;
+    } else {
+      panel.status = 'placeholder';
+    }
+    panel.src = `/chronicle-assets/${entry.id}/panel-${panel.index}.${r.ext}`;
+    saveEntry(entry);
+    emitUpdate(entry);
+    console.log(`[chronicle] ${entry.id} 第 ${panel.index} 格完成（${panel.status}）`);
+  }
+  entry.comic.status = anyOk ? 'ready' : 'failed';
+  saveEntry(entry);
+  emitUpdate(entry);
+  console.log(`[chronicle] 流水线完成 ${entry.id}，远征编号 ${entry.expeditionNo}`);
+}
+
+module.exports = {
+  init,
+  restoreAll,
+  processSuccessfulHunt,
+  logFailedHunt,
+  listEntries,
+  getEntry,
+  IMAGES_DIR
+};

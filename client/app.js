@@ -15,6 +15,8 @@ const actorPositions = new Map();
 const elementPositions = new Map();
 // 全局地图元数据缓存（从 room:state.mapMeta 同步）
 let mapMeta = { loaded: false, meta: {}, regions: [] };
+// 当前围猎对局快照（从 room:state.hunt 同步；null=未开始）
+let huntState = null;
 
 // ============ DOM 引用 ============
 const $ = (id) => document.getElementById(id);
@@ -22,6 +24,7 @@ const els = {
   statusLed: $('status-led'),
   statusText: $('status-text'),
   playerName: $('player-name'),
+  playerRole: $('player-role'),
   roomIdInput: $('room-id-input'),
   btnCreate: $('btn-create'),
   btnJoin: $('btn-join'),
@@ -32,7 +35,16 @@ const els = {
   messages: $('messages'),
   chatText: $('chat-text'),
   btnSend: $('btn-send'),
-  canvas: $('canvas')
+  canvas: $('canvas'),
+  // 围猎 HUD 与控制面板
+  huntHud: $('hunt-hud'),
+  huntPhases: $('hunt-phases'),
+  huntDetail: $('hunt-detail'),
+  huntPanel: $('hunt-panel'),
+  btnHuntStart: $('btn-hunt-start'),
+  btnHuntStartle: $('btn-hunt-startle'),
+  btnHuntAbort: $('btn-hunt-abort'),
+  huntGuide: $('hunt-guide')
 };
 const ctx = els.canvas ? els.canvas.getContext('2d') : null;
 
@@ -131,7 +143,25 @@ function drawElements() {
     if (typeof el.x !== 'number' || typeof el.y !== 'number') continue;
     const cx = el.x;
     const cy = el.y;
-    if (el.type === 'terrain') {
+    if (el.subtype === 'track') {
+      // 猛犸足迹：椭圆足印；未探查半透明描边（似有似无），已探查实心赭红
+      const found = !!el.trackFound;
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.fillStyle = found ? 'rgba(138, 59, 46, 0.85)' : 'rgba(200, 184, 158, 0.28)';
+      ctx.strokeStyle = found ? 'rgba(200, 184, 158, 0.8)' : 'rgba(200, 184, 158, 0.4)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 11, 8, -0.2, 0, Math.PI * 2);
+      if (found) ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+      if (found) {
+        ctx.fillStyle = 'rgba(200, 184, 158, 0.85)';
+        ctx.font = '10px sans-serif';
+        ctx.fillText('足迹已辨', cx + 14, cy + 3);
+      }
+    } else if (el.type === 'terrain') {
       // 空心方块
       ctx.strokeStyle = 'rgba(184, 151, 112, 0.7)';
       ctx.lineWidth = 1.5;
@@ -171,10 +201,70 @@ function drawElements() {
   }
 }
 
-// 整体重绘：背景 → 元素 → actor（actor 在最上层）
+// 绘制猛犸象群（围猎对局期间出现）
+// 兽群状态着色：calm 石灰 / alert 土黄 / panic 赭橙 / split 暗红（已被分割）
+function drawHerd() {
+  if (!ctx || !huntState || !huntState.herd) return;
+  const { x: hx, y: hy, state, size } = huntState.herd;
+  const colorMap = {
+    calm: '#7A7066',
+    alert: '#B89770',
+    panic: '#C8763E',
+    split: '#8A3B2E'
+  };
+  const color = colorMap[state] || '#7A7066';
+  // 象群围绕 herd 坐标松散排布（确定性偏移，避免抖动）
+  const n = Math.max(1, Math.min(6, size || 5));
+  for (let i = 0; i < n; i++) {
+    const ox = ((i % 3) - 1) * 26 + (i >= 3 ? 10 : 0);
+    const oy = (i >= 3 ? 18 : 0) + ((i % 2) ? 6 : -4);
+    // split 状态象群向南北散开
+    const sx = state === 'split' ? ox * 2.2 : ox;
+    const sy = state === 'split' ? (i % 2 ? 26 : -14) : oy;
+    drawMammoth(hx + sx, hy + sy, color, state === 'split' && i === 0);
+  }
+  // 兽群状态标签
+  const labelMap = { calm: '象群·平静', alert: '象群·警觉', panic: '象群·慌乱', split: '象群·已分割' };
+  ctx.fillStyle = 'rgba(230, 210, 180, 0.9)';
+  ctx.font = 'bold 12px serif';
+  ctx.fillText(labelMap[state] || '象群', hx - 24, hy - 34);
+}
+
+// 单个猛犸剪影（椭圆身体 + 头 + 弯牙 + 四腿）
+function drawMammoth(cx, cy, color, isLead) {
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.fillStyle = color;
+  ctx.globalAlpha = isLead ? 1 : 0.92;
+  // 身体
+  ctx.beginPath();
+  ctx.ellipse(0, 0, 15, 10, 0, 0, Math.PI * 2);
+  ctx.fill();
+  // 头
+  ctx.beginPath();
+  ctx.ellipse(-13, -3, 7, 6, 0, 0, Math.PI * 2);
+  ctx.fill();
+  // 弯牙
+  ctx.strokeStyle = '#C8B89E';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.arc(-17, 2, 5, 0.2, 2.6);
+  ctx.stroke();
+  // 腿
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(-8, 8); ctx.lineTo(-8, 16);
+  ctx.moveTo(7, 8); ctx.lineTo(7, 16);
+  ctx.stroke();
+  ctx.restore();
+}
+
+// 整体重绘：背景 → 元素 → 兽群 → actor（actor 在最上层）
 function drawScene() {
   drawBackground();
   drawElements();
+  drawHerd();
   drawActors();
 }
 
@@ -250,11 +340,34 @@ function connectSocket() {
     for (const el of (snapshot.elements || [])) {
       elementPositions.set(el.id, { ...el });
     }
+    // 同步围猎对局快照（未开始时为 null）
+    huntState = snapshot.hunt || null;
     renderRoomInfo(snapshot);
     renderActors(snapshot.actors || []);
     renderMessages(snapshot.messages || [], true);
     updateRoomControls(!!currentRoomId);
+    renderHunt();
     drawScene();
+  });
+
+  // 编年史流水线进度（文本/漫画逐格生成完成时推送）
+  socket.on('chronicle:update', (c) => {
+    const panelsDone = c.comic ? c.comic.panels.filter(p => p.status === 'ready' || p.status === 'placeholder').length : 0;
+    if (c.comic && c.comic.status === 'generating') {
+      appendMessage({
+        id: 'chr_' + c.id + '_' + panelsDone,
+        type: 'system', from: null,
+        text: `荒原刻痕生成中……第 ${panelsDone}/4 格岩画已落壁。`,
+        ts: Date.now()
+      });
+    } else if (c.comic && (c.comic.status === 'ready' || c.comic.status === 'failed')) {
+      appendMessage({
+        id: 'chr_done_' + c.id,
+        type: 'system', from: null,
+        text: `第 ${c.expeditionNo} 次远征的编年史记与四格岩画已成，前往「世界史册」查看。`,
+        ts: Date.now()
+      });
+    }
   });
 
   // 单个 actor 位置移动
@@ -332,14 +445,16 @@ function renderActors(actors) {
     els.actors.innerHTML = '<li class="muted">尚无成员</li>';
     return;
   }
+  const roleNames = { scout: '追踪者', crafter: '工匠', spearer: '矛手', leader: '首领', member: '族人', npc: 'AI族人' };
   els.actors.innerHTML = actors.map(a => {
     const isMe = a.id === currentActorId;
     const cls = ['actor'];
     if (a.kind === 'bot') cls.push('bot');
     if (isMe) cls.push('me');
-    const role = a.role ? `<span class="actor-role">${escapeHtml(a.role)}</span>` : '';
+    const roleLabel = roleNames[a.role] || a.role || '';
+    const role = roleLabel ? `<span class="actor-role">${roleLabel}</span>` : '';
     return `<li class="${cls.join(' ')}">
-      <span>${escapeHtml(a.name)}</span>
+      <span>${a.kind === 'bot' ? '[AI] ' : ''}${escapeHtml(a.name)}</span>
       ${role}
     </li>`;
   }).join('');
@@ -408,7 +523,70 @@ function updateRoomControls(inRoom) {
   els.btnCreate.disabled = inRoom;
   els.btnJoin.disabled = inRoom;
   els.playerName.disabled = inRoom;
+  els.playerRole.disabled = inRoom;
   els.roomIdInput.disabled = inRoom;
+  // 围猎控制面板仅在房内显示
+  els.huntPanel.hidden = !inRoom;
+}
+
+// ============ 围猎 HUD 渲染 ============
+const HUNT_PHASES = [
+  { key: 'scouting', label: '侦查寻迹' },
+  { key: 'preparing', label: '设伏伪装' },
+  { key: 'confronting', label: '惊扰对峙' },
+  { key: 'finale', label: '收官存续' }
+];
+const HUNT_PHASE_INDEX = { idle: -1, scouting: 0, preparing: 1, confronting: 2, finale: 3, ended: 3 };
+
+function renderHunt() {
+  // 未开始：隐藏 HUD，按钮复位
+  if (!huntState) {
+    els.huntHud.hidden = true;
+    els.btnHuntStart.disabled = !currentRoomId;
+    els.btnHuntStartle.disabled = true;
+    els.btnHuntAbort.disabled = !currentRoomId;
+    els.huntGuide.textContent = currentRoomId
+      ? '进入房间后可开始远征：侦查足迹 → 设伏伪装 → 惊扰分割。'
+      : '进入房间后可开始远征：侦查足迹 → 设伏伪装 → 惊扰分割。';
+    return;
+  }
+  const h = huntState;
+  const ended = h.phase === 'ended';
+  els.huntHud.hidden = false;
+
+  // 四阶段进度条
+  const curIdx = HUNT_PHASE_INDEX[h.phase] ?? 0;
+  els.huntPhases.innerHTML = HUNT_PHASES.map((p, i) => {
+    const cls = ended && h.result === 'success'
+      ? (i <= curIdx ? 'phase done' : 'phase')
+      : (i < curIdx ? 'phase done' : (i === curIdx ? 'phase active' : 'phase'));
+    return `<span class="${cls}">${i + 1}·${p.label}</span>`;
+  }).join('<span class="phase-arrow">→</span>');
+
+  // 详情行
+  const herdLabel = { calm: '平静', alert: '警觉', panic: '慌乱', split: '已分割' }[h.herd.state] || h.herd.state;
+  let detail = `足迹 ${h.tracksFound}/${h.tracksRequired} · 陷阱 ${h.trapsArmed}/${h.trapsRequired} · 伪装 ${h.camouflage}/${h.camouflageRequired} · 惊扰 ${h.startleCount}/${h.startleToSplit} · 兽群：${herdLabel}`;
+  if (ended) {
+    detail = h.result === 'success'
+      ? `远征成功（荒原第 ${h.expeditionNo || '?'} 次远征）· ` + detail
+      : `远征失败（${h.failReason === 'team_abort' ? '小队撤离' : (h.failReason || '未知')}）· ` + detail;
+  }
+  els.huntDetail.textContent = detail;
+
+  // 按钮状态机
+  els.btnHuntStart.disabled = true; // 对局开始后不可重复开始
+  els.btnHuntStartle.disabled = !(h.phase === 'confronting');
+  els.btnHuntAbort.disabled = ended;
+  // 阶段引导
+  const guideMap = {
+    scouting: '追踪者：沿兽群南迁方向找到足迹（椭圆足印），靠近按 E 侦查，需辨明 2 处。',
+    preparing: '工匠：靠近陷阱坑按 E 布设；靠近灌木丛按 E 伪装。各完成 1 次。',
+    confronting: '全员：移动到象群附近（90 步内）按 F 或点「惊扰兽群」，共需 3 次。',
+    finale: '收官中……'
+  };
+  els.huntGuide.textContent = ended
+    ? (h.result === 'success' ? '围猎成功，史记与四格岩画正在生成，请留意消息或前往世界史册。' : '本次撤离仅记录于部族口述，不刻入磐石。')
+    : (guideMap[h.phase] || '');
 }
 
 // ============ 事件绑定 ============
@@ -420,7 +598,8 @@ function bindRoomUI() {
       els.playerName.focus();
       return;
     }
-    socket.emit('room:create', { playerName }, (ack) => {
+    const role = els.playerRole.value;
+    socket.emit('room:create', { playerName, role }, (ack) => {
       if (!ack || !ack.ok) {
         alert('创建房间失败：' + (ack && ack.error ? ack.error : '未知错误'));
         return;
@@ -442,7 +621,8 @@ function bindRoomUI() {
       els.roomIdInput.focus();
       return;
     }
-    socket.emit('room:join', { roomId, playerName }, (ack) => {
+    const role = els.playerRole.value;
+    socket.emit('room:join', { roomId, playerName, role }, (ack) => {
       if (!ack || !ack.ok) {
         alert('加入房间失败：' + (ack && ack.error ? ack.error : '未知错误'));
         return;
@@ -454,8 +634,10 @@ function bindRoomUI() {
   els.btnLeave.addEventListener('click', () => {
     socket.emit('room:leave');
     currentRoomId = null;
+    huntState = null;
     actorPositions.clear();
     elementPositions.clear();
+    els.huntHud.hidden = true;
     drawBackground();  // 退房后只保留背景
     els.actors.innerHTML = '<li class="muted">尚无成员</li>';
     els.actorCount.textContent = '0';
@@ -486,6 +668,45 @@ function bindRoomUI() {
   els.roomIdInput.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') els.btnJoin.click();
   });
+
+  // ============ 围猎按钮 ============
+  // 开始远征
+  els.btnHuntStart.addEventListener('click', () => {
+    socket.emit('hunt:start', {}, (ack) => {
+      if (!ack || !ack.ok) {
+        console.log('[hunt:start] 失败：', ack);
+      }
+    });
+  });
+  // 惊扰兽群（与 F 键等价；距离校验在服务端）
+  els.btnHuntStartle.addEventListener('click', () => doStartle());
+  // 撤离（失败结算）
+  els.btnHuntAbort.addEventListener('click', () => {
+    if (!confirm('确认撤离？本次对局将按失败结算，仅记录日志，不生成史记与漫画。')) return;
+    socket.emit('hunt:abort', {}, (ack) => {
+      if (!ack || !ack.ok) console.log('[hunt:abort] 失败：', ack);
+    });
+  });
+}
+
+// 惊扰兽群：服务端校验是否在兽群 90 步内
+function doStartle() {
+  if (!socket || !currentRoomId) return;
+  socket.emit('hunt:startle', {}, (ack) => {
+    if (!ack || !ack.ok) {
+      if (ack && ack.error === 'too_far_from_herd') {
+        appendMessage({
+          id: 'far_' + Date.now(), type: 'system', from: null,
+          text: `距离象群 ${ack.distance} 步，需靠近至 ${ack.range} 步内才能惊扰。`,
+          ts: Date.now()
+        });
+      } else if (ack && ack.error === 'wrong_phase') {
+        console.log('[hunt:startle] 阶段不对：', ack.phase);
+      } else {
+        console.log('[hunt:startle] 失败：', ack);
+      }
+    }
+  });
 }
 
 // ============ 键盘控制：WASD / 方向键移动 + E 键交互 ============
@@ -493,9 +714,9 @@ function bindKeyboard() {
   const STEP = 12; // 每次移动步长（像素）
   const INTERACT_RANGE = 40; // 交互有效距离（与服务端 INTERACT_RANGE 一致）
   document.addEventListener('keydown', (e) => {
-    // 在输入框中时不触发游戏操作
+    // 在输入框/下拉中时不触发游戏操作
     const tag = (e.target && e.target.tagName) || '';
-    if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
     // 未在房内不响应
     if (!currentRoomId || !socket) return;
 
@@ -529,6 +750,13 @@ function bindKeyboard() {
           console.log('[interact] 失败：', ack);
         }
       });
+      return;
+    }
+
+    // F 键：惊扰兽群（confronting 阶段，需在兽群 90 步内，服务端校验）
+    if (e.key === 'f' || e.key === 'F') {
+      e.preventDefault();
+      doStartle();
       return;
     }
 

@@ -265,6 +265,84 @@ button.secondary {
   color: var(--color-text);
 }
 
+button.danger {
+  background: #6E3B2E;
+  color: #E6D8C4;
+}
+
+select {
+  flex: 1;
+  background: rgba(0, 0, 0, 0.25);
+  color: var(--color-text);
+  border: 1px solid rgba(184, 151, 112, 0.35);
+  border-radius: 3px;
+  padding: 6px 8px;
+  font-family: var(--font-cn);
+  font-size: 13px;
+}
+
+/* 顶部史册入口 */
+.chronicle-link {
+  color: var(--color-text-dim, #C8B89E);
+  text-decoration: none;
+  font-size: 13px;
+  border: 1px solid rgba(184, 151, 112, 0.4);
+  padding: 4px 10px;
+  border-radius: 3px;
+  margin-right: 12px;
+}
+.chronicle-link:hover {
+  border-color: var(--color-accent, #B89770);
+  color: #fff;
+}
+
+/* ============ 围猎 HUD ============ */
+.hunt-hud {
+  background: rgba(0, 0, 0, 0.3);
+  border: 1px solid rgba(184, 151, 112, 0.25);
+  border-radius: 4px;
+  padding: 8px 10px;
+  margin-bottom: 8px;
+}
+.hunt-phases {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  font-size: 12px;
+}
+.hunt-phases .phase {
+  color: rgba(200, 184, 158, 0.45);
+  border-bottom: 2px solid transparent;
+  padding-bottom: 2px;
+  white-space: nowrap;
+}
+.hunt-phases .phase.active {
+  color: #E6D8C4;
+  border-bottom-color: #C8763E;
+  font-weight: bold;
+}
+.hunt-phases .phase.done {
+  color: #A8C490;
+  border-bottom-color: #8A9A7B;
+}
+.hunt-phases .phase-arrow {
+  color: rgba(200, 184, 158, 0.4);
+}
+.hunt-detail {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--color-text-dim, #C8B89E);
+}
+.hunt-guide {
+  margin: 8px 0 0;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.hunt-buttons {
+  margin-bottom: 6px;
+}
+
 .room-info {
   margin-top: 8px;
   padding: 6px 8px;

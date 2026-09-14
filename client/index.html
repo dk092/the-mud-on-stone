@@ -18,6 +18,7 @@
       <p class="compliance">本作品为旧石器时代晚期虚构生存表演内容，场景设定于蒙古至吉林远古冻土荒原。猛犸象为已灭绝史前古生物，所有生存剧情均为艺术虚构演绎，仅还原远古人类绝境求生的族群生存逻辑，绝不鼓励、复刻现实野生动物捕猎行为。</p>
     </div>
     <div class="status-area">
+      <a class="chronicle-link" href="chronicle.html">世界史册 · Chronicle</a>
       <span class="status-led" id="status-led" title="连接状态"></span>
       <span class="status-text" id="status-text">未连接</span>
     </div>
@@ -29,7 +30,12 @@
     <section class="canvas-section">
       <div class="section-header">
         <h3>荒原</h3>
-        <span class="hint">WASD/方向键移动 · E 键交互</span>
+        <span class="hint">WASD/方向键移动 · E 键交互/侦查/设伏 · 靠近兽群按 F 惊扰</span>
+      </div>
+      <!-- 围猎对局 HUD -->
+      <div class="hunt-hud" id="hunt-hud" hidden>
+        <div class="hunt-phases" id="hunt-phases"></div>
+        <div class="hunt-detail" id="hunt-detail"></div>
       </div>
       <canvas id="canvas" width="800" height="500"></canvas>
     </section>
@@ -42,6 +48,16 @@
         <div class="form-row">
           <label for="player-name">玩家名</label>
           <input type="text" id="player-name" maxlength="20" placeholder="给自己起个名字" />
+        </div>
+        <div class="form-row">
+          <label for="player-role">小队分工</label>
+          <select id="player-role">
+            <option value="scout">追踪者 · 侦查足迹</option>
+            <option value="crafter">工匠 · 陷阱伪装</option>
+            <option value="spearer">矛手 · 临阵收网</option>
+            <option value="leader">首领 · 调度合围</option>
+            <option value="member" selected>族人 · 协同求生</option>
+          </select>
         </div>
         <div class="button-group">
           <button id="btn-create" type="button">创建房间</button>
@@ -65,6 +81,19 @@
         <ul class="actor-list" id="actors">
           <li class="muted">尚无成员</li>
         </ul>
+      </section>
+
+      <!-- 围猎远征控制 -->
+      <section class="panel" id="hunt-panel" hidden>
+        <h3 class="panel-title">围猎远征</h3>
+        <div class="button-group hunt-buttons">
+          <button id="btn-hunt-start" type="button">开始远征</button>
+          <button id="btn-hunt-startle" type="button" class="secondary" disabled>惊扰兽群 (F)</button>
+        </div>
+        <div class="button-group">
+          <button id="btn-hunt-abort" type="button" class="danger" disabled>撤离（失败结算）</button>
+        </div>
+        <p class="hunt-guide muted" id="hunt-guide">进入房间后可开始远征：侦查足迹 → 设伏伪装 → 惊扰分割。</p>
       </section>
 
       <!-- 文字消息面板 -->
