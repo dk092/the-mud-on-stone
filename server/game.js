@@ -4,6 +4,7 @@
 
 const fs = require('fs');  // 用于加载 map.json
 const hunt = require('./hunt');  // 围猎对局状态机与复盘（仅操作 RoomState，无循环依赖）
+const life = require('./life');  // 玩家生存状态托管（饥饿/口渴/疲劳/体温，1:1 流逝）
 
 // ============ 常量配置 ============
 const ROOM_ID_LENGTH = 6;          // 房间号长度
@@ -235,7 +236,12 @@ function dedupeName(room, name) {
 // 返回可直接 emit 的序列化快照
 function serializeRoom(room) {
   if (!room) return null;
-  const players = [...room.players.values()].map(p => ({ ...p, kind: 'human' }));
+  // 玩家：暴露生存状态描述（不含数值），像带婴儿一样只给感受
+  const players = [...room.players.values()].map(p => ({
+    id: p.id, name: p.name, role: p.role, joinedAt: p.joinedAt,
+    x: p.x, y: p.y, kind: 'human',
+    life: life.describeLife(p.life)
+  }));
   const bots = [...room.bots.values()].map(b => ({ ...b, kind: 'bot' }));
   const elements = room.elements ? [...room.elements.values()] : [];
   return {
@@ -325,6 +331,7 @@ function createRoom(socket, { playerName, role } = {}) {
     name: playerName.trim().slice(0, 20),
     role: normalizeRole(role),
     joinedAt: now,
+    life: life.createLifeState(),  // 生存状态托管（v1：房间内有效，离开不保留）
     ...randomPosition()
   };
   room.players.set(socket.id, player);
@@ -361,6 +368,7 @@ function joinRoom(socket, { roomId, playerName, role } = {}) {
     name: finalName,
     role: normalizeRole(role),
     joinedAt: now,
+    life: life.createLifeState(),  // 生存状态托管
     ...randomPosition()
   };
   room.players.set(socket.id, player);
@@ -585,6 +593,11 @@ function movePlayer(socket, payload = {}) {
   }
   stored.x = nx;
   stored.y = ny;
+  // 生存状态：移动累积疲劳 + 按区域更新体温感受
+  if (stored.life) {
+    life.addFatigue(stored.life, life.FATIGUE_MOVE_COST);
+    life.updateTemperature(stored.life, ny);
+  }
   touchRoom(room);
   return { ok: true, roomId, x: nx, y: ny };
 }
@@ -627,13 +640,20 @@ function interactElement({ roomId, actorId, actorName, elementId } = {}) {
 
   const who = actorName || actor.name;
 
-  // terrain：返回描述
+  // 生存状态：任何交互都累积少量疲劳
+  if (actor.life) life.addFatigue(actor.life, life.FATIGUE_INTERACT_COST);
+
+  // terrain：返回描述；泉眼可饮水
   if (el.type === 'terrain') {
-    const text = `${who} 侦查了${el.name}：${el.desc}`;
+    let text = `${who} 侦查了${el.name}：${el.desc}`;
+    if (el.subtype === 'spring' && actor.life) {
+      life.drink(actor.life, life.DRINK_ON_SPRING);
+      text += ` ${who} 捧起冰凉的泉水饮下，口舌渐润。`;
+    }
     return { ok: true, result: { elementId: el.id, type: el.type, subtype: el.subtype, name: el.name, text, removed: false } };
   }
 
-  // resource：采集，库存 -1
+  // resource：采集，库存 -1；浆果可充饥
   if (el.type === 'resource') {
     if (el.stock <= 0) {
       // 库存耗尽，从场景移除
@@ -642,7 +662,11 @@ function interactElement({ roomId, actorId, actorName, elementId } = {}) {
       return { ok: true, result: { elementId: el.id, type: el.type, subtype: el.subtype, name: el.name, text, removed: true } };
     }
     el.stock -= 1;
-    const text = `${who} 从${el.name}采集了 1 份资源（剩余 ${el.stock}/${el.maxStock}）。`;
+    let text = `${who} 从${el.name}采集了 1 份资源（剩余 ${el.stock}/${el.maxStock}）。`;
+    if (el.subtype === 'berry' && actor.life) {
+      life.feed(actor.life, life.FEED_ON_BERRY);
+      text += ` ${who} 塞了几颗酸涩的浆果下肚，稍解饥饿。`;
+    }
     if (el.stock <= 0) {
       // 库存归零后从场景移除（最终文本追加一句枯竭提示）
       room.elements.delete(el.id);
@@ -733,6 +757,17 @@ setInterval(() => {
   }
 }, CLEANUP_INTERVAL_MS);
 
+// ============ 生存状态全局 tick ============
+// 遍历所有房间的所有玩家，按真实时间流逝更新生存状态（1:1）
+// 由 index.js 的 setInterval 每分钟调用一次
+function tickAllLife() {
+  for (const room of rooms.values()) {
+    for (const player of room.players.values()) {
+      if (player.life) life.tickLife(player.life);
+    }
+  }
+}
+
 // ============ 模块初始化 ============
 // 所有 const（mapState / rooms 等）声明完成后再加载地图，避免暂时性死区
 loadMap();
@@ -760,5 +795,7 @@ module.exports = {
   getMapMeta,
   getRoom,           // 持久化模块需要直接访问 RoomState
   setRoom,           // 持久化恢复时回填 rooms Map
-  deleteRoom         // 房间销毁时清理
+  deleteRoom,        // 房间销毁时清理
+  tickAllLife,       // 生存状态全局 tick（index.js 定时器调用）
+  life               // 暴露 life 模块，供 hunt.js/index.js 直接调用
 };

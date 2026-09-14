@@ -11,7 +11,10 @@
 // 设计要点：
 //   - 兽群 herd 与足迹 tracks 为对局开始时动态生成（不入全局 map.json）
 //   - 所有关键行为写入 room.eventLog（结构化剧情节点），供复盘/史记/漫画使用
+//   - 惊扰成功率受玩家生存状态轻度影响（debuff，失手可重试，不致败）
 //   - 本模块不做 Socket/HTTP，只操作 game.js 提供的 RoomState
+
+const life = require('./life');  // 生存状态：惊扰 debuff + 成功狩猎充饥
 
 // ============ 常量 ============
 const ROLES = ['scout', 'crafter', 'spearer', 'leader', 'member'];
@@ -236,6 +239,26 @@ function startleHerd(room, { actorId, actorName, actorKind, role }) {
     return { ok: false, error: 'too_far_from_herd', distance: dist, range: STARTLE_RANGE };
   }
 
+  // 生存状态轻度 debuff：饥饿/口渴/疲劳/低温可能导致惊扰失手
+  // 失手不推进兽群状态、不消耗惊扰次数，玩家可重试（只影响效率，不致败）
+  if (actor.life) life.addFatigue(actor.life, life.FATIGUE_STARTLE_COST);
+  if (actor.life && life.isStartleFumble(actor.life)) {
+    recordEvent(room, {
+      type: 'startle',
+      actor: actorName, actorKind, role,
+      detail: { count: hunt.startleCount, herdState: hunt.herd.state, distance: dist, fumbled: true }
+    });
+    return {
+      ok: true,
+      fumbled: true,
+      herdState: hunt.herd.state,
+      herd: { ...hunt.herd },
+      startleCount: hunt.startleCount,
+      phase: hunt.phase,
+      settled: null
+    };
+  }
+
   hunt.startleCount += 1;
   // 状态映射：初始 calm（0 次）→ 第1次 alert → 第2次 panic → 第3次 split
   const idx = Math.min(hunt.startleCount, STARTLE_TO_SPLIT);
@@ -266,6 +289,7 @@ function startleHerd(room, { actorId, actorName, actorKind, role }) {
   }
   return {
     ok: true,
+    fumbled: false,
     herdState: hunt.herd.state,
     herd: { ...hunt.herd },
     startleCount: hunt.startleCount,
@@ -302,6 +326,10 @@ function settleHunt(room, { result, reason, forcedBy } = {}) {
     // auto 路径：split 时陷阱/伪装/侦查必然已满足
     // 触发距兽群最近的 armed 陷阱（地形陷阱收网）
     triggerNearestTrap(room);
+    // 狩猎成功：全队分食猛犸鲜肉，大幅补充饱腹度（真实生存逻辑）
+    for (const p of room.players.values()) {
+      if (p.life) life.feed(p.life, life.FEED_ON_HUNT_SUCCESS);
+    }
   }
 
   hunt.phase = 'ended';

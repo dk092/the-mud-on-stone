@@ -164,12 +164,22 @@ function startleForRoom(roomId, actor) {
   if (!room) return { ok: false, error: 'room_not_found' };
   const r = hunt.startleHerd(room, actor);
   if (!r.ok) return r;
-  io.to(roomId).emit('system:message', {
-    id: 'm_' + Math.random().toString(36).slice(2, 10),
-    type: 'system', from: actor.actorName, fromKind: actor.actorKind || 'human',
-    text: `${actor.actorName} 逼近惊扰兽群（第 ${r.startleCount} 次），象群${{ alert: '警觉', panic: '慌乱', split: '被分割' }[r.herdState] || '平静'}。`,
-    ts: Date.now()
-  });
+  if (r.fumbled) {
+    // 生存状态 debuff 导致惊扰失手（不推进兽群状态，可重试）
+    io.to(roomId).emit('system:message', {
+      id: 'm_' + Math.random().toString(36).slice(2, 10),
+      type: 'system', from: actor.actorName, fromKind: actor.actorKind || 'human',
+      text: `${actor.actorName} 试图惊扰兽群，却因体力不支/饥寒交迫而失手，象群依旧${{ alert: '警觉', panic: '慌乱', split: '被分割' }[r.herdState] || '平静'}。稍作休整再试。`,
+      ts: Date.now()
+    });
+  } else {
+    io.to(roomId).emit('system:message', {
+      id: 'm_' + Math.random().toString(36).slice(2, 10),
+      type: 'system', from: actor.actorName, fromKind: actor.actorKind || 'human',
+      text: `${actor.actorName} 逼近惊扰兽群（第 ${r.startleCount} 次），象群${{ alert: '警觉', panic: '慌乱', split: '被分割' }[r.herdState] || '平静'}。`,
+      ts: Date.now()
+    });
+  }
   broadcastRoomState(roomId);
   if (r.settled) afterSettled(roomId, r.settled);
   return r;
@@ -566,6 +576,13 @@ io.on('connection', (socket) => {
 persist.restoreAll();
 // 恢复历史编年史记与漫画归档
 chronicle.restoreAll();
+
+// ============ 生存状态全局 tick（1:1 真实时间） ============
+// 每分钟更新所有房间玩家的饥饿/口渴/疲劳/体温（服务器托管，玩家不操作也持续消耗）
+// v1 克制：只产生轻度 debuff，不致死
+setInterval(() => {
+  game.tickAllLife();
+}, 60 * 1000);
 
 server.listen(PORT, HOST, () => {
   console.log(`The Mud on Stone｜石上泥痕 服务已启动`);

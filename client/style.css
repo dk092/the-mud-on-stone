@@ -334,6 +334,40 @@ select {
   font-size: 12px;
   color: var(--color-text-dim, #C8B89E);
 }
+/* 自身生存状态（托管系统给出感受描述，无数值） */
+.life-status {
+  background: rgba(0, 0, 0, 0.25);
+  border: 1px solid rgba(184, 151, 112, 0.2);
+  border-radius: 4px;
+  padding: 6px 10px;
+  margin-bottom: 8px;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.life-label {
+  color: rgba(200, 184, 158, 0.6);
+  margin-right: 8px;
+}
+.life-overall {
+  color: #E6D8C4;
+  font-weight: bold;
+}
+.life-overall.life-warn {
+  color: #C8763E;
+}
+.life-tags {
+  margin-left: 8px;
+  display: inline-flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.life-tags span {
+  color: rgba(200, 184, 158, 0.7);
+  padding: 1px 6px;
+  border: 1px solid rgba(184, 151, 112, 0.2);
+  border-radius: 3px;
+  font-size: 11px;
+}
 .hunt-guide {
   margin: 8px 0 0;
   font-size: 12px;

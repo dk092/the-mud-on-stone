@@ -44,7 +44,14 @@ const els = {
   btnHuntStart: $('btn-hunt-start'),
   btnHuntStartle: $('btn-hunt-startle'),
   btnHuntAbort: $('btn-hunt-abort'),
-  huntGuide: $('hunt-guide')
+  huntGuide: $('hunt-guide'),
+  // 自身生存状态（托管系统给出感受描述）
+  lifeStatus: $('life-status'),
+  lifeOverall: $('life-overall'),
+  lifeHunger: $('life-hunger'),
+  lifeThirst: $('life-thirst'),
+  lifeFatigue: $('life-fatigue'),
+  lifeTemperature: $('life-temperature')
 };
 const ctx = els.canvas ? els.canvas.getContext('2d') : null;
 
@@ -347,6 +354,7 @@ function connectSocket() {
     renderMessages(snapshot.messages || [], true);
     updateRoomControls(!!currentRoomId);
     renderHunt();
+    renderLife(snapshot.actors || []);
     drawScene();
   });
 
@@ -537,6 +545,33 @@ const HUNT_PHASES = [
   { key: 'finale', label: '收官存续' }
 ];
 const HUNT_PHASE_INDEX = { idle: -1, scouting: 0, preparing: 1, confronting: 2, finale: 3, ended: 3 };
+
+// 渲染自身生存状态（托管系统给出感受描述，无数值，像照顾婴儿）
+function renderLife(actors) {
+  if (!currentRoomId) {
+    if (els.lifeStatus) els.lifeStatus.hidden = true;
+    return;
+  }
+  const me = (actors || []).find(a => a.id === socket.id && a.kind === 'human');
+  if (!els.lifeStatus) return;
+  if (!me || !me.life) {
+    els.lifeStatus.hidden = true;
+    return;
+  }
+  els.lifeStatus.hidden = false;
+  const l = me.life;
+  els.lifeOverall.textContent = l.overall || '状态尚可';
+  if (els.lifeHunger) els.lifeHunger.textContent = l.hunger || '';
+  if (els.lifeThirst) els.lifeThirst.textContent = l.thirst || '';
+  if (els.lifeFatigue) els.lifeFatigue.textContent = l.fatigue || '';
+  if (els.lifeTemperature) els.lifeTemperature.textContent = l.temperature || '';
+  // 整体状态不佳时高亮提示
+  els.lifeOverall.classList.toggle('life-warn',
+    (l.overall || '').indexOf('咕咕') >= 0 ||
+    (l.overall || '').indexOf('干裂') >= 0 ||
+    (l.overall || '').indexOf('发软') >= 0 ||
+    (l.overall || '').indexOf('打颤') >= 0);
+}
 
 function renderHunt() {
   // 未开始：隐藏 HUD，按钮复位
