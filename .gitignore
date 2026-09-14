@@ -1,0 +1,26 @@
+# 依赖
+node_modules/
+server/node_modules/
+
+# 环境变量
+.env
+.env.local
+.env.*.local
+
+# 日志
+*.log
+npm-debug.log*
+
+# IDE / 系统
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Trae 工作目录
+.trae/
+
+# Docker 本地构建产物
+docker-build/

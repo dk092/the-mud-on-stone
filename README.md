@@ -1,0 +1,268 @@
+# The Mud on Stone｜石上泥痕
+
+> 史前绝境生存·文字多人在线表演MUD
+
+**中文 Slogan**：凛冬荒原，无食无衣。一个原始人，向你求助。
+**英文 Slogan**：Winter wastes all warmth and food. A primitive soul begs for survival.
+
+## 世界观合规文案
+
+本作品为旧石器时代晚期虚构生存表演内容，场景设定于蒙古至吉林远古冻土荒原。猛犸象为已灭绝史前古生物，所有生存剧情均为艺术虚构演绎，仅还原远古人类绝境求生的族群生存逻辑，绝不鼓励、复刻现实野生动物捕猎行为。
+
+---
+
+## 技术栈
+
+- **后端**：Node.js + Express + Socket.IO（内存存储，无数据库）
+- **前端**：原生 HTML / CSS / JavaScript + Canvas（无前端框架）
+- **通信**：Socket.IO 实时双向通信 + HTTP REST 接口（外部指令 / AI bot 控制）
+
+## 目录结构
+
+```
+TheMudOnStone/
+├── server/
+│   ├── index.js        # 服务入口
+│   ├── game.js         # 房间状态、玩家管理、bot 容器逻辑
+│   └── package.json    # 依赖声明
+├── client/
+│   ├── index.html      # 首页骨架
+│   ├── style.css       # 岩画/荒原低饱和风格
+│   └── app.js          # socket 连接、UI 绑定、canvas 绘制
+├── Dockerfile          # 容器化部署
+├── .dockerignore
+├── .gitignore
+└── README.md
+```
+
+---
+
+## 本地启动
+
+```bash
+# 1. 安装依赖
+cd server
+npm install
+
+# 2. 启动服务（默认监听 0.0.0.0:3000）
+npm start
+# 或
+node index.js
+
+# 3. 浏览器访问
+# http://localhost:3000
+```
+
+### 自定义端口
+
+通过环境变量 `PORT` 指定端口（腾讯云 Cloud Run / TKE 注入时自动适配）：
+
+```bash
+PORT=8080 node server/index.js
+# 监听 http://0.0.0.0:8080
+```
+
+---
+
+## Docker 部署
+
+```bash
+# 构建镜像
+docker build -t the-mud-on-stone .
+
+# 启动容器
+docker run -d --name the-mud -p 3000:3000 the-mud-on-stone
+
+# 自定义端口（云平台注入 PORT 时）
+docker run -d -e PORT=8080 -p 8080:8080 the-mud-on-stone
+```
+
+容器健康检查端点：`GET /health` 返回 `{ok:true, uptime, rooms}`。
+
+---
+
+## 腾讯云部署指南
+
+### 路径一：Cloud Run（推荐，容器化）
+
+1. 将本仓库推送到 GitHub（含 Dockerfile）。
+2. 进入腾讯云控制台 → 云函数 / Cloud Run → 新建服务。
+3. 部署来源选择「代码仓库」→ 关联 GitHub → 选择本仓库。
+4. 构建方式：使用仓库根目录的 `Dockerfile`。
+5. 端口配置：监听端口填 `3000`；如需自定义，可在环境变量中设置 `PORT`。
+6. 公网访问：开启「公网访问」开关，腾讯云会分配访问域名。
+7. 分发给测试者：访问 `https://<分配域名>` 即可多人进入同一房间。
+
+### 路径二：CVM / 轻量应用服务器（npm 直跑）
+
+1. 在腾讯云控制台创建 CVM 或轻量应用服务器（推荐 Ubuntu 22.04）。
+2. 安装 Node.js 22：
+   ```bash
+   curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -
+   sudo apt-get install -y nodejs
+   ```
+3. 克隆仓库：
+   ```bash
+   git clone https://github.com/<your-username>/TheMUDonStone.git
+   cd TheMUDonStone/server
+   npm install
+   ```
+4. 用 PM2 守护进程启动：
+   ```bash
+   sudo npm install -g pm2
+   PORT=3000 pm2 start index.js --name the-mud-on-stone
+   pm2 save
+   pm2 startup
+   ```
+5. 配置安全组：开放 3000 端口（或自定义 PORT 对应端口）。
+6. 访问：`http://<CVM 公网IP>:3000`。
+
+---
+
+## Socket.IO 事件契约
+
+### 客户端 → 服务端
+
+| 事件 | Payload | 行为 |
+|---|---|---|
+| `room:create` | `{playerName}` | 创建房间，返回 6 位 roomId |
+| `room:join` | `{roomId, playerName}` | 加入房间 |
+| `room:leave` | `{}` | 离开房间 |
+| `chat:message` | `{text}` | 房内广播聊天消息 |
+| `player:move` | `{dx, dy}` 或 `{x, y}` | 玩家在 Canvas 上移动（WASD/方向键触发） |
+
+### 服务端 → 客户端
+
+| 事件 | Payload | 说明 |
+|---|---|---|
+| `room:state` | `{roomId, creatorId, actors[], messages[], createdAt}` | 全量快照（actors 含 x/y 坐标） |
+| `player:joined` | `{player:{id, name, kind}}` | 增量通知 |
+| `player:left` | `{playerId, kind}` | 增量通知 |
+| `system:message` | `{id, type, from, fromKind, text, ts}` | 系统消息 / 聊天 |
+| `command:inject` | `{action, payload}` | 外部指令广播 |
+| `actor:move` | `{actorId, kind, name?, x, y, ts}` | actor 位置移动（真人或 bot） |
+
+`actors[]` 中每项带 `kind` 字段：`'human'`（真人）或 `'bot'`（AI 控制），并含 `x`/`y` 坐标。
+
+---
+
+## HTTP 接口文档
+
+### `GET /health`
+
+健康检查。
+
+**响应**：
+```json
+{ "ok": true, "uptime": 1234, "rooms": 3 }
+```
+
+### `GET /api/rooms`
+
+列出所有房间（调试用，MVP 暂留）。
+
+### `POST /api/command`
+
+外部 JSON 指令通道（预留 MediaPipe 真人动作 / 系统消息 / 调试）。
+
+**请求**：
+```json
+{
+  "roomId": "ABC123",
+  "action": "system:message",
+  "payload": { "text": "外部指令测试" }
+}
+```
+
+**响应**：
+- `200 {ok:true, delivered:N}` —— N 为房内真人数量
+- `404 {ok:false, error:"room_not_found"}`
+- `400 {ok:false, error:"invalid_params"}`
+
+**action 枚举**：`'system:message'` / `'broadcast'`（其余 `'set_state'` / `'player:update'` 留 TODO）
+
+### `POST /api/bot/join`
+
+AI bot 加入房间。
+
+**请求**：
+```json
+{
+  "roomId": "ABC123",
+  "name": "老猎人",
+  "role": "scout"
+}
+```
+
+**响应**：
+- `200 {ok:true, botId:"bot_xxxx", bot:{...}}`
+- `404 room_not_found`
+- `400 bot_limit_exceeded`（单房上限 10）
+
+### `POST /api/bot/leave`
+
+**请求**：`{roomId, botId}` → `200 {ok:true}` 或 `404`
+
+### `POST /api/bot/action`
+
+AI bot 发起动作。
+
+**请求**：
+```json
+{
+  "roomId": "ABC123",
+  "botId": "bot_xxxx",
+  "action": "speak",
+  "payload": { "text": "风向变了，往南走" }
+}
+```
+
+**action 枚举**：
+- `speak`：说话，payload.text → 转译为房内聊天广播
+- `move`：移动，payload 支持 `{x, y}`（绝对坐标）或 `{dx, dy}`（相对偏移）；服务端边界裁剪到 0..800/0..500，广播 `actor:move` 让房内 Canvas 实时移动 bot 位置点
+- `interact`：与场景/玩家交互（留 TODO）
+
+**响应**：`200 {ok:true, delivered:N, x?, y?}` 或 `400 unknown_action`
+
+### 鉴权（占位）
+
+所有 `/api/*` 接口解析 `Authorization: Bearer <token>` 头，MVP 阶段不校验，仅日志留痕。未来对接 AI agent 注册表与 token 校验。
+
+---
+
+## MVP 验收清单
+
+- [x] `npm install` 成功无报错
+- [x] `node server/index.js` 启动监听 `0.0.0.0:3000`
+- [x] 页面标题、双语 Slogan、合规文案正确展示
+- [x] Socket 连接成功，状态灯变绿
+- [x] 可创建/加入房间，房内玩家列表实时更新
+- [x] 新增/断开玩家服务器控制台输出日志
+- [x] Canvas 正常渲染，预留地图绘制空间
+- [x] 多浏览器同房互通，互相看到玩家
+- [x] `/api/command` 外部指令通道可用
+- [x] `/api/bot/*` AI bot 加入/退出/动作三接口可用
+- [x] 玩家键盘 WASD / 方向键可在 Canvas 上实时移动位置点
+- [x] AI bot 通过 `/api/bot/action move` 可在 Canvas 上实时移动位置点
+- [x] Docker 镜像可构建并启动
+- [x] 端口环境变量 `PORT` 生效
+
+## 玩家操作说明
+
+进入房间后：
+- **WASD / 方向键**：移动自己在荒原上的位置点（绿色高亮，带名字标签）
+- **聊天输入框**：发消息（Enter 发送）
+- **房内成员列表**：实时刷新（AI 成员前缀 `[AI]`）
+- **Canvas**：所有成员的位置点实时同步；AI bot 通过 `/api/bot/action move` 接口移动
+
+---
+
+## 边界与约束
+
+- **不做账号登录、不做数据库、不接 MediaPipe、不做复杂战斗逻辑**（MVP 范围已锁定）
+- 内存存储：进程重启后所有房间状态丢失（设计上为表演赛临时局，不持久化）
+- 闲置房间 30 分钟自动清理
+- 单房间 bot 上限 10，防止 AI agent 失控灌满
+- 消息历史单房保留 100 条，滚动丢弃最早项
+
+> 部分内容可能由 AI 生成

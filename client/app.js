@@ -1,0 +1,446 @@
+// app.js - 前端入口
+// socket 连接管理 + 事件监听 + UI 绑定 + Canvas 荒原占位绘制
+// 容纳真人玩家与 AI bot 的统一 actors 列表渲染
+
+'use strict';
+
+// ============ 全局状态 ============
+let socket = null;           // Socket.IO 客户端
+let currentRoomId = null;    // 当前所在房间号
+let currentActorId = null;   // 当前玩家 id（= socket.id）
+const MSG_VIEW_CAP = 100;    // 消息面板最多保留 100 条
+// Canvas 上所有 actor 的最新位置缓存：actorId -> {x, y, name, kind}
+const actorPositions = new Map();
+
+// ============ DOM 引用 ============
+const $ = (id) => document.getElementById(id);
+const els = {
+  statusLed: $('status-led'),
+  statusText: $('status-text'),
+  playerName: $('player-name'),
+  roomIdInput: $('room-id-input'),
+  btnCreate: $('btn-create'),
+  btnJoin: $('btn-join'),
+  btnLeave: $('btn-leave'),
+  roomInfo: $('room-info'),
+  actors: $('actors'),
+  actorCount: $('actor-count'),
+  messages: $('messages'),
+  chatText: $('chat-text'),
+  btnSend: $('btn-send'),
+  canvas: $('canvas')
+};
+const ctx = els.canvas ? els.canvas.getContext('2d') : null;
+
+// ============ Canvas 绘制：荒原场景 ============
+// 整体重绘 = 静态背景（渐变 + 岩画） + 所有 actor 位置点
+
+// 绘制静态背景（荒原渐变 + 赭石岩画占位）
+function drawBackground() {
+  if (!ctx) return;
+  const w = els.canvas.width;
+  const h = els.canvas.height;
+  // 深岩灰到赭石暗的纵向渐变（模拟冻土荒原的天空到地面）
+  const grad = ctx.createLinearGradient(0, 0, 0, h);
+  grad.addColorStop(0, '#1F1B17');
+  grad.addColorStop(0.6, '#2B2622');
+  grad.addColorStop(1, '#3A2F23');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, w, h);
+
+  // 赭石手印岩画占位（左上区）
+  ctx.fillStyle = 'rgba(184, 151, 112, 0.35)';
+  drawHandprint(80, 80, 22);
+  drawHandprint(150, 110, 18);
+  drawHandprint(60, 160, 20);
+
+  // 简单岩画线条（右下区，模拟远古刻画痕迹）
+  ctx.strokeStyle = 'rgba(110, 59, 46, 0.5)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(550, 380);
+  ctx.bezierCurveTo(600, 340, 660, 360, 720, 320);
+  ctx.stroke();
+
+  // 提示文字
+  ctx.fillStyle = 'rgba(139, 129, 112, 0.6)';
+  ctx.font = '12px serif';
+  ctx.fillText('荒原地图（WASD / 方向键移动你的位置点）', 16, h - 16);
+}
+
+// 绘制所有 actor 位置点
+function drawActors() {
+  if (!ctx) return;
+  for (const a of actorPositions.values()) {
+    if (typeof a.x !== 'number' || typeof a.y !== 'number') continue;
+    const isMe = a.id === currentActorId;
+    const isBot = a.kind === 'bot';
+    // 颜色：自己 = 苔藓亮色；真人同伴 = 米黄；bot = 赭石棕
+    const color = isMe ? '#A8C490' : (isBot ? '#B89770' : '#C8B89E');
+    const radius = isMe ? 6 : 5;
+    // 外圈光晕
+    ctx.fillStyle = isMe ? 'rgba(168, 196, 144, 0.25)' : 'rgba(184, 151, 112, 0.2)';
+    ctx.beginPath();
+    ctx.arc(a.x, a.y, radius + 4, 0, Math.PI * 2);
+    ctx.fill();
+    // 主体点
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.arc(a.x, a.y, radius, 0, Math.PI * 2);
+    ctx.fill();
+    // 名字标签
+    ctx.fillStyle = 'rgba(200, 184, 158, 0.85)';
+    ctx.font = '11px sans-serif';
+    const label = (isBot ? '[AI] ' : '') + (a.name || a.id.slice(0, 6));
+    ctx.fillText(label, a.x + 8, a.y - 6);
+  }
+}
+
+// 整体重绘
+function drawScene() {
+  drawBackground();
+  drawActors();
+}
+
+// 兼容旧调用名（drawCanvas 仍指向绘制背景占位，用于初始化）
+function drawCanvas() {
+  drawBackground();
+}
+
+// 画一只简化版赭石手印
+function drawHandprint(cx, cy, r) {
+  ctx.save();
+  ctx.translate(cx, cy);
+  // 手掌
+  ctx.beginPath();
+  ctx.arc(0, 0, r, 0, Math.PI * 2);
+  ctx.fill();
+  // 五指
+  for (let i = 0; i < 5; i++) {
+    const angle = (Math.PI * 2 / 5) * i - Math.PI / 2;
+    const fx = Math.cos(angle) * r * 1.4;
+    const fy = Math.sin(angle) * r * 1.4;
+    ctx.beginPath();
+    ctx.arc(fx, fy, r * 0.35, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+// ============ Socket 连接管理 ============
+function connectSocket() {
+  socket = io({
+    // 自动重连
+    reconnection: true,
+    reconnectionAttempts: 5,
+    reconnectionDelay: 1000
+  });
+
+  // 连接成功
+  socket.on('connect', () => {
+    setConnected(true);
+    currentActorId = socket.id;
+    console.log('[socket] 已连接，id=' + socket.id);
+  });
+
+  // 断线
+  socket.on('disconnect', () => {
+    setConnected(false);
+    console.log('[socket] 已断开');
+  });
+
+  // 重连尝试
+  socket.on('reconnect_attempt', (n) => {
+    console.log('[socket] 重连中… 第 ' + n + ' 次');
+  });
+
+  // ============ 业务事件 ============
+
+  // 全量房间快照
+  socket.on('room:state', (snapshot) => {
+    if (!snapshot) return;
+    currentRoomId = snapshot.roomId;
+    // 同步 actor 位置缓存（全量替换）
+    actorPositions.clear();
+    for (const a of (snapshot.actors || [])) {
+      actorPositions.set(a.id, { ...a });
+    }
+    renderRoomInfo(snapshot);
+    renderActors(snapshot.actors || []);
+    renderMessages(snapshot.messages || [], true);
+    updateRoomControls(!!currentRoomId);
+    drawScene();
+  });
+
+  // 单个 actor 位置移动
+  socket.on('actor:move', ({ actorId, kind, name, x, y }) => {
+    const prev = actorPositions.get(actorId) || {};
+    actorPositions.set(actorId, { ...prev, id: actorId, kind, name: name || prev.name, x, y });
+    drawScene();
+  });
+
+  // 单个玩家加入（增量通知，主渲染仍依赖 room:state）
+  socket.on('player:joined', ({ player }) => {
+    appendMessage({
+      id: 'evt_' + Date.now(),
+      type: 'system',
+      from: null,
+      text: `${player.name} 加入了房间${player.kind === 'bot' ? '（AI）' : ''}`,
+      ts: Date.now()
+    });
+  });
+
+  // 单个玩家离开
+  socket.on('player:left', ({ playerId, kind }) => {
+    // 从位置缓存移除并重绘
+    actorPositions.delete(playerId);
+    drawScene();
+    // 不在这里渲染列表（room:state 会刷新），仅追加一条系统消息
+    appendMessage({
+      id: 'evt_' + Date.now(),
+      type: 'system',
+      from: null,
+      text: `${kind === 'bot' ? 'AI 成员' : '成员'} ${playerId} 离开了房间`,
+      ts: Date.now()
+    });
+  });
+
+  // 系统消息 / 聊天
+  socket.on('system:message', (msg) => {
+    appendMessage(msg);
+  });
+
+  // 外部 JSON 指令 / bot 动作广播
+  socket.on('command:inject', ({ action, payload }) => {
+    appendMessage({
+      id: 'cmd_' + Date.now(),
+      type: 'command',
+      from: 'external',
+      text: `[${action}] ${JSON.stringify(payload)}`,
+      ts: Date.now()
+    });
+  });
+}
+
+// ============ UI 渲染 ============
+function setConnected(connected) {
+  els.statusLed.classList.toggle('connected', connected);
+  els.statusText.textContent = connected ? '已连接' : '未连接';
+}
+
+function renderRoomInfo(snapshot) {
+  if (!snapshot) {
+    els.roomInfo.innerHTML = '<span class="muted">当前未在任何房间</span>';
+    return;
+  }
+  const time = new Date(snapshot.createdAt).toLocaleString();
+  els.roomInfo.innerHTML = `
+    房间号：<strong>${snapshot.roomId}</strong><br>
+    创建时间：${time}<br>
+    成员：${snapshot.actors.length} 人
+  `;
+}
+
+function renderActors(actors) {
+  els.actorCount.textContent = actors.length;
+  if (actors.length === 0) {
+    els.actors.innerHTML = '<li class="muted">尚无成员</li>';
+    return;
+  }
+  els.actors.innerHTML = actors.map(a => {
+    const isMe = a.id === currentActorId;
+    const cls = ['actor'];
+    if (a.kind === 'bot') cls.push('bot');
+    if (isMe) cls.push('me');
+    const role = a.role ? `<span class="actor-role">${escapeHtml(a.role)}</span>` : '';
+    return `<li class="${cls.join(' ')}">
+      <span>${escapeHtml(a.name)}</span>
+      ${role}
+    </li>`;
+  }).join('');
+}
+
+// 重渲染消息列表（全量）
+function renderMessages(messages, replaceAll) {
+  if (replaceAll) {
+    els.messages.innerHTML = '';
+  }
+  if (els.messages.children.length === 0 && messages.length === 0) {
+    els.messages.innerHTML = '<li class="muted">尚无消息</li>';
+    return;
+  }
+  // 若 placeholder 占位存在先清掉
+  const placeholder = els.messages.querySelector('.muted');
+  if (placeholder && messages.length > 0) {
+    els.messages.innerHTML = '';
+  }
+  messages.forEach(m => appendMessageDom(m));
+  // 滚动到底
+  els.messages.scrollTop = els.messages.scrollHeight;
+  trimMessages();
+}
+
+// 追加单条消息
+function appendMessage(msg) {
+  // 清掉初始 placeholder
+  const placeholder = els.messages.querySelector('.muted:only-child');
+  if (placeholder) els.messages.innerHTML = '';
+  appendMessageDom(msg);
+  els.messages.scrollTop = els.messages.scrollHeight;
+  trimMessages();
+}
+
+function appendMessageDom(msg) {
+  const li = document.createElement('li');
+  let cls = msg.type || 'system';
+  if (msg.fromKind === 'bot' || msg.fromId && msg.fromId.startsWith('bot_')) {
+    cls += ' bot';
+  }
+  li.className = cls;
+  const time = new Date(msg.ts || Date.now()).toLocaleTimeString();
+  if (msg.type === 'chat') {
+    li.innerHTML = `<span class="time">${time}</span> <span class="from">${escapeHtml(msg.from || '匿名')}</span>: ${escapeHtml(msg.text)}`;
+  } else if (msg.type === 'command') {
+    li.innerHTML = `<span class="time">${time}</span> <span class="from">${escapeHtml(msg.from || 'external')}</span> ${escapeHtml(msg.text)}`;
+  } else {
+    li.innerHTML = `<span class="time">${time}</span> ${escapeHtml(msg.text)}`;
+  }
+  els.messages.appendChild(li);
+}
+
+// 控制消息面板长度
+function trimMessages() {
+  while (els.messages.children.length > MSG_VIEW_CAP) {
+    els.messages.removeChild(els.messages.firstChild);
+  }
+}
+
+// 是否在房间内，控制按钮可用性
+function updateRoomControls(inRoom) {
+  els.btnLeave.disabled = !inRoom;
+  els.chatText.disabled = !inRoom;
+  els.btnSend.disabled = !inRoom;
+  els.btnCreate.disabled = inRoom;
+  els.btnJoin.disabled = inRoom;
+  els.playerName.disabled = inRoom;
+  els.roomIdInput.disabled = inRoom;
+}
+
+// ============ 事件绑定 ============
+function bindRoomUI() {
+  els.btnCreate.addEventListener('click', () => {
+    const playerName = els.playerName.value.trim();
+    if (!playerName) {
+      alert('请先输入玩家名');
+      els.playerName.focus();
+      return;
+    }
+    socket.emit('room:create', { playerName }, (ack) => {
+      if (!ack || !ack.ok) {
+        alert('创建房间失败：' + (ack && ack.error ? ack.error : '未知错误'));
+        return;
+      }
+      console.log('[room:create] 成功 房间号=' + ack.roomId);
+    });
+  });
+
+  els.btnJoin.addEventListener('click', () => {
+    const playerName = els.playerName.value.trim();
+    const roomId = els.roomIdInput.value.trim().toUpperCase();
+    if (!playerName) {
+      alert('请先输入玩家名');
+      els.playerName.focus();
+      return;
+    }
+    if (!roomId) {
+      alert('请输入房间号');
+      els.roomIdInput.focus();
+      return;
+    }
+    socket.emit('room:join', { roomId, playerName }, (ack) => {
+      if (!ack || !ack.ok) {
+        alert('加入房间失败：' + (ack && ack.error ? ack.error : '未知错误'));
+        return;
+      }
+      console.log('[room:join] 成功 房间号=' + ack.roomId);
+    });
+  });
+
+  els.btnLeave.addEventListener('click', () => {
+    socket.emit('room:leave');
+    currentRoomId = null;
+    actorPositions.clear();
+    drawBackground();  // 退房后只保留背景
+    els.actors.innerHTML = '<li class="muted">尚无成员</li>';
+    els.actorCount.textContent = '0';
+    els.messages.innerHTML = '<li class="muted">尚无消息</li>';
+    renderRoomInfo(null);
+    updateRoomControls(false);
+  });
+
+  // 聊天发送
+  const sendChat = () => {
+    const text = els.chatText.value.trim();
+    if (!text || !currentRoomId) return;
+    socket.emit('chat:message', { text });
+    els.chatText.value = '';
+  };
+  els.btnSend.addEventListener('click', sendChat);
+  els.chatText.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      sendChat();
+    }
+  });
+
+  // 回车键快捷创建/加入
+  els.playerName.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') els.btnCreate.click();
+  });
+  els.roomIdInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') els.btnJoin.click();
+  });
+}
+
+// ============ 键盘控制：WASD / 方向键移动 ============
+function bindKeyboard() {
+  const STEP = 12; // 每次移动步长（像素）
+  document.addEventListener('keydown', (e) => {
+    // 在输入框中时不触发移动
+    const tag = (e.target && e.target.tagName) || '';
+    if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+    // 未在房内不响应
+    if (!currentRoomId || !socket) return;
+    let dx = 0, dy = 0;
+    switch (e.key) {
+      case 'ArrowUp': case 'w': case 'W': dy = -STEP; break;
+      case 'ArrowDown': case 's': case 'S': dy = STEP; break;
+      case 'ArrowLeft': case 'a': case 'A': dx = -STEP; break;
+      case 'ArrowRight': case 'd': case 'D': dx = STEP; break;
+      default: return;
+    }
+    e.preventDefault();
+    socket.emit('player:move', { dx, dy });
+  });
+}
+
+// ============ 工具 ============
+function escapeHtml(s) {
+  if (s === null || s === undefined) return '';
+  return String(s)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+// ============ 初始化 ============
+function init() {
+  drawCanvas();
+  connectSocket();
+  bindRoomUI();
+  bindKeyboard();
+}
+
+document.addEventListener('DOMContentLoaded', init);
