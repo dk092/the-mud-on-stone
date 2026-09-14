@@ -3,6 +3,7 @@ server/node_modules
 .git
 .gitignore
 .trae
+server/.data
 *.md
 !README.md
 .env

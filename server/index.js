@@ -7,6 +7,7 @@ const express = require('express');
 const http = require('http');
 const { Server: SocketIOServer } = require('socket.io');
 const game = require('./game');
+const persist = require('./persist');
 
 // ============ 应用初始化 ============
 const app = express();
@@ -28,6 +29,14 @@ const HOST = '0.0.0.0'; // 必须 0.0.0.0，满足 Trae 预览与容器外访问
 
 // ============ HTTP 路由 ============
 
+// 辅助：广播 房间全量快照 + 触发持久化（debounce 500ms）
+// 用于所有 房间状态变更后；地图元数据本身不持久化
+function broadcastRoomState(roomId) {
+  const snapshot = game.getRoomState(roomId);
+  if (snapshot) io.to(roomId).emit('room:state', snapshot);
+  persist.saveDebounced(roomId);
+}
+
 // 健康检查（腾讯云容器探针可用）
 app.get('/health', (req, res) => {
   res.json({ ok: true, uptime: process.uptime(), rooms: game.listRooms().length });
@@ -36,6 +45,11 @@ app.get('/health', (req, res) => {
 // 调试：列出所有房间（MVP 暂留便于测试，生产环境建议关闭）
 app.get('/api/rooms', (req, res) => {
   res.json({ ok: true, rooms: game.listRooms() });
+});
+
+// 全局地图元数据（所有房间共用同一片荒原）
+app.get('/api/map', (req, res) => {
+  res.json({ ok: true, map: game.getMapMeta() });
 });
 
 // 外部 JSON 指令通道（预留 MediaPipe 真人动作 / 系统消息 / 调试用）
@@ -55,7 +69,7 @@ app.post('/api/command', (req, res) => {
   io.to(roomId).emit('command:inject', { action, payload });
   // 若触发了系统消息，同步推送全量 room:state 让消息历史一致
   if (action === 'system:message' && payload && payload.text) {
-    io.to(roomId).emit('room:state', game.getRoomState(roomId));
+    broadcastRoomState(roomId);  // 广播 房间快照 + 持久化
   }
   res.json(result);
 });
@@ -77,7 +91,7 @@ app.post('/api/bot/join', (req, res) => {
   }
   // 广播 player:joined + room:state 全量快照
   io.to(roomId).emit('player:joined', { player: { ...result.bot, kind: 'bot' } });
-  io.to(roomId).emit('room:state', game.getRoomState(roomId));
+  broadcastRoomState(roomId);
   console.log(`[bot] ${result.bot.name} 加入房间 ${roomId}（role=${role || 'npc'}, botId=${result.botId}）`);
   res.json(result);
 });
@@ -92,7 +106,7 @@ app.post('/api/bot/leave', (req, res) => {
   }
   io.to(roomId).emit('player:left', { playerId: botId, kind: 'bot' });
   const snapshot = game.getRoomState(roomId);
-  if (snapshot) io.to(roomId).emit('room:state', snapshot);
+  if (snapshot) { io.to(roomId).emit('room:state', snapshot); persist.saveDebounced(roomId); }
   console.log(`[bot] ${result.bot.name} 退出房间 ${roomId}`);
   res.json({ ok: true });
 });
@@ -110,16 +124,17 @@ app.post('/api/bot/action', (req, res) => {
   }
   // 根据动作类型转发为对应的 Socket 事件
   if (action === 'speak' && payload && payload.text) {
-    io.to(roomId).emit('system:message', {
-      id: 'm_' + Math.random().toString(36).slice(2, 10),
-      type: 'chat',
-      from: bot.name,
-      fromId: botId,
-      fromKind: 'bot',
-      text: String(payload.text).slice(0, 500),
-      ts: Date.now()
-    });
-    io.to(roomId).emit('room:state', game.getRoomState(roomId));
+    // 写入消息历史（type='chat'） + 广播到房内全员
+    const room = game.getRoom(roomId);
+    const msg = game.pushSystemMessage(
+      room,
+      String(payload.text).slice(0, 500),
+      bot.name,
+      'chat',
+      { fromId: botId, fromKind: 'bot' }
+    );
+    io.to(roomId).emit('system:message', msg);
+    persist.saveDebounced(roomId);  // 消息历史变更 持久化
   } else if (action === 'move') {
     // 广播 actor:move 让前端 Canvas 实时移动 bot 位置点
     io.to(roomId).emit('actor:move', {
@@ -130,21 +145,22 @@ app.post('/api/bot/action', (req, res) => {
       y: result.y,
       ts: Date.now()
     });
+    persist.saveDebounced(roomId);  // bot 位置变化 持久化
   } else if (action === 'interact') {
     // bot 与场景元素交互；interactElement 已更新元素状态并返回文本
-    // 这里统一广播交互文本（system:message）+ 全量 room:state（含元素库存/状态变更）
+    // 把交互文本写入消息历史 + 广播到房内全员
     if (result.result && result.result.text) {
-      io.to(roomId).emit('system:message', {
-        id: 'm_' + Math.random().toString(36).slice(2, 10),
-        type: 'system',
-        from: bot.name,
-        fromId: botId,
-        fromKind: 'bot',
-        text: result.result.text,
-        ts: Date.now()
-      });
+      const room = game.getRoom(roomId);
+      const msg = game.pushSystemMessage(
+        room,
+        result.result.text,
+        bot.name,
+        'system',
+        { fromId: botId, fromKind: 'bot' }
+      );
+      io.to(roomId).emit('system:message', msg);
     }
-    io.to(roomId).emit('room:state', game.getRoomState(roomId));
+    broadcastRoomState(roomId);  // 广播 房间快照 + 持久化
   }
   res.json(result);
 });
@@ -164,6 +180,7 @@ io.on('connection', (socket) => {
     }
     socket.join(result.roomId);
     socket.emit('room:state', game.getRoomState(result.roomId));
+    persist.saveDebounced(result.roomId);  // 新建 房间 立即持久化
     console.log(`[room:create] ${socket.id} -> 房间 ${result.roomId}`);
     if (typeof ack === 'function') ack(result);
   });
@@ -182,6 +199,7 @@ io.on('connection', (socket) => {
     socket.to(roomId).emit('player:joined', { player: { ...player, kind: 'human' } });
     // 给加入者回全量快照
     socket.emit('room:state', game.getRoomState(roomId));
+    persist.saveDebounced(roomId);  // 玩家加入后 持久化
     // 广播系统消息到房内全员
     io.to(roomId).emit('system:message', {
       id: 'm_' + Math.random().toString(36).slice(2, 10),
@@ -201,7 +219,7 @@ io.on('connection', (socket) => {
       socket.leave(result.roomId);
       io.to(result.roomId).emit('player:left', { playerId: socket.id, kind: 'human' });
       const snapshot = game.getRoomState(result.roomId);
-      if (snapshot) io.to(result.roomId).emit('room:state', snapshot);
+      if (snapshot) { io.to(result.roomId).emit('room:state', snapshot); persist.saveDebounced(result.roomId); }
       console.log(`[room:leave] ${socket.id}(${result.player.name}) <- 房间 ${result.roomId}`);
     }
   });
@@ -211,17 +229,18 @@ io.on('connection', (socket) => {
     const info = game.playerOf(socket.id);
     if (!info) return;
     const { roomId, player } = info;
-    const msg = {
-      id: 'm_' + Math.random().toString(36).slice(2, 10),
-      type: 'chat',
-      from: player.name,
-      fromId: socket.id,
-      fromKind: 'human',
-      text: String(text).slice(0, 500),
-      ts: Date.now()
-    };
-    // 广播到房内全员（含发送者）
+    const room = game.getRoom(roomId);
+    if (!room) return;
+    // 写入消息历史（type='chat'） + 广播到房内全员（含发送者）
+    const msg = game.pushSystemMessage(
+      room,
+      String(text).slice(0, 500),
+      player.name,
+      'chat',
+      { fromId: socket.id, fromKind: 'human' }
+    );
     io.to(roomId).emit('system:message', msg);
+    persist.saveDebounced(roomId);  // 消息历史变更 持久化
     console.log(`[chat] ${roomId} ${player.name}: ${String(text).slice(0, 60)}`);
   });
 
@@ -266,19 +285,19 @@ io.on('connection', (socket) => {
       if (typeof ack === 'function') ack(result);
       return;
     }
-    // 广播交互结果文本 + 全量 room:state（含元素状态变更）
+    // 把交互文本写入消息历史 + 广播到房内全员
     if (result.result && result.result.text) {
-      io.to(roomId).emit('system:message', {
-        id: 'm_' + Math.random().toString(36).slice(2, 10),
-        type: 'system',
-        from: player.name,
-        fromId: socket.id,
-        fromKind: 'human',
-        text: result.result.text,
-        ts: Date.now()
-      });
+      const room = game.getRoom(roomId);
+      const msg = game.pushSystemMessage(
+        room,
+        result.result.text,
+        player.name,
+        'system',
+        { fromId: socket.id, fromKind: 'human' }
+      );
+      io.to(roomId).emit('system:message', msg);
     }
-    io.to(roomId).emit('room:state', game.getRoomState(roomId));
+    broadcastRoomState(roomId);  // 广播 房间快照 + 持久化
     if (typeof ack === 'function') ack({ ok: true, result: result.result });
   });
 
@@ -288,7 +307,7 @@ io.on('connection', (socket) => {
     if (result.ok && result.player) {
       io.to(result.roomId).emit('player:left', { playerId: socket.id, kind: 'human' });
       const snapshot = game.getRoomState(result.roomId);
-      if (snapshot) io.to(result.roomId).emit('room:state', snapshot);
+      if (snapshot) { io.to(result.roomId).emit('room:state', snapshot); persist.saveDebounced(result.roomId); }
       console.log(`[-] ${socket.id}(${result.player.name}) 断线 <- 房间 ${result.roomId}`);
     } else {
       console.log(`[-] ${socket.id} 断线（不在任何房间内）`);
@@ -297,11 +316,26 @@ io.on('connection', (socket) => {
 });
 
 // ============ 启动服务 ============
+// 启动时从磁盘恢复已持久化的房间（地图元数据由 game.js 加载 map.json）
+persist.restoreAll();
+
 server.listen(PORT, HOST, () => {
   console.log(`The Mud on Stone｜石上泥痕 服务已启动`);
   console.log(`监听: http://${HOST}:${PORT}`);
   console.log(`本地访问: http://localhost:${PORT}`);
+  const mapMeta = game.getMapMeta();
+  console.log(`地图: ${mapMeta.loaded ? '已加载' : '降级到随机'}，元素 ${mapMeta.elementCount} 个，分区 ${mapMeta.regions.length} 个`);
 });
+
+// ============ 优雅关闭：把内存中的 房间状态 写入磁盘 ============
+function gracefulShutdown(signal) {
+  console.log(`\n[shutdown] 收到 ${signal}，开始持久化 房间状态...`);
+  persist.flushAll();
+  console.log('[shutdown] 持久化完成，退出进程');
+  process.exit(0);
+}
+process.on('SIGINT', () => gracefulShutdown('SIGINT'));
+process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
 
 // ============ 兜底：404 ============
 app.use((req, res) => {

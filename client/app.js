@@ -13,6 +13,8 @@ const MSG_VIEW_CAP = 100;    // 消息面板最多保留 100 条
 const actorPositions = new Map();
 // Canvas 上所有场景元素的最新状态缓存：elementId -> element
 const elementPositions = new Map();
+// 全局地图元数据缓存（从 room:state.mapMeta 同步）
+let mapMeta = { loaded: false, meta: {}, regions: [] };
 
 // ============ DOM 引用 ============
 const $ = (id) => document.getElementById(id);
@@ -35,22 +37,43 @@ const els = {
 const ctx = els.canvas ? els.canvas.getContext('2d') : null;
 
 // ============ Canvas 绘制：荒原场景 ============
-// 整体重绘 = 静态背景（渐变 + 岩画） + 所有 actor 位置点
+// 整体重绘 = 静态背景（分区色带 + 岩画） + 所有 actor 位置点
 
-// 绘制静态背景（荒原渐变 + 赭石岩画占位）
+// 绘制静态背景：按 mapMeta.regions 绘制地理分区色带 + 名称标签
+// 地图未加载时降级到纵向渐变
 function drawBackground() {
   if (!ctx) return;
   const w = els.canvas.width;
   const h = els.canvas.height;
-  // 深岩灰到赭石暗的纵向渐变（模拟冻土荒原的天空到地面）
-  const grad = ctx.createLinearGradient(0, 0, 0, h);
-  grad.addColorStop(0, '#1F1B17');
-  grad.addColorStop(0.6, '#2B2622');
-  grad.addColorStop(1, '#3A2F23');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, w, h);
 
-  // 赭石手印岩画占位（左上区）
+  if (mapMeta.loaded && mapMeta.regions.length > 0) {
+    // 按 regions 绘制分区色带（覆盖整个 Canvas）
+    for (const r of mapMeta.regions) {
+      ctx.fillStyle = r.color || '#2B2622';
+      ctx.fillRect(r.x, r.y, r.width, r.height);
+      // 分区名称标签
+      ctx.fillStyle = 'rgba(200, 184, 158, 0.55)';
+      ctx.font = '13px serif';
+      ctx.fillText(r.name, r.x + 12, r.y + 22);
+      // 分区上沿淡色分割线
+      ctx.strokeStyle = 'rgba(110, 59, 46, 0.25)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(r.x, r.y);
+      ctx.lineTo(r.x + r.width, r.y);
+      ctx.stroke();
+    }
+  } else {
+    // 降级：原纵向渐变（地图未加载时）
+    const grad = ctx.createLinearGradient(0, 0, 0, h);
+    grad.addColorStop(0, '#1F1B17');
+    grad.addColorStop(0.6, '#2B2622');
+    grad.addColorStop(1, '#3A2F23');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, w, h);
+  }
+
+  // 赭石手印岩画占位（左上区，作为远古装饰元素）
   ctx.fillStyle = 'rgba(184, 151, 112, 0.35)';
   drawHandprint(80, 80, 22);
   drawHandprint(150, 110, 18);
@@ -213,6 +236,10 @@ function connectSocket() {
   socket.on('room:state', (snapshot) => {
     if (!snapshot) return;
     currentRoomId = snapshot.roomId;
+    // 同步全局地图元数据（用于 drawBackground 按 regions 绘制分区色带）
+    if (snapshot.mapMeta) {
+      mapMeta = snapshot.mapMeta;
+    }
     // 同步 actor 位置缓存（全量替换）
     actorPositions.clear();
     for (const a of (snapshot.actors || [])) {

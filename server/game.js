@@ -1,5 +1,8 @@
 // game.js - 房间状态、玩家管理、bot 容器、广播快照生成
-// 内存存储，无数据库；MVP 阶段所有状态生命周期随进程
+// 内存存储为主；房间状态通过 persist.js 持久化到 .data/rooms/<roomId>.json
+// 地图元数据从 map.json 加载，所有房间共用同一片荒原
+
+const fs = require('fs');  // 用于加载 map.json
 
 // ============ 常量配置 ============
 const ROOM_ID_LENGTH = 6;          // 房间号长度
@@ -11,7 +14,7 @@ const CLEANUP_INTERVAL_MS = 60 * 1000; // 清理周期 1 分钟
 const CANVAS_W = 800;             // Canvas 宽度（与前端一致）
 const CANVAS_H = 500;             // Canvas 高度（与前端一致）
 const INTERACT_RANGE = 40;        // 交互有效距离（像素，actor 与元素距离需 <= 此值）
-const INITIAL_ELEMENTS = 8;       // 每个房间初始生成的场景元素数量
+const MAP_FILE = __dirname + '/map.json';  // 全局共用地图文件路径
 
 // 场景元素类型库（按权重随机抽取）
 // terrain：地形（侦查返回描述，不可消耗）
@@ -26,6 +29,10 @@ const ELEMENT_TEMPLATES = [
   { type: 'resource', subtype: 'flint',  name: '燧石矿脉', desc: '灰白色的燧石，可打制石器。',   stock: 3, maxStock: 3 },
   { type: 'trap',     subtype: 'pit',    name: '陷阱坑',   desc: '一个浅坑，可改造为陷阱。',     state: 'idle' }
 ];
+
+// ============ 初始化 ============
+// 启动时同步加载 map.json；房间创建时从 mapState.elementTemplates 拷贝元素初始状态
+loadMap();
 
 // ============ 内存存储 ============
 // Map<roomId, RoomState>
@@ -59,54 +66,161 @@ function randomPosition() {
   };
 }
 
-// 生成元素 id
+// 生成元素 id（房内唯一，不与地图原始 id 冲突）
 function generateElementId() {
   return 'el_' + Math.random().toString(36).slice(2, 8);
 }
 
-// 在 Canvas 边缘区域随机生成元素坐标（避开中心出生区，避免立即堆叠）
-function randomElementPosition() {
-  // 在四周边带随机分散，远离中心
-  const margin = 40;
-  let x, y;
-  // 50% 概率分布在左右边带，50% 概率分布在上下边带
-  if (Math.random() < 0.5) {
-    x = Math.random() < 0.5
-      ? Math.floor(margin + Math.random() * 120)             // 左边带
-      : Math.floor(CANVAS_W - margin - Math.random() * 120); // 右边带
-    y = Math.floor(margin + Math.random() * (CANVAS_H - margin * 2));
-  } else {
-    x = Math.floor(margin + Math.random() * (CANVAS_W - margin * 2));
-    y = Math.random() < 0.5
-      ? Math.floor(margin + Math.random() * 80)              // 上边带
-      : Math.floor(CANVAS_H - margin - Math.random() * 80);  // 下边带
+// ============ 全局地图加载（所有房间共用） ============
+// mapState = {
+//   loaded: boolean,
+//   meta: { worldName, worldSloganZh, worldSloganEn, pixelWidth, pixelHeight, backgroundcolor },
+//   regions: [{ id, name, type, x, y, width, height, color, tag }],
+//   elementTemplates: [elementTemplate]   // 从 objectgroup "elements" 解析的元素模板
+// }
+const mapState = { loaded: false, meta: {}, regions: [], elementTemplates: [] };
+
+// Tiled object properties 数组转 KV 对象
+function objectPropertiesToProps(obj) {
+  const props = {};
+  for (const p of obj.properties || []) {
+    props[p.name] = p.value;
   }
-  return { x, y };
+  return props;
 }
 
-// 为房间生成初始场景元素
-function generateElements(room) {
+// 把 Tiled object（来自 objectgroup "elements"）转为 Element 模板
+function tiledObjectToElementTemplate(obj) {
+  const props = objectPropertiesToProps(obj);
+  const type = props.element_type || 'terrain';
+  const tpl = {
+    mapId: obj.id,                       // 地图原始 id（参考用）
+    type,
+    subtype: obj.type,                   // Tiled object.type 字段
+    name: obj.name,
+    desc: props.desc || '',
+    x: Math.floor(obj.x),
+    y: Math.floor(obj.y)
+  };
+  if (type === 'resource') {
+    tpl.stock = Number(props.stock) || 0;
+    tpl.maxStock = Number(props.max_stock) || tpl.stock;
+  } else if (type === 'trap') {
+    tpl.state = props.state || 'idle';  // 'idle' | 'armed' | 'triggered'
+  }
+  return tpl;
+}
+
+// 把 Tiled object（来自 objectgroup "regions"）转为地理分区
+function tiledObjectToRegion(obj) {
+  const props = objectPropertiesToProps(obj);
+  return {
+    id: obj.id,
+    name: obj.name,
+    type: obj.type,
+    x: obj.x,
+    y: obj.y,
+    width: obj.width,
+    height: obj.height,
+    color: props.color || '#2B2622',
+    tag: props.tag || ''
+  };
+}
+
+// 启动时同步加载 map.json；失败则降级到 ELEMENT_TEMPLATES 随机生成
+function loadMap() {
+  try {
+    const raw = fs.readFileSync(MAP_FILE, 'utf-8');
+    const data = JSON.parse(raw);
+    const metaProps = objectPropertiesToProps(data);
+    mapState.meta = {
+      worldName: metaProps.world_name || 'The Mud on Stone｜石上泥痕',
+      worldSloganZh: metaProps.world_slogan_zh || '',
+      worldSloganEn: metaProps.world_slogan_en || '',
+      pixelWidth: data.pixelwidth || CANVAS_W,
+      pixelHeight: data.pixelheight || CANVAS_H,
+      backgroundcolor: data.backgroundcolor || '#2B2622'
+    };
+    mapState.regions = [];
+    mapState.elementTemplates = [];
+    for (const layer of data.layers || []) {
+      if (layer.type !== 'objectgroup') continue;
+      if (layer.name === 'regions') {
+        for (const obj of layer.objects || []) {
+          mapState.regions.push(tiledObjectToRegion(obj));
+        }
+      } else if (layer.name === 'elements') {
+        for (const obj of layer.objects || []) {
+          mapState.elementTemplates.push(tiledObjectToElementTemplate(obj));
+        }
+      }
+    }
+    mapState.loaded = true;
+    console.log(`[map] 已加载 ${MAP_FILE}`);
+    console.log(`[map] 元素模板 ${mapState.elementTemplates.length} 个，地理分区 ${mapState.regions.length} 个`);
+  } catch (err) {
+    mapState.loaded = false;
+    console.warn(`[map] 加载失败：${err.message}，降级到随机生成`);
+  }
+}
+
+// 房间创建时从 mapState.elementTemplates 拷贝初始元素状态（库存/陷阱状态重置）
+// 每个 element 实例获得新的房内唯一 id；mapId 保留作参考
+function cloneMapElements() {
   const elements = new Map();
-  for (let i = 0; i < INITIAL_ELEMENTS; i++) {
-    const tpl = ELEMENT_TEMPLATES[Math.floor(Math.random() * ELEMENT_TEMPLATES.length)];
+  if (!mapState.loaded || mapState.elementTemplates.length === 0) {
+    // fallback：地图未加载时，从 ELEMENT_TEMPLATES 随机生成
+    for (let i = 0; i < 8; i++) {
+      const tpl = ELEMENT_TEMPLATES[Math.floor(Math.random() * ELEMENT_TEMPLATES.length)];
+      const el = {
+        id: generateElementId(),
+        type: tpl.type,
+        subtype: tpl.subtype,
+        name: tpl.name,
+        desc: tpl.desc,
+        x: Math.floor(40 + Math.random() * (CANVAS_W - 80)),
+        y: Math.floor(40 + Math.random() * (CANVAS_H - 80))
+      };
+      if (tpl.type === 'resource') {
+        el.stock = tpl.stock;
+        el.maxStock = tpl.maxStock;
+      } else if (tpl.type === 'trap') {
+        el.state = tpl.state;
+      }
+      elements.set(el.id, el);
+    }
+    return elements;
+  }
+  for (const tpl of mapState.elementTemplates) {
     const el = {
       id: generateElementId(),
+      mapId: tpl.mapId,
       type: tpl.type,
       subtype: tpl.subtype,
       name: tpl.name,
       desc: tpl.desc,
-      ...randomElementPosition()
+      x: tpl.x,
+      y: tpl.y
     };
-    // 资源点带库存；陷阱带状态
     if (tpl.type === 'resource') {
       el.stock = tpl.stock;
       el.maxStock = tpl.maxStock;
     } else if (tpl.type === 'trap') {
-      el.state = tpl.state; // 'idle' | 'armed' | 'triggered'
+      el.state = tpl.state;
     }
     elements.set(el.id, el);
   }
   return elements;
+}
+
+// 暴露 mapState 给 index.js（前端通过 /api/map 或 room:state 获取元数据）
+function getMapMeta() {
+  return {
+    loaded: mapState.loaded,
+    meta: mapState.meta,
+    regions: mapState.regions,
+    elementCount: mapState.elementTemplates.length
+  };
 }
 
 // 房间内重名处理：若 players / bots 中已存在同名，自动加 _2 / _3 后缀
@@ -133,7 +247,13 @@ function serializeRoom(room) {
     actors: [...players, ...bots].sort((a, b) => a.joinedAt - b.joinedAt),
     elements,
     messages: room.messages.slice(),
-    createdAt: room.createdAt
+    createdAt: room.createdAt,
+    // 附带全局地图元数据（前端 drawBackground 按 regions 绘制分区色带与名称）
+    mapMeta: {
+      loaded: mapState.loaded,
+      meta: mapState.meta,
+      regions: mapState.regions
+    }
   };
 }
 
@@ -142,14 +262,15 @@ function touchRoom(room) {
   if (room) room.lastActiveAt = Date.now();
 }
 
-// 追加系统消息到房间历史
-function pushSystemMessage(room, text, from) {
+// 追加消息到房间历史（type 默认 'system'，chat 路由可传 'chat'）
+function pushSystemMessage(room, text, from, type = 'system', extra = {}) {
   const msg = {
     id: 'm_' + Math.random().toString(36).slice(2, 10),
-    type: 'system',
+    type,
     from: from || null,
     text,
-    ts: Date.now()
+    ts: Date.now(),
+    ...extra
   };
   room.messages.push(msg);
   if (room.messages.length > MSG_HISTORY_CAP) {
@@ -187,7 +308,7 @@ function createRoom(socket, { playerName } = {}) {
     creatorId: socket.id,
     players: new Map(),
     bots: new Map(),
-    elements: generateElements(),  // 房间初始场景元素
+    elements: cloneMapElements(),  // 从全局地图拷贝元素初始状态（库存/陷阱状态重置）
     messages: [],
     createdAt: now,
     lastActiveAt: now
@@ -555,6 +676,20 @@ function listRooms() {
   }));
 }
 
+// ============ 持久化支持函数 ============
+// 直接访问 RoomState（persist.js 在启动时回填 / 写入时读取）
+function getRoom(roomId) {
+  return rooms.get(roomId) || null;
+}
+// 回填一个 RoomState（persist.js 在启动时调用恢复已存房间）
+function setRoom(roomId, room) {
+  rooms.set(roomId, room);
+}
+// 销毁一个房间（持久化清理 / 长期闲置回收）
+function deleteRoom(roomId) {
+  rooms.delete(roomId);
+}
+
 /**
  * 反查 socket 所在的 roomId
  * @param {string} socketId
@@ -608,5 +743,10 @@ module.exports = {
   socketRoomOf,
   playerOf,
   // 暴露 pushSystemMessage 用于 index.js 在 chat 路由中持久化
-  pushSystemMessage
+  pushSystemMessage,
+  // 地图元数据与持久化所需
+  getMapMeta,
+  getRoom,           // 持久化模块需要直接访问 RoomState
+  setRoom,           // 持久化恢复时回填 rooms Map
+  deleteRoom         // 房间销毁时清理
 };

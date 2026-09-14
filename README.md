@@ -13,22 +13,25 @@
 
 ## 技术栈
 
-- **后端**：Node.js + Express + Socket.IO（内存存储，无数据库）
+- **后端**：Node.js + Express + Socket.IO（内存为主，房间状态持久化到 .data/ 目录）
 - **前端**：原生 HTML / CSS / JavaScript + Canvas（无前端框架）
-- **通信**：Socket.IO 实时双向通信 + HTTP REST 接口（外部指令 / AI bot 控制）
+- **通信**：Socket.IO 实时双向通信 + HTTP REST 接口（外部指令 / AI bot 控制 / 地图元数据）
+- **地图**：Tiled 兼容 JSON 格式（server/map.json），所有房间共用同一片荒原
 
 ## 目录结构
 
 ```
 TheMudOnStone/
 ├── server/
-│   ├── index.js        # 服务入口
-│   ├── game.js         # 房间状态、玩家管理、bot 容器逻辑
+│   ├── index.js        # 服务入口：Express + Socket.IO + HTTP 路由 + 优雅关闭
+│   ├── game.js         # 房间状态、玩家管理、bot 容器、地图加载
+│   ├── persist.js      # 房间状态持久化模块（.data/rooms/<roomId>.json）
+│   ├── map.json        # 全局地图文件（Tiled 兼容，所有房间共用）
 │   └── package.json    # 依赖声明
 ├── client/
 │   ├── index.html      # 首页骨架
 │   ├── style.css       # 岩画/荒原低饱和风格
-│   └── app.js          # socket 连接、UI 绑定、canvas 绘制
+│   └── app.js          # socket 连接、UI 绑定、canvas 绘制（含 map regions 渲染）
 ├── Dockerfile          # 容器化部署
 ├── .dockerignore
 ├── .gitignore
@@ -163,6 +166,34 @@ docker run -d -e PORT=8080 -p 8080:8080 the-mud-on-stone
 { "ok": true, "uptime": 1234, "rooms": 3 }
 ```
 
+### `GET /api/map`
+
+返回全局地图元数据（所有房间共用同一片荒原）。
+
+**响应**：
+```json
+{
+  "ok": true,
+  "map": {
+    "loaded": true,
+    "meta": {
+      "worldName": "蒙古至吉林远古冻土荒原",
+      "worldSloganZh": "凛冬荒原，无食无衣。一个原始人，向你求助。",
+      "worldSloganEn": "Winter wastes all warmth and food...",
+      "pixelWidth": 800,
+      "pixelHeight": 496,
+      "backgroundcolor": "#2B2622"
+    },
+    "regions": [
+      { "id": 101, "name": "北境·蒙古冻土高原", "x": 0, "y": 0,   "width": 800, "height": 160, "color": "#1F1B17" },
+      { "id": 102, "name": "中部·荒原过渡带",   "x": 0, "y": 160, "width": 800, "height": 160, "color": "#2B2622" },
+      { "id": 103, "name": "南境·白山黑水",     "x": 0, "y": 320, "width": 800, "height": 176, "color": "#3A2F23" }
+    ],
+    "elementCount": 20
+  }
+}
+```
+
 ### `GET /api/rooms`
 
 列出所有房间（调试用，MVP 暂留）。
@@ -273,9 +304,56 @@ AI bot 发起动作。
 ## 边界与约束
 
 - **不做账号登录、不做数据库、不接 MediaPipe、不做复杂战斗逻辑**（MVP 范围已锁定）
-- 内存存储：进程重启后所有房间状态丢失（设计上为表演赛临时局，不持久化）
-- 闲置房间 30 分钟自动清理
+- 内存为主存储：进程重启时通过 persist.js 从 `server/.data/rooms/<roomId>.json` 恢复 房间状态（bots/elements/messages）
+- 地图元数据不持久化（`server/map.json` 是静态文件，所有房间共用）
+- 闲置房间 30 分钟自动清理（仅清内存，不删持久化文件）
 - 单房间 bot 上限 10，防止 AI agent 失控灌满
 - 消息历史单房保留 100 条，滚动丢弃最早项
+
+## 全局地图架构
+
+### 设计原则
+- **真实地理一致性**：所有房间共用同一片荒原地图（蒙古至吉林远古冻土带），玩家可累积地图记忆
+- **Tiled 兼容 JSON**：`server/map.json` 可由 Tiled 地图编辑器导入/导出，支持 objectgroup / properties / 坐标系
+- **静态地图 vs 房间状态**：地图文件不变，房间内元素状态独立演化
+
+### 地理分区（按 y 轴分布）
+| 分区 | y 范围 | 颜色 | 风格 |
+|---|---|---|---|
+| 北境·蒙古冻土高原 | 0-160 | 深岩灰 | 多岩石、泉眼稀少 |
+| 中部·荒原过渡带 | 160-320 | 赭石暗 | 灌木、浆果、陷阱坑 |
+| 南境·白山黑水 | 320-496 | 赭石棕 | 水源、燧石、深坑 |
+
+### 修改地图
+直接编辑 [server/map.json](file:///e:/code/TheMUDonStone/server/map.json)。重启服务即生效。也可用 Tiled 地图编辑器打开 `map.json` 修改后保存。
+
+## 房间状态持久化
+
+### 设计目标
+进程重启后玩家可凭 roomId 重新加入，元素库存/陷阱状态/消息历史保留；地图元数据本身不持久化。
+
+### 存储路径
+`server/.data/rooms/<roomId>.json`（运行时目录，已被 .gitignore 与 .dockerignore 排除，不进版本库）
+
+### 写入策略
+- **debounce 500ms**：多次快速变更合并为一次写入
+- **优雅关闭**：SIGINT/SIGTERM 时 `persist.flushAll()` 立即落盘所有内存中的 房间
+
+### 持久化字段
+| 字段 | 是否持久化 | 说明 |
+|---|---|---|
+| roomId / createdAt / lastActiveAt | 是 | 房间元数据 |
+| creatorId | 是（仅记录） | socket.id 重启后失效 |
+| bots | 是 | 外部 AI 控制实体，含 x/y 位置 |
+| elements | 是 | 元素库存/陷阱状态演化 |
+| messages | 是 | 聊天与系统消息历史（cap 100） |
+| players | 否 | socket.id 会话级别，重启后所有人需重新加入 |
+
+### 触发持久化的事件
+所有 房间状态变更后调 `persist.saveDebounced(roomId)`：
+- `room:create` / `room:join` / `room:leave` / `disconnect`
+- `botJoin` / `botLeave` / `botAction`（speak/move/interact）
+- `chat:message` / `player:interact`
+- `player:move` 不持久化（真人不存盘）
 
 > 部分内容可能由 AI 生成

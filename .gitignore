@@ -22,5 +22,8 @@ Thumbs.db
 # Trae 工作目录
 .trae/
 
+# 运行时持久化数据（房间状态、用户会话等）
+server/.data/
+
 # Docker 本地构建产物
 docker-build/

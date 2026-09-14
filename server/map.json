@@ -1,0 +1,62 @@
+{
+  "_comment": "The Mud on Stone｜石上泥痕 - 荒原世界地图（Tiled 兼容 JSON）",
+  "_geography": "场景设定于蒙古高原南缘 → 内蒙古草原过渡 → 吉林白山黑水（南-北冻土荒原带）",
+  "_topology": "所有房间共用此地图；房间创建时从 elements 拷贝初始状态（库存/陷阱状态），演化独立",
+  "version": "1.10",
+  "type": "map",
+  "orientation": "orthogonal",
+  "renderorder": "right-down",
+  "width": 50,
+  "height": 31,
+  "tilewidth": 16,
+  "tileheight": 16,
+  "pixelwidth": 800,
+  "pixelheight": 496,
+  "backgroundcolor": "#2B2622",
+  "properties": [
+    { "name": "world_name", "type": "string", "value": "蒙古至吉林远古冻土荒原" },
+    { "name": "world_slogan_zh", "type": "string", "value": "凛冬荒原，无食无衣。一个原始人，向你求助。" },
+    { "name": "world_slogan_en", "type": "string", "value": "Winter wastes all warmth and food. A primitive soul begs for survival." }
+  ],
+  "layers": [
+    {
+      "type": "objectgroup",
+      "name": "regions",
+      "_desc": "地理分区定义（用于前端绘制分区色带与名称标签）",
+      "objects": [
+        { "id": 101, "name": "北境·蒙古冻土高原", "type": "region_north", "x": 0, "y": 0,   "width": 800, "height": 160, "properties": [{ "name": "color", "type": "string", "value": "#1F1B17" }, { "name": "tag", "type": "string", "value": "北境" }] },
+        { "id": 102, "name": "中部·荒原过渡带",   "type": "region_mid",   "x": 0, "y": 160, "width": 800, "height": 160, "properties": [{ "name": "color", "type": "string", "value": "#2B2622" }, { "name": "tag", "type": "string", "value": "中部" }] },
+        { "id": 103, "name": "南境·白山黑水",     "type": "region_south", "x": 0, "y": 320, "width": 800, "height": 176, "properties": [{ "name": "color", "type": "string", "value": "#3A2F23" }, { "name": "tag", "type": "string", "value": "南境" }] }
+      ]
+    },
+    {
+      "type": "objectgroup",
+      "name": "elements",
+      "_desc": "全局共用场景元素；房间创建时按此初始状态拷贝（库存/陷阱状态）",
+      "objects": [
+        { "id": 1,  "name": "北境岩画石", "type": "rock",   "x": 60,  "y": 80,  "width": 16, "height": 16, "properties": [{ "name": "element_type", "type": "string", "value": "terrain" }, { "name": "desc", "type": "string", "value": "花岗岩上刻着鹿与手的痕迹，是远古猎人的记号。" }] },
+        { "id": 2,  "name": "冻土岩",     "type": "rock",   "x": 200, "y": 110, "width": 16, "height": 16, "properties": [{ "name": "element_type", "type": "string", "value": "terrain" }, { "name": "desc", "type": "string", "value": "嵌在冻土中的孤岩，背风处可暂避寒流。" }] },
+        { "id": 3,  "name": "风磨石",     "type": "rock",   "x": 380, "y": 90,  "width": 16, "height": 16, "properties": [{ "name": "element_type", "type": "string", "value": "terrain" }, { "name": "desc", "type": "string", "value": "被千年风沙磨平的岩面，光可鉴人。" }] },
+        { "id": 4,  "name": "北境泉眼",   "type": "spring", "x": 700, "y": 130, "width": 16, "height": 16, "properties": [{ "name": "element_type", "type": "string", "value": "terrain" }, { "name": "desc", "type": "string", "value": "冰凉的泉水从岩缝渗出，是北境唯一的水源。" }] },
+        { "id": 5,  "name": "冻木残堆",   "type": "wood",   "x": 540, "y": 60,  "width": 16, "height": 16, "properties": [{ "name": "element_type", "type": "string", "value": "resource" }, { "name": "stock", "type": "int", "value": 3 }, { "name": "max_stock", "type": "int", "value": 3 }, { "name": "desc", "type": "string", "value": "残留的枯枝，被冻得邦硬。" }] },
+        { "id": 6,  "name": "北境残木",   "type": "wood",   "x": 140, "y": 140, "width": 16, "height": 16, "properties": [{ "name": "element_type", "type": "string", "value": "resource" }, { "name": "stock", "type": "int", "value": 2 }, { "name": "max_stock", "type": "int", "value": 2 }, { "name": "desc", "type": "string", "value": "半埋在雪里的断木，烧起来烟很大。" }] },
+
+        { "id": 7,  "name": "灰枝灌木",   "type": "bush",   "x": 80,  "y": 200, "width": 16, "height": 16, "properties": [{ "name": "element_type", "type": "string", "value": "terrain" }, { "name": "desc", "type": "string", "value": "灰白色的枝条，扎手，但可挡风。" }] },
+        { "id": 8,  "name": "矮荆丛",     "type": "bush",   "x": 600, "y": 220, "width": 16, "height": 16, "properties": [{ "name": "element_type", "type": "string", "value": "terrain" }, { "name": "desc", "type": "string", "value": "低矮的荆棘，常有雪兔藏匿。" }] },
+        { "id": 9,  "name": "中原岩石",   "type": "rock",   "x": 460, "y": 220, "width": 16, "height": 16, "properties": [{ "name": "element_type", "type": "string", "value": "terrain" }, { "name": "desc", "type": "string", "value": "荒原中段的孤岩，刻有不明符号。" }] },
+        { "id": 10, "name": "雪浆果",     "type": "berry",  "x": 160, "y": 260, "width": 16, "height": 16, "properties": [{ "name": "element_type", "type": "string", "value": "resource" }, { "name": "stock", "type": "int", "value": 5 }, { "name": "max_stock", "type": "int", "value": 5 }, { "name": "desc", "type": "string", "value": "酸涩的红浆果，覆着薄霜，聊胜于无。" }] },
+        { "id": 11, "name": "苔地浆果",   "type": "berry",  "x": 380, "y": 290, "width": 16, "height": 16, "properties": [{ "name": "element_type", "type": "string", "value": "resource" }, { "name": "stock", "type": "int", "value": 4 }, { "name": "max_stock", "type": "int", "value": 4 }, { "name": "desc", "type": "string", "value": "苔原上的小果丛，比雪浆果略甜。" }] },
+        { "id": 12, "name": "寒木堆",     "type": "wood",   "x": 720, "y": 180, "width": 16, "height": 16, "properties": [{ "name": "element_type", "type": "string", "value": "resource" }, { "name": "stock", "type": "int", "value": 4 }, { "name": "max_stock", "type": "int", "value": 4 }, { "name": "desc", "type": "string", "value": "干燥的枯枝堆，过冬的柴火。" }] },
+        { "id": 13, "name": "古陷阱坑",   "type": "pit",    "x": 280, "y": 240, "width": 16, "height": 16, "properties": [{ "name": "element_type", "type": "string", "value": "trap" }, { "name": "state", "type": "string", "value": "idle" }, { "name": "desc", "type": "string", "value": "一个浅坑，可改造为陷阱。" }] },
+        { "id": 14, "name": "中部陷阱",   "type": "pit",    "x": 440, "y": 320, "width": 16, "height": 16, "properties": [{ "name": "element_type", "type": "string", "value": "trap" }, { "name": "state", "type": "string", "value": "idle" }, { "name": "desc", "type": "string", "value": "荒原中段的天然凹地，适合伏击。" }] },
+
+        { "id": 15, "name": "白山泉眼",   "type": "spring", "x": 100, "y": 380, "width": 16, "height": 16, "properties": [{ "name": "element_type", "type": "string", "value": "terrain" }, { "name": "desc", "type": "string", "value": "长白山麓的温泉眼，水汽蒸腾，是南境救命水源。" }] },
+        { "id": 16, "name": "燧石矿脉",   "type": "flint",  "x": 300, "y": 410, "width": 16, "height": 16, "properties": [{ "name": "element_type", "type": "string", "value": "resource" }, { "name": "stock", "type": "int", "value": 3 }, { "name": "max_stock", "type": "int", "value": 3 }, { "name": "desc", "type": "string", "value": "灰白色的燧石矿脉，可打制石器与火种。" }] },
+        { "id": 17, "name": "低地浆果",   "type": "berry",  "x": 500, "y": 440, "width": 16, "height": 16, "properties": [{ "name": "element_type", "type": "string", "value": "resource" }, { "name": "stock", "type": "int", "value": 5 }, { "name": "max_stock", "type": "int", "value": 5 }, { "name": "desc", "type": "string", "value": "低洼处的浆果丛，果实饱满。" }] },
+        { "id": 18, "name": "南境浆果",   "type": "berry",  "x": 620, "y": 410, "width": 16, "height": 16, "properties": [{ "name": "element_type", "type": "string", "value": "resource" }, { "name": "stock", "type": "int", "value": 3 }, { "name": "max_stock", "type": "int", "value": 3 }, { "name": "desc", "type": "string", "value": "河滩边的野生浆果，甜中带涩。" }] },
+        { "id": 19, "name": "河滩灌木",   "type": "bush",   "x": 660, "y": 340, "width": 16, "height": 16, "properties": [{ "name": "element_type", "type": "string", "value": "terrain" }, { "name": "desc", "type": "string", "value": "河滩卵石间的灌木丛，水声可掩护脚步。" }] },
+        { "id": 20, "name": "深坑陷阱",   "type": "pit",    "x": 200, "y": 460, "width": 16, "height": 16, "properties": [{ "name": "element_type", "type": "string", "value": "trap" }, { "name": "state", "type": "string", "value": "idle" }, { "name": "desc", "type": "string", "value": "南境深坑，覆雪后几不可察，猛犸也曾跌入。" }] }
+      ]
+    }
+  ]
+}
