@@ -357,6 +357,20 @@ select {
   color: rgba(200, 184, 158, 0.6);
   margin-right: 8px;
 }
+.life-shelter {
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 3px;
+  margin-right: 6px;
+  background: rgba(200, 62, 62, 0.15);
+  color: #C8763E;
+  border: 1px solid rgba(200, 118, 62, 0.3);
+}
+.life-shelter.in-cave {
+  background: rgba(138, 154, 122, 0.2);
+  color: #8A9A7A;
+  border-color: rgba(138, 154, 122, 0.4);
+}
 .life-overall {
   color: #E6D8C4;
   font-weight: bold;

@@ -43,6 +43,7 @@ function createLifeState() {
     fatigue: 0,
     temperature: 55,
     lastTick: Date.now(),
+    inShelter: false,  // 是否在岩洞庇护区内（洞内：疲劳恢复 x3、体温恒定、消耗减半）
     // 育婴式生存日志：记录进食/饮水/疲劳/告警等事件（上限滚动）
     // v1 由规则模板写入；v2 可由真实 AI 托管写入
     lifeLog: []
@@ -92,15 +93,24 @@ function tickLife(life, deltaMs) {
   if (dt <= 0) return {};
   const minutes = dt / 60000;
 
+  // 洞内加成：饥饿/口渴消耗减半（洞内有储存食物/水），疲劳恢复 x3，体温恒定
+  const shelterMul = life.inShelter ? 0.5 : 1;
+  const fatigueRecoverMul = life.inShelter ? 3 : 1;
+
   // 饥饿、口渴随时间下降（不低于 0）
   const oldHunger = life.hunger;
   const oldThirst = life.thirst;
-  life.hunger = Math.max(0, life.hunger - HUNGER_PER_MIN * minutes);
-  life.thirst = Math.max(0, life.thirst - THIRST_PER_MIN * minutes);
+  life.hunger = Math.max(0, life.hunger - HUNGER_PER_MIN * minutes * shelterMul);
+  life.thirst = Math.max(0, life.thirst - THIRST_PER_MIN * minutes * shelterMul);
 
-  // 疲劳随时间缓慢恢复（休息）
+  // 疲劳随时间缓慢恢复（洞内恢复速度 x3）
   const oldFatigue = life.fatigue;
-  life.fatigue = Math.max(0, life.fatigue - FATIGUE_RECOVER_PER_MIN * minutes);
+  life.fatigue = Math.max(0, life.fatigue - FATIGUE_RECOVER_PER_MIN * minutes * fatigueRecoverMul);
+
+  // 洞内体温恒定（无失温）
+  if (life.inShelter) {
+    life.temperature = 55;
+  }
 
   // 跨入极差状态时记录育婴告警（只在跨越阈值时记一次）
   if (oldHunger >= 20 && life.hunger < 20) {
@@ -201,7 +211,11 @@ function describeLife(life) {
   if (life.temperature <= 30) bad.push('冻得打颤');
   if (bad.length) overall = bad.join('，');
 
-  return { hunger, thirst, fatigue, temperature, overall };
+  return {
+    hunger, thirst, fatigue, temperature, overall,
+    inShelter: !!life.inShelter,
+    shelterText: life.inShelter ? '岩洞庇护区内' : '荒原露天'
+  };
 }
 
 // ============ 轻度 debuff（仅影响惊扰效率，不致死、不致败） ============

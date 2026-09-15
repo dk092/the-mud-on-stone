@@ -15,6 +15,18 @@ const BOT_LIMIT_PER_ROOM = 10;    // 单房间 bot 数量上限
 const CLEANUP_INTERVAL_MS = 60 * 1000; // 清理周期 1 分钟
 const CANVAS_W = 800;             // Canvas 宽度（与前端一致）
 const CANVAS_H = 500;             // Canvas 高度（与前端一致）
+
+// 岩洞庇护区（南境中部，唯一安全场景）
+// 洞内：疲劳恢复 x3、体温恒定、饥饿口渴消耗减半、无失温
+const CAVE_AREA = { x: 330, y: 340, width: 130, height: 150 };
+
+/**
+ * 判断坐标是否在岩洞庇护区内
+ */
+function isInCave(x, y) {
+  return x >= CAVE_AREA.x && x <= CAVE_AREA.x + CAVE_AREA.width
+      && y >= CAVE_AREA.y && y <= CAVE_AREA.y + CAVE_AREA.height;
+}
 const INTERACT_RANGE = 40;        // 交互有效距离（像素，actor 与元素距离需 <= 此值）
 const MAP_FILE = __dirname + '/map.json';  // 全局共用地图文件路径
 
@@ -335,6 +347,7 @@ function createRoom(socket, { playerName, role } = {}) {
     life: life.createLifeState(),  // 生存状态托管（v1：房间内有效，离开不保留）
     ...randomPosition()
   };
+  player.life.inShelter = isInCave(player.x, player.y);
   room.players.set(socket.id, player);
   rooms.set(roomId, room);
   socketToRoom.set(socket.id, roomId);
@@ -411,6 +424,7 @@ function joinRoom(socket, { roomId, playerName, role } = {}) {
     life: playerLife,
     ...randomPosition()
   };
+  player.life.inShelter = isInCave(player.x, player.y);
   room.players.set(socket.id, player);
   socketToRoom.set(socket.id, roomId);
   touchRoom(room);
@@ -640,10 +654,21 @@ function movePlayer(socket, payload = {}) {
   }
   stored.x = nx;
   stored.y = ny;
-  // 生存状态：移动累积疲劳 + 按区域更新体温感受
+  // 生存状态：移动累积疲劳 + 按区域更新体温感受 + 检测是否进入岩洞
   if (stored.life) {
     life.addFatigue(stored.life, life.FATIGUE_MOVE_COST);
-    life.updateTemperature(stored.life, ny);
+    const wasInShelter = stored.life.inShelter;
+    stored.life.inShelter = isInCave(nx, ny);
+    // 洞内不更新体温（恒定），洞外按区域更新
+    if (!stored.life.inShelter) {
+      life.updateTemperature(stored.life, ny);
+    }
+    // 进入/离开岩洞时记一条育婴日志
+    if (!wasInShelter && stored.life.inShelter) {
+      life.recordLifeEvent(stored.life, 'event', '族人回到了岩洞庇护区，寒风被挡在洞外，体力开始恢复。');
+    } else if (wasInShelter && !stored.life.inShelter) {
+      life.recordLifeEvent(stored.life, 'event', '族人离开了岩洞，踏入寒风呼啸的荒原。');
+    }
   }
   touchRoom(room);
   return { ok: true, roomId, x: nx, y: ny };
@@ -824,6 +849,7 @@ module.exports = {
   createRoom,
   joinRoom,
   leaveRoom,
+  isInCave,
   handleDisconnect,
   getRoomState,
   injectCommand,

@@ -52,6 +52,7 @@ const els = {
   lifeThirst: $('life-thirst'),
   lifeFatigue: $('life-fatigue'),
   lifeTemperature: $('life-temperature'),
+  lifeShelter: $('life-shelter'),
   ecologyIndicator: $('ecology-indicator'),
   ecologyMood: $('ecology-mood')
 };
@@ -595,6 +596,11 @@ function renderLife(actors) {
   if (els.lifeThirst) els.lifeThirst.textContent = l.thirst || '';
   if (els.lifeFatigue) els.lifeFatigue.textContent = l.fatigue || '';
   if (els.lifeTemperature) els.lifeTemperature.textContent = l.temperature || '';
+  // 岩洞庇护区标识（洞内安全恢复）
+  if (els.lifeShelter) {
+    els.lifeShelter.textContent = l.shelterText || '荒原露天';
+    els.lifeShelter.classList.toggle('in-cave', !!l.inShelter);
+  }
   // 整体状态不佳时高亮提示
   els.lifeOverall.classList.toggle('life-warn',
     (l.overall || '').indexOf('咕咕') >= 0 ||
