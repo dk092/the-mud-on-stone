@@ -24,6 +24,11 @@ const io = new SocketIOServer(server, {
   path: '/socket.io/'
 });
 
+// 根据 socket.id 查找 socket 实例（探索事件推送用）
+function findSocketById(id) {
+  return io.sockets.sockets.get(id) || null;
+}
+
 // 静态托管前端：从项目根的 client 目录
 app.use(express.static(path.join(__dirname, '..', 'client')));
 // 世界史册页路由（需求固定 /chronicle；实际文件为 chronicle.html）
@@ -411,6 +416,10 @@ io.on('connection', (socket) => {
     if (result.briefing) {
       socket.emit('life:briefing', result.briefing);
     }
+    // 推送初始可视范围报告（MUD 探索）
+    if (result.initialReport) {
+      socket.emit('explore:report', result.initialReport);
+    }
     persist.saveDebounced(result.roomId);  // 新建 房间 立即持久化
     console.log(`[room:create] ${socket.id} -> 房间 ${result.roomId}`);
     if (typeof ack === 'function') ack(result);
@@ -453,6 +462,10 @@ io.on('connection', (socket) => {
           ts: Date.now()
         });
       }
+    }
+    // 推送初始可视范围报告（MUD 探索）
+    if (result.initialReport) {
+      socket.emit('explore:report', result.initialReport);
     }
     // 广播系统消息到房内全员（含分工角色）
     io.to(roomId).emit('system:message', {
@@ -596,6 +609,66 @@ io.on('connection', (socket) => {
     if (typeof ack === 'function') ack(r);
   });
 
+  // ============ MUD 探索系统 ============
+
+  // 探索指令（文字）
+  socket.on('explore:command', ({ text } = {}, ack) => {
+    if (!text || typeof text !== 'string') {
+      if (typeof ack === 'function') ack({ ok: false, error: 'invalid_text' });
+      return;
+    }
+    const result = game.processExploreCommand(socket, text);
+    if (!result.ok) {
+      if (typeof ack === 'function') ack(result);
+      return;
+    }
+    const info = game.playerOf(socket.id);
+    const roomId = info?.roomId;
+    // 推送报告
+    if (result.report) {
+      socket.emit('explore:report', result.report);
+    }
+    if (result.action === 'start_task') {
+      socket.emit('explore:task_started', { task: result.task });
+      const room = game.getRoom(roomId);
+      if (room) {
+        game.pushSystemMessage(room, `${info?.player?.name || '族人'} 出发向${result.task.direction}探索（${result.task.purpose}）`, info?.player?.name, 'explore');
+      }
+    }
+    // 同步位置
+    if (roomId) {
+      io.to(roomId).emit('room:state', game.getRoomState(roomId));
+    }
+    if (typeof ack === 'function') ack({ ok: true, action: result.action });
+  });
+
+  // 确认发现事件
+  socket.on('explore:confirm', ({ choice } = {}, ack) => {
+    const result = game.confirmExploreEvent(socket, choice);
+    if (!result.ok) {
+      if (typeof ack === 'function') ack(result);
+      return;
+    }
+    const info = game.playerOf(socket.id);
+    const roomId = info?.roomId;
+    if (result.report) {
+      socket.emit('explore:report', result.report);
+    }
+    if (result.message) {
+      socket.emit('explore:log', { logs: [result.message] });
+    }
+    if (roomId) {
+      io.to(roomId).emit('room:state', game.getRoomState(roomId));
+    }
+    if (typeof ack === 'function') ack({ ok: true });
+  });
+
+  // 取消托管
+  socket.on('explore:cancel', (_payload, ack) => {
+    const result = game.cancelExploreTask(socket);
+    if (typeof ack === 'function') ack(result);
+  });
+
   // 断线
   socket.on('disconnect', () => {
     const result = game.handleDisconnect(socket);
@@ -622,6 +695,28 @@ chronicle.restoreAll();
 setInterval(() => {
   game.tickAllLife();
 }, 60 * 1000);
+
+// 每 5 秒推进所有房间的探索托管任务（真实速度移动 + 事件检测）
+setInterval(() => {
+  for (const roomId of game.listRooms()) {
+    const events = game.tickExploreTasks(roomId);
+    for (const evt of events) {
+      const room = game.getRoom(roomId);
+      if (!room) continue;
+      const socket = findSocketById(evt.playerId);
+      if (!socket) continue;
+      if (evt.type === 'explore:event') {
+        socket.emit('explore:event', { discovery: evt.discovery, progress: evt.progress });
+      } else if (evt.type === 'explore:log') {
+        socket.emit('explore:log', { logs: evt.logs });
+      } else if (evt.type === 'explore:arrived') {
+        socket.emit('explore:arrived', { task: evt.task, report: evt.report });
+        // 同步房间状态
+        io.to(roomId).emit('room:state', game.serializeRoom(room));
+      }
+    }
+  }
+}, 5000);
 
 server.listen(PORT, HOST, () => {
   console.log(`The Mud on Stone｜石上泥痕 服务已启动`);

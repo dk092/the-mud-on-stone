@@ -593,3 +593,131 @@ select {
     align-self: flex-end;
   }
 }
+
+/* ============ MUD 探索面板 ============ */
+.explore-panel {
+  margin-top: 12px;
+}
+
+.explore-report {
+  font-size: 12px;
+  line-height: 1.6;
+  max-height: 240px;
+  overflow-y: auto;
+  padding: 8px;
+  background: rgba(0, 0, 0, 0.2);
+  border-radius: 4px;
+  margin-bottom: 8px;
+}
+
+.report-section {
+  margin-bottom: 10px;
+}
+
+.report-title {
+  color: var(--color-accent);
+  font-weight: bold;
+  margin-bottom: 4px;
+  font-size: 12px;
+}
+
+.report-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.report-list li {
+  padding: 2px 0;
+  color: var(--color-text);
+  border-bottom: 1px dashed rgba(90, 79, 62, 0.15);
+}
+
+.report-list.survival li {
+  color: var(--color-ok);
+  font-style: italic;
+}
+
+.explore-task {
+  padding: 8px;
+  background: rgba(110, 59, 46, 0.2);
+  border: 1px solid rgba(110, 59, 46, 0.4);
+  border-radius: 4px;
+  margin-bottom: 8px;
+}
+
+.task-status {
+  font-size: 12px;
+  color: var(--color-warn);
+  margin-bottom: 6px;
+}
+
+.explore-confirm {
+  padding: 10px;
+  background: rgba(232, 184, 96, 0.15);
+  border: 1px solid var(--color-accent);
+  border-radius: 4px;
+  margin-bottom: 8px;
+}
+
+.explore-confirm p {
+  font-size: 13px;
+  margin: 0 0 8px 0;
+  color: var(--color-text);
+}
+
+.confirm-buttons {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.confirm-buttons button {
+  padding: 4px 10px;
+  font-size: 11px;
+}
+
+.explore-input {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.explore-input input {
+  flex: 1;
+  padding: 6px 8px;
+  font-size: 12px;
+  background: rgba(0, 0, 0, 0.3);
+  border: 1px solid var(--color-border);
+  border-radius: 3px;
+  color: var(--color-text);
+}
+
+.explore-help {
+  font-size: 11px;
+  color: var(--color-text-dim);
+}
+
+.explore-help details summary {
+  cursor: pointer;
+  color: var(--color-accent);
+}
+
+.explore-help ul {
+  padding-left: 16px;
+  margin: 6px 0;
+}
+
+.explore-help code {
+  background: rgba(0, 0, 0, 0.3);
+  padding: 1px 4px;
+  border-radius: 2px;
+  color: var(--color-ok);
+}
+
+/* 探索消息样式 */
+.message-list li.explore {
+  color: var(--color-accent);
+  border-left: 2px solid var(--color-accent);
+  padding-left: 6px;
+}

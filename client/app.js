@@ -17,6 +17,8 @@ const elementPositions = new Map();
 let mapMeta = { loaded: false, meta: {}, regions: [] };
 // 当前围猎对局快照（从 room:state.hunt 同步；null=未开始）
 let huntState = null;
+// 当前玩家的经验地图标记（confirmed/suspected/path）
+let myMapMarks = { confirmed: [], suspected: [], path: [] };
 
 // ============ DOM 引用 ============
 const $ = (id) => document.getElementById(id);
@@ -54,7 +56,17 @@ const els = {
   lifeTemperature: $('life-temperature'),
   lifeShelter: $('life-shelter'),
   ecologyIndicator: $('ecology-indicator'),
-  ecologyMood: $('ecology-mood')
+  ecologyMood: $('ecology-mood'),
+  // MUD 探索面板
+  explorePanel: $('explore-panel'),
+  exploreReport: $('explore-report'),
+  exploreTask: $('explore-task'),
+  taskStatus: $('task-status'),
+  btnCancelExplore: $('btn-cancel-explore'),
+  exploreConfirm: $('explore-confirm'),
+  confirmText: $('confirm-text'),
+  exploreText: $('explore-text'),
+  btnExplore: $('btn-explore')
 };
 const ctx = els.canvas ? els.canvas.getContext('2d') : null;
 
@@ -274,8 +286,63 @@ function drawMammoth(cx, cy, color, isLead) {
 function drawScene() {
   drawBackground();
   drawElements();
+  drawMapMarks();   // 经验地图：已确认地标 + 推测标记
   drawHerd();
   drawActors();
+}
+
+// 绘制经验地图标记（confirmed=实心图标，suspected=虚线问号）
+function drawMapMarks() {
+  if (!ctx) return;
+  // 推测标记（虚线圆圈 + 问号）
+  for (const m of (myMapMarks.suspected || [])) {
+    const x = m.x + 8, y = m.y + 8;
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255, 200, 100, 0.7)';
+    ctx.setLineDash([4, 3]);
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(x, y, 14, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = 'rgba(255, 200, 100, 0.9)';
+    ctx.font = 'bold 14px serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('?', x, y + 5);
+    ctx.restore();
+  }
+  // 确认地标（实心小图标）
+  for (const m of (myMapMarks.confirmed || [])) {
+    const x = m.x + 8, y = m.y + 8;
+    ctx.save();
+    ctx.fillStyle = '#E8B860';
+    ctx.beginPath();
+    ctx.arc(x, y, 6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#1a1612';
+    ctx.font = '9px serif';
+    ctx.textAlign = 'center';
+    const label = m.type === 'spring' ? '水' : m.type === 'berry' ? '果' : m.type === 'flint' ? '燧' : m.type === 'wood' ? '柴' : '●';
+    ctx.fillText(label, x, y + 3);
+    ctx.restore();
+  }
+}
+
+// 渲染探索报告（双层：战术报告 + 生存提示）
+function renderExploreReport(report) {
+  if (!els.exploreReport) return;
+  const tactical = (report.tactical || []).map(t => `<li>${escapeHtml(t)}</li>`).join('');
+  const survival = (report.survival || []).map(s => `<li>${escapeHtml(s)}</li>`).join('');
+  els.exploreReport.innerHTML = `
+    <div class="report-section">
+      <div class="report-title">【战术报告】</div>
+      <ul class="report-list">${tactical || '<li>无异常。</li>'}</ul>
+    </div>
+    <div class="report-section">
+      <div class="report-title">【生存提示】</div>
+      <ul class="report-list survival">${survival || '<li>环境稳定。</li>'}</ul>
+    </div>
+  `;
 }
 
 // 兼容旧调用名（drawCanvas 仍指向绘制背景占位，用于初始化）
@@ -362,6 +429,17 @@ function connectSocket() {
     updateRoomControls(!!currentRoomId);
     renderHunt();
     renderLife(snapshot.actors || []);
+    // 启用探索面板 + 同步当前玩家的经验地图标记
+    if (els.explorePanel) {
+      els.explorePanel.hidden = !currentRoomId;
+      if (els.exploreText) els.exploreText.disabled = !currentRoomId;
+      if (els.btnExplore) els.btnExplore.disabled = !currentRoomId;
+    }
+    // 找到当前玩家（按 socket.id 匹配）的 mapMarks
+    const me = (snapshot.actors || []).find(a => a.id === socket.id);
+    if (me && me.mapMarks) {
+      myMapMarks = me.mapMarks;
+    }
     drawScene();
   });
 
@@ -407,6 +485,71 @@ function connectSocket() {
     els.messages.insertBefore(li, els.messages.firstChild);
     els.messages.scrollTop = 0;
     trimMessages();
+  });
+
+  // ============ MUD 探索事件 ============
+
+  // 可视范围报告（双层：战术 + 生存提示）
+  socket.on('explore:report', (report) => {
+    if (!report) return;
+    renderExploreReport(report);
+  });
+
+  // 托管任务启动
+  socket.on('explore:task_started', ({ task }) => {
+    if (!els.exploreTask) return;
+    els.exploreTask.hidden = false;
+    els.taskStatus.textContent = `向${task.direction}探索中（${task.purpose}），预计 ${Math.round(task.durationMs / 60000)} 分钟，距离约 ${task.distanceMeters}m`;
+    appendMessage({
+      id: 'evt_' + Date.now(),
+      type: 'explore',
+      from: null,
+      text: `出发向${task.direction}探索（${task.purpose}）`,
+      ts: Date.now()
+    });
+  });
+
+  // 赶路日志
+  socket.on('explore:log', ({ logs }) => {
+    if (!logs || !logs.length) return;
+    for (const log of logs) {
+      appendMessage({
+        id: 'evt_' + Date.now(),
+        type: 'explore',
+        from: null,
+        text: `【探索】${log}`,
+        ts: Date.now()
+      });
+    }
+  });
+
+  // 发现事件（暂停托管，等待确认）
+  socket.on('explore:event', ({ discovery, progress }) => {
+    if (!discovery) return;
+    if (els.exploreConfirm) {
+      els.exploreConfirm.hidden = false;
+      els.confirmText.textContent = `发现：${discovery.name}。${discovery.hint}`;
+    }
+    appendMessage({
+      id: 'evt_' + Date.now(),
+      type: 'explore',
+      from: null,
+      text: `【发现】${discovery.name}：${discovery.hint}`,
+      ts: Date.now()
+    });
+  });
+
+  // 到达终点
+  socket.on('explore:arrived', ({ task, report }) => {
+    if (els.exploreTask) els.exploreTask.hidden = true;
+    appendMessage({
+      id: 'evt_' + Date.now(),
+      type: 'explore',
+      from: null,
+      text: `【到达】探索结束，共行进约 ${task.distanceMeters}m`,
+      ts: Date.now()
+    });
+    if (report) renderExploreReport(report);
   });
 
   // 单个 actor 位置移动
@@ -752,6 +895,51 @@ function bindRoomUI() {
       sendChat();
     }
   });
+
+  // ============ MUD 探索指令 ============
+  const sendExplore = () => {
+    const text = els.exploreText.value.trim();
+    if (!text || !currentRoomId) return;
+    socket.emit('explore:command', { text }, (res) => {
+      if (!res || !res.ok) {
+        appendMessage({
+          id: 'evt_' + Date.now(),
+          type: 'system', from: null,
+          text: `探索指令无效：${res?.error || '未知错误'}`,
+          ts: Date.now()
+        });
+      }
+    });
+    els.exploreText.value = '';
+  };
+  els.btnExplore.addEventListener('click', sendExplore);
+  els.exploreText.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      sendExplore();
+    }
+  });
+
+  // 确认发现事件
+  if (els.exploreConfirm) {
+    els.exploreConfirm.querySelectorAll('button').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const choice = btn.dataset.choice;
+        socket.emit('explore:confirm', { choice }, () => {
+          els.exploreConfirm.hidden = true;
+        });
+      });
+    });
+  }
+
+  // 取消托管
+  if (els.btnCancelExplore) {
+    els.btnCancelExplore.addEventListener('click', () => {
+      socket.emit('explore:cancel', {}, () => {
+        if (els.exploreTask) els.exploreTask.hidden = true;
+      });
+    });
+  }
 
   // 回车键快捷创建/加入
   els.playerName.addEventListener('keydown', (e) => {

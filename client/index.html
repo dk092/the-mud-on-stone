@@ -120,6 +120,43 @@
           <button id="btn-send" type="button" disabled>发送</button>
         </div>
       </section>
+
+      <!-- MUD 探索面板 -->
+      <section class="panel explore-panel" id="explore-panel" hidden>
+        <h3 class="panel-title">荒原探索</h3>
+        <div class="explore-report" id="explore-report">
+          <p class="muted">等待探索报告…</p>
+        </div>
+        <div class="explore-task" id="explore-task" hidden>
+          <div class="task-status" id="task-status"></div>
+          <button id="btn-cancel-explore" type="button" class="danger">取消托管</button>
+        </div>
+        <div class="explore-confirm" id="explore-confirm" hidden>
+          <p id="confirm-text"></p>
+          <div class="confirm-buttons">
+            <button data-choice="继续">继续探索</button>
+            <button data-choice="采集">采集</button>
+            <button data-choice="饮水">饮水</button>
+            <button data-choice="停止">停止</button>
+          </div>
+        </div>
+        <div class="explore-input">
+          <input type="text" id="explore-text" maxlength="100" placeholder="如：向东走1小时，托管，目的找水" disabled />
+          <button id="btn-explore" type="button" disabled>出发</button>
+        </div>
+        <div class="explore-help">
+          <details>
+            <summary>探索指令指南</summary>
+            <ul>
+              <li><code>观察</code> - 查看周围可视范围</li>
+              <li><code>向东 走 1小时 托管 目的 找水</code> - 托管探索</li>
+              <li><code>向北 30分钟</code> - 即时移动</li>
+              <li>方向：东/南/西/北/东南/东北/西南/西北</li>
+              <li>目的：找水/找食物/找燧石/找兽迹/探索</li>
+            </ul>
+          </details>
+        </div>
+      </section>
     </aside>
   </main>
 

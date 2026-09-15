@@ -5,6 +5,7 @@
 const fs = require('fs');  // 用于加载 map.json
 const hunt = require('./hunt');  // 围猎对局状态机与复盘（仅操作 RoomState，无循环依赖）
 const life = require('./life');  // 玩家生存状态托管（饥饿/口渴/疲劳/体温，1:1 流逝）
+const explore = require('./explore');  // MUD 文字探索系统（随机落地/可视报告/托管移动/经验地图）
 
 // ============ 常量配置 ============
 const ROOM_ID_LENGTH = 6;          // 房间号长度
@@ -252,7 +253,8 @@ function serializeRoom(room) {
   const players = [...room.players.values()].map(p => ({
     id: p.id, name: p.name, role: p.role, joinedAt: p.joinedAt,
     x: p.x, y: p.y, kind: 'human',
-    life: life.describeLife(p.life)
+    life: life.describeLife(p.life),
+    mapMarks: p.explore ? p.explore.mapMarks : { confirmed: [], suspected: [], path: [] }
   }));
   const bots = [...room.bots.values()].map(b => ({ ...b, kind: 'bot' }));
   const elements = room.elements ? [...room.elements.values()] : [];
@@ -335,22 +337,33 @@ function createRoom(socket, { playerName, role } = {}) {
     hunt: null,                    // 围猎对局状态（startHunt 后挂载）
     eventLog: [],                  // 结构化剧情事件日志（供复盘使用）
     offlineLifeStates: {},         // 离线玩家生存状态（按 name 存，含 life + leftAt，供回归简报）
+    exploreTasks: new Map(),       // 探索托管任务（按 playerId 存）
     createdAt: now,
     lastActiveAt: now
   };
-  // 创建者直接加入
+  // 创建者直接加入（随机落地在野外，非岩洞）
+  const spawnPos = explore.randomSpawnPosition(CANVAS_W, CANVAS_H, CAVE_AREA);
   const player = {
     id: socket.id,
     name: playerName.trim().slice(0, 20),
     role: normalizeRole(role),
     joinedAt: now,
     life: life.createLifeState(),  // 生存状态托管（v1：房间内有效，离开不保留）
-    ...randomPosition()
+    x: spawnPos.x,
+    y: spawnPos.y,
+    explore: {
+      mapMarks: { confirmed: [], suspected: [], path: [] },
+      lastReport: null,
+      pendingConfirm: null  // 等待玩家确认的发现事件
+    }
   };
   player.life.inShelter = isInCave(player.x, player.y);
   room.players.set(socket.id, player);
   rooms.set(roomId, room);
   socketToRoom.set(socket.id, roomId);
+  // 生成初始可视范围报告（双层）
+  const initialReport = explore.generateVisibleReport(player.x, player.y, room.elements, mapState.regions);
+  player.explore.lastReport = initialReport;
   // 新成员简报
   const briefing = life.generateBriefing(player.life, {
     offlineMs: 0,
@@ -358,7 +371,7 @@ function createRoom(socket, { playerName, role } = {}) {
     name: player.name
   });
   pushSystemMessage(room, `房间 ${roomId} 已创建，${player.name} 是创建者`);
-  return { ok: true, roomId, briefing };
+  return { ok: true, roomId, briefing, initialReport };
 }
 
 /**
@@ -389,6 +402,8 @@ function joinRoom(socket, { roomId, playerName, role } = {}) {
   const offline = room.offlineLifeStates && room.offlineLifeStates[rawName];
   let playerLife;
   let briefing;
+  let spawnPos;
+  let isNewMember = true;
   if (offline && offline.life) {
     // 恢复 life（深拷贝，避免污染离线存档）
     playerLife = JSON.parse(JSON.stringify(offline.life));
@@ -406,14 +421,18 @@ function joinRoom(socket, { roomId, playerName, role } = {}) {
     });
     // 从离线存档移除（已恢复）
     delete room.offlineLifeStates[rawName];
+    // 保留离线前的位置
+    spawnPos = { x: offline.x || 400, y: offline.y || 250 };
+    isNewMember = false;
   } else {
-    // 新成员：新建 life 状态
+    // 新成员：新建 life 状态，随机落地在野外
     playerLife = life.createLifeState();
     briefing = life.generateBriefing(playerLife, {
       offlineMs: 0,
       isNewMember: true,
       name: finalName
     });
+    spawnPos = explore.randomSpawnPosition(CANVAS_W, CANVAS_H, CAVE_AREA);
   }
 
   const player = {
@@ -422,13 +441,22 @@ function joinRoom(socket, { roomId, playerName, role } = {}) {
     role: normalizeRole(role),
     joinedAt: now,
     life: playerLife,
-    ...randomPosition()
+    x: spawnPos.x,
+    y: spawnPos.y,
+    explore: {
+      mapMarks: { confirmed: [], suspected: [], path: [] },
+      lastReport: null,
+      pendingConfirm: null
+    }
   };
   player.life.inShelter = isInCave(player.x, player.y);
   room.players.set(socket.id, player);
   socketToRoom.set(socket.id, roomId);
   touchRoom(room);
-  return { ok: true, room, briefing };
+  // 生成初始可视范围报告
+  const initialReport = explore.generateVisibleReport(player.x, player.y, room.elements, mapState.regions);
+  player.explore.lastReport = initialReport;
+  return { ok: true, room, briefing, initialReport };
 }
 
 /**
@@ -446,10 +474,12 @@ function leaveRoom(socket) {
   }
   const player = room.players.get(socket.id);
   if (player) {
-    // 离线保留：按 name 存储 life 状态 + 离开时间，供回归时补算消耗并生成简报
+    // 离线保留：按 name 存储 life 状态 + 位置 + 离开时间，供回归时补算消耗并生成简报
     if (player.life) {
       room.offlineLifeStates[player.name] = {
         life: JSON.parse(JSON.stringify(player.life)),
+        x: player.x,
+        y: player.y,
         leftAt: Date.now()
       };
     }
@@ -468,6 +498,278 @@ function leaveRoom(socket) {
  */
 function handleDisconnect(socket) {
   return leaveRoom(socket);
+}
+
+// ============ MUD 探索系统 ============
+
+/**
+ * 处理玩家探索指令（文字指令）
+ * 格式："向东走1小时，托管，目的找水" / "向北30分钟" / "观察"
+ * @returns {{ok:boolean, error?:string, task?:object, report?:object}}
+ */
+function processExploreCommand(socket, text) {
+  const roomId = socketToRoom.get(socket.id);
+  if (!roomId) return { ok: false, error: 'not_in_room' };
+  const room = rooms.get(roomId);
+  if (!room) return { ok: false, error: 'room_not_found' };
+  const player = room.players.get(socket.id);
+  if (!player) return { ok: false, error: 'player_not_found' };
+
+  const raw = text.trim();
+
+  // "观察"指令：重新生成可视范围报告
+  if (raw === '观察' || raw === '查看周围' || raw === 'look') {
+    const report = explore.generateVisibleReport(player.x, player.y, room.elements, mapState.regions);
+    player.explore.lastReport = report;
+    return { ok: true, action: 'report', report };
+  }
+
+  // 解析移动指令
+  const cmd = explore.parseCommand(raw);
+  if (cmd.error) return { ok: false, error: cmd.error };
+
+  // 如果已有托管任务在运行，先取消
+  if (room.exploreTasks.has(socket.id)) {
+    room.exploreTasks.delete(socket.id);
+  }
+
+  if (cmd.is托管 && cmd.durationMs > 0) {
+    // 托管模式：启动后台移动任务
+    const endPoint = explore.computeEndPoint(player.x, player.y, cmd.direction, cmd.durationMs);
+    const task = {
+      direction: cmd.direction,
+      purpose: cmd.purpose,
+      durationMs: cmd.durationMs,
+      startX: player.x,
+      startY: player.y,
+      endX: endPoint.x,
+      endY: endPoint.y,
+      distanceMeters: endPoint.distanceMeters,
+      startedAt: Date.now(),
+      status: 'moving',
+      foundEventIds: [],
+      logs: []
+    };
+    room.exploreTasks.set(socket.id, task);
+    return { ok: true, action: 'start_task', task };
+  } else {
+    // 即时移动模式：移动固定距离（50m），生成报告
+    const moveMs = 5 * 60 * 1000; // 默认走 5 分钟
+    const endPoint = explore.computeEndPoint(player.x, player.y, cmd.direction, moveMs);
+    player.x = Math.max(0, Math.min(CANVAS_W, endPoint.x));
+    player.y = Math.max(0, Math.min(CANVAS_H, endPoint.y));
+    player.life.inShelter = isInCave(player.x, player.y);
+    // 累积疲劳
+    life.addFatigue(player.life, moveMs);
+    // 检查路径发现
+    const found = explore.checkPathEvents(task?.startX || player.x, player.y, player.x, player.y, room.elements, player.explore.mapMarks.confirmed.map(m => m.id));
+    const report = explore.generateVisibleReport(player.x, player.y, room.elements, mapState.regions);
+    player.explore.lastReport = report;
+    return { ok: true, action: 'move', report, found };
+  }
+}
+
+/**
+ * 推进所有托管任务（由定时器调用）
+ * @returns {Array} 需要广播给玩家的事件列表
+ */
+function tickExploreTasks(roomId) {
+  const room = rooms.get(roomId);
+  if (!room) return [];
+  const events = [];
+  const now = Date.now();
+
+  for (const [playerId, task] of room.exploreTasks) {
+    const player = room.players.get(playerId);
+    if (!player) {
+      room.exploreTasks.delete(playerId);
+      continue;
+    }
+    if (task.status !== 'moving') continue;
+
+    const elapsed = now - task.startedAt;
+    const progress = Math.min(1, elapsed / task.durationMs);
+
+    // 更新玩家位置
+    const dir = explore.DIRECTIONS[task.direction];
+    const len = Math.sqrt(dir.dx * dir.dx + dir.dy * dir.dy);
+    const totalDist = Math.sqrt((task.endX - task.startX) ** 2 + (task.endY - task.startY) ** 2);
+    const currentDist = totalDist * progress;
+    player.x = task.startX + (dir.dx / len) * currentDist;
+    player.y = task.startY + (dir.dy / len) * currentDist;
+    player.life.inShelter = isInCave(player.x, player.y);
+
+    // 生存消耗（按已用时间）
+    life.addFatigue(player.life, 5000); // 每 tick 5 秒疲劳
+
+    // 检查路径上的发现事件
+    const found = explore.checkPathEvents(task.startX, task.startY, player.x, player.y, room.elements, task.foundEventIds);
+    for (const el of found) {
+      task.foundEventIds.push(el.id);
+      // 添加为推测标记
+      player.explore.mapMarks.suspected.push({
+        id: el.id,
+        type: el.type,
+        x: el.x,
+        y: el.y,
+        name: el.name
+      });
+      // 暂停托管，等待玩家确认
+      task.status = 'paused';
+      player.explore.pendingConfirm = {
+        elementId: el.id,
+        taskId: playerId,
+        discovery: explore.describeDiscovery(el)
+      };
+      events.push({
+        type: 'explore:event',
+        playerId,
+        discovery: explore.describeDiscovery(el),
+        progress
+      });
+      break; // 一次只处理一个事件
+    }
+
+    // 生成赶路日志（每 25% 进度）
+    const logKey = Math.floor(progress * 4);
+    if (logKey > (task.lastLogKey || -1)) {
+      task.lastLogKey = logKey;
+      const logs = explore.generateTravelLog(progress, task.direction, task.distanceMeters, elapsed);
+      task.logs.push(...logs);
+      events.push({
+        type: 'explore:log',
+        playerId,
+        logs
+      });
+    }
+
+    // 到达终点
+    if (progress >= 1) {
+      task.status = 'ended';
+      const report = explore.generateVisibleReport(player.x, player.y, room.elements, mapState.regions);
+      player.explore.lastReport = report;
+      room.exploreTasks.delete(playerId);
+      events.push({
+        type: 'explore:arrived',
+        playerId,
+        task,
+        report
+      });
+    }
+  }
+
+  return events;
+}
+
+/**
+ * 玩家确认发现事件
+ * @param {string} choice - '继续' | '采集' | '饮水' | '停止'
+ */
+function confirmExploreEvent(socket, choice) {
+  const roomId = socketToRoom.get(socket.id);
+  if (!roomId) return { ok: false, error: 'not_in_room' };
+  const room = rooms.get(roomId);
+  if (!room) return { ok: false, error: 'room_not_found' };
+  const player = room.players.get(socket.id);
+  if (!player || !player.explore.pendingConfirm) return { ok: false, error: 'no_pending_event' };
+
+  const confirm = player.explore.pendingConfirm;
+  const el = room.elements.get(confirm.elementId);
+  const task = room.exploreTasks.get(socket.id);
+
+  let result = { action: choice };
+
+  const elType = el ? (el.subtype || el.type) : null;
+
+  switch (choice) {
+    case '采集':
+      if (el && el.stock > 0) {
+        el.stock--;
+        if (elType === 'berry') {
+          player.life.hunger = Math.min(100, player.life.hunger + 15);
+          result.message = '采集了一些浆果，饱腹度上升。';
+        } else if (elType === 'flint') {
+          result.message = '采集了一些燧石。';
+        } else if (elType === 'wood') {
+          result.message = '拾取了一些干柴。';
+        }
+      }
+      // 确认为地标
+      confirmMark(player, el, true);
+      break;
+    case '饮水':
+      if (el && elType === 'spring') {
+        player.life.thirst = 100;
+        result.message = '饮下泉水，润泽度恢复满。';
+      }
+      confirmMark(player, el, true);
+      break;
+    case '停止':
+      if (task) room.exploreTasks.delete(socket.id);
+      result.message = '停止探索，原地观察。';
+      break;
+    case '继续':
+    default:
+      // 标记为推测，继续移动
+      confirmMark(player, el, false);
+      result.message = '记录位置，继续探索。';
+      if (task) {
+        task.status = 'moving';
+        // 调整起点为当前位置，剩余时间继续
+        task.startX = player.x;
+        task.startY = player.y;
+        task.startedAt = Date.now();
+        task.durationMs = task.durationMs * (1 - (task.lastLogKey ? task.lastLogKey / 4 : 0));
+      }
+      break;
+  }
+
+  player.explore.pendingConfirm = null;
+  const report = explore.generateVisibleReport(player.x, player.y, room.elements, mapState.regions);
+  player.explore.lastReport = report;
+  result.report = report;
+  return { ok: true, ...result };
+}
+
+/**
+ * 标记经验地图（推测或确认）
+ */
+function confirmMark(player, element, confirmed) {
+  const mark = {
+    id: element.id,
+    type: element.subtype || element.type,
+    x: element.x,
+    y: element.y,
+    name: element.name
+  };
+  // 从 suspected 移除
+  player.explore.mapMarks.suspected = player.explore.mapMarks.suspected.filter(m => m.id !== element.id);
+  if (confirmed) {
+    // 加入 confirmed（去重）
+    if (!player.explore.mapMarks.confirmed.find(m => m.id === element.id)) {
+      player.explore.mapMarks.confirmed.push(mark);
+    }
+  } else {
+    // 保持 suspected
+    if (!player.explore.mapMarks.suspected.find(m => m.id === element.id)) {
+      player.explore.mapMarks.suspected.push(mark);
+    }
+  }
+}
+
+/**
+ * 取消托管任务
+ */
+function cancelExploreTask(socket) {
+  const roomId = socketToRoom.get(socket.id);
+  if (!roomId) return { ok: false };
+  const room = rooms.get(roomId);
+  if (!room) return { ok: false };
+  if (room.exploreTasks.has(socket.id)) {
+    room.exploreTasks.delete(socket.id);
+    return { ok: true, message: '已取消探索托管。' };
+  }
+  return { ok: false, error: 'no_active_task' };
 }
 
 /**
@@ -870,5 +1172,11 @@ module.exports = {
   setRoom,           // 持久化恢复时回填 rooms Map
   deleteRoom,        // 房间销毁时清理
   tickAllLife,       // 生存状态全局 tick（index.js 定时器调用）
-  life               // 暴露 life 模块，供 hunt.js/index.js 直接调用
+  life,              // 暴露 life 模块，供 hunt.js/index.js 直接调用
+  // MUD 探索系统
+  processExploreCommand,
+  tickExploreTasks,
+  confirmExploreEvent,
+  cancelExploreTask,
+  explore            // 暴露 explore 模块
 };
