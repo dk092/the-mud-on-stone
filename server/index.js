@@ -57,9 +57,13 @@ chronicle.init({
 
 // ============ HTTP 路由 ============
 app.get('/health', (_req, res) => {
+  let online = 0;
+  for (const p of world.state.players.values()) if (p.online) online++;
   res.json({
     ok: true,
-    online: world.state.players.size,
+    players: world.state.players.size,
+    online,
+    offline: world.state.players.size - online,
     herds: fauna.state.herds.length,
     ts: Date.now()
   });
@@ -82,7 +86,7 @@ app.get('/api/ecology', (_req, res) => {
 // ============ Socket：纯文字指令交互 ============
 // socket.data.playerId 绑定角色；一个连接 = 一个玩家角色
 io.on('connection', (socket) => {
-  console.log(`[+] ${socket.id} 已连接，当前在线 ${world.state.players.size}`);
+  console.log(`[+] ${socket.id} 已连接`);
 
   // 进入世界：建立角色 / 角色回归（playerId 由客户端 localStorage 持久化）
   socket.on('player:enter', ({ playerId, name, role } = {}, ack) => {
@@ -103,7 +107,7 @@ io.on('connection', (socket) => {
     for (const n of (result.notices || [])) socket.emit('world:notice', n);
     // 全局在线名册
     io.emit('world:roster', roster());
-    console.log(`[enter] ${result.player.name}（${result.player.role}）${result.isNew ? '新生' : '回归'}，在线 ${world.state.players.size}`);
+    console.log(`[enter] ${result.player.name}（${result.player.role}）${result.isNew ? '新生' : '回归'}，在线 ${roster().filter(p => p.online).length} / 角色 ${roster().length}`);
     if (typeof ack === 'function') ack({ ok: true, isNew: result.isNew, playerId: result.player.id });
   });
 
@@ -153,7 +157,7 @@ io.on('connection', (socket) => {
     const holder = playerId ? world.state.players.get(playerId) : null;
     if (playerId && (!holder || holder.socket === socket)) {
       const p = world.leaveWorld(playerId);
-      if (p) console.log(`[-] ${p.name} 离开世界（角色已保存），在线 ${world.state.players.size}`);
+      if (p) console.log(`[-] ${p.name} 离开世界（角色留世托管），在线 ${roster().filter(x => x.online).length} / 角色 ${roster().length}`);
       io.emit('world:roster', roster());
     }
   });
@@ -162,7 +166,9 @@ io.on('connection', (socket) => {
 function roster() {
   return [...world.state.players.values()].map(p => ({
     id: p.id, name: p.name, role: p.role,
-    x: Math.round(p.x), y: Math.round(p.y)
+    x: Math.round(p.x), y: Math.round(p.y),
+    online: !!p.online,
+    caretakerMode: p.online ? null : (p.caretaker?.mode || null)
   }));
 }
 
@@ -182,7 +188,10 @@ setInterval(() => {
       sock.emit('world:report', { ...e.report, life: e.life, marks: e.marks });
     }
   }
-  if (events.length) io.emit('world:roster', roster());
+  // 离线角色托管推进（归洞/补给/休息，1:1 真实时间）
+  world.tickCaretaker(5000);
+  // 托管角色位置持续变化，广播全员（含在线/离线状态）
+  io.emit('world:roster', roster());
 }, 5000);
 
 // 每分钟：生存消耗 + 食物生命周期 + 兽群游荡/惊逃/迁徙 + 存档
@@ -199,7 +208,7 @@ server.listen(PORT, HOST, () => {
   console.log(`The Mud on Stone｜石上泥痕 服务已启动（共享世界模式）`);
   console.log(`监听: http://${HOST}:${PORT}`);
   console.log(`本地访问: http://localhost:${PORT}`);
-  console.log(`资源点: ${world.state.resources.length} 个；兽群: ${fauna.state.herds.length} 个；在线: ${world.state.players.size} 人`);
+  console.log(`资源点: ${world.state.resources.length} 个；兽群: ${fauna.state.herds.length} 个；角色: ${world.state.players.size} 名（含离线托管）`);
 });
 
 // ============ 优雅关闭：存档 ============

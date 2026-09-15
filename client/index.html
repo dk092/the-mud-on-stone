@@ -48,68 +48,74 @@
     </div>
   </div>
 
-  <!-- 主区：左 经验地图 / 右 文字终端 -->
+  <!-- 主区：文字终端为主界面 -->
   <main class="main-grid">
-    <!-- 左：经验地图（只显示你记录过的内容） -->
-    <section class="canvas-section">
+    <section class="panel terminal-panel main-terminal">
+      <div class="terminal-header">
+        <h3 class="panel-title">荒原记事</h3>
+        <!-- 自身生存状态（托管系统给出感受描述，无数值） -->
+        <div class="life-status" id="life-status" hidden>
+          <span class="life-label">族人状态</span>
+          <span class="life-overall" id="life-overall">状态尚可</span>
+          <span class="life-tags">
+            <span id="life-hunger">饱腹</span>
+            <span id="life-thirst">口舌润泽</span>
+            <span id="life-fatigue">精神饱满</span>
+            <span id="life-temperature">凉爽宜人</span>
+          </span>
+        </div>
+      </div>
+      <div class="terminal" id="terminal"></div>
+      <!-- 途中发现的决断 -->
+      <div class="explore-confirm" id="explore-confirm" hidden>
+        <p id="confirm-text"></p>
+        <div class="confirm-buttons" id="confirm-buttons"></div>
+      </div>
+      <!-- 指令输入 -->
+      <div class="command-input">
+        <span class="prompt-mark">&gt;</span>
+        <input type="text" id="command-text" maxlength="100" placeholder="输入指令，如：观察 / 向东走1小时 托管 目的找水" />
+        <button id="btn-command" type="button">行动</button>
+      </div>
+      <!-- 快捷指令 -->
+      <div class="quick-commands">
+        <button data-cmd="观察">观察</button>
+        <button data-cmd="采集">采集</button>
+        <button data-cmd="饮水">饮水</button>
+        <button data-cmd="记录">记录</button>
+        <button data-cmd="停止">停止</button>
+        <button data-cmd="帮助">帮助</button>
+      </div>
+      <div class="quick-commands">
+        <button data-cmd="向东走30分钟 托管 目的找水">东行半时</button>
+        <button data-cmd="向南走30分钟 托管 目的探索">南行半时</button>
+        <button data-cmd="向西走30分钟 托管 目的找食物">西行半时</button>
+        <button data-cmd="向北走30分钟 托管 目的探索">北行半时</button>
+      </div>
+    </section>
+  </main>
+
+  <!-- 右下角小地图（平时收起，点击展开） -->
+  <div class="mini-map" id="mini-map" title="岩壁刻痕 · 点击或按 M 展开">
+    <div id="mini-map-holder" class="mini-map-holder"><canvas id="canvas" width="800" height="500"></canvas></div>
+    <div class="mini-map-caption">岩壁刻痕 <kbd>M</kbd> · <span id="roster-count">同行族人 0</span></div>
+  </div>
+
+  <!-- 展开的大地图遮罩（Esc / 点击空白关闭） -->
+  <div class="map-overlay" id="map-overlay" hidden>
+    <div class="map-modal">
       <div class="section-header">
         <h3>岩壁刻痕 · 你的经验地图</h3>
-        <span class="hint">唯有你亲手记录的发现，才会留在这里</span>
+        <span class="hint">唯有你亲手记录的发现，才会留在这里（Esc 关闭）</span>
       </div>
-      <!-- 自身生存状态（托管系统给出感受描述，无数值） -->
-      <div class="life-status" id="life-status" hidden>
-        <span class="life-label">族人状态</span>
-        <span class="life-overall" id="life-overall">状态尚可</span>
-        <span class="life-tags">
-          <span id="life-hunger">饱腹</span>
-          <span id="life-thirst">口舌润泽</span>
-          <span id="life-fatigue">精神饱满</span>
-          <span id="life-temperature">凉爽宜人</span>
-        </span>
-      </div>
-      <canvas id="canvas" width="800" height="500"></canvas>
+      <div id="map-canvas-holder" class="map-canvas-holder"></div>
       <div class="map-legend">
         <span><i class="dot dot-self"></i>你</span>
         <span><i class="dot dot-confirmed"></i>已确认</span>
         <span><i class="dot dot-suspected"></i>存疑</span>
-        <span class="muted" id="roster-count">荒原上同行的族人：0</span>
       </div>
-    </section>
-
-    <!-- 右：文字终端（一切交互在此发生） -->
-    <aside class="side-panel">
-      <section class="panel terminal-panel">
-        <h3 class="panel-title">荒原记事</h3>
-        <div class="terminal" id="terminal"></div>
-        <!-- 途中发现的决断 -->
-        <div class="explore-confirm" id="explore-confirm" hidden>
-          <p id="confirm-text"></p>
-          <div class="confirm-buttons" id="confirm-buttons"></div>
-        </div>
-        <!-- 指令输入 -->
-        <div class="command-input">
-          <span class="prompt-mark">&gt;</span>
-          <input type="text" id="command-text" maxlength="100" placeholder="输入指令，如：观察 / 向东走1小时 托管 目的找水" />
-          <button id="btn-command" type="button">行动</button>
-        </div>
-        <!-- 快捷指令 -->
-        <div class="quick-commands">
-          <button data-cmd="观察">观察</button>
-          <button data-cmd="采集">采集</button>
-          <button data-cmd="饮水">饮水</button>
-          <button data-cmd="记录">记录</button>
-          <button data-cmd="停止">停止</button>
-          <button data-cmd="帮助">帮助</button>
-        </div>
-        <div class="quick-commands">
-          <button data-cmd="向东走30分钟 托管 目的找水">东行半时</button>
-          <button data-cmd="向南走30分钟 托管 目的探索">南行半时</button>
-          <button data-cmd="向西走30分钟 托管 目的找食物">西行半时</button>
-          <button data-cmd="向北走30分钟 托管 目的探索">北行半时</button>
-        </div>
-      </section>
-    </aside>
-  </main>
+    </div>
+  </div>
 
   <!-- Socket.IO 客户端（由服务端 /socket.io/ 路径提供） -->
   <script src="/socket.io/socket.io.js"></script>

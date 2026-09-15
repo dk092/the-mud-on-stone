@@ -1,6 +1,7 @@
 // world.js - 全局共享世界（无房间）
 // 所有玩家共享同一片荒原：资源（含食物生命周期）、兽群（位置/迁徙全局共享）、全局生态
 // 玩家以文字指令行动；具象信息全部文本化，玩家主动"记录"才永久写入个人经验地图
+// 玩家下线 ≠ 角色下线：角色留在世界中由 caretaker 托管（归洞/补给/休息，1:1 真实时间）
 // 持久化：.data/world/resources.json（全局资源）+ .data/world/players/<id>.json（角色）
 
 const fs = require('fs');
@@ -8,6 +9,7 @@ const path = require('path');
 const life = require('./life');
 const explore = require('./explore');
 const fauna = require('./fauna');
+const caretaker = require('./caretaker');
 
 // ============ 常量 ============
 const CANVAS_W = 800;
@@ -130,6 +132,11 @@ function savePlayer(player) {
     id: player.id, name: player.name, role: player.role,
     x: player.x, y: player.y,
     life: player.life, marks: player.marks,
+    task: player.task || null,
+    online: !!player.online,
+    offlineSince: player.offlineSince || null,
+    offlineSnapshot: player.offlineSnapshot || null,
+    caretaker: player.caretaker || null,
     pendingNotices: player.pendingNotices || [],
     createdAt: player.createdAt, lastSeen: Date.now()
   };
@@ -237,17 +244,8 @@ function generatePlayerId() {
 }
 
 function globalDedupeName(name) {
+  // state.players 含全部角色（在线 + 离线托管 + 重启加载），一人一名在此查重即可
   const used = new Set([...state.players.values()].map(p => p.name));
-  // 离线角色的名字同样算占用——一人一名，杜绝新生角色冒同名
-  try {
-    for (const f of fs.readdirSync(PLAYERS_DIR)) {
-      if (!f.endsWith('.json')) continue;
-      try {
-        const data = JSON.parse(fs.readFileSync(path.join(PLAYERS_DIR, f), 'utf8'));
-        if (data.name) used.add(data.name);
-      } catch { /* 跳过损坏存档 */ }
-    }
-  } catch { /* 目录尚未创建 */ }
   if (!used.has(name)) return name;
   let i = 2;
   while (used.has(name + '_' + i)) i++;
@@ -255,43 +253,30 @@ function globalDedupeName(name) {
 }
 
 /**
- * 玩家进入世界（建立角色 / 角色回归）
+ * 玩家进入世界（建立角色 / 重连顶替 / 离线托管回归）
  * @returns {{ok:boolean, isNew:boolean, player:object, report:object, notices:Array, briefing:object}}
  */
 function enterWorld(socket, { playerId, name, role } = {}) {
-  let saved = null;
-  if (playerId) {
-    saved = loadPlayer(playerId);
-    if (saved && state.players.has(saved.id)) {
-      // 同角色已在线（重连/多标签页顶替）：旧连接解除角色绑定，
-      // 避免旧标签页关闭时 disconnect 把仍在线的角色存档移除
-      const old = state.players.get(saved.id);
-      if (old.socket?.data) old.socket.data.playerId = null;
-      old.socket = socket;
-      return { ok: true, isNew: false, player: publicPlayer(old), report: observe(old.id).report, notices: [], reconnected: true };
+  // 1) 世界中已有该角色：在线重连（顶替旧连接）或离线托管中（回归）
+  if (playerId && state.players.has(playerId)) {
+    const exist = state.players.get(playerId);
+    if (exist.online) {
+      // 重连/多标签页顶替：旧连接解除角色绑定，避免旧连接断开时误触离场
+      if (exist.socket?.data) exist.socket.data.playerId = null;
+      exist.socket = socket;
+      return { ok: true, isNew: false, player: publicPlayer(exist), report: observe(exist.id).report, notices: [], reconnected: true };
     }
-  }
-
-  let player;
-  let isNew = false;
-  const notices = [];
-
-  if (saved) {
-    // 回归：补算离线生存消耗
-    const offlineMs = Date.now() - (saved.lastSeen || Date.now());
-    const before = life.snapshot(saved.life);
-    life.tickLife(saved.life, offlineMs);
-    player = {
-      ...saved,
-      socket,
-      marks: saved.marks || { confirmed: [], suspected: [], path: [] },
-      pendingConfirm: null,
-      task: null,
-      pendingNotices: []
-    };
-    // 对比已记录食物资源的状态变化，生成离线变迁提醒；回写 foodState 防止重复提醒
+    // 离线回归：收回托管，位置保持在托管期间的真实落点
+    const offlineMs = Date.now() - (exist.offlineSince || exist.lastSeen || Date.now());
+    exist.caretaker = null;
+    exist.task = null;
+    exist.pendingConfirm = null;
+    exist.online = true;
+    exist.socket = socket;
+    // 对比已记录食物资源的状态变化，生成变迁提醒；回写 foodState 防止重复提醒
+    const notices = [];
     let foodStateChanged = false;
-    for (const m of player.marks.confirmed) {
+    for (const m of exist.marks.confirmed) {
       const res = state.resources.find(r => r.id === m.id);
       if (res?.lifeCycle && m.foodState && m.foodState !== res.lifeCycle.state) {
         const info = describeFoodState(res);
@@ -300,8 +285,43 @@ function enterWorld(socket, { playerId, name, role } = {}) {
         foodStateChanged = true;
       }
     }
+    const briefing = life.generateBriefing(exist.life, {
+      offlineMs, name: exist.name, before: exist.offlineSnapshot || null
+    });
+    exist.offlineSince = null;
+    exist.offlineSnapshot = null;
+    if (foodStateChanged) savePlayer(exist);
+    console.log(`[enter] ${exist.name} 从荒原回归（托管 ${life.formatDuration(offlineMs)}），在线 ${onlineCount()}`);
+    return {
+      ok: true, isNew: false, player: publicPlayer(exist),
+      report: observe(exist.id).report, notices, briefing
+    };
+  }
+
+  // 2) 存档存在但内存缺失（兜底：正常情况下 init 已加载全员）
+  let saved = playerId ? loadPlayer(playerId) : null;
+
+  let player;
+  let isNew = false;
+  const notices = [];
+
+  if (saved) {
+    // 兜底回归：按存档重建并一次性补算离线代谢
+    const offlineMs = Date.now() - (saved.lastSeen || Date.now());
+    life.tickLife(saved.life, offlineMs);
+    player = {
+      ...saved,
+      online: true,
+      socket,
+      marks: saved.marks || { confirmed: [], suspected: [], path: [] },
+      pendingConfirm: null,
+      task: null,
+      caretaker: null,
+      offlineSince: null,
+      offlineSnapshot: null,
+      pendingNotices: []
+    };
     state.players.set(player.id, player);
-    if (foodStateChanged) savePlayer(player);
   } else {
     // 新角色：独立从其他部落出来探索，随机落在野外
     isNew = true;
@@ -316,7 +336,11 @@ function enterWorld(socket, { playerId, name, role } = {}) {
       marks: { confirmed: [], suspected: [], path: [] },
       pendingConfirm: null,
       task: null,
+      caretaker: null,
+      offlineSince: null,
+      offlineSnapshot: null,
       pendingNotices: [],
+      online: true,
       createdAt: Date.now(),
       lastSeen: Date.now(),
       socket
@@ -340,18 +364,27 @@ function enterWorld(socket, { playerId, name, role } = {}) {
 }
 
 /**
- * 离开世界（断线）：保存角色，位置保留
+ * 玩家下线（角色不下线）：留在世界由托管接管（归洞/补给/休息）
  */
 function leaveWorld(playerId) {
   const player = state.players.get(playerId);
-  if (!player) return null;
-  player.task = null;
-  player.pendingConfirm = null;
+  if (!player || !player.online) return null;
+  player.online = false;
   player.socket = null;
+  player.pendingConfirm = null;
   player.lastSeen = Date.now();
+  player.offlineSince = Date.now();
+  player.offlineSnapshot = life.snapshot(player.life);
+  caretaker.start(player);
   savePlayer(player);
-  state.players.delete(playerId);
   return player;
+}
+
+/** 当前在线（真人接管中）角色数 */
+function onlineCount() {
+  let n = 0;
+  for (const p of state.players.values()) if (p.online) n++;
+  return n;
 }
 
 function publicPlayer(p) {
@@ -580,7 +613,143 @@ function taskView(t) {
 }
 
 /**
- * 确认途中发现：继续 / 采集 / 饮水 / 记录 / 停止
+ * 托管任务推进（5 秒 tick）
+ * 在线角色：途中发现暂停请示；离线角色：托管自动绕行，抵达后交还 caretaker
+ */
+function tickTasks() {
+  const now = Date.now();
+  const events = [];
+  for (const player of state.players.values()) {
+    const task = player.task;
+    if (!task || task.status !== 'moving') continue;
+    const offline = !player.online;
+    const elapsed = now - task.startedAt;
+    const progress = Math.min(1, elapsed / task.durationMs);
+
+    const dir = explore.DIRECTIONS[task.direction];
+    const len = Math.sqrt(dir.dx ** 2 + dir.dy ** 2);
+    const total = Math.sqrt((task.endX - task.startX) ** 2 + (task.endY - task.startY) ** 2);
+    player.x = clamp(task.startX + (dir.dx / len) * total * progress, 0, CANVAS_W);
+    player.y = clamp(task.startY + (dir.dy / len) * total * progress, 0, CANVAS_H);
+    // 每 5 秒 tick 累积少量疲劳（修复：此前误加 5000 导致一步耗尽）
+    life.addFatigue(player.life, 0.05);
+    player.life.inShelter = false;
+
+    // 路径发现
+    const found = explore.checkPathEvents(task.startX, task.startY, player.x, player.y, state.resources, task.foundIds);
+    if (found.length) {
+      const res = found[0];
+      task.foundIds.push(res.id);
+      if (offline) {
+        // 托管不停留：绕开继续赶路，写入育婴日志供回归简报回放
+        life.recordLifeEvent(player.life, 'event', `途中发现「${res.name}」，没有停留，继续赶路。`);
+      } else {
+        task.status = 'paused';
+        player.pendingConfirm = { resourceId: res.id };
+        const info = FOOD_TYPES.has(res.subtype) ? describeFoodState(res) : null;
+        events.push({
+          player, type: 'event',
+          discovery: {
+            id: res.id, name: res.name, subtype: res.subtype,
+            hint: info?.label || explore.describeDiscovery(res).hint,
+            choices: ['继续', '记录', res.subtype === 'spring' ? '饮水' : (info?.canHarvest ? '采集' : null), '停止'].filter(Boolean)
+          }
+        });
+      }
+    }
+
+    // 路径发现：兽群遭遇（与资源互斥，同一 tick 先报资源）
+    if (!found.length) {
+      const herds = fauna.checkPathEvents(task.startX, task.startY, player.x, player.y, task.foundIds);
+      if (herds.length) {
+        const hit = herds[0];
+        task.foundIds.push(hit.id);
+        if (offline) {
+          life.recordLifeEvent(player.life, 'event', `途中望见「${hit.herd.name}」，保持距离绕开。`);
+        } else {
+          task.status = 'paused';
+          player.pendingConfirm = { herdId: hit.id };
+          events.push({
+            player, type: 'event',
+            discovery: {
+              id: hit.id, name: hit.herd.name, subtype: 'herd',
+              hint: fauna.sightHint(hit.herd),
+              // 围猎为多玩家协作玩法，本轮单人遭遇只能绕行或停下（下一轮文字化围猎接回）
+              choices: ['继续', '停止']
+            }
+          });
+        }
+      }
+    }
+
+    // 赶路日志（仅在线玩家推送）
+    if (!offline) {
+      const logKey = Math.floor(progress * 4);
+      if (logKey > task.lastLogKey && progress < 1) {
+        task.lastLogKey = logKey;
+        events.push({ player, type: 'log', logs: explore.generateTravelLog(progress, task.direction, task.distanceMeters, elapsed) });
+      }
+    }
+
+    if (progress >= 1) {
+      player.task = null;
+      appendPathMark(player);
+      if (offline) {
+        // 留下的托管任务执行完毕 → 归洞
+        caretaker.onTaskDone(player);
+        life.recordLifeEvent(player.life, 'event', '抵达目的地。');
+        savePlayer(player);
+      } else {
+        savePlayer(player);
+        events.push({ player, type: 'arrived', distanceMeters: task.distanceMeters, ...observe(player.id) });
+      }
+    }
+  }
+  return events;
+}
+
+// ============ 离线托管推进（5 秒 tick） ============
+/** 托管饮水回调：到达泉眼后补满润泽（写入育婴日志） */
+function caretakerDrink(playerId, resId) {
+  const player = state.players.get(playerId);
+  const res = state.resources.find(r => r.id === resId);
+  if (!player || !res || res.subtype !== 'spring') return;
+  life.drink(player.life, Math.max(0, 100 - player.life.thirst));
+}
+
+/** 托管采食回调：到达浆果丛后吃到七成饱或采空为止（规则与玩家采集一致） */
+function caretakerEat(playerId, resId) {
+  const player = state.players.get(playerId);
+  const res = state.resources.find(r => r.id === resId);
+  if (!player || !res || res.subtype !== 'berry') return;
+  let guard = 0;
+  while (player.life.hunger < 70 && res.stock > 0 && guard++ < 10) {
+    res.stock--;
+    life.feed(player.life, 15);
+    if (res.stock <= 0) {
+      res.lifeCycle.state = 'depleted';
+      res.lifeCycle.since = Date.now();
+      res.lifeCycle.nextAt = Date.now() + BERRY_RECOVER_MS * TIME_SCALE;
+      saveResources();
+    }
+  }
+}
+
+/** 每 5 秒推进所有离线托管角色 */
+function tickCaretaker(dtMs = 5000) {
+  const ctx = {
+    get resources() { return state.resources; },
+    drinkAt: caretakerDrink,
+    eatAt: caretakerEat
+  };
+  for (const p of state.players.values()) {
+    if (p.online) continue;
+    caretaker.step(p, dtMs, ctx);
+  }
+}
+
+/**
+ * 途中发现的决断（继续 / 记录 / 采集 / 饮水 / 停止）
  */
 function confirmEvent(playerId, choice) {
   const player = state.players.get(playerId);
@@ -635,79 +804,6 @@ function confirmEvent(playerId, choice) {
   return { ok: true, message, ...observe(playerId) };
 }
 
-// ============ 托管任务推进（5 秒 tick） ============
-function tickTasks() {
-  const now = Date.now();
-  const events = [];
-  for (const player of state.players.values()) {
-    const task = player.task;
-    if (!task || task.status !== 'moving') continue;
-    const elapsed = now - task.startedAt;
-    const progress = Math.min(1, elapsed / task.durationMs);
-
-    const dir = explore.DIRECTIONS[task.direction];
-    const len = Math.sqrt(dir.dx ** 2 + dir.dy ** 2);
-    const total = Math.sqrt((task.endX - task.startX) ** 2 + (task.endY - task.startY) ** 2);
-    player.x = clamp(task.startX + (dir.dx / len) * total * progress, 0, CANVAS_W);
-    player.y = clamp(task.startY + (dir.dy / len) * total * progress, 0, CANVAS_H);
-    life.addFatigue(player.life, 5000);
-    player.life.inShelter = false;
-
-    // 路径发现
-    const found = explore.checkPathEvents(task.startX, task.startY, player.x, player.y, state.resources, task.foundIds);
-    if (found.length) {
-      const res = found[0];
-      task.foundIds.push(res.id);
-      task.status = 'paused';
-      player.pendingConfirm = { resourceId: res.id };
-      const info = FOOD_TYPES.has(res.subtype) ? describeFoodState(res) : null;
-      events.push({
-        player, type: 'event',
-        discovery: {
-          id: res.id, name: res.name, subtype: res.subtype,
-          hint: info?.label || explore.describeDiscovery(res).hint,
-          choices: ['继续', '记录', res.subtype === 'spring' ? '饮水' : (info?.canHarvest ? '采集' : null), '停止'].filter(Boolean)
-        }
-      });
-    }
-
-    // 路径发现：兽群遭遇（与资源互斥，同一 tick 先报资源）
-    if (!found.length) {
-      const herds = fauna.checkPathEvents(task.startX, task.startY, player.x, player.y, task.foundIds);
-      if (herds.length) {
-        const hit = herds[0];
-        task.foundIds.push(hit.id);
-        task.status = 'paused';
-        player.pendingConfirm = { herdId: hit.id };
-        events.push({
-          player, type: 'event',
-          discovery: {
-            id: hit.id, name: hit.herd.name, subtype: 'herd',
-            hint: fauna.sightHint(hit.herd),
-            // 围猎为多玩家协作玩法，本轮单人遭遇只能绕行或停下（下一轮文字化围猎接回）
-            choices: ['继续', '停止']
-          }
-        });
-      }
-    }
-
-    // 赶路日志
-    const logKey = Math.floor(progress * 4);
-    if (logKey > task.lastLogKey && progress < 1) {
-      task.lastLogKey = logKey;
-      events.push({ player, type: 'log', logs: explore.generateTravelLog(progress, task.direction, task.distanceMeters, elapsed) });
-    }
-
-    if (progress >= 1) {
-      player.task = null;
-      appendPathMark(player);
-      savePlayer(player);
-      events.push({ player, type: 'arrived', distanceMeters: task.distanceMeters, ...observe(player.id) });
-    }
-  }
-  return events;
-}
-
 // 每分钟保存所有在线玩家
 function flushOnlinePlayers() {
   for (const p of state.players.values()) savePlayer(p);
@@ -719,6 +815,38 @@ function init() {
   ensureDirs();
   restoreResources();
   fauna.init();
+  loadAllPlayers();
+}
+
+/**
+ * 加载全部角色存档（玩家下线 ≠ 角色下线）：
+ *   - online=false 的角色留在世界中，由 caretaker 接管（重启后恢复托管）
+ *   - 离线期间的代谢按存档时间一次性补算
+ */
+function loadAllPlayers() {
+  ensureDirs();
+  let loaded = 0;
+  for (const f of fs.readdirSync(PLAYERS_DIR)) {
+    if (!f.endsWith('.json')) continue;
+    let saved;
+    try { saved = JSON.parse(fs.readFileSync(path.join(PLAYERS_DIR, f), 'utf8')); }
+    catch { continue; }
+    if (!saved?.id || state.players.has(saved.id)) continue;
+    const online = !!saved.online;
+    if (!online) {
+      // 离线补算代谢（洞内/露天由存档 inShelter 决定）
+      const offlineMs = Date.now() - (saved.offlineSince || saved.lastSeen || Date.now());
+      life.tickLife(saved.life, offlineMs);
+      saved.online = false;
+      saved.socket = null;
+      saved.pendingConfirm = null;
+      saved.task = saved.task || null;
+      caretaker.start(saved);
+    }
+    state.players.set(saved.id, saved);
+    loaded++;
+  }
+  if (loaded) console.log(`[world] 已加载 ${loaded} 名角色存档（含离线托管中角色）`);
 }
 
 module.exports = {
@@ -727,7 +855,7 @@ module.exports = {
   CANVAS_W, CANVAS_H,
   enterWorld, leaveWorld, observe,
   command, confirmEvent, cancelTask,
-  tickTasks, advanceResources, flushOnlinePlayers,
+  tickTasks, tickCaretaker, advanceResources, flushOnlinePlayers,
   describeFoodState,
   saveResources, savePlayer
 };

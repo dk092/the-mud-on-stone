@@ -26,6 +26,10 @@ const els = {
   rosterCount: $('roster-count'),
   canvas: $('canvas'),
   terminal: $('terminal'),
+  miniMap: $('mini-map'),
+  mapOverlay: $('map-overlay'),
+  miniMapHolder: $('mini-map-holder'),
+  mapCanvasHolder: $('map-canvas-holder'),
   exploreConfirm: $('explore-confirm'),
   confirmText: $('confirm-text'),
   confirmButtons: $('confirm-buttons'),
@@ -165,6 +169,38 @@ function drawMap() {
   ctx.stroke();
 }
 
+// ============ 小地图 / 大地图切换 ============
+// 地图不是主界面：平时右下角小窗，点击或按 M 展开，Esc / 点击空白关闭
+function openMap() {
+  if (els.mapOverlay.hidden === false) return;
+  els.mapOverlay.hidden = false;
+  els.mapCanvasHolder.appendChild(els.canvas);   // 移动同一个 canvas 到大图容器
+  drawMap();
+}
+function closeMap() {
+  if (els.mapOverlay.hidden) return;
+  els.mapOverlay.hidden = true;
+  els.miniMapHolder.appendChild(els.canvas);     // 移回小窗
+  drawMap();
+}
+function toggleMap() {
+  if (els.mapOverlay.hidden) openMap(); else closeMap();
+}
+els.miniMap.addEventListener('click', openMap);
+els.mapOverlay.addEventListener('click', (e) => {
+  if (e.target === els.mapOverlay) closeMap();
+});
+document.addEventListener('keydown', (e) => {
+  const tag = document.activeElement?.tagName;
+  const typing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+  if ((e.key === 'm' || e.key === 'M') && !typing) {
+    e.preventDefault();
+    toggleMap();
+  } else if (e.key === 'Escape' && !els.mapOverlay.hidden) {
+    closeMap();
+  }
+});
+
 // ============ Socket ============
 function connect() {
   socket = io({ reconnection: true, reconnectionAttempts: 10, reconnectionDelay: 1500 });
@@ -255,9 +291,14 @@ function connect() {
     termAdd(esc(notice.text), 'notice');
   });
 
-  // 在线名册
+  // 全员名册（在线 + 离线托管角色）
   socket.on('world:roster', (list) => {
-    els.rosterCount.textContent = `荒原上同行的族人：${list.length}`;
+    const online = list.filter(p => p.online);
+    const offline = list.length - online.length;
+    const others = online.filter(p => p.id !== me?.id).length;
+    els.rosterCount.textContent = offline > 0
+      ? `同行 ${others}人 · 洞中休憩 ${offline}人`
+      : `同行族人 ${others}人`;
     if (me) {
       const self = list.find(p => p.id === me.id);
       if (self) { me.x = self.x; me.y = self.y; drawMap(); }
