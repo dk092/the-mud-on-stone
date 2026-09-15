@@ -51,7 +51,9 @@ const els = {
   lifeHunger: $('life-hunger'),
   lifeThirst: $('life-thirst'),
   lifeFatigue: $('life-fatigue'),
-  lifeTemperature: $('life-temperature')
+  lifeTemperature: $('life-temperature'),
+  ecologyIndicator: $('ecology-indicator'),
+  ecologyMood: $('ecology-mood')
 };
 const ctx = els.canvas ? els.canvas.getContext('2d') : null;
 
@@ -349,6 +351,10 @@ function connectSocket() {
     }
     // 同步围猎对局快照（未开始时为 null）
     huntState = snapshot.hunt || null;
+    // 同步全局象群情绪（对局快照中携带，无对局时用上次 fetch 的值）
+    if (huntState && huntState.herdMoodName) {
+      updateEcologyMood(huntState.herdMoodName);
+    }
     renderRoomInfo(snapshot);
     renderActors(snapshot.actors || []);
     renderMessages(snapshot.messages || [], true);
@@ -597,6 +603,27 @@ function renderLife(actors) {
     (l.overall || '').indexOf('打颤') >= 0);
 }
 
+// 更新顶部象群情绪指示器（情绪越高颜色越警示）
+const MOOD_COLORS = { calm: '#8A9A7A', alert: '#C8B04E', resisting: '#C8763E', fleeing: '#C83E3E' };
+function updateEcologyMood(moodName) {
+  if (!moodName || !els.ecologyMood) return;
+  els.ecologyMood.textContent = moodName;
+  const moodKey = Object.keys(MOOD_COLORS).find(k => {
+    const map = { calm: '平静', alert: '警觉', resisting: '反抗', fleeing: '逃逸' };
+    return map[k] === moodName;
+  });
+  els.ecologyMood.style.color = MOOD_COLORS[moodKey] || '#8A9A7A';
+}
+
+// 启动时拉取全局生态状态
+async function fetchEcology() {
+  try {
+    const r = await fetch('/api/ecology');
+    const j = await r.json();
+    if (j.ok && j.ecology) updateEcologyMood(j.ecology.moodName);
+  } catch (e) { /* 忽略，room:state 会同步 */ }
+}
+
 function renderHunt() {
   // 未开始：隐藏 HUD，按钮复位
   if (!huntState) {
@@ -640,7 +667,7 @@ function renderHunt() {
   const guideMap = {
     scouting: '追踪者：沿兽群南迁方向找到足迹（椭圆足印），靠近按 E 侦查，需辨明 2 处。',
     preparing: '工匠：靠近陷阱坑按 E 布设；靠近灌木丛按 E 伪装。各完成 1 次。',
-    confronting: '全员：移动到象群附近（90 步内）按 F 或点「惊扰兽群」，共需 3 次。',
+    confronting: `全员：移动到象群附近（90 步内）按 F 或点「惊扰兽群」，共需 ${h.startleToSplit} 次（象群情绪：${h.herdMoodName || '平静'}）。`,
     finale: '收官中……'
   };
   els.huntGuide.textContent = ended
@@ -850,6 +877,7 @@ function init() {
   connectSocket();
   bindRoomUI();
   bindKeyboard();
+  fetchEcology(); // 拉取全局象群情绪状态
 }
 
 document.addEventListener('DOMContentLoaded', init);

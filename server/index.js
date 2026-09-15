@@ -10,6 +10,10 @@ const game = require('./game');
 const persist = require('./persist');
 const hunt = require('./hunt');
 const chronicle = require('./chronicle');
+const ecology = require('./ecology');
+
+// 注入全局生态模块到 hunt.js，使惊扰阈值随象群情绪动态变化
+hunt.setEcology(ecology);
 
 // ============ 应用初始化 ============
 const app = express();
@@ -120,16 +124,19 @@ function afterSettled(roomId, settled) {
     // 回填远征编号到对局状态（chronicle 内部生成编号）
     const entry = chronicle.processSuccessfulHunt(settled.replay);
     room.hunt.expeditionNo = entry.expeditionNo;
+    // 更新全局生态：狩猎成功 → 压力 +1，象群情绪可能升级
+    const eco = ecology.onHuntSuccess();
     io.to(roomId).emit('system:message', {
       id: 'm_' + Math.random().toString(36).slice(2, 10),
       type: 'system',
       from: null,
       fromKind: 'system',
-      text: `围猎成功！荒原第 ${entry.expeditionNo} 次远征载入史册，编年史记与四格岩画正在生成中……`,
+      text: `围猎成功！荒原第 ${entry.expeditionNo} 次远征载入史册，编年史记与四格岩画正在生成中……（象群情绪：${eco.moodName}，分割需 ${eco.startleThreshold} 次惊扰）`,
       ts: Date.now()
     });
   } else if (settled.result === 'failed' && settled.replay) {
     chronicle.logFailedHunt(settled.replay);
+    ecology.onHuntFail();
     io.to(roomId).emit('system:message', {
       id: 'm_' + Math.random().toString(36).slice(2, 10),
       type: 'system',
@@ -263,6 +270,11 @@ app.get('/api/chronicle/:id', (req, res) => {
   const entry = chronicle.getEntry(req.params.id);
   if (!entry) return res.status(404).json({ ok: false, error: 'not_found' });
   res.json({ ok: true, chronicle: entry });
+});
+
+// 全局生态状态（象群情绪、狩猎压力、惊扰阈值）
+app.get('/api/ecology', (req, res) => {
+  res.json({ ok: true, ecology: ecology.snapshot() });
 });
 
 // 外部 JSON 指令通道（预留 MediaPipe 真人动作 / 系统消息 / 调试用）

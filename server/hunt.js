@@ -29,12 +29,20 @@ const ROLE_NAMES = {
 const TRACKS_REQUIRED = 2;    // 侦查阶段所需足迹数
 const TRAPS_REQUIRED = 1;     // 筹备阶段所需已布设陷阱数
 const CAMOUFLAGE_REQUIRED = 1;// 筹备阶段所需伪装次数
-const STARTLE_TO_SPLIT = 3;   // 惊扰至兽群被分割所需次数
 const HERD_SIZE = 5;          // 象群规模（头）
 const EVENT_LOG_CAP = 200;    // 单局结构化事件上限
 
-// 兽群状态机：惊扰次数映射
-const HERD_STATES = ['calm', 'alert', 'panic', 'split'];
+// 兽群状态机：惊扰次数映射（扩展至 7 态，支持象群情绪升级后更多惊扰次数）
+// 平静期 3 次分割用前 4 态；警觉 4 次、反抗 5 次、逃逸 6 次依次往后取
+const HERD_STATES = ['calm', 'alert', 'nervous', 'panic', 'agitated', 'frantic', 'split'];
+
+// 生态模块：象群情绪决定惊扰分割阈值（全局动态）
+let _ecology = null;
+function getStartleThreshold() {
+  if (_ecology) return _ecology.getStartleThreshold();
+  // 兜底：未注入生态模块时默认 3 次
+  return 3;
+}
 
 // 生成足迹元素 id（对局临时元素）
 function genTrackId() {
@@ -260,8 +268,10 @@ function startleHerd(room, { actorId, actorName, actorKind, role }) {
   }
 
   hunt.startleCount += 1;
-  // 状态映射：初始 calm（0 次）→ 第1次 alert → 第2次 panic → 第3次 split
-  const idx = Math.min(hunt.startleCount, STARTLE_TO_SPLIT);
+  // 状态映射：惊扰次数 → 兽群状态；阈值由全局象群情绪动态决定
+  // 平静期 3 次分割，警觉 4 次，反抗 5 次，逃逸 6 次
+  const threshold = getStartleThreshold();
+  const idx = Math.min(hunt.startleCount, threshold);
   hunt.herd.state = HERD_STATES[idx];
   recordEvent(room, {
     type: 'startle',
@@ -412,8 +422,11 @@ function huntSnapshot(room) {
     trapsArmed: room ? countArmedTraps(room) : 0,
     camouflage: h.camouflage,
     startleCount: h.startleCount,
-    startleToSplit: STARTLE_TO_SPLIT,
-    startleRange: STARTLE_RANGE
+    startleToSplit: getStartleThreshold(),
+    startleRange: STARTLE_RANGE,
+    // 全局象群情绪（影响惊扰阈值）
+    herdMood: _ecology ? _ecology.getMood() : 'calm',
+    herdMoodName: _ecology ? _ecology.MOOD_NAMES[_ecology.getMood()] : '平静'
   };
 }
 
@@ -520,8 +533,13 @@ module.exports = {
   TRACKS_REQUIRED,
   TRAPS_REQUIRED,
   CAMOUFLAGE_REQUIRED,
-  STARTLE_TO_SPLIT,
   STARTLE_RANGE,
+  /**
+   * 注入全局生态模块（由 index.js 在启动时调用）
+   * 使 hunt.js 能读取象群情绪决定惊扰阈值
+   */
+  setEcology(eco) { _ecology = eco; },
+  getStartleThreshold,
   startHunt,
   noteInteraction,
   noteTrapArmed,
