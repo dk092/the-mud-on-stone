@@ -887,6 +887,10 @@ select {
   flex: 1;
   min-width: 56px;
 }
+/* 小地图悬浮右下角（fixed 218px）：视口不够宽时会盖住快捷指令行，让出安全区 */
+@media (max-width: 1450px) {
+  .quick-commands { padding-right: 240px; }
+}
 
 /* 地图图例 */
 .map-legend {

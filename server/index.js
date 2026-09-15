@@ -11,6 +11,7 @@ const ecology = require('./ecology');
 const world = require('./world');
 const fauna = require('./fauna');
 const life = require('./life');
+const explore = require('./explore');
 
 // ============ 应用初始化 ============
 const app = express();
@@ -111,7 +112,7 @@ io.on('connection', (socket) => {
     if (typeof ack === 'function') ack({ ok: true, isNew: result.isNew, playerId: result.player.id });
   });
 
-  // 文字指令：观察 / 向东走1小时 托管 / 采集 / 饮水 / 记录 / 停止 / 帮助
+  // 文字指令：观察 / 向东走1小时 托管 / 采集 / 捕鱼 / 搜索 / 说 / 记录 / 停止 / 帮助
   socket.on('player:command', ({ text } = {}, ack) => {
     const playerId = socket.data.playerId;
     if (!playerId) {
@@ -123,7 +124,9 @@ io.on('connection', (socket) => {
     if (result.help) socket.emit('world:help', result.help);
     if (result.message) socket.emit('world:message', { text: result.message });
     if (result.action === 'task_started') socket.emit('world:task_started', { task: result.task });
-    if (result.action === 'harvest' || result.action === 'drink' || result.action === 'record') {
+    // 聊天广播：说者本人也会收到自己的话（统一呈现）
+    if (result.action === 'chat') io.emit('world:chat', result.chat);
+    if (result.action === 'harvest' || result.action === 'drink' || result.action === 'record' || result.action === 'fish' || result.action === 'search') {
       io.emit('world:roster', roster());
     }
     if (typeof ack === 'function') ack(result);
@@ -194,13 +197,30 @@ setInterval(() => {
   io.emit('world:roster', roster());
 }, 5000);
 
-// 每分钟：生存消耗 + 食物生命周期 + 兽群游荡/惊逃/迁徙 + 存档
+// 每分钟：生存消耗 + 食物生命周期 + 兽群游荡/惊逃/迁徙 + 洞狼夜间巡逻 + 昼夜翻转 + 存档
+let lastNightState = null;
 setInterval(() => {
   for (const p of world.state.players.values()) {
     life.tickLife(p.life, 60 * 1000);
   }
   world.advanceResources(Date.now(), false);
   fauna.tick(Date.now(), [...world.state.players.values()]);
+  // 洞狼夜间警戒事件（文字事件，需玩家决断）
+  for (const hit of world.nightPatrol()) {
+    const sock = world.state.players.get(hit.playerId)?.socket;
+    if (sock) sock.emit('world:event', { discovery: hit.event });
+  }
+  // 昼夜翻转：给全体在线族人一句天色提示（真实钟点，18:00 入夜 / 06:00 天亮）
+  const nightNow = explore.isNight();
+  if (lastNightState !== null && lastNightState !== nightNow) {
+    io.emit('world:notice', {
+      type: 'daynight', ts: Date.now(),
+      text: nightNow
+        ? '【天色】太阳沉了下去，荒原暗了下来。夜里的世界只有二十步宽——火光和洞穴是仅有的亮处。'
+        : '【天色】东方泛起灰白，天亮了。你能看清五十步内的东西了。'
+    });
+  }
+  lastNightState = nightNow;
   world.flushOnlinePlayers();
 }, 60 * 1000);
 

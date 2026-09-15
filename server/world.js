@@ -27,17 +27,30 @@ const BERRY_RECOVER_MS = 3 * 24 * 3600 * 1000;   // 耗竭后 3 天重新结果
 const HARE_EATEN_RATE = 0.55;                    // 成熟后被野兔啃食概率（否则腐烂）
 
 // 参与生命周期的食物类型（后续可扩展：块根、野果等）
-const FOOD_TYPES = new Set(['berry']);
+const FOOD_TYPES = new Set(['berry', 'fish']);
+
+// 鱼汛周期：受惊散去后 2 小时回游（文字事件，无数值）
+const FISH_SCARED_MS = 2 * 3600 * 1000;
+
+// 灌木搜索冷却：同一片灌木被搜过后 1 小时内安静
+const BUSH_COOLDOWN_MS = 1 * 3600 * 1000;
+
+// suspected（道听途说）上限：超出淘汰最久未验证的一条
+const SUSPECTED_CAP = 50;
+
+// 洞狼夜间警戒：夜间洞外在线角色每分钟触发概率（文字事件，无战斗数值）
+const WOLF_EVENT_RATE = 0.08;
 
 // 资源中文名
 const RESOURCE_NAMES = {
   spring: '泉眼', berry: '浆果丛', flint: '燧石矿脉',
-  wood: '枯木堆', bush: '灌木丛', rock: '岩石', pit: '凹地', cave: '岩洞'
+  wood: '枯木堆', bush: '灌木丛', rock: '岩石', pit: '凹地', cave: '岩洞', fish: '鱼汛'
 };
 
 // ============ 世界状态 ============
 const state = {
   regions: [],
+  landmarks: [],  // 命名地标（探索点亮层：正式名亲到才点亮，听来只显示残片）
   resources: [],   // 全局共享资源点（含生命周期）
   players: new Map()  // 在线玩家 playerId -> player
 };
@@ -48,6 +61,7 @@ function loadMap() {
     const raw = JSON.parse(fs.readFileSync(path.join(__dirname, 'map.json'), 'utf8'));
     const regionLayer = raw.layers.find(l => l.name === 'regions');
     const elemLayer = raw.layers.find(l => l.name === 'elements');
+    const landmarkLayer = raw.layers.find(l => l.name === 'landmarks');
     const propsOf = (o) => {
       const p = {};
       for (const it of (o.properties || [])) p[it.name] = it.value;
@@ -55,7 +69,13 @@ function loadMap() {
     };
     state.regions = (regionLayer?.objects || []).map(o => {
       const p = propsOf(o);
-      return { id: o.id, name: o.name, type: o.type, x: o.x, y: o.y, width: o.width, height: o.height, color: p.color, tag: p.tag };
+      return { id: o.id, name: o.name, type: o.type, x: o.x, y: o.y, width: o.width, height: o.height, color: p.color, tag: p.tag,
+        elevation: p.elevation, water: p.water, landmarkDensity: p.landmark_density };
+    });
+    // 命名地标（白骨河谷、双乳丘…）：无交互功能，承担"先听说、后点亮"的探索成就层
+    state.landmarks = (landmarkLayer?.objects || []).map(o => {
+      const p = propsOf(o);
+      return { id: 'lm_' + o.id, subtype: 'landmark', name: o.name, fragment: p.fragment, desc: p.desc, x: o.x, y: o.y };
     });
     state.resources = (elemLayer?.objects || []).map(o => {
       const p = propsOf(o);
@@ -65,21 +85,27 @@ function loadMap() {
         subtype: o.type,
         type: p.element_type || 'terrain',
         name: o.name,
+        fragment: p.fragment || null,
         x: o.x, y: o.y,
         stock: Number(p.stock) || 0,
         maxStock: Number(p.max_stock) || 0
       };
       if (FOOD_TYPES.has(res.subtype)) {
-        // 食物：初始随机进入生命周期（多数处于生长期，少数成熟）
-        const ripeAt = Math.random() < 0.25
-          ? Date.now() + Math.floor(Math.random() * BERRY_RIPE_WIN_MS * TIME_SCALE)
-          : Date.now() + Math.floor((1 + Math.random() * 6) * 24 * 3600 * 1000 * TIME_SCALE);
-        res.lifeCycle = { state: 'growing', since: Date.now(), nextAt: ripeAt };
+        if (res.subtype === 'fish') {
+          // 鱼汛：初始都在游动，无自然消退（只有被惊扰才散）
+          res.lifeCycle = { state: 'active', since: Date.now(), nextAt: null };
+        } else {
+          // 浆果：初始随机进入生命周期（多数处于生长期，少数成熟）
+          const ripeAt = Math.random() < 0.25
+            ? Date.now() + Math.floor(Math.random() * BERRY_RIPE_WIN_MS * TIME_SCALE)
+            : Date.now() + Math.floor((1 + Math.random() * 6) * 24 * 3600 * 1000 * TIME_SCALE);
+          res.lifeCycle = { state: 'growing', since: Date.now(), nextAt: ripeAt };
+        }
       }
       if (res.type === 'trap') res.trapState = p.state || 'idle';
       return res;
     });
-    console.log(`[world] 地图加载：${state.resources.length} 个资源点，${state.regions.length} 个区域`);
+    console.log(`[world] 地图加载：${state.resources.length} 个资源点，${state.landmarks.length} 个命名地标，${state.regions.length} 个区域`);
   } catch (e) {
     console.error('[world] 地图加载失败：', e.message);
   }
@@ -153,6 +179,10 @@ function loadPlayer(id) {
 // growing（青果）→ ripe（成熟可采）→ eaten（野兔啃食）/ rotten（腐烂）/ depleted（采尽）→ growing
 function describeFoodState(res) {
   const s = res.lifeCycle?.state;
+  if (res.subtype === 'fish') {
+    if (s === 'active') return { state: 'active', label: '浅滩银光翻动，鱼群正在游弋', canHarvest: true };
+    return { state: 'scared', label: '鱼群受惊散了，水面上只剩气泡', canHarvest: false };
+  }
   switch (s) {
     case 'growing':  return { state: 'growing', label: '青果缀枝，尚不可食', canHarvest: false };
     case 'ripe':     return { state: 'ripe', label: `果实饱满，约 ${res.stock} 份可采`, canHarvest: true };
@@ -186,6 +216,13 @@ function advanceResources(now = Date.now(), silent = false) {
 function transitionResource(res, now) {
   const sc = TIME_SCALE;
   const lc = res.lifeCycle;
+  // 鱼汛：scared → 2 小时后回游（active 后不再自动跃迁，nextAt=null）
+  if (res.subtype === 'fish') {
+    lc.state = 'active';
+    lc.since = now;
+    lc.nextAt = null;
+    return;
+  }
   switch (lc.state) {
     case 'growing':
       lc.state = 'ripe';
@@ -327,13 +364,18 @@ function enterWorld(socket, { playerId, name, role } = {}) {
     isNew = true;
     const spawn = explore.randomSpawnPosition(CANVAS_W, CANVAS_H, CAVE_AREA);
     const finalName = globalDedupeName((name || '无名族人').trim().slice(0, 20));
+    const caveRes = state.resources.find(r => r.subtype === 'cave');
     player = {
       id: generatePlayerId(),
       name: finalName,
       role: ['scout', 'crafter', 'spearer', 'leader', 'member'].includes(role) ? role : 'member',
       x: spawn.x, y: spawn.y,
       life: life.createLifeState(),
-      marks: { confirmed: [], suspected: [], path: [] },
+      marks: {
+        confirmed: caveRes ? [{ id: caveRes.id, type: 'cave', x: caveRes.x, y: caveRes.y, name: caveRes.name, foodState: null, recordedAt: Date.now() }] : [],
+        suspected: [],
+        path: []
+      },
       pendingConfirm: null,
       task: null,
       caretaker: null,
@@ -397,6 +439,20 @@ function publicPlayer(p) {
 }
 
 // ============ 观察报告 ============
+/** 是否在岩洞庇护区内 */
+function inCave(x, y) {
+  return x >= CAVE_AREA.x && x <= CAVE_AREA.x + CAVE_AREA.width &&
+         y >= CAVE_AREA.y && y <= CAVE_AREA.y + CAVE_AREA.height;
+}
+
+/** 把"听来的传说"转为亲历确认（点亮全名），返回提示文案或 null */
+function confirmSuspected(player, id) {
+  const idx = player.marks.suspected.findIndex(m => m.id === id);
+  if (idx === -1) return null;
+  const [m] = player.marks.suspected.splice(idx, 1);
+  return `你认出来了——这就是${m.from ? `${m.from}说过的` : '传闻中的'}「${m.name}」。`;
+}
+
 /**
  * 观察当前位置可视范围（双层报告 + 食物周期 + 其他玩家踪迹）
  */
@@ -404,11 +460,32 @@ function observe(playerId) {
   const player = state.players.get(playerId);
   if (!player) return { report: { tactical: [], survival: [] } };
 
-  // 复用 explore 的基础报告（资源方位/地形/技巧）
-  const report = explore.generateVisibleReport(player.x, player.y, state.resources, state.regions);
+  const night = explore.isNight();
+  const shelter = player.life.inShelter || inCave(player.x, player.y);
 
-  // 追加：食物生命周期状态
-  const rangePx = explore.VISIBLE_RANGE_M / explore.PX_PER_METER * 2;
+  // 复用 explore 的基础报告（天色/资源方位/地形/技巧）
+  const report = explore.generateVisibleReport(player.x, player.y, state.resources, state.regions, { night, shelter });
+
+  const rangeM = explore.visibleRangeM({ night, shelter });
+  const rangePx = rangeM / explore.PX_PER_METER * 2;
+
+  // 命名地标：亲到可视范围内自动点亮（亲眼所见才算数）
+  for (const lm of state.landmarks) {
+    const d = explore.distancePx(player.x, player.y, lm.x + 8, lm.y + 8);
+    if (d > rangePx) continue;
+    if (!player.marks.confirmed.some(m => m.id === lm.id)) {
+      player.marks.confirmed.push({
+        id: lm.id, type: 'landmark', x: lm.x, y: lm.y, name: lm.name,
+        desc: lm.desc, foodState: null, recordedAt: Date.now()
+      });
+      const recognized = confirmSuspected(player, lm.id);
+      report.tactical.push(`方位 ${explore.angleToDirection(Math.atan2(lm.y + 8 - player.y, lm.x + 8 - player.x) * 180 / Math.PI)}：你来到了「${lm.name}」。${lm.desc || ''}`);
+      if (recognized) report.survival.push(recognized);
+      savePlayer(player);
+    }
+  }
+
+  // 追加：食物生命周期状态（已记录过的资源荣枯回写，驱动经验地图褪色/复亮）
   for (const res of state.resources) {
     if (!FOOD_TYPES.has(res.subtype)) continue;
     const d = explore.distancePx(player.x, player.y, res.x + 8, res.y + 8);
@@ -419,6 +496,12 @@ function observe(playerId) {
         report.tactical.push(`方位 ${dir}：${res.name}——${info.label}。`);
         if (info.state === 'ripe') report.survival.push('成熟浆果可立即采食；再拖可能被野兔啃光或烂掉。');
         if (info.state === 'eaten') report.survival.push('野兔粪便新鲜，说明附近有野兔活动——也是猎物线索。');
+        if (info.state === 'active' && res.subtype === 'fish') report.survival.push('正是下手的时机——退潮前用"捕鱼"试试。');
+      }
+      const mark = player.marks.confirmed.find(m => m.id === res.id);
+      if (mark && mark.foodState !== res.lifeCycle.state) {
+        mark.foodState = res.lifeCycle.state; // 褪色（此处已空）与复亮都靠这个字段
+        savePlayer(player);
       }
     }
   }
@@ -439,6 +522,11 @@ function observe(playerId) {
   const f = fauna.describeNearby(player.x, player.y);
   report.tactical.push(...f.tactical);
   report.survival.push(...f.survival);
+
+  // 追加：岩洞壁画（纯视觉装饰，不承担知识同步）
+  if (shelter) {
+    report.tactical.push('洞壁上画着历代族人的记号——手掌、奔鹿、曲折的河流。');
+  }
 
   return { report, life: life.describeLife(player.life), marks: player.marks };
 }
@@ -466,7 +554,14 @@ function command(playerId, text) {
   if (raw === '采集') return harvest(playerId);
   if (raw === '饮水') return drink(playerId);
   if (raw === '记录') return recordNearby(playerId);
+  if (raw === '捕鱼') return fishAt(playerId);
+  if (raw === '搜索' || raw === '搜索灌木') return searchBush(playerId);
   if (raw === '停止' || raw === '取消') return cancelTask(playerId);
+
+  // 聊天：「说 xxx」——族群口耳相传的唯一渠道（游戏机制不自动同步知识）
+  if (raw.startsWith('说') && raw.length > 1) {
+    return chat(playerId, raw.slice(1).trim());
+  }
 
   // 移动指令
   const cmd = explore.parseCommand(raw);
@@ -501,14 +596,17 @@ function command(playerId, text) {
 
 const HELP_TEXT = [
   '【可用指令】',
-  '观察 —— 查看周围约百步内的地形、水源、食物、足迹',
+  '观察 —— 查看周围的地形、水源、食物、足迹（夜间视野收窄，篝火旁变远）',
   '向东 走 1小时 托管 目的 找水 —— 按真实速度自动赶路（方向：东/南/西/北/东南等）',
   '采集 —— 采食附近成熟浆果',
+  '捕鱼 —— 在南境河湾/暖水潭捕鱼（鱼群受惊后会散去一段时间）',
+  '搜索 —— 搜索附近灌木，碰碰雪兔或獾的运气（有概率扑空）',
   '饮水 —— 饮用附近泉眼的水',
   '记录 —— 把附近发现永久刻入你的经验地图',
+  '说 xxx —— 对所有在线族人说话；你提到的地名，别人只当道听途说',
   '停止 —— 取消正在进行的托管行动',
   '帮助 —— 显示本指南',
-  '提示：食物有荣枯周期，兽群会迁徙；你不记录，世界不会替你记住。'
+  '提示：食物有荣枯周期，兽群会迁徙，入夜后有洞狼；你不记录，世界不会替你记住。'
 ].join('\n');
 
 function clamp(v, min, max) { return Math.max(min, Math.min(max, v)); }
@@ -593,6 +691,102 @@ function recordNearby(playerId) {
   };
 }
 
+/** 捕鱼：南境泉眼/河滩的限时采集动作（文字事件，无数值） */
+function fishAt(playerId) {
+  const player = state.players.get(playerId);
+  const rangePx = 15;
+  let target = null;
+  for (const res of state.resources) {
+    if (res.subtype !== 'fish') continue;
+    const d = explore.distancePx(player.x, player.y, res.x + 8, res.y + 8);
+    if (d <= rangePx && (!target || d < explore.distancePx(player.x, player.y, target.x + 8, target.y + 8))) target = res;
+  }
+  if (!target) return { ok: false, error: '附近没有可以下手的活水。鱼汛在南境的河湾与暖水潭。' };
+  if (target.lifeCycle?.state !== 'active') {
+    return { ok: false, error: '鱼群受惊还没回来，水面上只剩气泡。等一阵子再来。' };
+  }
+  // 捕到：补充饱腹；鱼群受惊散去（一段时间后回游）
+  player.life.hunger = Math.min(100, player.life.hunger + 20);
+  life.recordLifeEvent(player.life, 'feed', '在浅滩摸到几尾鱼，腥，但顶饿。');
+  target.lifeCycle.state = 'scared';
+  target.lifeCycle.since = Date.now();
+  target.lifeCycle.nextAt = Date.now() + FISH_SCARED_MS * TIME_SCALE;
+  saveResources();
+  savePlayer(player);
+  return {
+    ok: true, action: 'fish',
+    message: '你守在水边，趁鱼群翻起的间隙扑上去——摸到几尾活鱼，腥气重，但顶饿。水湾安静下来，鱼群散了。',
+    ...observe(playerId)
+  };
+}
+
+/** 搜索灌木：兔/獾概率事件（有概率失败；搜过一片灌木后要等它缓过来） */
+function searchBush(playerId) {
+  const player = state.players.get(playerId);
+  const rangePx = 15;
+  let target = null;
+  for (const res of state.resources) {
+    if (res.subtype !== 'bush') continue;
+    const d = explore.distancePx(player.x, player.y, res.x + 8, res.y + 8);
+    if (d <= rangePx && (!target || d < explore.distancePx(player.x, player.y, target.x + 8, target.y + 8))) target = res;
+  }
+  if (!target) return { ok: false, error: '附近没有灌木丛可搜索。' };
+  if (target.searchCooldownUntil && Date.now() < target.searchCooldownUntil) {
+    return { ok: false, error: '这片灌木刚刚被翻动过，惊魂未定——换个地方，或者晚些再来。' };
+  }
+  target.searchCooldownUntil = Date.now() + BUSH_COOLDOWN_MS * TIME_SCALE;
+  const roll = Math.random();
+  let message;
+  if (roll < 0.45) {
+    player.life.hunger = Math.min(100, player.life.hunger + 30);
+    life.recordLifeEvent(player.life, 'feed', '从灌木里逮住一只雪兔。');
+    message = '你屏住呼吸，猛地按进灌木深处——一只雪兔！挣扎的爪子划破了你的手背，但这顿饭稳了。';
+  } else if (roll < 0.6) {
+    player.life.hunger = Math.min(100, player.life.hunger + 40);
+    life.recordLifeEvent(player.life, 'feed', '刨出一头肥獾。');
+    message = '你循着土腥味刨开灌木根——一头肥獾！它咬了你一口，但你咬得更快。';
+  } else {
+    life.addFatigue(player.life, 0.3);
+    message = '你在灌木里翻了半天，只惊起几只飞虫。风声，只有风声。';
+  }
+  savePlayer(player);
+  return { ok: true, action: 'search', message, ...observe(playerId) };
+}
+
+/**
+ * 聊天：「说 xxx」广播给所有在线族人。
+ * 游戏机制不做知识同步：消息里提到的命名地标，对听者只是"道听途说"的灰色传说，
+ * 必须本人亲自走到跟前才会点亮。这符合旧石器时代的认知：没亲眼见过 = 不知道。
+ */
+function chat(playerId, text) {
+  const player = state.players.get(playerId);
+  if (!text) return { ok: false, error: '想说什么？（用法：说 东边三里有泉眼）' };
+  const payload = { from: player.name, text, ts: Date.now() };
+  // 传说播撒：文本中出现正式地名 → 其他在线者获得 suspected 残片
+  for (const other of state.players.values()) {
+    if (other.id === player.id) continue;
+    if (!other.online) continue;
+    for (const lm of state.landmarks) {
+      if (!text.includes(lm.name)) continue;
+      if (other.marks.confirmed.some(m => m.id === lm.id)) continue;   // 已亲历，无需传说
+      if (other.marks.suspected.some(m => m.id === lm.id)) continue;   // 已听过
+      other.marks.suspected.push({
+        id: lm.id, type: 'landmark', x: lm.x, y: lm.y,
+        name: lm.name, fragment: lm.fragment || lm.name,
+        from: player.name, heardAt: Date.now()
+      });
+      // suspected 上限 50：超出淘汰最久未验证的一条
+      while (other.marks.suspected.length > SUSPECTED_CAP) other.marks.suspected.shift();
+      other.socket?.emit('world:notice', {
+        type: 'rumor', ts: Date.now(),
+        text: `【道听途说】${player.name} 提到了「${lm.fragment || lm.name}」。亲眼看过后它才会留在你的地图上。`
+      });
+      savePlayer(other);
+    }
+  }
+  return { ok: true, action: 'chat', chat: payload };
+}
+
 function cancelTask(playerId) {
   const player = state.players.get(playerId);
   if (player.task) {
@@ -635,8 +829,8 @@ function tickTasks() {
     life.addFatigue(player.life, 0.05);
     player.life.inShelter = false;
 
-    // 路径发现
-    const found = explore.checkPathEvents(task.startX, task.startY, player.x, player.y, state.resources, task.foundIds);
+    // 路径发现（夜间视野收窄：20m；白天 50m）
+    const found = explore.checkPathEvents(task.startX, task.startY, player.x, player.y, state.resources, task.foundIds, explore.visibleRangeM());
     if (found.length) {
       const res = found[0];
       task.foundIds.push(res.id);
@@ -749,11 +943,58 @@ function tickCaretaker(dtMs = 5000) {
 }
 
 /**
- * 途中发现的决断（继续 / 记录 / 采集 / 饮水 / 停止）
+ * 洞狼夜间巡逻（每分钟由 index.js 调用）：
+ * 夜间在洞外的在线角色有概率触发警戒事件（文字事件，需玩家决断，无战斗数值）
+ * @returns {Array<{playerId:string, event:object}>}
+ */
+function nightPatrol(now = Date.now()) {
+  if (!explore.isNight(now)) return [];
+  const events = [];
+  for (const p of state.players.values()) {
+    if (!p.online || p.pendingConfirm) continue;
+    if (p.life.inShelter || inCave(p.x, p.y)) continue;  // 火塘旁安全
+    if (Math.random() >= WOLF_EVENT_RATE) continue;
+    p.pendingConfirm = { type: 'wolf' };
+    events.push({
+      playerId: p.id,
+      event: {
+        name: '黑暗中的低吠',
+        subtype: 'wolf',
+        hint: '低沉的吠声从黑暗中传来，几点绿光在视野边缘游移——洞狼群盯上了你。你的火把还剩半截。',
+        choices: ['挥动火把驱离', '悄声退向岩洞']
+      }
+    });
+  }
+  return events;
+}
+
+/**
+ * 途中发现的决断（继续 / 记录 / 采集 / 饮水 / 停止 / 洞狼应对）
  */
 function confirmEvent(playerId, choice) {
   const player = state.players.get(playerId);
   if (!player?.pendingConfirm) return { ok: false, error: '没有待决断的发现。' };
+
+  // 洞狼夜间警戒：文字事件，无战斗数值（轻度 debuff，不致死）
+  if (player.pendingConfirm.type === 'wolf') {
+    player.pendingConfirm = null;
+    let message;
+    if (choice === '挥动火把驱离') {
+      if (Math.random() < 0.8) {
+        life.addFatigue(player.life, 2);
+        message = '你把火把抡得呼呼作响，亮圈猛地扩大——黑暗中的绿眼睛迟疑了一下，低吠着退回了夜色深处。';
+      } else {
+        life.addFatigue(player.life, 5);
+        life.recordLifeEvent(player.life, 'warning', '夜遇洞狼，贴身擦过，险些受伤。');
+        message = '火光撕开的缺口太小，一头洞狼贴着你擦了过去，爪尖勾破了皮袄。它没有回头——但你的心还在狂跳。';
+      }
+    } else {
+      life.addFatigue(player.life, 1);
+      message = '你压低身子，悄声退出狼群的视线。身后传来爪子刨雪的声音——它们守住了那片林子。';
+    }
+    savePlayer(player);
+    return { ok: true, message, ...observe(playerId) };
+  }
 
   // 兽群遭遇：仅可继续/停止（围猎下一轮接回）
   if (player.pendingConfirm.herdId) {
@@ -855,7 +1096,7 @@ module.exports = {
   CANVAS_W, CANVAS_H,
   enterWorld, leaveWorld, observe,
   command, confirmEvent, cancelTask,
-  tickTasks, tickCaretaker, advanceResources, flushOnlinePlayers,
+  tickTasks, tickCaretaker, nightPatrol, advanceResources, flushOnlinePlayers,
   describeFoodState,
   saveResources, savePlayer
 };

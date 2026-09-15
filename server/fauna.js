@@ -147,12 +147,21 @@ function restore() {
 // ============ 移动 ============
 function clamp(v, min, max) { return Math.max(min, Math.min(max, v)); }
 
+/** 季节偏移（真实月份）：冬季（11-3月）游荡中心向北（y-），夏季（5-9月）向南（y+） */
+function seasonalOffsetY(now = Date.now()) {
+  const m = new Date(now).getMonth() + 1; // 1-12
+  if (m >= 11 || m <= 3) return -40;      // 冬：北去
+  if (m >= 5 && m <= 9) return 40;        // 夏：南移
+  return 0;                               // 4/10 过渡
+}
+
 function grazeTarget(h) {
   const ang = Math.random() * Math.PI * 2;
   const r = Math.sqrt(Math.random()) * KINDS[h.kind].roamRadius;
+  const seasonY = h.kind === 'mammoth' ? seasonalOffsetY() : 0;
   return {
     x: clamp(h.homeX + Math.cos(ang) * r, MARGIN, CANVAS_W - MARGIN),
-    y: clamp(h.homeY + Math.sin(ang) * r, MARGIN, CANVAS_H - MARGIN)
+    y: clamp(h.homeY + seasonY + Math.sin(ang) * r, MARGIN, CANVAS_H - MARGIN)
   };
 }
 

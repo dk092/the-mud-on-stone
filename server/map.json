@@ -2,7 +2,7 @@
   "_comment": "The Mud on Stone｜石上泥痕 - 荒原世界地图（Tiled 兼容 JSON）",
   "_geography": "场景设定于蒙古高原南缘 → 内蒙古草原过渡 → 吉林白山黑水（南-北冻土荒原带）",
   "_topology": "全局唯一共享世界：elements（资源，含食物生命周期）与 fauna（兽群）都在此地图上，所有玩家同处一图，状态全局唯一",
-  "version": "1.10",
+  "version": "1.11",
   "type": "map",
   "orientation": "orthogonal",
   "renderorder": "right-down",
@@ -24,9 +24,9 @@
       "name": "regions",
       "_desc": "地理分区定义（用于前端绘制分区色带与名称标签）",
       "objects": [
-        { "id": 101, "name": "北境·蒙古冻土高原", "type": "region_north", "x": 0, "y": 0,   "width": 800, "height": 160, "properties": [{ "name": "color", "type": "string", "value": "#1F1B17" }, { "name": "tag", "type": "string", "value": "北境" }] },
-        { "id": 102, "name": "中部·荒原过渡带",   "type": "region_mid",   "x": 0, "y": 160, "width": 800, "height": 160, "properties": [{ "name": "color", "type": "string", "value": "#2B2622" }, { "name": "tag", "type": "string", "value": "中部" }] },
-        { "id": 103, "name": "南境·白山黑水",     "type": "region_south", "x": 0, "y": 320, "width": 800, "height": 176, "properties": [{ "name": "color", "type": "string", "value": "#3A2F23" }, { "name": "tag", "type": "string", "value": "南境" }] }
+        { "id": 101, "name": "北境·蒙古冻土高原", "type": "region_north", "x": 0, "y": 0,   "width": 800, "height": 160, "properties": [{ "name": "color", "type": "string", "value": "#1F1B17" }, { "name": "tag", "type": "string", "value": "北境" }, { "name": "elevation", "type": "string", "value": "high" }, { "name": "water", "type": "string", "value": "sparse" }, { "name": "landmark_density", "type": "string", "value": "low" }] },
+        { "id": 102, "name": "中部·荒原过渡带",   "type": "region_mid",   "x": 0, "y": 160, "width": 800, "height": 160, "properties": [{ "name": "color", "type": "string", "value": "#2B2622" }, { "name": "tag", "type": "string", "value": "中部" }, { "name": "elevation", "type": "string", "value": "mid" }, { "name": "water", "type": "string", "value": "mid" }, { "name": "landmark_density", "type": "string", "value": "mid" }] },
+        { "id": 103, "name": "南境·白山黑水",     "type": "region_south", "x": 0, "y": 320, "width": 800, "height": 176, "properties": [{ "name": "color", "type": "string", "value": "#3A2F23" }, { "name": "tag", "type": "string", "value": "南境" }, { "name": "elevation", "type": "string", "value": "low" }, { "name": "water", "type": "string", "value": "rich" }, { "name": "landmark_density", "type": "string", "value": "high" }] }
       ]
     },
     {
@@ -37,7 +37,7 @@
         { "id": 1,  "name": "北境岩画石", "type": "rock",   "x": 60,  "y": 80,  "width": 16, "height": 16, "properties": [{ "name": "element_type", "type": "string", "value": "terrain" }, { "name": "desc", "type": "string", "value": "花岗岩上刻着鹿与手的痕迹，是远古猎人的记号。" }] },
         { "id": 2,  "name": "冻土岩",     "type": "rock",   "x": 200, "y": 110, "width": 16, "height": 16, "properties": [{ "name": "element_type", "type": "string", "value": "terrain" }, { "name": "desc", "type": "string", "value": "嵌在冻土中的孤岩，背风处可暂避寒流。" }] },
         { "id": 3,  "name": "风磨石",     "type": "rock",   "x": 380, "y": 90,  "width": 16, "height": 16, "properties": [{ "name": "element_type", "type": "string", "value": "terrain" }, { "name": "desc", "type": "string", "value": "被千年风沙磨平的岩面，光可鉴人。" }] },
-        { "id": 4,  "name": "北境泉眼",   "type": "spring", "x": 700, "y": 130, "width": 16, "height": 16, "properties": [{ "name": "element_type", "type": "string", "value": "terrain" }, { "name": "desc", "type": "string", "value": "冰凉的泉水从岩缝渗出，是北境唯一的水源。" }] },
+        { "id": 4,  "name": "北境泉",     "type": "spring", "x": 700, "y": 130, "width": 16, "height": 16, "properties": [{ "name": "element_type", "type": "string", "value": "terrain" }, { "name": "fragment", "type": "string", "value": "北境唯一冒水的地方" }, { "name": "desc", "type": "string", "value": "冰凉的泉水从岩缝渗出，是北境唯一的水源。" }] },
         { "id": 5,  "name": "冻木残堆",   "type": "wood",   "x": 540, "y": 60,  "width": 16, "height": 16, "properties": [{ "name": "element_type", "type": "string", "value": "resource" }, { "name": "stock", "type": "int", "value": 3 }, { "name": "max_stock", "type": "int", "value": 3 }, { "name": "desc", "type": "string", "value": "残留的枯枝，被冻得邦硬。" }] },
         { "id": 6,  "name": "北境残木",   "type": "wood",   "x": 140, "y": 140, "width": 16, "height": 16, "properties": [{ "name": "element_type", "type": "string", "value": "resource" }, { "name": "stock", "type": "int", "value": 2 }, { "name": "max_stock", "type": "int", "value": 2 }, { "name": "desc", "type": "string", "value": "半埋在雪里的断木，烧起来烟很大。" }] },
 
@@ -50,13 +50,24 @@
         { "id": 13, "name": "古陷阱坑",   "type": "pit",    "x": 280, "y": 240, "width": 16, "height": 16, "properties": [{ "name": "element_type", "type": "string", "value": "trap" }, { "name": "state", "type": "string", "value": "idle" }, { "name": "desc", "type": "string", "value": "一个浅坑，可改造为陷阱。" }] },
         { "id": 14, "name": "中部陷阱",   "type": "pit",    "x": 440, "y": 320, "width": 16, "height": 16, "properties": [{ "name": "element_type", "type": "string", "value": "trap" }, { "name": "state", "type": "string", "value": "idle" }, { "name": "desc", "type": "string", "value": "荒原中段的天然凹地，适合伏击。" }] },
 
-        { "id": 15, "name": "白山泉眼",   "type": "spring", "x": 100, "y": 380, "width": 16, "height": 16, "properties": [{ "name": "element_type", "type": "string", "value": "terrain" }, { "name": "desc", "type": "string", "value": "长白山麓的温泉眼，水汽蒸腾，是南境救命水源。" }] },
+        { "id": 15, "name": "白山温泉",   "type": "spring", "x": 100, "y": 380, "width": 16, "height": 16, "properties": [{ "name": "element_type", "type": "string", "value": "terrain" }, { "name": "fragment", "type": "string", "value": "南边山脚下冒热水的地方" }, { "name": "desc", "type": "string", "value": "长白山麓的温泉眼，水汽蒸腾，是南境救命水源。" }] },
         { "id": 16, "name": "燧石矿脉",   "type": "flint",  "x": 300, "y": 410, "width": 16, "height": 16, "properties": [{ "name": "element_type", "type": "string", "value": "resource" }, { "name": "stock", "type": "int", "value": 3 }, { "name": "max_stock", "type": "int", "value": 3 }, { "name": "desc", "type": "string", "value": "灰白色的燧石矿脉，可打制石器与火种。" }] },
         { "id": 17, "name": "低地浆果",   "type": "berry",  "x": 500, "y": 440, "width": 16, "height": 16, "properties": [{ "name": "element_type", "type": "string", "value": "resource" }, { "name": "stock", "type": "int", "value": 5 }, { "name": "max_stock", "type": "int", "value": 5 }, { "name": "desc", "type": "string", "value": "低洼处的浆果丛，果实饱满。" }] },
         { "id": 18, "name": "南境浆果",   "type": "berry",  "x": 620, "y": 410, "width": 16, "height": 16, "properties": [{ "name": "element_type", "type": "string", "value": "resource" }, { "name": "stock", "type": "int", "value": 3 }, { "name": "max_stock", "type": "int", "value": 3 }, { "name": "desc", "type": "string", "value": "河滩边的野生浆果，甜中带涩。" }] },
         { "id": 19, "name": "河滩灌木",   "type": "bush",   "x": 660, "y": 340, "width": 16, "height": 16, "properties": [{ "name": "element_type", "type": "string", "value": "terrain" }, { "name": "desc", "type": "string", "value": "河滩卵石间的灌木丛，水声可掩护脚步。" }] },
         { "id": 20, "name": "深坑陷阱",   "type": "pit",    "x": 200, "y": 460, "width": 16, "height": 16, "properties": [{ "name": "element_type", "type": "string", "value": "trap" }, { "name": "state", "type": "string", "value": "idle" }, { "name": "desc", "type": "string", "value": "南境深坑，覆雪后几不可察，猛犸也曾跌入。" }] },
-        { "id": 21, "name": "南境岩洞",   "type": "cave",   "x": 330, "y": 340, "width": 130, "height": 150, "properties": [{ "name": "element_type", "type": "string", "value": "shelter" }, { "name": "desc", "type": "string", "value": "背风的天然岩洞，是族群唯一的安全庇护所。洞内无风、无失温，可安心休整恢复体力。" }] }
+        { "id": 21, "name": "南境岩洞",   "type": "cave",   "x": 330, "y": 340, "width": 130, "height": 150, "properties": [{ "name": "element_type", "type": "string", "value": "shelter" }, { "name": "fragment", "type": "string", "value": "南方背风的山洞" }, { "name": "desc", "type": "string", "value": "背风的天然岩洞，是族群唯一的安全庇护所。洞内无风、无失温，可安心休整恢复体力。" }] },
+        { "id": 22, "name": "河滩鱼汛",   "type": "fish",   "x": 680, "y": 360, "width": 16, "height": 16, "properties": [{ "name": "element_type", "type": "string", "value": "resource" }, { "name": "desc", "type": "string", "value": "河湾回水处，浅滩上银光翻动，有鱼群逆流而上。" }] },
+        { "id": 23, "name": "温泉鱼群",   "type": "fish",   "x": 90,  "y": 392, "width": 16, "height": 16, "properties": [{ "name": "element_type", "type": "string", "value": "resource" }, { "name": "desc", "type": "string", "value": "温泉下游的水潭雾气弥漫，暖水中隐约有鱼影游动。" }] }
+      ]
+    },
+    {
+      "type": "objectgroup",
+      "name": "landmarks",
+      "_desc": "命名地标（探索点亮层）：正式名只有亲到 50m 内才点亮；听来的只显示 fragment 残片名",
+      "objects": [
+        { "id": 301, "name": "白骨河谷", "type": "landmark", "x": 400, "y": 100, "width": 16, "height": 16, "properties": [{ "name": "fragment", "type": "string", "value": "北边一处堆满兽骨的河谷" }, { "name": "desc", "type": "string", "value": "干涸的古河道，两岸冲刷出层层白骨与卵石，风穿过谷口呜呜作响。" }] },
+        { "id": 302, "name": "双乳丘",   "type": "landmark", "x": 550, "y": 210, "width": 16, "height": 16, "properties": [{ "name": "fragment", "type": "string", "value": "中部有两座圆顶的土丘" }, { "name": "desc", "type": "string", "value": "两座圆润对称的土丘并肩隆起，是荒原上最好认的方位参照。" }] }
       ]
     },
     {

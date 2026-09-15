@@ -4,9 +4,24 @@
 
 const PX_PER_METER = 5;              // 比例尺：1px = 5m
 const WALK_SPEED_MPS = 4000 / 3600;  // 平地行走速度 4km/h ≈ 1.11 m/s
-const VISIBLE_RANGE_M = 50;          // 可视范围 50m = 10px
+const VISIBLE_RANGE_M = 50;          // 白天可视范围 50m = 10px
+const NIGHT_RANGE_M = 20;            // 夜间可视范围 20m（洞狼出没时段）
+const FIRE_RANGE_M = 40;             // 篝火/洞内火塘旁夜间可视 40m
 const EVENT_CHECK_INTERVAL_MS = 5000; // 托管期间每 5 秒检查一次路径事件
 const CONFIRM_TIMEOUT_MS = 30000;    // 事件确认超时 30 秒
+
+// ============ 昼夜（真实钟点） ============
+// 旧石器时代无钟表：按服务器真实钟点划分，18:00-06:00 为夜
+function isNight(now = Date.now()) {
+  const h = new Date(now).getHours();
+  return h >= 18 || h < 6;
+}
+
+/** 当前可视范围（米）：夜间 20m，篝火旁（岩洞）40m，白天 50m */
+function visibleRangeM({ night = isNight(), shelter = false } = {}) {
+  if (!night) return VISIBLE_RANGE_M;
+  return shelter ? FIRE_RANGE_M : NIGHT_RANGE_M;
+}
 
 // 八方向向量（Canvas 坐标系：x 右为正，y 下为正）
 const DIRECTIONS = {
@@ -124,19 +139,32 @@ function getRegionAt(x, y, regions) {
  * @param {number} y - 玩家坐标 y
  * @param {Array} elements - 房间元素列表
  * @param {Array} regions - 地图区域
+ * @param {object} [opts] - { night: boolean, shelter: boolean }
  * @returns {tactical: string[], survival: string[]}
  */
-function generateVisibleReport(x, y, elements, regions) {
+function generateVisibleReport(x, y, elements, regions, opts = {}) {
   const tactical = [];
   const survival = [];
-  const rangePx = VISIBLE_RANGE_M / PX_PER_METER;
+  const rangePx = visibleRangeM(opts) / PX_PER_METER;
   // elements 可能是 Map（game.js 内部）或数组（序列化后），统一转数组
   const arr = Array.isArray(elements) ? elements : [...elements.values()];
 
-  // 地形研判
+  // 天色（昼夜：真实钟点）
+  if (opts.night) {
+    tactical.push(opts.shelter
+      ? '天色：夜。火塘的余烬映亮洞壁，你能看清约四十步内的东西。'
+      : '天色：夜。天暗下来，除了星光什么都看不真切（约二十步）。');
+    survival.push(opts.shelter
+      ? '洞内相对安全；若必须出门，尽量结伴并留着火种。'
+      : '入夜后走远路极容易迷路，洞狼也会在黑暗中窥伺。');
+  } else {
+    tactical.push('天色：天光大亮，视野约五十步。');
+  }
+
+  // 地形研判（分区字段：elevation / water / landmark_density）
   const region = getRegionAt(x, y, regions);
   if (region) {
-    const tag = region.properties?.tag || region.name;
+    const tag = region.properties?.tag || region.tag || region.name;
     tactical.push(`所在区域：${tag}`);
     if (region.type === 'region_north') {
       survival.push('北境冻土高原，气温低，注意保暖。');
@@ -145,6 +173,11 @@ function generateVisibleReport(x, y, elements, regions) {
     } else if (region.type === 'region_south') {
       survival.push('南境白山黑水，水资源相对丰富。');
     }
+    // 分区属性驱动的生存提示（map.json regions.properties）
+    const props = region.properties || {};
+    const water = props.water?.value || props.water;
+    if (water === 'sparse') survival.push('这里水源稀少，见到水洼不要浪费。');
+    if (water === 'rich') survival.push('水草丰茂处常有鱼汛，也有别的动物来饮水。');
   }
 
   // 地势判断
@@ -208,9 +241,20 @@ function generateVisibleReport(x, y, elements, regions) {
           survival.push('干柴是过冬和取火的重要物资。');
         }
         break;
-      case 'bush':
-        tactical.push(`方位 ${dirName}：灌木丛。`);
-        survival.push('灌木丛可能藏有小动物，也能挡风。');
+      case 'bush': {
+        const night = opts.night;
+        if (night && Math.random() < 0.4) {
+          tactical.push(`方位 ${dirName}：灌木丛里有窸窸窣窣的响动。`);
+          survival.push('夜间灌木里的响动多半是小动物，也可能是别的——走近前先扔块石头试试。');
+        } else {
+          tactical.push(`方位 ${dirName}：灌木丛。`);
+          survival.push('灌木丛可能藏有雪兔或獾，可以"搜索"碰碰运气。');
+        }
+        break;
+      }
+      case 'fish':
+        tactical.push(`方位 ${dirName}，约 ${distMeters}m：水边有鱼群翻动的银光。`);
+        survival.push('可以"捕鱼"——暖水潭和河湾回水处的鱼最多，但鱼群受惊后要等很久才回来。');
         break;
       case 'rock':
         tactical.push(`方位 ${dirName}：岩石。`);
@@ -282,11 +326,12 @@ function randomSpawnPosition(mapW, mapH, caveArea) {
 
 /**
  * 检查路径上是否有可发现的元素（用于托管事件触发）
+ * @param {number} [rangeM] - 发现半径（米），默认白天可视范围；夜间托管传 20
  * 返回发现的元素列表
  */
-function checkPathEvents(startX, startY, endX, endY, elements, alreadyFoundIds) {
+function checkPathEvents(startX, startY, endX, endY, elements, alreadyFoundIds, rangeM) {
   const found = [];
-  const rangePx = VISIBLE_RANGE_M / PX_PER_METER;
+  const rangePx = (rangeM ?? VISIBLE_RANGE_M) / PX_PER_METER;
   const arr = Array.isArray(elements) ? elements : [...elements.values()];
   for (const el of arr) {
     if (alreadyFoundIds.includes(el.id)) continue;
@@ -327,6 +372,7 @@ function describeDiscovery(el) {
     flint: { name: '燧石矿脉', hint: '可以采集燧石打制石器。' },
     wood: { name: '枯木堆', hint: '可以拾取柴火。' },
     bush: { name: '灌木丛', hint: '可以搜索小动物或挡风。' },
+    fish: { name: '鱼汛', hint: '水边有鱼群翻动，可以捕鱼。' },
     rock: { name: '岩石', hint: '背风处可暂避。' },
     pit: { name: '凹地/陷阱', hint: el.state === 'armed' ? '已布设的陷阱。' : '可改造为陷阱。' }
   };
@@ -354,6 +400,10 @@ module.exports = {
   PX_PER_METER,
   WALK_SPEED_MPS,
   VISIBLE_RANGE_M,
+  NIGHT_RANGE_M,
+  FIRE_RANGE_M,
+  isNight,
+  visibleRangeM,
   DIRECTIONS,
   DIRECTION_NAMES,
   PURPOSES,

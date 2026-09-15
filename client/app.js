@@ -89,9 +89,12 @@ function updateLife(life) {
 }
 
 // ============ 经验地图绘制 ============
+// 层次：未探索全黑 → 已确认地标（半透明光晕=探索过）→ 褪色灰标 → 传说灰字（道听途说）→ 自己
+const Faded_STATES = new Set(['eaten', 'rotten', 'depleted', 'scared']); // 采空/被啃/腐烂/鱼汛散去 → 记忆褪色
+
 function drawMap() {
   if (!ctx) return;
-  // 黑暗底色：未记录的世界不可见
+  // 黑暗底色：未探索的世界不可见（决策 10：不暴露真实地形）
   ctx.fillStyle = '#15120e';
   ctx.fillRect(0, 0, 800, 500);
   // 岩壁纹理（暗纹）
@@ -106,6 +109,18 @@ function drawMap() {
   if (!me || !me.marks) return;
   const marks = me.marks;
 
+  // 已探索区域：确认过的地标周围一层半透明光晕（决策 10：已探索区域半透明显示）
+  for (const m of (marks.confirmed || [])) {
+    const x = m.x + 8, y = m.y + 8;
+    const grad = ctx.createRadialGradient(x, y, 4, x, y, 34);
+    grad.addColorStop(0, 'rgba(200, 184, 158, 0.10)');
+    grad.addColorStop(1, 'rgba(200, 184, 158, 0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(x, y, 34, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
   // 走过的路径（淡线）
   if (marks.path && marks.path.length > 1) {
     ctx.strokeStyle = 'rgba(200, 184, 158, 0.25)';
@@ -118,43 +133,88 @@ function drawMap() {
     ctx.setLineDash([]);
   }
 
-  // 存疑标记：虚线圈 + ?
+  // 岩洞壁画（纯视觉装饰：手印、奔鹿、河流符号；不承担知识同步）
+  const caveMark = (marks.confirmed || []).find(m => m.type === 'cave');
+  if (caveMark) {
+    const cx = caveMark.x + 65, cy = caveMark.y + 70;
+    ctx.strokeStyle = 'rgba(232, 184, 96, 0.22)';
+    ctx.fillStyle = 'rgba(232, 184, 96, 0.22)';
+    ctx.font = '14px serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('🖐 🦌 ≈', cx, cy);
+    ctx.font = '8px serif';
+    ctx.fillText('历代族人的记号', cx, cy + 14);
+  }
+
+  // 传说层（道听途说）：灰色残片名 + 虚线圈，上限 50 条，亲到才点亮
   for (const m of (marks.suspected || [])) {
     const x = m.x + 8, y = m.y + 8;
-    ctx.strokeStyle = 'rgba(255, 200, 100, 0.65)';
+    ctx.strokeStyle = 'rgba(139, 129, 112, 0.55)';
     ctx.setLineDash([4, 3]);
     ctx.lineWidth = 1.5;
     ctx.beginPath();
     ctx.arc(x, y, 13, 0, Math.PI * 2);
     ctx.stroke();
     ctx.setLineDash([]);
-    ctx.fillStyle = 'rgba(255, 200, 100, 0.9)';
+    ctx.fillStyle = 'rgba(139, 129, 112, 0.9)';
     ctx.font = 'bold 13px serif';
     ctx.textAlign = 'center';
     ctx.fillText('?', x, y + 5);
+    ctx.font = '9px serif';
+    ctx.fillStyle = 'rgba(139, 129, 112, 0.75)';
+    ctx.fillText(m.fragment || '听说的地方', x, y - 18);
+    ctx.font = '8px serif';
+    ctx.fillStyle = 'rgba(139, 129, 112, 0.5)';
+    ctx.fillText('道听途说', x, y + 28);
   }
 
-  // 已确认地标
+  // 已确认地标（亲历：全名点亮；采空的资源记忆褪色为灰标）
   for (const m of (marks.confirmed || [])) {
     const x = m.x + 8, y = m.y + 8;
-    ctx.fillStyle = '#E8B860';
-    ctx.beginPath();
-    ctx.arc(x, y, 7, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#15120e';
+    const faded = m.type !== 'landmark' && m.type !== 'cave' && Faded_STATES.has(m.foodState);
+    if (m.type === 'landmark') {
+      // 命名地标：三角山形
+      ctx.fillStyle = '#B89770';
+      ctx.beginPath();
+      ctx.moveTo(x, y - 8);
+      ctx.lineTo(x + 7, y + 6);
+      ctx.lineTo(x - 7, y + 6);
+      ctx.closePath();
+      ctx.fill();
+    } else if (faded) {
+      // 记忆褪色：灰标 + "此处已空"
+      ctx.fillStyle = '#5C5448';
+      ctx.beginPath();
+      ctx.arc(x, y, 6, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      ctx.fillStyle = '#E8B860';
+      ctx.beginPath();
+      ctx.arc(x, y, 7, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = faded ? '#5C5448' : '#15120e';
     ctx.font = '9px serif';
     ctx.textAlign = 'center';
-    const label = m.type === 'spring' ? '水'
+    const label = faded ? '空'
+      : m.type === 'spring' ? '水'
       : m.type === 'berry' ? '果'
       : m.type === 'flint' ? '燧'
       : m.type === 'wood' ? '柴'
       : m.type === 'cave' ? '洞'
+      : m.type === 'fish' ? '鱼'
+      : m.type === 'landmark' ? '▲'
       : '●';
     ctx.fillText(label, x, y + 3);
-    // 名字
-    ctx.fillStyle = 'rgba(232, 184, 96, 0.75)';
+    // 名字（亲历才显示全名）
+    ctx.fillStyle = faded ? 'rgba(92, 84, 72, 0.8)' : (m.type === 'landmark' ? 'rgba(184, 151, 112, 0.9)' : 'rgba(232, 184, 96, 0.75)');
     ctx.font = '10px serif';
     ctx.fillText(m.name || '', x, y - 12);
+    if (faded) {
+      ctx.fillStyle = 'rgba(92, 84, 72, 0.7)';
+      ctx.font = '8px serif';
+      ctx.fillText('此处已空', x, y + 18);
+    }
   }
 
   // 自己的位置
@@ -291,6 +351,11 @@ function connect() {
     termAdd(esc(notice.text), 'notice');
   });
 
+  // 族人聊天（说 xxx）——口耳相传的唯一渠道
+  socket.on('world:chat', ({ from, text }) => {
+    termAdd(`<b class="chat-from">${esc(from)}</b>：${esc(text)}`, 'chat');
+  });
+
   // 全员名册（在线 + 离线托管角色）
   socket.on('world:roster', (list) => {
     const online = list.filter(p => p.online);
@@ -375,9 +440,17 @@ els.commandText.addEventListener('keydown', (e) => {
   if (e.key === 'Enter') { e.preventDefault(); sendCommand(); }
 });
 
-// 快捷指令
+// 快捷指令（"说…"只填入输入框，等玩家补充内容）
 document.querySelectorAll('.quick-commands button[data-cmd]').forEach(btn => {
-  btn.addEventListener('click', () => sendCommand(btn.dataset.cmd));
+  btn.addEventListener('click', () => {
+    const cmd = btn.dataset.cmd;
+    if (cmd === '说 ') {
+      els.commandText.value = '说 ';
+      els.commandText.focus();
+      return;
+    }
+    sendCommand(cmd);
+  });
 });
 
 // ============ 象群情绪 ============
