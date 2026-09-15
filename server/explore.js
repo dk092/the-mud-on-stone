@@ -176,7 +176,7 @@ function generateVisibleReport(x, y, elements, regions) {
     const elType = el.subtype || el.type;
     switch (elType) {
       case 'spring':
-        if (dist <= rangePx) {
+        if (dist <= rangePx * 1.5) {
           tactical.push(`方位 ${dirName}，约 ${distMeters}m：发现泉眼，水声清晰。`);
           survival.push('找到水源了！可以直接饮水补充润泽度。');
         } else {
@@ -185,7 +185,7 @@ function generateVisibleReport(x, y, elements, regions) {
         }
         break;
       case 'berry':
-        if (dist <= rangePx) {
+        if (dist <= rangePx * 1.5) {
           tactical.push(`方位 ${dirName}，约 ${distMeters}m：浆果丛，果实可见。`);
           survival.push('浆果可以充饥，但吃多了会腹泻。');
         } else {
@@ -194,7 +194,7 @@ function generateVisibleReport(x, y, elements, regions) {
         }
         break;
       case 'flint':
-        if (dist <= rangePx) {
+        if (dist <= rangePx * 1.5) {
           tactical.push(`方位 ${dirName}，约 ${distMeters}m：灰白色碎石矿脉。`);
           survival.push('敲击能划出火星的是燧石，可用来取火和打制石器。');
         } else {
@@ -203,7 +203,7 @@ function generateVisibleReport(x, y, elements, regions) {
         }
         break;
       case 'wood':
-        if (dist <= rangePx) {
+        if (dist <= rangePx * 1.5) {
           tactical.push(`方位 ${dirName}，约 ${distMeters}m：枯木堆。`);
           survival.push('干柴是过冬和取火的重要物资。');
         }
@@ -294,7 +294,7 @@ function checkPathEvents(startX, startY, endX, endY, elements, alreadyFoundIds) 
     const ey = el.y + (el.height || 16) / 2;
     // 点到线段的距离
     const dist = pointToSegmentDistance(ex, ey, startX, startY, endX, endY);
-    if (dist <= rangePx) {
+    if (dist <= rangePx * 1.5) {
       found.push(el);
     }
   }

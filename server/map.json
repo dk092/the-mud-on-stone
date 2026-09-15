@@ -1,7 +1,7 @@
 {
   "_comment": "The Mud on Stone｜石上泥痕 - 荒原世界地图（Tiled 兼容 JSON）",
   "_geography": "场景设定于蒙古高原南缘 → 内蒙古草原过渡 → 吉林白山黑水（南-北冻土荒原带）",
-  "_topology": "所有房间共用此地图；房间创建时从 elements 拷贝初始状态（库存/陷阱状态），演化独立",
+  "_topology": "全局唯一共享世界：elements（资源，含食物生命周期）与 fauna（兽群）都在此地图上，所有玩家同处一图，状态全局唯一",
   "version": "1.10",
   "type": "map",
   "orientation": "orthogonal",
@@ -32,7 +32,7 @@
     {
       "type": "objectgroup",
       "name": "elements",
-      "_desc": "全局共用场景元素；房间创建时按此初始状态拷贝（库存/陷阱状态）",
+      "_desc": "全局共享场景元素：资源库存与食物生命周期全局唯一，所有玩家共享",
       "objects": [
         { "id": 1,  "name": "北境岩画石", "type": "rock",   "x": 60,  "y": 80,  "width": 16, "height": 16, "properties": [{ "name": "element_type", "type": "string", "value": "terrain" }, { "name": "desc", "type": "string", "value": "花岗岩上刻着鹿与手的痕迹，是远古猎人的记号。" }] },
         { "id": 2,  "name": "冻土岩",     "type": "rock",   "x": 200, "y": 110, "width": 16, "height": 16, "properties": [{ "name": "element_type", "type": "string", "value": "terrain" }, { "name": "desc", "type": "string", "value": "嵌在冻土中的孤岩，背风处可暂避寒流。" }] },
@@ -57,6 +57,15 @@
         { "id": 19, "name": "河滩灌木",   "type": "bush",   "x": 660, "y": 340, "width": 16, "height": 16, "properties": [{ "name": "element_type", "type": "string", "value": "terrain" }, { "name": "desc", "type": "string", "value": "河滩卵石间的灌木丛，水声可掩护脚步。" }] },
         { "id": 20, "name": "深坑陷阱",   "type": "pit",    "x": 200, "y": 460, "width": 16, "height": 16, "properties": [{ "name": "element_type", "type": "string", "value": "trap" }, { "name": "state", "type": "string", "value": "idle" }, { "name": "desc", "type": "string", "value": "南境深坑，覆雪后几不可察，猛犸也曾跌入。" }] },
         { "id": 21, "name": "南境岩洞",   "type": "cave",   "x": 330, "y": 340, "width": 130, "height": 150, "properties": [{ "name": "element_type", "type": "string", "value": "shelter" }, { "name": "desc", "type": "string", "value": "背风的天然岩洞，是族群唯一的安全庇护所。洞内无风、无失温，可安心休整恢复体力。" }] }
+      ]
+    },
+    {
+      "type": "objectgroup",
+      "name": "fauna",
+      "_desc": "全局共享兽群（猎物）：位置随真实时间游荡/迁徙，所有玩家看到同一群兽；size 为文字性数量，不暴露数值",
+      "objects": [
+        { "id": 201, "name": "北境猛犸象群", "type": "mammoth", "x": 460, "y": 60, "width": 16, "height": 16, "properties": [{ "name": "size", "type": "string", "value": "约十二三头" }, { "name": "roam_radius", "type": "int", "value": 140 }] },
+        { "id": 202, "name": "苔原鹿群",     "type": "deer",    "x": 250, "y": 285, "width": 16, "height": 16, "properties": [{ "name": "size", "type": "string", "value": "六七头" }, { "name": "roam_radius", "type": "int", "value": 90 }] }
       ]
     }
   ]

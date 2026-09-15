@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>The Mud on Stone｜石上泥痕</title>
-  <meta name="description" content="史前绝境生存·文字多人在线表演MUD - 凛冬荒原，无食无衣。一个原始人，向你求助。" />
+  <meta name="description" content="史前绝境生存·文字多人在线MUD - 凛冬荒原，无食无衣。一个原始人，向你求助。" />
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
@@ -14,8 +14,7 @@
       <h1 class="title-cn">石上泥痕</h1>
       <h2 class="title-en">The Mud on Stone</h2>
       <p class="slogan-cn">凛冬荒原，无食无衣。一个原始人，向你求助。</p>
-      <p class="slogan-en">Winter wastes all warmth and food. A primitive soul begs for survival.</p>
-      <p class="compliance">本作品为旧石器时代晚期虚构生存表演内容，场景设定于蒙古至吉林远古冻土荒原。猛犸象为已灭绝史前古生物，所有生存剧情均为艺术虚构演绎，仅还原远古人类绝境求生的族群生存逻辑，绝不鼓励、复刻现实野生动物捕猎行为。</p>
+      <p class="compliance">本作品为旧石器时代晚期虚构生存表演内容，场景设定于蒙古至吉林远古冻土荒原。猛犸象为已灭绝史前古生物，所有生存剧情均为艺术虚构演绎。</p>
     </div>
     <div class="status-area">
       <a class="chronicle-link" href="chronicle.html">世界史册 · Chronicle</a>
@@ -25,23 +24,41 @@
     </div>
   </header>
 
-  <!-- 主区：左 Canvas / 右 操作面板 -->
+  <!-- 建立角色遮罩 -->
+  <div class="login-overlay" id="login-overlay">
+    <div class="login-card">
+      <h2>进入荒原</h2>
+      <p class="muted">你是一个从远方部落独自走出的原始人。角色一旦建立，生死荣辱皆不可重来。</p>
+      <div class="form-row">
+        <label for="player-name">你的名字</label>
+        <input type="text" id="player-name" maxlength="20" placeholder="族人如何称呼你" />
+      </div>
+      <div class="form-row">
+        <label for="player-role">在族群中的分工</label>
+        <select id="player-role">
+          <option value="scout">追踪者 · 辨识兽迹</option>
+          <option value="crafter">工匠 · 石器陷阱</option>
+          <option value="spearer">矛手 · 临阵博兽</option>
+          <option value="leader">首领 · 经验判断</option>
+          <option value="member" selected>族人 · 协同求生</option>
+        </select>
+      </div>
+      <button id="btn-enter" type="button">睁开双眼</button>
+      <p class="login-error" id="login-error" hidden></p>
+    </div>
+  </div>
+
+  <!-- 主区：左 经验地图 / 右 文字终端 -->
   <main class="main-grid">
-    <!-- 左：荒原画布 -->
+    <!-- 左：经验地图（只显示你记录过的内容） -->
     <section class="canvas-section">
       <div class="section-header">
-        <h3>荒原</h3>
-        <span class="hint">WASD/方向键移动 · E 键交互/侦查/设伏 · 靠近兽群按 F 惊扰</span>
+        <h3>岩壁刻痕 · 你的经验地图</h3>
+        <span class="hint">唯有你亲手记录的发现，才会留在这里</span>
       </div>
-      <!-- 围猎对局 HUD -->
-      <div class="hunt-hud" id="hunt-hud" hidden>
-        <div class="hunt-phases" id="hunt-phases"></div>
-        <div class="hunt-detail" id="hunt-detail"></div>
-      </div>
-      <!-- 自身生存状态（托管系统给出感受描述，无数值，像照顾婴儿） -->
+      <!-- 自身生存状态（托管系统给出感受描述，无数值） -->
       <div class="life-status" id="life-status" hidden>
         <span class="life-label">族人状态</span>
-        <span class="life-shelter" id="life-shelter">荒原露天</span>
         <span class="life-overall" id="life-overall">状态尚可</span>
         <span class="life-tags">
           <span id="life-hunger">饱腹</span>
@@ -51,110 +68,44 @@
         </span>
       </div>
       <canvas id="canvas" width="800" height="500"></canvas>
+      <div class="map-legend">
+        <span><i class="dot dot-self"></i>你</span>
+        <span><i class="dot dot-confirmed"></i>已确认</span>
+        <span><i class="dot dot-suspected"></i>存疑</span>
+        <span class="muted" id="roster-count">荒原上同行的族人：0</span>
+      </div>
     </section>
 
-    <!-- 右：操作面板 + 玩家列表 + 消息面板 -->
+    <!-- 右：文字终端（一切交互在此发生） -->
     <aside class="side-panel">
-      <!-- 房间操作 -->
-      <section class="panel">
-        <h3 class="panel-title">房间</h3>
-        <div class="form-row">
-          <label for="player-name">玩家名</label>
-          <input type="text" id="player-name" maxlength="20" placeholder="给自己起个名字" />
-        </div>
-        <div class="form-row">
-          <label for="player-role">小队分工</label>
-          <select id="player-role">
-            <option value="scout">追踪者 · 侦查足迹</option>
-            <option value="crafter">工匠 · 陷阱伪装</option>
-            <option value="spearer">矛手 · 临阵收网</option>
-            <option value="leader">首领 · 调度合围</option>
-            <option value="member" selected>族人 · 协同求生</option>
-          </select>
-        </div>
-        <div class="button-group">
-          <button id="btn-create" type="button">创建房间</button>
-        </div>
-        <div class="form-row">
-          <label for="room-id-input">房间号</label>
-          <input type="text" id="room-id-input" maxlength="6" placeholder="6位房间号" />
-        </div>
-        <div class="button-group">
-          <button id="btn-join" type="button">加入房间</button>
-          <button id="btn-leave" type="button" class="secondary" disabled>离开房间</button>
-        </div>
-        <div class="room-info" id="room-info">
-          <span class="muted">当前未在任何房间</span>
-        </div>
-      </section>
-
-      <!-- 房内成员（含真人与 AI bot） -->
-      <section class="panel">
-        <h3 class="panel-title">房内成员 <span class="count" id="actor-count">0</span></h3>
-        <ul class="actor-list" id="actors">
-          <li class="muted">尚无成员</li>
-        </ul>
-      </section>
-
-      <!-- 围猎远征控制 -->
-      <section class="panel" id="hunt-panel" hidden>
-        <h3 class="panel-title">围猎远征</h3>
-        <div class="button-group hunt-buttons">
-          <button id="btn-hunt-start" type="button">开始远征</button>
-          <button id="btn-hunt-startle" type="button" class="secondary" disabled>惊扰兽群 (F)</button>
-        </div>
-        <div class="button-group">
-          <button id="btn-hunt-abort" type="button" class="danger" disabled>撤离（失败结算）</button>
-        </div>
-        <p class="hunt-guide muted" id="hunt-guide">进入房间后可开始远征：侦查足迹 → 设伏伪装 → 惊扰分割。</p>
-      </section>
-
-      <!-- 文字消息面板 -->
-      <section class="panel messages-panel">
-        <h3 class="panel-title">消息</h3>
-        <ul class="message-list" id="messages">
-          <li class="muted">尚无消息</li>
-        </ul>
-        <div class="chat-input">
-          <input type="text" id="chat-text" maxlength="500" placeholder="说点什么…" disabled />
-          <button id="btn-send" type="button" disabled>发送</button>
-        </div>
-      </section>
-
-      <!-- MUD 探索面板 -->
-      <section class="panel explore-panel" id="explore-panel" hidden>
-        <h3 class="panel-title">荒原探索</h3>
-        <div class="explore-report" id="explore-report">
-          <p class="muted">等待探索报告…</p>
-        </div>
-        <div class="explore-task" id="explore-task" hidden>
-          <div class="task-status" id="task-status"></div>
-          <button id="btn-cancel-explore" type="button" class="danger">取消托管</button>
-        </div>
+      <section class="panel terminal-panel">
+        <h3 class="panel-title">荒原记事</h3>
+        <div class="terminal" id="terminal"></div>
+        <!-- 途中发现的决断 -->
         <div class="explore-confirm" id="explore-confirm" hidden>
           <p id="confirm-text"></p>
-          <div class="confirm-buttons">
-            <button data-choice="继续">继续探索</button>
-            <button data-choice="采集">采集</button>
-            <button data-choice="饮水">饮水</button>
-            <button data-choice="停止">停止</button>
-          </div>
+          <div class="confirm-buttons" id="confirm-buttons"></div>
         </div>
-        <div class="explore-input">
-          <input type="text" id="explore-text" maxlength="100" placeholder="如：向东走1小时，托管，目的找水" disabled />
-          <button id="btn-explore" type="button" disabled>出发</button>
+        <!-- 指令输入 -->
+        <div class="command-input">
+          <span class="prompt-mark">&gt;</span>
+          <input type="text" id="command-text" maxlength="100" placeholder="输入指令，如：观察 / 向东走1小时 托管 目的找水" />
+          <button id="btn-command" type="button">行动</button>
         </div>
-        <div class="explore-help">
-          <details>
-            <summary>探索指令指南</summary>
-            <ul>
-              <li><code>观察</code> - 查看周围可视范围</li>
-              <li><code>向东 走 1小时 托管 目的 找水</code> - 托管探索</li>
-              <li><code>向北 30分钟</code> - 即时移动</li>
-              <li>方向：东/南/西/北/东南/东北/西南/西北</li>
-              <li>目的：找水/找食物/找燧石/找兽迹/探索</li>
-            </ul>
-          </details>
+        <!-- 快捷指令 -->
+        <div class="quick-commands">
+          <button data-cmd="观察">观察</button>
+          <button data-cmd="采集">采集</button>
+          <button data-cmd="饮水">饮水</button>
+          <button data-cmd="记录">记录</button>
+          <button data-cmd="停止">停止</button>
+          <button data-cmd="帮助">帮助</button>
+        </div>
+        <div class="quick-commands">
+          <button data-cmd="向东走30分钟 托管 目的找水">东行半时</button>
+          <button data-cmd="向南走30分钟 托管 目的探索">南行半时</button>
+          <button data-cmd="向西走30分钟 托管 目的找食物">西行半时</button>
+          <button data-cmd="向北走30分钟 托管 目的探索">北行半时</button>
         </div>
       </section>
     </aside>
