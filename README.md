@@ -1,6 +1,6 @@
 # The Mud on Stone｜石上泥痕
 
-> 史前绝境生存·文字多人在线表演MUD
+> 史前绝境生存 · 文字多人在线表演 MUD
 
 **中文 Slogan**：凛冬荒原，无食无衣。一个原始人，向你求助。
 **英文 Slogan**：Winter wastes all warmth and food. A primitive soul begs for survival.
@@ -11,132 +11,251 @@
 
 ---
 
-## 当前进度概览
+## 一、这是什么（先讲清楚定位，避免误解）
+
+这是一个**古早风格的文字 MUD（Multi-User Dungeon）**：玩家用文字指令在共享荒原上求生，没有华丽的实时画面，只有"荒原记事"终端、一段段叙事、和一群同样在荒原上挣扎的族人。
+
+本作最大的特质，是**给角色控制增加了"托管"的可能**：
+
+- **在线托管**：你输入"向东 走 1 小时 托管 目的 找水"，角色便按真实步行速度（4 km/h）自行赶路，途中遇险会暂停、把抉择交还给你。
+- **离线托管**：你关掉网页，角色并不下线——它会凭记忆归洞、找水、采食、休息，像被一位沉默的族人照看；你下次上线，会收到一份"育婴日志"式的回归简报，回放这段离线时光里角色的生息。
+- **非致死**：托管只求生、不致死。角色可能饿、可能冷、可能精疲力竭，但不会真正消亡（v1 边界；永久死亡属 v2 设想）。
+
+> ⚠️ **关于"房间"**：早期某次开发曾把本作误做成"多人独立房间 + Canvas 实时位置"的协作应用（`room:create/join/leave` + 实时多人坐标）。那是对古早 MUD 形态的误解——本作是**单一共享世界**，所有族人同处一片荒原，没有"房间"概念。相关代码（`game.js` / `hunt.js` / `persist.js`）已不再使用，见文末"废弃与 v2 路线图"。
+
+---
+
+## 二、当前实现情况
+
+> 阶段：**共享世界重构版（v0.3.1 · 2026-09-16）**。在 v0.3.0（24 小时仿真生命体系 + 洞穴生命锚点）基础上，把生存状态改为**「1 小时周期刷新 + 操作即时刷新」**的时间循环规则，并落地**数据驱动食物规则表**（浆果可食/偶有毒/解渴、鸟蛋蛋白质高饱腹）；早期房间架构死代码已物理清理。核心系统均已落地并经过 `node --check` + 可复现脚本验证（可启动）。
 
 | 维度 | 状态 | 说明 |
 |---|---|---|
-| 项目阶段 | v0.6 开发中 | 围猎 + 编年史 + 生存托管 + 离线简报已落地 |
-| 核心玩法 | ✅ 围猎远征 | 侦查→设伏→惊扰→收官四阶段闭环 |
-| 内容生成 | ✅ 编年史 + 四格岩画 | LLM 可配置 / 模板与 SVG 双重降级 |
-| 生存系统 | ✅ v1 托管 | 饥饿/口渴/疲劳/体温 1:1 流逝，轻度 debuff |
-| 离线简报 | ✅ 育婴日志 | 上线推送离线生存记录，v1 模板 / v2 AI |
-| 持久化 | ✅ 房间 + 编年史 | `.data/` JSON 归档，重启恢复 |
-| 地图 | ✅ 全局共用 | Tiled JSON，3 地理分区 20 元素 |
-| 生态 AI | ⏳ 未开始 | 象群全生命周期 / 文明进化（v2） |
-| 角色生命周期 | ⏳ v1 简化 | 跨会话持久化 / 永久死亡（v2） |
+| 文字指令交互 | ✅ 已实现 | 观察 / 移动托管 / 采集 / 饮水 / 捕鱼 / 搜索 / 记录 / 说 / 停止 / 帮助 |
+| 共享世界 | ✅ 已实现 | 单一全局世界，所有玩家同处 800×496 荒原；地图、资源、兽群、生态全局共用 |
+| 角色生存托管 | ✅ 已实现 | 饥饿 / 口渴 / 疲劳 / 体温 / **年龄 / 睡眠 / 健康 / 病痛** 1:1 真实时间流逝；分段感受文案，不暴露数值 |
+| 24h 仿真生命体系（生老病死） | ✅ 已实现 | 年龄 1:1 推进（青年/壮年/老年/寿终）；睡眠/健康随环境漂移；染病与死亡（饥渴/暴露/寿终），遗骸在场呈现 |
+| 角色离线 / 在线托管 | ✅ 已实现 | 离线角色由 caretaker 接管真实生活；在线托管赶路途中遇险暂停请示 |
+| 回归简报（育婴日志） | ✅ 已实现 | 上线推送离线生存记录，v1 规则模板生成（接口预留 v2 真实 AI） |
+| 共享兽群 | ✅ 已实现 | 猛犸 / 鹿游荡、惊逃、迁徙、三层文字呈现（目击 / 闻声 / 踪迹）、离线补算 |
+| 生态情绪 | ✅ 已实现 | 狩猎压力 → 象群情绪（平静 / 警觉 / 抵抗 / 溃逃）→ 惊扰分割阈值 |
+| 资源生命周期 | ✅ 已实现 | 浆果荣枯（青→熟→被啃/腐烂→复生）、鱼汛、灌木冷却 |
+| 昼夜与洞狼 | ✅ 已实现 | 昼夜翻转提示、夜间洞狼巡逻事件（文字抉择） |
+| 编年史 + 四格岩画 | ✅ 已实现 | 成功远征异步生成中英双语文史 + 四格漫画，模板 / SVG 降级 |
+| 持久化 | ✅ 已实现 | 角色 / 资源 / 兽群 / 生态 / 编年史落盘 `.data/`，重启恢复 |
+| 围猎猎杀交互 | ⏳ v2 | 本轮**不实现猎杀交互**，仅预留多玩家围猎接口（详见 docs） |
+| 文明进化与时代更迭 | ⏳ v2 | docs 已规划三层进化、承载力等，代码中暂无对应模块 |
+| 象群数量演化 | ⏳ v2 | 当前只做"情绪 → 难度"，未做出生 / 老死 / 繁衍 / 灭绝 |
+| 角色永久死亡 | ✅ 已实现（v0.3.0） | 在线且被 neglect 的角色会因饥渴 / 暴露 / 病痛 / 寿终而真死；离线托管角色受"保命最低托管"兜底，**绝不致死** |
 
 ---
 
-## 开发日志（Changelog）
-
-> 按版本倒序，记录每轮迭代的交付内容、关键文件与验证结论。
-
-### v0.6 · 2026-09-14 · `68c22ad`
-
-**离线生存简报（育婴日志）+ 邮箱系统**
-
-- `life.js` 新增 `lifeLog` 事件记录：进食 / 饮水 / 疲劳告警 / 极差状态跨入自动记录，上限 50 条滚动
-- `life.js` 新增 `generateBriefing()` **状态机接口**（v1 模板 / v2 真实 AI，接口签名不变）：
-  - 状态机：`pending → generating → ready / failed`
-  - v1 返回 `status:'ready', source:'template'`（规则模板生成）；v2 可替换为异步 LLM，`source:'llm'`
-  - 简报内容：离线时长 + 状态变化对比（饱腹/润泽/疲劳）+ 育婴日志时间线 + 当前建议
-- `game.js`：`room.offlineLifeStates` 按 `playerName` 保留离线 life 状态；`leaveRoom` 存档、`joinRoom` 恢复并 `tickLife` 补算离线真实消耗、生成回归简报；`createRoom` 生成新成员简报
-- `persist.js`：持久化 `offlineLifeStates`，重启不丢
-- `index.js`：玩家加入时推送 `life:briefing` 事件到该玩家"邮箱"，简报摘要写入房间消息历史作为全员可见存档
-- 前端：监听 `life:briefing`，消息面板顶部插入育婴日志卡片（标题 / 离线时长 / 摘要 / 时间线 / 建议）
-- 设计哲学：像带婴儿一样——玩家上线时被告知角色在离线期间的进食、饮水、疲劳变化，无需玩家主动管理生存
-
-### v0.5 · 2026-09-14 · `f7ef1da`
-
-**玩家生存状态托管系统（v1 轻度 debuff，不致死）**
-
-- 新增 `server/life.js`：饥饿 / 口渴 / 疲劳 / 体温四项生存状态，1:1 真实时间流逝（服务器托管，玩家不操作也持续消耗）
-- 状态不暴露数值，`describeLife()` 只返回分段文案（饱腹 / 微饿 / 饥饿难忍 等），像带婴儿一样让玩家自行判断
-- 轻度 debuff：`isStartleFumble()` 状态差时惊扰兽群有概率失手（不推进兽群状态，可重试，只影响效率不致败）
-- 行为接入：泉水交互饮水、浆果采集进食、狩猎成功全队分食鲜肉补充饱腹；移动 / 交互 / 惊扰累积疲劳
-- 前端 Canvas 上方新增"族人状态"HUD，状态不佳时橙色高亮
-- v1 克制边界：不致死、不跨会话持久化（玩家离开房间后状态不保留）
-- 验证：7 后端文件 `node --check` 全过；冒烟测试确认满状态失手率 0%、极差状态约 30%；序列化不含数值字段
-
-### v0.4 · 2026-09-14 · `e528b76`
-
-**围猎对局 + 自动复盘编年史 + AI 四格岩画**
-
-- 新增 `server/hunt.js`：围猎状态机 `idle→scouting→preparing→confronting→finale→ended`，成功四项强校验（足迹≥2 / 陷阱 armed≥1 / 伪装≥1 / 兽群 split），3 次惊扰 `calm→alert→panic→split`，`buildReplay()` 输出四阶段结构化复盘
-- 新增 `server/ai.js`：OpenAI 兼容 LLM 生成中英双语编年史记（env：`LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL`），无 key 或失败走嵌入真实数据的编年体模板；四格岩画 prompt + trae 文生图，失败逐格 SVG 占位
-- 新增 `server/chronicle.js`：成功对局异步流水线（pending 入库 → 文本 → 逐格图片 → 逐格广播 `chronicle:update`），远征编号自增，失败对局仅写日志，重启恢复
-- 新增 `client/chronicle.html`：`/chronicle` 世界史册页，3 篇前传 + 动态条目，四格竖排，生成中脉动占位
-- Socket：`hunt:start` / `hunt:startle` / `hunt:abort` / `chronicle:update`；HTTP：`/api/hunt/*`、`/api/chronicle/*`
-- 修复：`mapState` TDZ 初始化顺序错误、惊扰状态映射错位（calm 未计入转换）
-
-### v0.3 · 2026-09-14 · `d97cc8a`
-
-**全局地图架构 + 房间状态持久化**
-
-- 新增 `server/map.json`：Tiled 兼容格式，50×31 tiles（800×496），3 地理分区（北境 / 中部 / 南境），20 个固定场景元素
-- `game.js` 重构：`loadMap()` 启动时加载地图，`cloneMapElements()` 房间创建时拷贝元素初始状态，足迹等动态元素不入 map
-- 新增 `server/persist.js`：房间状态 JSON 持久化到 `.data/rooms/<roomId>.json`，debounce 500ms 写盘，SIGINT/SIGTERM 优雅落盘，启动时 `restoreAll()` 恢复
-- 导出 `getRoom` / `setRoom` / `deleteRoom` / `getMapMeta` 供 persist 与 index 调用
-
-### v0.2 · 2026-09-14 · `6016c01`
-
-**荒原场景元素 + bot interact 动作**
-
-- 场景元素三类：`terrain`（岩石 / 灌木 / 泉眼，侦查返回描述）、`resource`（浆果 / 枯木 / 燧石，采集库存 -1）、`trap`（陷阱坑，`idle→armed→triggered` 状态流转）
-- `interactElement()`：距离校验 ≤40px，真人 / bot 共用，库存归 0 后元素从场景移除
-- `/api/bot/action` 新增 `interact` 动作，bot 可与场景元素交互并广播交互文本
-
-### v0.1 · 2026-09-14 · `96c2489`
-
-**项目初始化 MVP**
-
-- 技术栈定案：Node.js + Express + Socket.IO（后端），原生 HTML/CSS/JS + Canvas（前端）
-- 房间系统：`room:create` / `room:join` / `room:leave`，6 位 roomId，内存 Map 存储
-- 实时通信：Socket.IO 双向，`room:state` 全量快照，`actor:move` 增量位置
-- AI bot 接口：`/api/bot/join` / `/api/bot/leave` / `/api/bot/action`（speak / move）
-- 外部指令通道：`POST /api/command`
-- Canvas 绘制：玩家位置点（绿色高亮 + 名字标签），AI 前缀 `[AI]`
-- Dockerfile + `.dockerignore` + `.gitignore`
-- 端口适配：`process.env.PORT || 3000`，监听 `0.0.0.0`
-
----
-
-## 技术栈
-
-- **后端**：Node.js + Express + Socket.IO（内存为主，房间与编年史持久化到 .data/ 目录）
-- **前端**：原生 HTML / CSS / JavaScript + Canvas（无前端框架）
-- **通信**：Socket.IO 实时双向通信 + HTTP REST 接口（外部指令 / AI bot / 围猎对局 / 编年史）
-- **地图**：Tiled 兼容 JSON 格式（server/map.json），所有房间共用同一片荒原
-- **AI**：可配置 OpenAI 兼容 LLM（中英双语文史记，无 key 时模板降级）+ 文生图四格岩画（失败 SVG 占位降级）
-
-## 目录结构
+## 三、架构总览
 
 ```
-TheMudOnStone/
-├── server/
-│   ├── index.js        # 服务入口：Express + Socket.IO + HTTP 路由 + 优雅关闭
-│   ├── game.js         # 房间状态、玩家管理、bot 容器、地图加载
-│   ├── hunt.js         # 围猎对局状态机 + 结构化事件日志 + 四阶段复盘
-│   ├── ai.js           # LLM 史记（可配置/模板降级）+ 文生图下载/SVG 占位
-│   ├── chronicle.js    # 复盘→史记→四格漫画异步流水线 + 编年史归档
-│   ├── life.js         # 玩家生存状态托管（饥饿/口渴/疲劳/体温，1:1 流逝）
-│   ├── persist.js      # 房间状态持久化（.data/rooms/<roomId>.json）
-│   ├── map.json        # 全局地图文件（Tiled 兼容，所有房间共用）
-│   └── package.json    # 依赖声明
-├── client/
-│   ├── index.html      # 首页：房间 + 围猎对局
-│   ├── chronicle.html  # 世界史册页（/chronicle）：前传编年史 + 动态史记 + 四格漫画
-│   ├── style.css       # 岩画/荒原低饱和风格
-│   └── app.js          # socket、UI、Canvas（地图/兽群/足迹/角色）
-├── Dockerfile          # 容器化部署
-├── .dockerignore
-├── .gitignore
-└── README.md
+浏览器（纯文字终端 + 可选地图叠层）
+        │  Socket.IO 文字指令 / 世界事件
+        ▼
+index.js  ── Express 静态托管 + 6 个 HTTP 路由 + Socket 事件 + 真实时间循环
+   ├─ world.js      全局共享世界主脑：地图、资源、玩家进入/离线、文字指令、托管任务、经验地图、洞狼
+   ├─ life.js       角色生存状态托管 v2：饥饿/口渴/疲劳/体温 + 年龄/睡眠/健康/病痛/死亡（1:1 真实时间，洞穴锚点，分段文案）
+   ├─ caretaker.js  离线角色托管：归洞/补给/休息，写入育婴日志（"玩家不下线，角色不下线"）
+   ├─ fauna.js      共享兽群（猛犸/鹿）：游荡/惊逃/迁徙/三层文字呈现/离线补算
+   ├─ ecology.js    生态状态：狩猎压力→情绪→惊扰难度，JSON 持久化
+   ├─ explore.js    方向/时长/目的解析、可视范围（昼夜/岩洞火塘）、八方向向量、经验地图数据
+   ├─ chronicle.js  复盘→史记→四格漫画 异步流水线 + 编年史归档
+   ├─ ai.js         LLM 史记（可配置/模板降级）+ 文生图下载 / SVG 占位
+   └─ seed.js       固定测试角色「燧」（id 稳定，便于回归）
 ```
+
+**前端（`client/`）**：`index.html` 为文字终端主界面（角色建立、荒原记事、状态栏、指令输入）；`chronicle.html` 为世界史册页；`app.js` 负责 Socket 连接、文字渲染、地图 Canvas 叠层查看（地图非主玩法，仅作空间参考）；`style.css` 为岩画 / 荒原低饱和风格。
+
+**通信**：Socket.IO 纯文字双向；HTTP REST 仅用于史册 / 生态 / 种子查询与外部只读接入。
+
+**持久化（运行时目录 `.data/`，已被 `.gitignore` / `.dockerignore` 排除）**：
+
+```
+server/.data/
+├── world/
+│   ├── resources.json        # 资源（浆果/泉眼/燧石/鱼点）当前状态与生命周期
+│   ├── players/<id>.json     # 角色存档（含 caretaker 托管状态）
+│   ├── fauna.json            # 兽群状态
+│   └── ecology/world.json    # 全球象群情绪 / 狩猎压力
+└── chronicles/
+    ├── meta.json             # 远征编号自增
+    ├── <chr_id>.json         # 史记条目（中英正文 + 四格状态 + 复盘摘要）
+    └── images/<chr_id>/panel-1..4.<png|svg>
+```
+
+> 进程重启后，角色（含离线托管中）、资源、兽群、生态、编年史均自动恢复。
 
 ---
 
-## 本地启动
+## 四、核心机制
+
+### 4.1 文字指令（`player:command` 文本）
+
+| 指令示例 | 行为 |
+|---|---|
+| `观察` | 报告当前位置可视范围内的地形、资源、兽群踪迹、经验标记 |
+| `向东 走 1小时 托管 目的 找水` | 按真实速度（4 km/h）自动赶路；途中遇险暂停、弹抉择 |
+| `采集` | 采集脚下资源（浆果/枯木/燧石），库存 -1 |
+| `饮水` | 在泉眼旁饮水，补充润泽 |
+| `捕鱼` | 在鱼点捕鱼（受鱼汛 / 惊扰影响） |
+| `搜索` | 搜索灌木，可能发现物资 / 触发事件 |
+| `记录` | 把当前地点（泉眼/浆果丛等）记入经验地图，供离线托管寻路 |
+| `说 <话>` | 世界频道广播 |
+| `停止` | 取消正在进行的托管行动 |
+| `帮助` | 返回指令清单 |
+
+指令由 `world.command()` 解析，方向与时长支持八方位（东/南/西/北/东南…），时长折算为真实距离（5 px/m 比例）。
+
+### 4.2 角色生存托管（`life.js` v2 · 24 小时仿真生命体系）
+
+`life.js` 由服务器按 **1:1 真实时间** 推进每个角色的全生命周期，玩家无需主动操作吃饭睡觉：
+
+| 状态 | 流逝/推进方式 | 恢复方式 | 极差影响 |
+|---|---|---|---|
+| 饱腹度 | 随时间下降 | 采集浆果、捕鱼 | 惊扰兽群易失手 |
+| 润泽度 | 随时间下降 | 靠近泉眼饮水 | 惊扰兽群易失手 |
+| 疲劳度 | 移动 / 交互 / 惊扰累积 | 休息（岩洞内 ×3）自动恢复 | 惊扰兽群易失手 |
+| 体温感受 | 随所在区域（北境冷 / 南境暖）变化 | 移动到温暖区域 / 岩洞 | 低温时疲劳累积加快 |
+| **年龄** | 1:1 真实时间推进（青年→壮年→老年→寿终，80 年为上限） | — | 寿终自然死亡 |
+| **睡眠** | 清醒时缓降、洞内/休息时恢复 | 岩洞内恢复 ×3 | 过低则健康受损 |
+| **健康** | 随饥渴/暴露/疲惫/染病/高龄漂移 | 洞内良好状态回升 | 归零即死亡 |
+| **病痛** | 低温露天随机染病 | 洞内高健康可自愈 | 加速健康流失 |
+
+状态不暴露数值，仅返回分段描述（饱腹 / 微饿 / 饥饿难忍 等）；**死亡**由 `health<=0` 或 `ageMs>=80年` 触发，角色进入 `dead` 终态、冻结一切推进、不再被托管，遗骸由 `observe` 文本呈现。
+
+**生老病死的设计铁律（洞穴与生命规则的耦合方式）**：
+
+- `server/map.json` 的洞穴元素**只描述环境客观参数**——`shelter / no_wind / constant_temp / has_hearth` 四个布尔（`state.shelter.env`）。**绝不把角色生命逻辑（扣血、睡眠逻辑等）写进地图**。
+- 地图只管"环境是什么样"；`life.js` 规则模块读取这些环境参数，再去运算角色的睡眠/健康/体温恢复。
+- 即：**地图是数据源，规则在服务端**。两者在地图数据层不写死耦合，服务端 `tickLife` 按 `inShelter`/`env` 决定是否触发庇护规则。
+
+**刷新节律（时间循环规则）**：
+
+- 原始人**没有钟表**，所以生命状态**默认每 1 小时刷新一次**（`LIFE_CYCLE_MS`）：无操作时按此粗周期推进，避免"秒级跳动"的现代感。
+- 玩家一旦产生**相关操作**（进食 / 饮水 / 移动 / 搜索 / 捕鱼…），服务端立即追加一次**即时刷新**（`life.refresh()`），把生命状态对齐到"现在"——哪怕只是"判断野果能不能吃"，也要先刷新再判定。
+- 服务端周期推进采用**补算语义**（按 `now - lastTick`），与动作即时刷新共用同一时间轴，**不会重复计时**。
+
+**食物规则表（`life.js` 的 `FOODS`，数据驱动）**：
+
+| 食物 | 可食 | 补饱腹 | 补水 | 饱腹惯性 | 备注 |
+|---|---|---|---|---|---|
+| 野果 | ✅ | +18 | +4 | 1.0 | 采食即刷新 |
+| 浆果（多汁） | ✅ | +14 | +12 | 1.1 | 解渴型果子 |
+| 毒果 | ❌ | 0 | 0 | — | 扣健康 −22 并致病 |
+| 鸟蛋 | ✅ | +38 | +2 | 2.4 | 蛋白质 → 高饱腹、耐饿 |
+| 鱼 | ✅ | +34 | +3 | 1.7 | 蛋白质 |
+| 雪兔／肥獾／兽肉 | ✅ | +30~45 | 0 | 2.0~2.3 | 肉类 → 高饱腹 |
+| 泉水 | ✅ | 0 | +50 | 1.0 | 饮水 |
+
+- **刷新规律由食物属性决定**：解渴的果子同补 hunger/thirst；**饱腹惯性（satiety）** 高的食物让饥饿衰减更慢（更耐饿），随后随时间回落到 1.0；有毒食物不补饱腹、反而扣健康并致病（激活健康漂移，后续刷新更敏感、有致死风险）。
+- 当前版本地图尚未投放"鸟蛋"等资源，规则表已就位；浆果**偶发有毒**（`BERRY_POISON_CHANCE = 12%`）。未来在 `map.json` 上给元素挂 `poisonous` 或新增 `egg` 元素即可让规则生效。
+
+### 4.3 角色托管（本作核心特质）
+
+- **在线托管**：`向东 走 N 小时 托管` 启动托管任务，由 `world.tickTasks()` 每 5 秒按真实速度推进；途中发现（兽群 / 资源 / 事件）自动暂停，经 `player:confirm` 交还玩家抉择；玩家离线时任务由 caretaker 自动绕行完成。
+- **离线托管（caretaker）**：玩家断开连接，角色**留在世界中**继续真实生活——有遗留任务先完成，否则凭"刻在心里"的方位归洞；洞内休息（疲劳恢复 ×3、体温恒定、消耗减半）；渴了 / 饿了便凭经验地图出洞补给，没有记录过则忍着（非致死）。全程写入 `life.log`（育婴日志）。
+- **回归简报（育婴日志）**：玩家再次进入（同名 / 同 playerId，由客户端 localStorage 持久化），`world.enterWorld` 恢复角色、按离线时长补算真实消耗，并推送 `life:briefing`——离线时长 + 状态变化对比 + 时间线 + 当前建议。接口 `generateBriefing()` 为状态机（`pending → generating → ready/failed`），v1 规则模板 / v2 可替换为真实 AI，签名不变。
+
+### 4.4 共享兽群与生态
+
+- `fauna.js`：猛犸象群与鹿群在荒原上自然游荡、被惊扰则逃散、随季节 / 区域偏移；三层文字呈现（目击实体 / 闻声辨向 / 仅见踪迹）；玩家离线期间的兽群变化按真实时间补算。
+- `ecology.js`：累计狩猎压力抬高象群"警觉度"，影响惊扰难度与分割阈值（平静 → 警觉 → 抵抗 → 溃逃，分别在 3 / 4 / 5 / 6 次惊扰后触发），状态持久化供全服共享。
+
+### 4.5 资源 / 昼夜 / 洞狼
+
+- 浆果有完整生命周期：青果 → 成熟（48 小时窗口）→ 被野兔啃食或腐烂 → 3 天复生；鱼点有鱼汛与惊扰冷却；灌木有搜索冷却。
+- 昼夜按真实钟点翻转（约 18:00 入夜 / 06:00 天亮），入夜后可视范围收窄、仅火光与岩洞为亮处。
+- 夜间洞狼在荒原上巡逻，可能逼近族人并触发需抉择的文字事件（`world:event`）。
+
+### 4.6 编年史与四格岩画
+
+成功远征（由 `chronicle.js` 流水线驱动）异步生成中英双语编年史记（`ai.js`，可配置 OpenAI 兼容 LLM，无 key 或失败走嵌入真实数据的编年体模板），并逐格生成四格岩画（文生图，失败逐格 SVG 岩画占位）。全程不阻塞结算，逐格广播 `chronicle:update`。可在 `/chronicle` 世界史册页查看。
+
+### 4.7 洞穴庇护区（家族之家）
+
+「南境岩洞」是族群的**唯一安全庇护所**，也是每个族人认知里的"家"。它在 `map.json` 中以 `shelter` 元素定义，由 `world.js` 加载为 `state.shelter`，成为位置与归洞逻辑的**单一数据源**（硬编码的 `CAVE_AREA` 在加载时被地图覆盖，前后端同步）。
+
+- **大地图可见**：展开地图（按钮 / 按 `M`）即见洞穴区域以暖色虚线矩形标出，中央注明「南境岩洞·族群之家」——默认锚点，不依赖探索。
+- **场景描述**：靠近洞穴（可视范围内）观察即返回「南方背风的山洞，族群唯一的安全庇护所…」；身处洞内则补充火塘噼啪、无风无失温、可安心休整的庇护感。
+- **离线托管归宿**：玩家下线后，caretaker 凭地图洞穴方位自动归洞、洞内休息（疲劳恢复 ×3、体温恒定、消耗减半），构成"玩家不下线、角色不下线"的托管闭环。
+- **环境参数与生命规则解耦（重要）**：`map.json` 的洞穴元素只声明**环境客观参数** `shelter / no_wind / constant_temp / has_hearth`（`state.shelter.env`），**不含任何角色生命逻辑**。地图只回答"环境什么样"，`life.js` 的服务端规则读取 `env` 与角色 `inShelter` 状态，再决定睡眠 / 健康 / 体温如何恢复——洞穴因此成为"生命锚点"，但耦合发生在运行时规则层而非地图数据层。
+
+---
+
+## 五、Socket.IO 事件契约
+
+### 客户端 → 服务端
+
+| 事件 | Payload | 行为 |
+|---|---|---|
+| `player:enter` | `{ playerId?, name, role }` | 建立角色 / 重连顶替 / 离线托管回归（playerId 由客户端 localStorage 持久化） |
+| `player:command` | `{ text }` | 文字指令（观察 / 移动托管 / 采集 / 饮水 / 捕鱼 / 搜索 / 记录 / 说 / 停止 / 帮助） |
+| `player:confirm` | `{ choice }` | 托管途中发现的决断：继续 / 采集 / 饮水 / 记录 / 停止 |
+| `player:cancel` | `{}` | 取消正在进行的托管行动 |
+| 断开 | — | 角色保留在世界中，转交 caretaker 离线托管 |
+
+### 服务端 → 客户端
+
+| 事件 | Payload | 说明 |
+|---|---|---|
+| `player:you` | `{ id, name, role, x, y }` | 当前角色信息（含持久化 id，客户端存 localStorage） |
+| `world:report` | `{ ...观察, life, marks }` | 可视范围报告 + 生存状态 + 经验地图 |
+| `world:roster` | `[{ id, name, role, x, y, online, caretakerMode }]` | 全局在线名册（含离线托管角色） |
+| `world:notice` | `{ type, text, ts }` | 天色翻转 / 荒原变迁提醒 |
+| `world:chat` | `{ name, text, ts }` | 世界频道聊天 |
+| `world:message` | `{ text }` | 系统/叙事消息 |
+| `world:event` | `{ discovery }` | 途中发现 / 洞狼事件（需抉择） |
+| `world:log` | `{ logs }` | 托管日志增量 |
+| `world:arrived` | `{ distanceMeters }` | 托管赶路抵达 |
+| `world:help` | `[...]` | 指令清单 |
+| `world:task_started` / `world:task_ended` | `{ task }` / `{}` | 托管任务起止 |
+| `life:briefing` | `{ status, source, title, offlineDuration, timeline, summary, suggestion }` | 回归简报（育婴日志） |
+| `chronicle:update` | `{ id, expeditionNo, zh, en, comic, ... }` | 史记 / 四格漫画逐格进度 |
+
+---
+
+## 六、HTTP 接口
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/health` | 健康检查，返回 `{ ok, players, online, offline, herds, ts }` |
+| GET | `/chronicle` | 世界史册页面（`chronicle.html`） |
+| GET | `/chronicle-assets/<id>/panel-N.ext` | AI 生成漫画静态资源（Express 静态托管） |
+| GET | `/api/chronicle` | 编年史列表（时序倒序，含漫画状态） |
+| GET | `/api/chronicle/:id` | 单篇详情 |
+| GET | `/api/ecology` | 全球象群情绪 / 狩猎压力快照 |
+| GET | `/api/seed` | 固定测试角色「燧」的 playerId 与名称 |
+
+> 当前**没有** `/api/command`、`/api/bot/*`、`/api/hunt/*`、`/api/rooms`、`/api/map` 等早期房间架构接口（已废弃，见文末）。
+
+---
+
+## 七、边界与约束
+
+- **单一共享世界**：所有玩家同处一片荒原，**无房间概念**（房间是早期误解，相关代码已废弃）。
+- **不做账号登录、不做数据库、不接 MediaPipe、不做复杂战斗逻辑**（范围已锁定）。
+- **托管保命、 neglect 致死**：离线 / 托管角色由"保命最低托管"兜底（维持饥渴≥50、睡眠健康回满），**绝不致死**；只有**在线且长期被玩家 neglect** 的角色，才会因饥渴 / 暴露 / 病痛 / 寿终而真实消亡（生老病死全模型，v0.3.0 落地）。完美贴合"正常不死、长期弃养或寿终才亡"。
+- **跨会话持久化**：角色、资源、兽群、生态、编年史均落盘 `.data/`，重启恢复。
+- **算力约束**：单进程 Node.js，全服并发约 1000–3000 玩家，单世界建议 ≤ 数十名活跃族人。
+- 闲置角色由 caretaker 托管（不删档）；消息类仅前端会话级，不持久化。
+
+---
+
+## 八、技术栈
+
+- **后端**：Node.js + Express + Socket.IO（内存为主，世界状态持久化到 `.data/`）
+- **前端**：原生 HTML / CSS / JavaScript（文字终端 + 地图 Canvas 叠层，无前端框架）
+- **通信**：Socket.IO 文字指令 + HTTP REST（只读查询 / 史册 / 生态）
+- **地图**：Tiled 兼容 JSON（`server/map.json`），所有玩家共用同一片荒原；含 `regions` / `elements` / `landmarks` / `fauna` 四图层（元素层 22 个对象 + 若干地标与兽群初始点）
+- **AI 内容生成**：可配置 OpenAI 兼容 LLM（中英双语文史，无 key 时模板降级）+ 文生图四格岩画（失败 SVG 占位降级）
+
+---
+
+## 九、本地启动
 
 ```bash
 # 1. 安装依赖
@@ -154,7 +273,7 @@ node index.js
 
 ### 自定义端口
 
-通过环境变量 `PORT` 指定端口（腾讯云 Cloud Run / TKE 注入时自动适配）：
+通过环境变量 `PORT` 指定（腾讯云 Cloud Run / TKE 注入时自动适配）：
 
 ```bash
 PORT=8080 node server/index.js
@@ -163,7 +282,7 @@ PORT=8080 node server/index.js
 
 ---
 
-## Docker 部署
+## 十、Docker 部署
 
 ```bash
 # 构建镜像
@@ -176,286 +295,20 @@ docker run -d --name the-mud -p 3000:3000 the-mud-on-stone
 docker run -d -e PORT=8080 -p 8080:8080 the-mud-on-stone
 ```
 
-容器健康检查端点：`GET /health` 返回 `{ok:true, uptime, rooms}`。
+容器健康检查端点：`GET /health` 返回 `{ ok, players, online, offline, herds, ts }`。
 
----
-
-## 腾讯云部署指南
-
-### 路径一：Cloud Run（推荐，容器化）
+### 腾讯云部署（Cloud Run 推荐，容器化）
 
 1. 将本仓库推送到 GitHub（含 Dockerfile）。
-2. 进入腾讯云控制台 → 云函数 / Cloud Run → 新建服务。
-3. 部署来源选择「代码仓库」→ 关联 GitHub → 选择本仓库。
+2. 腾讯云控制台 → 云函数 / Cloud Run → 新建服务。
+3. 部署来源选「代码仓库」→ 关联 GitHub → 选择本仓库。
 4. 构建方式：使用仓库根目录的 `Dockerfile`。
-5. 端口配置：监听端口填 `3000`；如需自定义，可在环境变量中设置 `PORT`。
-6. 公网访问：开启「公网访问」开关，腾讯云会分配访问域名。
-7. 分发给测试者：访问 `https://<分配域名>` 即可多人进入同一房间。
-
-### 路径二：CVM / 轻量应用服务器（npm 直跑）
-
-1. 在腾讯云控制台创建 CVM 或轻量应用服务器（推荐 Ubuntu 22.04）。
-2. 安装 Node.js 22：
-   ```bash
-   curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -
-   sudo apt-get install -y nodejs
-   ```
-3. 克隆仓库：
-   ```bash
-   git clone https://github.com/<your-username>/TheMUDonStone.git
-   cd TheMUDonStone/server
-   npm install
-   ```
-4. 用 PM2 守护进程启动：
-   ```bash
-   sudo npm install -g pm2
-   PORT=3000 pm2 start index.js --name the-mud-on-stone
-   pm2 save
-   pm2 startup
-   ```
-5. 配置安全组：开放 3000 端口（或自定义 PORT 对应端口）。
-6. 访问：`http://<CVM 公网IP>:3000`。
+5. 端口配置填 `3000`；如需自定义，在环境变量设 `PORT`。
+6. 开启「公网访问」，访问 `https://<分配域名>` 即可多人进入同一片荒原。
 
 ---
 
-## Socket.IO 事件契约
-
-### 客户端 → 服务端
-
-| 事件 | Payload | 行为 |
-|---|---|---|
-| `room:create` | `{playerName}` | 创建房间，返回 6 位 roomId |
-| `room:join` | `{roomId, playerName}` | 加入房间 |
-| `room:leave` | `{}` | 离开房间 |
-| `chat:message` | `{text}` | 房内广播聊天消息 |
-| `player:move` | `{dx, dy}` 或 `{x, y}` | 玩家在 Canvas 上移动（WASD/方向键触发） |
-| `player:interact` | `{elementId}` | 与场景元素交互（E 键触发；terrain 侦查、resource 采集、trap 布设/触发） |
-
-### 服务端 → 客户端
-
-| 事件 | Payload | 说明 |
-|---|---|---|
-| `room:state` | `{roomId, creatorId, actors[], elements[], messages[], createdAt}` | 全量快照（actors 含 x/y 坐标 + elements 含库存/状态） |
-| `player:joined` | `{player:{id, name, kind}}` | 增量通知 |
-| `player:left` | `{playerId, kind}` | 增量通知 |
-| `system:message` | `{id, type, from, fromKind, text, ts}` | 系统消息 / 聊天 |
-| `command:inject` | `{action, payload}` | 外部指令广播 |
-| `actor:move` | `{actorId, kind, name?, x, y, ts}` | actor 位置移动（真人或 bot） |
-
-`actors[]` 中每项带 `kind` 字段：`'human'`（真人）或 `'bot'`（AI 控制），并含 `x`/`y` 坐标。
-
-`elements[]` 中每项为场景元素：`{id, type, subtype, name, desc, x, y, ...}`。
-- `type='terrain'`（地形，侦查返回描述）
-- `type='resource'`（资源点，含 `stock`/`maxStock`，采集后 -1，归 0 后从场景移除）
-- `type='trap'`（陷阱，含 `state`：`'idle'` | `'armed'` | `'triggered'`）
-
----
-
-## HTTP 接口文档
-
-### `GET /health`
-
-健康检查。
-
-**响应**：
-```json
-{ "ok": true, "uptime": 1234, "rooms": 3 }
-```
-
-### `GET /api/map`
-
-返回全局地图元数据（所有房间共用同一片荒原）。
-
-**响应**：
-```json
-{
-  "ok": true,
-  "map": {
-    "loaded": true,
-    "meta": {
-      "worldName": "蒙古至吉林远古冻土荒原",
-      "worldSloganZh": "凛冬荒原，无食无衣。一个原始人，向你求助。",
-      "worldSloganEn": "Winter wastes all warmth and food...",
-      "pixelWidth": 800,
-      "pixelHeight": 496,
-      "backgroundcolor": "#2B2622"
-    },
-    "regions": [
-      { "id": 101, "name": "北境·蒙古冻土高原", "x": 0, "y": 0,   "width": 800, "height": 160, "color": "#1F1B17" },
-      { "id": 102, "name": "中部·荒原过渡带",   "x": 0, "y": 160, "width": 800, "height": 160, "color": "#2B2622" },
-      { "id": 103, "name": "南境·白山黑水",     "x": 0, "y": 320, "width": 800, "height": 176, "color": "#3A2F23" }
-    ],
-    "elementCount": 20
-  }
-}
-```
-
-### `GET /api/rooms`
-
-列出所有房间（调试用，MVP 暂留）。
-
-### `POST /api/command`
-
-外部 JSON 指令通道（预留 MediaPipe 真人动作 / 系统消息 / 调试）。
-
-**请求**：
-```json
-{
-  "roomId": "ABC123",
-  "action": "system:message",
-  "payload": { "text": "外部指令测试" }
-}
-```
-
-**响应**：
-- `200 {ok:true, delivered:N}` —— N 为房内真人数量
-- `404 {ok:false, error:"room_not_found"}`
-- `400 {ok:false, error:"invalid_params"}`
-
-**action 枚举**：`'system:message'` / `'broadcast'`（其余 `'set_state'` / `'player:update'` 留 TODO）
-
-### `POST /api/bot/join`
-
-AI bot 加入房间。
-
-**请求**：
-```json
-{
-  "roomId": "ABC123",
-  "name": "老猎人",
-  "role": "scout"
-}
-```
-
-**响应**：
-- `200 {ok:true, botId:"bot_xxxx", bot:{...}}`
-- `404 room_not_found`
-- `400 bot_limit_exceeded`（单房上限 10）
-
-### `POST /api/bot/leave`
-
-**请求**：`{roomId, botId}` → `200 {ok:true}` 或 `404`
-
-### `POST /api/bot/action`
-
-AI bot 发起动作。
-
-**请求**：
-```json
-{
-  "roomId": "ABC123",
-  "botId": "bot_xxxx",
-  "action": "speak",
-  "payload": { "text": "风向变了，往南走" }
-}
-```
-
-**action 枚举**：
-- `speak`：说话，payload.text → 转译为房内聊天广播
-- `move`：移动，payload 支持 `{x, y}`（绝对坐标）或 `{dx, dy}`（相对偏移）；服务端边界裁剪到 0..800/0..500，广播 `actor:move` 让房内 Canvas 实时移动 bot 位置点
-- `interact`：与场景元素交互，payload.elementId 必填；调 `interactElement` 处理（terrain 侦查、resource 采集、trap 状态流转）；广播 `system:message`（交互文本） + `room:state`（元素状态同步）
-
-**响应**：`200 {ok:true, delivered:N, x?, y?, result?}` 或 `400 unknown_action`
-
-### 鉴权（占位）
-
-所有 `/api/*` 接口解析 `Authorization: Bearer <token>` 头，MVP 阶段不校验，仅日志留痕。未来对接 AI agent 注册表与 token 校验。
-
----
-
-## MVP 验收清单
-
-- [x] `npm install` 成功无报错
-- [x] `node server/index.js` 启动监听 `0.0.0.0:3000`
-- [x] 页面标题、双语 Slogan、合规文案正确展示
-- [x] Socket 连接成功，状态灯变绿
-- [x] 可创建/加入房间，房内玩家列表实时更新
-- [x] 新增/断开玩家服务器控制台输出日志
-- [x] Canvas 正常渲染，预留地图绘制空间
-- [x] 多浏览器同房互通，互相看到玩家
-- [x] `/api/command` 外部指令通道可用
-- [x] `/api/bot/*` AI bot 加入/退出/动作三接口可用
-- [x] 玩家键盘 WASD / 方向键可在 Canvas 上实时移动位置点
-- [x] AI bot 通过 `/api/bot/action move` 可在 Canvas 上实时移动位置点
-- [x] 房间创建时从全局地图拷贝 20 个场景元素（地形/资源点/陷阱）
-- [x] 玩家 E 键可与最近元素交互（侦查/采集/布设/触发）
-- [x] AI bot 通过 `/api/bot/action interact` 可与场景元素交互
-- [x] 围猎对局四阶段闭环：侦查足迹 → 设伏伪装 → 惊扰分割 → 成功/失败结算
-- [x] 仅成功对局生成中英双语编年史记 + 四格岩画；失败仅写日志
-- [x] 史记/漫画生成全程异步，逐格推送 `chronicle:update`，不阻塞结算
-- [x] `/chronicle` 世界史册页展示前传编年史 + 动态史记 + 竖排四格漫画（含生成中占位、移动端适配）
-- [x] LLM 无 key 时模板降级、文生图失败时 SVG 占位，全链路可用
-- [x] 玩家生存状态托管：饥饿/口渴/疲劳/体温 1:1 真实时间流逝，服务器后台 tick
-- [x] 生存状态不暴露数值，仅返回分段描述文案（饱腹/微饿/饥饿难忍 等）
-- [x] 饥饿/口渴/疲劳/低温轻度影响惊扰成功率（失手可重试，不致死不致败）
-- [x] 泉水交互饮水、浆果采集进食、狩猎成功全队补充饱腹
-- [x] 前端 HUD 展示族人状态，状态不佳时高亮提示
-- [x] 玩家上线时推送离线生存简报（育婴日志风格，含离线时长 + 状态变化 + 时间线 + 建议）
-- [x] `generateBriefing()` 状态机接口：v1 模板 / v2 真实 AI，接口签名不变
-- [x] `offlineLifeStates` 按 playerName 持久化，重启后回归仍可补算离线消耗
-- [x] 简报写入房间消息历史作为邮箱存档
-- [x] Docker 镜像可构建并启动
-- [x] 端口环境变量 `PORT` 生效
-
-## 玩家操作说明
-
-进入房间后：
-- **WASD / 方向键**：移动自己在荒原上的位置点（绿色高亮，带名字标签）
-- **E 键**：与最近的场景元素交互（距离 ≤ 40 像素）
-  - `terrain`（岩石/灌木丛/泉眼）：侦查，返回描述
-  - `resource`（浆果/枯木/燧石）：采集，库存 -1，归 0 后元素从场景消失
-  - `trap`（陷阱坑）：第一次布设（idle→armed），第二次触发（armed→triggered）
-- **F 键 /「惊扰兽群」按钮**：对峙阶段在象群 90 步内惊扰（`hunt:startle`）
-- **聊天输入框**：发消息（Enter 发送）
-- **房内成员列表**：实时刷新（含分工角色；AI 成员前缀 `[AI]`）
-- **Canvas**：成员位置点 + 场景元素 + 猛犸象群 + 足迹实时同步
-- **族人状态 HUD**：Canvas 上方显示托管系统给出的生存感受（饱腹 / 润泽 / 疲惫 / 体温），无数值，像照顾婴儿一样自行判断
-
-### 生存状态托管（服务器后台运行，不致死）
-
-角色的饥饿、口渴、疲劳、体温由服务器 1:1 真实时间托管，玩家无需主动操作吃饭睡觉：
-
-| 状态 | 流逝方式 | 恢复方式 | 极差影响 |
-|---|---|---|---|
-| 饱腹度 | 随时间下降 | 采集浆果、狩猎成功分食鲜肉 | 惊扰兽群易失手 |
-| 润泽度 | 随时间下降 | 靠近泉眼按 E 饮水 | 惊扰兽群易失手 |
-| 疲劳度 | 移动 / 交互 / 惊扰累积 | 休息时自动恢复 | 惊扰兽群易失手 |
-| 体温感受 | 随所在区域变化（北境冷 / 南境暖） | 移动到温暖区域 | 低温时疲劳累积加快 |
-
-> v1 设计原则：所有托管状态只产生轻度 debuff（惊扰失手），**不致死、不造成重大伤害**，玩家可重试。状态不显示数值，只给感受描述。
-
-### 离线生存简报（育婴日志 / 邮箱系统）
-
-玩家离开房间后重新加入（同名），服务器会：
-
-1. 恢复该玩家的 life 状态
-2. 按离线时长补算真实消耗（`tickLife`）
-3. 生成**育婴式简报**推送给玩家"邮箱"：
-   - 标题：「角色名」的生存日志 · 回归简报
-   - 离线时长（如 "2 小时 15 分钟"）
-   - 摘要：饱腹度 / 润泽度 / 疲劳的前后变化对比
-   - 时间线：离线期间的进食、饮水、告警等事件记录
-   - 建议：基于当前最差状态给出行动建议
-
-全新玩家加入则收到"新成员入族"简报。
-
-- **v1**：简报由规则模板生成（`source:'template'`）
-- **v2**：替换为真实 AI 托管生成（`source:'llm'`），`generateBriefing()` 接口签名不变
-- 简报同时写入房间消息历史，作为全员可见的邮箱存档
-
-### 围猎远征流程（成功才写入编年史）
-
-1. **分工**：创建/加入房间时选择角色——追踪者 scout / 工匠 crafter / 矛手 spearer / 首领 leader / 族人 member
-2. **开始远征**：点「开始远征」（或 `POST /api/hunt/start`）。象群（5 头）出现于北境，荒原生成 3 处猛犸足迹
-3. **侦查寻迹**（scouting）：靠近椭圆足迹按 E，辨明 2 处 → 自动进入筹备
-4. **设伏伪装**（preparing）：靠近陷阱坑按 E 布设 1 处；靠近灌木丛按 E 伪装 1 次 → 自动进入对峙
-5. **惊扰对峙**（confronting）：走到象群 90 步内按 F，共 3 次。兽群 平静→警觉→慌乱→被分割，自动收官结算
-6. **成功结算**：触发陷阱、生成中英双语编年史记与 AI 四格岩画，可在 `/chronicle` 世界史册查看
-7. **撤离**：「撤离」按钮按失败结算——仅写对局日志，**不生成史记、不生成漫画**
-
-> 成功条件为服务端强校验（足迹≥2 + 陷阱≥1 + 伪装≥1 + 兽群 split），无法手动伪造成功。
-
-## AI 内容生成配置
+## 十一、AI 内容生成配置
 
 通过环境变量配置（均可选；不配置时史记走编年体模板、漫画走 SVG 岩画占位）：
 
@@ -470,122 +323,127 @@ LLM 要求输出严格 JSON `{zh, en}`；调用失败自动降级为基于真实
 
 ---
 
-## 围猎对局与编年史接口
+## 十二、废弃与 v2 路线图
 
-### Socket 事件（C → S）
+### 已废弃（早期"房间架构"残留，**已于 v0.3.1 物理删除**）
 
-| 事件 | payload | 说明 |
-|---|---|---|
-| `room:create` / `room:join` | `{playerName, role?}` | role：scout/crafter/spearer/leader/member |
-| `hunt:start` | `{}` | 开始远征（象群 + 3 足迹入场，进入 scouting） |
-| `hunt:startle` | `{}` | 惊扰兽群（服务端校验 90 步距离；3 次后 split 自动结算） |
-| `hunt:abort` | `{}` | 撤离，失败结算（仅日志，不生成史记/漫画） |
+`server/game.js`、`server/hunt.js`、`server/persist.js` 是某次把本作误做成"多人独立房间 + Canvas 实时位置"时的产物。共享世界架构（`world.js` + `caretaker.js`）取代其全部职责后，这三个文件**不再被任何入口 `require`**，属于死代码——**v0.3.1 已将其物理删除**（删除后 `world.js` / `chronicle.js` / `ecology.js` 等仍正常加载）。历史追溯见 `docs/_archive/`。
 
-### Socket 事件（S → C 新增）
+### v2 目标（docs 已规划，代码尚未落地）
 
-| 事件 | payload | 说明 |
-|---|---|---|
-| `room:state` | 含 `hunt` 快照 | 阶段/足迹/陷阱/伪装/惊扰进度/兽群坐标与状态 |
-| `chronicle:update` | `{id, expeditionNo, zh, en, comic, ...}` | 史记文本与四格漫画逐格生成进度推送 |
-| `life:briefing` | `{status, source, title, offlineDuration, timeline, summary, suggestion}` | 玩家上线时推送离线生存简报（育婴日志） |
-
-### HTTP 接口（外部 AI / bot / 调试）
-
-| 方法 | 路径 | 说明 |
-|---|---|---|
-| POST | `/api/hunt/start` | `{roomId}` 开始远征 |
-| POST | `/api/hunt/startle` | `{roomId, actorId}` bot/真人惊扰兽群 |
-| POST | `/api/hunt/settle` | `{roomId, result:'success'\|'failed', reason?}` 手动结算 |
-| GET | `/api/chronicle` | 编年史列表（时序倒序，含漫画状态） |
-| GET | `/api/chronicle/:id` | 单篇详情 |
-| GET | `/chronicle` | 世界史册页面 |
-| GET | `/chronicle-assets/<id>/panel-N.ext` | AI 生成漫画静态资源 |
-
-bot 完整参与围猎：`/api/bot/join`（带 role）→ `/api/bot/action move` 靠近足迹/陷阱/兽群 → `/api/bot/action interact` 侦查/设伏/伪装 → `/api/hunt/startle` 惊扰。
-
-### 内容流水线（成功对局，异步不阻塞结算）
-
-```
-settle success
-  → hunt.buildReplay()        四阶段结构化复盘（eventLog：phase/scout/trap/camouflage/startle/herd/settle）
-  → chronicle 条目 pending 入库（远征编号自增，.data/chronicles/meta.json）
-  → ai.generateChronicle()    LLM（OpenAI 兼容）双语史记，失败降级模板
-  → ai.buildComicPanels()     固定四格：侦查寻迹/地形设伏/惊扰对峙/收官存续
-  → ai.fetchPanelImage() ×4   trae 文生图，失败逐格 SVG 岩画占位
-  → 逐格广播 chronicle:update，全部落盘
-```
-
-归档目录（均被 .gitignore / .dockerignore 排除）：
-
-```
-server/.data/
-├── rooms/<roomId>.json          # 房间状态（含 hunt/eventLog）
-├── chronicles/
-│   ├── meta.json                # 远征编号自增
-│   ├── <chr_id>.json            # 史记条目（中英正文 + 四格状态 + 复盘摘要）
-│   └── images/<chr_id>/panel-1..4.<png|svg>
-└── hunt-logs/<huntId>.json      # 失败对局简易日志
-```
-
-失败对局仅写 `hunt-logs`，不产生编年史条目；进程重启后史记与漫画自动恢复（生成中断的条目标记 `interrupted`）。
+- **围猎猎杀交互**：`docs/03-场景与托管/猛犸狩猎流程规范.md` 规划了侦察→准备→驱赶→围困的全流程；当前 `fauna.js` 明确"本轮不实现猎杀交互"，仅预留多玩家围猎接口。
+- **文明进化与时代更迭**：三层进化、承载力等，暂无对应模块。
+- **象群数量演化**：出生 / 老死 / 繁衍 / 灭绝，当前 `ecology.js` / `fauna.js` 只做"情绪 → 难度"。
+- **角色永久死亡与跨代传承**：v1 非致死；永久死亡属 v2 设想。
+- **回归简报 v2 真实 AI**：`generateBriefing()` 接口已预留 `source:'llm'` 分支。
 
 ---
 
-## 边界与约束
+## 十三、开发日志（Changelog）
 
-- **不做账号登录、不做数据库、不接 MediaPipe、不做复杂战斗逻辑**（MVP 范围已锁定）
-- 内存为主存储：进程重启时通过 persist.js 从 `server/.data/rooms/<roomId>.json` 恢复 房间状态（bots/elements/messages）
-- 地图元数据不持久化（`server/map.json` 是静态文件，所有房间共用）
-- 闲置房间 30 分钟自动清理（仅清内存，不删持久化文件）
-- 单房间 bot 上限 10，防止 AI agent 失控灌满
-- 消息历史单房保留 100 条，滚动丢弃最早项
-- **生存状态 v1 边界**：仅房间内有效，玩家离开房间后状态不保留（不做跨会话生命周期）；不致死、不永久消亡（v2 引入）
-- **算力约束**：单进程 Node.js 内存架构，单房间建议 ≤12 人（匹配 MD3 小队 5-12 人），全服并发约 1000-3000 玩家
+> 按时间倒序。
 
-## 全局地图架构
+### v0.3.1 · 2026-09-16 · 生命刷新节律 + 食物规则 + 死代码清理
 
-### 设计原则
-- **真实地理一致性**：所有房间共用同一片荒原地图（蒙古至吉林远古冻土带），玩家可累积地图记忆
-- **Tiled 兼容 JSON**：`server/map.json` 可由 Tiled 地图编辑器导入/导出，支持 objectgroup / properties / 坐标系
-- **静态地图 vs 房间状态**：地图文件不变，房间内元素状态独立演化
+- **刷新节律改为「1 小时周期 + 操作即时刷新」**：生存状态默认每 1 小时（`LIFE_CYCLE_MS`）推进一次（原始人无有效计时设备）；玩家一旦有相关操作（进食/饮水/移动/搜索/捕鱼），立即追加一次即时刷新（`life.refresh()`），把状态对齐到"现在"。服务端周期推进改用**补算语义**（`now - lastTick`），与动作刷新共用时间轴、不重复计时。`index.js` 的生命 tick 由每分钟拆出为**每小时**独立定时器。
+- **新增数据驱动食物规则表 `FOODS`**：浆果（可食/多汁解渴/偶发有毒）、毒果（扣健康+致病）、鸟蛋（蛋白质 → 高饱腹惯性 2.4，更耐饿）、鱼/雪兔/肥獾/兽肉（蛋白质/肉类 → 高饱腹）、泉水。新增 `satiety`（饱腹惯性）字段，高蛋白食物让饥饿衰减更慢、随后缓慢回落。
+- `harvest`/`drink`/`fishAt`/`searchBush`/`caretakerEat`/`caretakerDrink` 全部改走 `applyFood`；即时移动、托管赶路亦触发 `refresh()`。饮水由"瞬满"改为按食物表 +50。
+- **死代码物理删除**：`server/game.js`、`server/hunt.js`、`server/persist.js`（早期房间架构残留）已删除；确认 `world.js`/`chronicle.js`/`ecology.js` 仍正常加载。
+- 验证扩充：`_verify/life.js` 26 项断言（新增 1 小时周期 / 浆果解渴 / 鸟蛋耐饿 / 毒果扣血 / 即时刷新）；`_verify/world.js` 增"饮水链路"集成断言。
 
-### 地理分区（按 y 轴分布）
-| 分区 | y 范围 | 颜色 | 风格 |
-|---|---|---|---|
-| 北境·蒙古冻土高原 | 0-160 | 深岩灰 | 多岩石、泉眼稀少 |
-| 中部·荒原过渡带 | 160-320 | 赭石暗 | 灌木、浆果、陷阱坑 |
-| 南境·白山黑水 | 320-496 | 赭石棕 | 水源、燧石、深坑 |
+### v0.3.0 · 2026-09-16 · 生老病死 + 洞穴生命锚点
 
-### 修改地图
-直接编辑 [server/map.json](file:///e:/code/TheMUDonStone/server/map.json)。重启服务即生效。也可用 Tiled 地图编辑器打开 `map.json` 修改后保存。
+- **24 小时仿真生命体系（生老病死全模型）落地**：`life.js` 升级为 v2，新增年龄（1:1 真实时间，青年/壮年/老年/寿终，80 年上限）、睡眠、健康、病痛、死亡终态字段；`tickLife` 推进全生命周期，死亡由 `health<=0` 或 `ageMs>=MAX_LIFE_MS` 触发，遗骸由 `observe` 呈现。
+- **托管保命 / neglect 致死**：离线角色走 `hosted` 保命兜底（饥渴≥50、睡眠健康回满，绝不致死）；仅在线且被 neglect 的角色会真死，契合"正常不死、长期弃养或寿终才亡"基线。
+- **洞穴即生命锚点 + 地图/规则解耦**：`map.json` 洞穴元素仅声明环境客观参数 `shelter / no_wind / constant_temp / has_hearth` → `state.shelter.env`；`world.tickLife` 读 `env` 与 `inShelter` 决定庇护规则。**地图不写角色生命逻辑**。
+- **种子「燧」定为 28 岁壮年探索者**（`seed.js` 的 `startAgeYears`），新角色随机起始年龄（青年 15% / 壮年 70% / 老年 15%）。
+- **服务端/客户端打通**：`world.js` 新增 `tickLife(dtMs)` 每 60 秒对全体角色推进并收集新死亡；`index.js` 广播 `life:death`；前端 `life-status` 面板新增阶段/睡眠/健康，`app.js` 监听死亡并禁用指令。
+- **可复现验证**：`server/_verify/life.js`（单元，14 项全绿）、`server/_verify/world.js`（集成冒烟，洞穴 env / 起始年龄 / 托管保命 / 死亡跳过全过）。
 
-## 房间状态持久化
+### v0.2.0 · 2026-09-16 · 共享世界重构版（本 README 重写）
 
-### 设计目标
-进程重启后玩家可凭 roomId 重新加入，元素库存/陷阱状态/消息历史保留；地图元数据本身不持久化。
+- **架构重定向**：确认本作为古早文字 MUD，**单一共享世界、无房间**；房间概念为早期误解。
+- `world.js` 成为全局世界主脑（地图 / 资源 / 玩家 / 文字指令 / 托管任务 / 经验地图 / 洞狼）。
+- 新增 `caretaker.js`（离线角色托管）、`fauna.js`（共享兽群）、`ecology.js`（生态情绪）、`explore.js`（文字探索底层）、`seed.js`（固定角色「燧」）。
+- 通信改为纯文字 Socket 指令；HTTP 仅留 `/health` / `/api/chronicle` / `/api/chronicle/:id` / `/api/ecology` / `/api/seed` / `/chronicle`。
+- 持久化迁移至 `.data/world/`（角色 / 资源 / 兽群 / 生态），跨会话恢复。
+- **修复 bug**：`world.js` 即时移动误将 `5*60*1000`（毫秒）当作疲劳量传入 `addFatigue`，导致每次移动疲劳瞬间拉满 100；改为按疲劳量 `+3.0`（约 0.6/分钟，与 caretaker 一致）。
+- `package.json` 版本统一为 `0.2.0`。
+- `game.js` / `hunt.js` / `persist.js` 标记为废弃（房间架构残留）。
 
-### 存储路径
-`server/.data/rooms/<roomId>.json`（运行时目录，已被 .gitignore 与 .dockerignore 排除，不进版本库）
+### v0.1 – v0.6 · 房间架构时代（已归档，不作为当前开发依据）
 
-### 写入策略
-- **debounce 500ms**：多次快速变更合并为一次写入
-- **优雅关闭**：SIGINT/SIGTERM 时 `persist.flushAll()` 立即落盘所有内存中的 房间
+早期曾以"多人独立房间 + Canvas 实时位置 + 围猎对局状态机"为路线（v0.1 初始化 → v0.6 离线简报 + 邮箱系统），相关实现位于已废弃的 `game.js` / `hunt.js` / `persist.js`。该路线因对 MUD 形态的理解偏差被抛弃，代码保留仅作追溯。
 
-### 持久化字段
-| 字段 | 是否持久化 | 说明 |
-|---|---|---|
-| roomId / createdAt / lastActiveAt | 是 | 房间元数据 |
-| creatorId | 是（仅记录） | socket.id 重启后失效 |
-| bots | 是 | 外部 AI 控制实体，含 x/y 位置 |
-| elements | 是 | 元素库存/陷阱状态演化 |
-| messages | 是 | 聊天与系统消息历史（cap 100） |
-| players | 否 | socket.id 会话级别，重启后所有人需重新加入 |
+---
 
-### 触发持久化的事件
-所有 房间状态变更后调 `persist.saveDebounced(roomId)`：
-- `room:create` / `room:join` / `room:leave` / `disconnect`
-- `botJoin` / `botLeave` / `botAction`（speak/move/interact）
-- `chat:message` / `player:interact`
-- `player:move` 不持久化（真人不存盘）
+## 十四、目录结构（按实际）
 
-> 部分内容可能由 AI 生成
+```
+TheMudOnStone/
+├── server/
+│   ├── index.js        # 服务入口：Express + Socket.IO + 1 小时生命循环 + 优雅关闭
+│   ├── world.js        # 全局共享世界主脑（约 1200 行）
+│   ├── life.js         # 24h 仿真生命体系：饥/渴/疲/温 + 年龄/睡眠/健康/病痛/死亡 + 食物规则表
+│   ├── caretaker.js    # 离线角色托管（归洞/补给/休息，育婴日志）
+│   ├── fauna.js        # 共享兽群（猛犸/鹿）游荡/惊逃/迁徙/三层呈现
+│   ├── ecology.js      # 生态状态：狩猎压力→情绪→惊扰难度
+│   ├── explore.js      # 文字探索底层：方向/距离/经验地图
+│   ├── chronicle.js    # 复盘→史记→四格漫画 异步流水线 + 归档
+│   ├── ai.js           # LLM 史记（可配置/模板降级）+ 文生图/SVG 占位
+│   ├── seed.js         # 固定测试角色「燧」
+│   ├── map.json        # 全局地图（Tiled 兼容，所有玩家共用；含 shelter 环境客观参数）
+│   ├── _verify/        # 可复现验证脚本（life 单元 / world 集成冒烟）
+│   └── package.json    # 依赖声明（version 0.3.1）
+├── client/
+│   ├── index.html      # 文字终端主界面：角色建立 + 荒原记事 + 状态栏
+│   ├── chronicle.html  # 世界史册页（/chronicle）
+│   ├── style.css       # 岩画/荒原低饱和风格
+│   └── app.js          # Socket、UI、文字渲染、地图 Canvas 叠层
+├── docs/               # 设计规格库（15 篇现行 + 11 篇归档，比本 README 更前瞻）
+├── Dockerfile          # 容器化部署
+├── .dockerignore
+├── .gitignore
+└── README.md
+```
+
+> 部分内容可能由 AI 生成。
+
+---
+
+## 开发日志 · 2026-09-16（侦查 / 跟踪 / 背包 / 生态 / 石斧 / 陷阱）
+
+### 1. 侦查系统（6 指令，双模式）
+- 踏勘 / 观察兽迹 / 探查水源[方向] / 感知风向 / 潜行 / 瞭望 全部接 world.js 路由。
+- 普通玩家给直接结论；追踪者(role=scout)只给原始观测（坐标、蹄印尺寸、土层、风向风速、遮蔽半径），结论自行判断。
+- 统一体力门槛 fatigue>85 拒绝；短时侦查只耗疲劳，长时跟踪另校验饱腹。
+
+### 2. 长期象群跟踪 server/tracking.js
+- 1:1 真实时间四阶段（正午发现→午后西北行→傍晚灌丛停→日落进夜栖地），约 4.2h，偶发停留可拉长。
+- 启动校验饱腹<20 拒绝并提示带食；持续耗疲劳；空腹<10 强制中断。
+- 跟踪完成把夜栖地写进该角色私有地图 confirmed，提示玩家截图；事件落盘 .data/world/daily/。
+
+### 3. 日志系统
+- 拆为 online（在线操作）/ offline（离线托管）两份当日 txt，格式统一可无缝拼接。
+- 浏览器直接下载：/api/logs/:玩家/:online|offline.txt。后期合成接口预留。
+
+### 4. 世界地图与资源生态
+- 河床卵石滩：河流冲积、采集不扣存量，足够百人同时制作武器。
+- 山体燧石矿脉：露头有限、缓慢再生。
+- 程序化补点（不改 map.json）：连续河 25 段不中断、沿河卵石/鱼汛、河南岸缓坡黏地 7（挖陷坑用）、象群水洼/草甸、矮灌/野果。
+- scout 勘探面板可提取 500m 内地形/材料/水源/象群原始信息。
+
+### 5. 背包与武器（石斧）
+- 最小背包 player.inventory：可带武器与少量食物；采集带"收着"字样先入囊，否则照旧当场吃。
+- 制作石斧：2 卵石 + 3 燧石，约 3 真实小时托管打制，32% 概率崩刃重来，成品粗/良/精三档入背包。
+
+### 6. 陷阱施工 server/construction.js (+construction_deadfall.js)
+- 通用施工状态机：玩家须手动选址备料，之后可 `托管 建陷阱` 自动续作，禁止一键建造。
+- 大型猛犸陷坑：踏勘挖坑地→开始挖坑(表土/深壁/T形沟)→运土出坑→插尖桩→伪装→验收，带塌壁失败分支。
+- 小型落石陷阱：看坡设阱→搭石台→削肘节→绑绊线→压发条→试机关，带误触发分支。
+
+### 当前可游玩闭环
+勘探 → 采卵石/燧石 → 打石斧 → 侦查兽迹/跟踪象群 → 选址挖坑或搭小陷阱 → 伪装等待猎物。
+
+### 待开发
+食物腐败计时 / 施工与打制进度跨重启持久化 / 邮件微信推送日志 / 石矛制作 / 陷阱触发与捕获状态机。

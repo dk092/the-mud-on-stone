@@ -32,6 +32,14 @@ function inCave(x, y) {
          y >= CAVE_AREA.y && y <= CAVE_AREA.y + CAVE_AREA.height;
 }
 
+// 由 world 在加载地图后注入洞穴区域（单一数据源，覆盖默认常量）
+function setCave(area) {
+  if (!area) return;
+  Object.assign(CAVE_AREA, area);
+  CAVE_CENTER.x = area.x + area.width / 2;
+  CAVE_CENTER.y = area.y + area.height / 2;
+}
+
 function log(player, type, desc) {
   life.recordLifeEvent(player.life, type, desc);
 }
@@ -93,6 +101,7 @@ function pickTarget(player, ctx, type) {
 function step(player, dtMs, ctx) {
   const c = player.caretaker;
   if (!c) { start(player); return; }
+  if (player.life.dead) { c.mode = 'gone'; return; } // 已长眠，不再行动
   if (c.mode === 'finish_task') return; // 遗留任务由 world.tickTasks 推进
 
   const stepPx = PX_PER_SEC * dtMs / 1000;
@@ -198,6 +207,7 @@ module.exports = {
   onTaskDone,
   resumeAll,
   inCave,
+  setCave,
   CAVE_CENTER,
   CAVE_AREA
 };

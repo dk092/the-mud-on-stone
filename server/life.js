@@ -1,18 +1,24 @@
-// life.js - 玩家角色真实生存状态托管模块（v1）
+// life.js - 玩家角色真实生存状态托管模块（v2 · 24 小时仿真生命体系）
 //
-// 设计原则（与《玩家角色真实生命周期·1:1真实时间生存系统》对齐，但 v1 克制）：
+// 设计原则（与《玩家角色真实生命周期·1:1 真实时间生存系统》对齐）：
 //   - 1:1 真实时间流逝（服务器托管，玩家不操作也持续消耗）
 //   - 状态不显示数值，只给分段描述文案（像带婴儿，让玩家自己判断）
-//   - 只产生轻度 debuff，不致死、不造成重大伤害
-//   - 玩家离开房间后状态不保留（v1 不做跨会话生命周期，v2 引入）
+//   - 状态产生 debuff，极端情形会致死 —— 但"保命托管"（hosted）兜底，正常不死
 //
-// 状态字段（0-100）：
+// 生命字段（0-100，除 age/stage 外）：
 //   hunger    饱腹度（越高越饱），随时间下降，狩猎成功/采集浆果补充
 //   thirst    润泽度（越高越不渴），随时间下降，靠近泉水交互补充
 //   fatigue   疲劳度（越高越累），移动/惊扰累积，随时间缓慢恢复
 //   temperature 体温感受（0-100，基于区域 y 坐标），影响疲劳累积速度
+//   sleep     睡眠满足度（越高越精神），清醒缓降、洞内/火塘旁快速恢复
+//   health    健康（0-100，归零=死亡），饥渴/失温/透支/病痛/高龄拖累，条件良好恢复
+//   ageMs     真实存活毫秒数（1:1），映射寿命阶段与寿终
+//   stage     生命阶段 infant/youth/adult/elder/dead（不生小孩→新角色由 world 指定起始年龄）
+//   illness   是否染病（露天受冻小概率发作，洞内可康复）
+//   dead      是否已死亡（终态，冻结一切推进）
+//   deathCause 死因（用于遗骸/简报文案）
 //
-// debuff：饥饿/口渴/疲劳过高时，惊扰兽群有概率"失手"（不推进兽群状态，可重试）
+// v2：新增"24 小时仿真"——独立年龄/睡眠/生老病死，洞穴即生命锚点（inShelter 触发睡眠/健康规则）。
 
 // ============ 常量 ============
 // 每分钟流逝量（1:1 真实时间）
@@ -23,10 +29,67 @@ const FATIGUE_MOVE_COST = 0.3;        // 每次移动累积疲劳
 const FATIGUE_STARTLE_COST = 2.0;     // 每次惊扰累积疲劳
 const FATIGUE_INTERACT_COST = 0.2;    // 每次交互累积疲劳
 
-// 狩猎成功补充量
+// 睡眠（0-100，100=精神饱满）
+const SLEEP_DECAY_AWAKE = 0.08;       // 白天清醒每分钟消耗（约 16 小时清醒掉 ~77 点，夜间补回）
+const SLEEP_RECOVER_SHELTER = 0.15;   // 洞内（有火塘）每分钟恢复（约 8 小时回满）
+const SLEEP_RECOVER_ROUGH = 0.06;     // 洞外露宿（夜间）每分钟勉强恢复
+
+// 健康（0-100，0=死亡）
+const HEALTH_DRAIN_STARVE = 0.05;     // 饥饿<10 每分钟拖累
+const HEALTH_DRAIN_DEHYDRATE = 0.08;  // 口渴<10
+const HEALTH_DRAIN_EXPOSURE = 0.05;   // 失温（温度<=30 且露天）
+const HEALTH_DRAIN_EXHAUST = 0.03;    // 睡眠<10
+const HEALTH_DRAIN_ELDER = 0.005;     // 老年衰弱（缓慢）
+const HEALTH_DRAIN_ILLNESS = 0.04;    // 染病
+const HEALTH_RECOVER = 0.1;           // 各项良好时每分钟恢复
+const ILLNESS_CHANCE_PER_MIN = 0.0005; // 露天受冻时每分钟染病概率
+
+// 年龄 / 生命周期（纯 1:1 真实时间；不生小孩→无 infant 出生，仅供调试）
+const YEAR_MS = 365 * 24 * 3600 * 1000;
+const AGE_YOUTH = 12 * YEAR_MS;
+const AGE_ADULT = 18 * YEAR_MS;
+const AGE_ELDER = 50 * YEAR_MS;
+const MAX_LIFE_MS = 80 * YEAR_MS;     // 寿终：自然死亡上限
+
+// 狩猎成功补充量（旧的直接数值接口，保留兼容；新逻辑走 FOODS 表）
 const FEED_ON_HUNT_SUCCESS = 40;      // 成功狩猎大幅补充饱腹
 const FEED_ON_BERRY = 15;             // 采集浆果小幅补充
 const DRINK_ON_SPRING = 50;           // 泉水交互补充润泽
+
+// ============ 时间循环规则（原始人无有效计时设备 → 粗粒度周期） ============
+// 生存状态默认「每 1 小时刷新一次」——以 1 小时为离散周期推进（1:1 真实时间，不加速）。
+// 玩家一旦产生"相关操作"（进食/饮水/移动/交互…），服务端立即追加一次即时刷新，
+// 把生命状态瞬间对齐到"现在"。即：无操作 = 慢周期；有操作 = 立即刷新一次。
+// 之所以这样，是因为原始人没有钟表，"生命状态多久变一次"本就该由"做事"来驱动，而非秒表。
+const LIFE_CYCLE_MS = 3600 * 1000;    // 默认周期 = 1 小时
+
+// ============ 饱腹惯性（satiety） ============
+// 进食后食物特性带来的"抗饿"倍率：>1 表示饥饿衰减更慢（更耐饿），随后随时间缓慢回落到 1.0。
+// 依据现代营养常识：蛋白质 / 肉类 / 膳食纤维 → 高饱腹、消化慢；多汁浆果 → 低饱腹、饿得快。
+const SATIETY_MIN = 1.0;
+const SATIETY_MAX = 3.0;
+const SATIETY_DECAY_PER_MIN = 0.01;   // 每分钟向 1.0 回落（约 100 分钟回落 1 点）
+
+// ============ 食物规则表（服务端规则数据；地图只标"这里有什么食物"，不写生命逻辑） ============
+// 每种食物声明：edible 可食 / poisonous 有毒 / hunger 补饱腹 / thirst 补水 /
+//               satiety 饱腹惯性倍率 / illness 是否致病 / health（毒物扣血值）
+// 「刷新规律」由属性直接决定：
+//   · 解渴的果子 → 同补 hunger 与 thirst；satiety 高 → 下次"饿"来得更晚（刷新间隔被拉长）。
+//   · 有毒的果子 → 不补饱腹，扣健康并致病（健康漂移被激活，后续刷新更敏感、有致死风险）。
+//   · 鸟蛋（蛋白质）→ 高 hunger + 高 satiety(2.4)：即"耐饿"，与瘦肉/膳食纤维同理。
+const FOODS = {
+  berry:        { label: '野果', edible: true,  poisonous: false, hunger: 18, thirst: 4,  satiety: 1.0 },
+  berry_juicy:  { label: '浆果', edible: true,  poisonous: false, hunger: 14, thirst: 12, satiety: 1.1 },
+  berry_poison: { label: '毒果', edible: false, poisonous: true,  hunger: 0,  thirst: 0,  satiety: 1.0, illness: true, health: -22 },
+  egg:          { label: '鸟蛋', edible: true,  poisonous: false, hunger: 38, thirst: 2,  satiety: 2.4 },
+  fish:         { label: '鱼',   edible: true,  poisonous: false, hunger: 34, thirst: 3,  satiety: 1.7 },
+  meat:         { label: '兽肉', edible: true,  poisonous: false, hunger: 45, thirst: 0,  satiety: 2.2 },
+  rabbit:       { label: '雪兔', edible: true,  poisonous: false, hunger: 30, thirst: 0,  satiety: 2.0 },
+  badger:       { label: '肥獾', edible: true,  poisonous: false, hunger: 42, thirst: 0,  satiety: 2.3 },
+  spring:       { label: '泉水', edible: true,  poisonous: false, hunger: 0,  thirst: 50, satiety: 1.0 }
+};
+// 当前版本：地图浆果默认可食；每丛浆果偶发有毒（未来可把 poisonous 挂到地图资源上）
+const BERRY_POISON_CHANCE = 0.12;
 
 // 区域温度（基于 y 坐标：北境 y<160 冷，中部 160-320 凉，南境 y>320 暖）
 function temperatureByY(y) {
@@ -35,15 +98,48 @@ function temperatureByY(y) {
   return 55;                // 中部：凉爽
 }
 
+// ============ 年龄 / 阶段 / 死亡文案 ============
+function stageFromAge(ageMs) {
+  if (ageMs >= MAX_LIFE_MS) return 'dead';
+  if (ageMs >= AGE_ELDER) return 'elder';
+  if (ageMs >= AGE_ADULT) return 'adult';
+  if (ageMs >= AGE_YOUTH) return 'youth';
+  return 'infant';
+}
+
+function deathText(cause) {
+  return {
+    starvation: '族人久久未能进食，力竭倒在了荒原上。',
+    dehydration: '族人缺水太久，干渴地闭上了眼睛。',
+    exposure: '族人冻僵在寒风里，再没能暖回来。',
+    exhaustion: '族人累垮了身子，再没醒来。',
+    illness: '族人的风寒转为沉疴，撒手去了。',
+    old_age: '族人走完了漫长的一生，安眠在荒原。'
+  }[cause] || '族人长眠于荒原。';
+}
+
 // ============ 状态初始化 ============
-function createLifeState() {
+function createLifeState(opts = {}) {
+  // 默认 30 岁壮年（不生小孩 → 任何角色都该是成年探索者，避免误生成婴儿）
+  const startAgeMs = (opts && opts.startAgeMs != null) ? opts.startAgeMs : 30 * YEAR_MS;
+  const now = Date.now();
   return {
     hunger: 100,
     thirst: 100,
     fatigue: 0,
     temperature: 55,
-    lastTick: Date.now(),
-    inShelter: false,  // 是否在岩洞庇护区内（洞内：疲劳恢复 x3、体温恒定、消耗减半）
+    lastTick: now,
+    inShelter: false,  // 是否在岩洞庇护区内（洞内：疲劳恢复 x3、体温恒定、睡眠/健康规则触发）
+    // —— 24 小时仿真生命体系（v2）——
+    ageMs: startAgeMs,            // 真实存活时长（1:1）
+    bornAt: now - startAgeMs,     // 出生时间戳（用于"约 N 岁"推算）
+    stage: stageFromAge(startAgeMs),
+    sleep: 100,                   // 睡眠满足度（0-100）
+    satiety: 1.0,                 // 饱腹惯性倍率（1.0=正常；>1=更耐饿，进食后随时间回落）
+    health: 100,                  // 健康（0-100，归零=死亡）
+    illness: false,               // 是否染病
+    dead: false,                  // 是否已死亡（终态）
+    deathCause: null,             // 'starvation'|'dehydration'|'exposure'|'exhaustion'|'illness'|'old_age'
     // 育婴式生存日志：记录进食/饮水/疲劳/告警等事件（上限滚动）
     // v1 由规则模板写入；v2 可由真实 AI 托管写入
     lifeLog: []
@@ -75,41 +171,118 @@ function snapshot(life) {
     hunger: life.hunger,
     thirst: life.thirst,
     fatigue: life.fatigue,
-    temperature: life.temperature
+    temperature: life.temperature,
+    ageMs: life.ageMs,
+    stage: life.stage,
+    sleep: life.sleep,
+    health: life.health,
+    illness: life.illness,
+    dead: life.dead
   };
 }
 
 // ============ 时间流逝 tick ============
 /**
- * 按真实时间流逝更新生存状态
+ * 按真实时间流逝更新生存状态（含 24h 仿真生命体系）
  * @param {object} life 生存状态对象
  * @param {number} [deltaMs] 距上次 tick 的毫秒数；不传则用 life.lastTick 计算
- * @returns {{hungerDropped:boolean, thirstDropped:boolean, fatigueRecovered:boolean}}
+ * @param {object} [opts] { night?:boolean, inShelter?:boolean, hosted?:boolean }
+ *   - night: 是否夜间（影响露宿恢复）
+ *   - hosted: 离线托管中（保命最低托管）→ 不致死、维持有吃有喝有眠
+ * @returns {{hungerDropped:boolean, thirstDropped:boolean, fatigueRecovered:boolean, died:boolean}}
  */
-function tickLife(life, deltaMs) {
+function tickLife(life, deltaMs, opts = {}) {
   if (!life) return {};
+  if (life.dead) return { died: false };
   const now = Date.now();
   const dt = typeof deltaMs === 'number' ? deltaMs : (now - (life.lastTick || now));
   if (dt <= 0) return {};
   const minutes = dt / 60000;
-
-  // 洞内加成：饥饿/口渴消耗减半（洞内有储存食物/水），疲劳恢复 x3，体温恒定
+  const hosted = !!opts.hosted;        // 离线托管：保命，不致死
+  const night = !!opts.night;
   const shelterMul = life.inShelter ? 0.5 : 1;
   const fatigueRecoverMul = life.inShelter ? 3 : 1;
 
-  // 饥饿、口渴随时间下降（不低于 0）
+  // —— 年龄推进（1:1 真实时间）——
+  life.ageMs += dt;
+  life.stage = stageFromAge(life.ageMs);
+
+  // —— 饥饿 / 口渴 ——
   const oldHunger = life.hunger;
   const oldThirst = life.thirst;
-  life.hunger = Math.max(0, life.hunger - HUNGER_PER_MIN * minutes * shelterMul);
-  life.thirst = Math.max(0, life.thirst - THIRST_PER_MIN * minutes * shelterMul);
+  if (hosted) {
+    // 保命托管：维持在有吃有喝的状态（不低于 50，避免离线过久饿死）
+    life.hunger = Math.max(life.hunger, 50);
+    life.thirst = Math.max(life.thirst, 50);
+  } else {
+    const sat = Math.max(SATIETY_MIN, life.satiety || 1);
+    life.hunger = Math.max(0, life.hunger - (HUNGER_PER_MIN / sat) * minutes * shelterMul);
+    life.thirst = Math.max(0, life.thirst - THIRST_PER_MIN * minutes * shelterMul);
+    // 饱腹惯性随时间回落（吃了高蛋白/肉类后"耐饿"一阵，随后恢复常态）
+    life.satiety = Math.max(SATIETY_MIN, sat - SATIETY_DECAY_PER_MIN * minutes);
+  }
 
-  // 疲劳随时间缓慢恢复（洞内恢复速度 x3）
+  // —— 疲劳恢复（洞内 x3）——
   const oldFatigue = life.fatigue;
   life.fatigue = Math.max(0, life.fatigue - FATIGUE_RECOVER_PER_MIN * minutes * fatigueRecoverMul);
 
-  // 洞内体温恒定（无失温）
+  // —— 体温：洞内恒定，否则跟随区域 ——
   if (life.inShelter) {
     life.temperature = 55;
+  } else if (hosted) {
+    life.temperature = 55; // 托管中视为在洞内休整
+  }
+
+  // —— 睡眠 ——
+  if (life.inShelter || hosted) {
+    life.sleep = Math.min(100, life.sleep + SLEEP_RECOVER_SHELTER * minutes);
+  } else if (night) {
+    life.sleep = Math.min(100, life.sleep + SLEEP_RECOVER_ROUGH * minutes);
+  } else {
+    life.sleep = Math.max(0, life.sleep - SLEEP_DECAY_AWAKE * minutes);
+  }
+
+  // —— 健康漂移 ——
+  if (hosted) {
+    // 保命最低托管：饥/渴已托底、睡眠/体温已恢复；健康向满值回满，且绝不致死（连寿终都不计）
+    life.illness = false;
+    life.health = Math.min(100, life.health + HEALTH_RECOVER * minutes);
+  } else {
+    let drain = 0;
+    if (life.hunger < 10) drain += HEALTH_DRAIN_STARVE;
+    if (life.thirst < 10) drain += HEALTH_DRAIN_DEHYDRATE;
+    if (life.temperature <= 30 && !life.inShelter) drain += HEALTH_DRAIN_EXPOSURE;
+    if (life.sleep < 10) drain += HEALTH_DRAIN_EXHAUST;
+    if (life.stage === 'elder') drain += HEALTH_DRAIN_ELDER;
+    // 染病发作：露天且受冻时小概率染上风寒
+    if (!life.illness && !life.inShelter && life.temperature <= 30 && Math.random() < ILLNESS_CHANCE_PER_MIN * minutes) {
+      life.illness = true;
+      recordLifeEvent(life, 'warning', '族人受了风寒，身子发起热来。');
+    }
+    if (life.illness) drain += HEALTH_DRAIN_ILLNESS;
+    // 恢复：饱、润、眠俱佳且不受冻
+    const well = life.hunger > 60 && life.thirst > 60 && life.sleep > 60 && (life.inShelter || life.temperature > 30);
+    const recover = well ? HEALTH_RECOVER : 0;
+    if (life.illness && life.inShelter && life.health > 70 && Math.random() < 0.005 * minutes) {
+      life.illness = false;
+      recordLifeEvent(life, 'event', '族人退热了，风寒渐渐好转。');
+    }
+    life.health = Math.max(0, Math.min(100, life.health - drain * minutes + recover * minutes));
+  }
+
+  // —— 死亡判定（终态；托管保命模式绝不致死）——
+  let died = false;
+  if (!hosted && !life.dead && (life.health <= 0 || life.ageMs >= MAX_LIFE_MS)) {
+    life.dead = true;
+    life.stage = 'dead';
+    life.deathCause = life.ageMs >= MAX_LIFE_MS ? 'old_age'
+      : (life.hunger < 10 ? 'starvation'
+        : life.thirst < 10 ? 'dehydration'
+        : (life.temperature <= 30 && !life.inShelter) ? 'exposure'
+        : life.sleep < 10 ? 'exhaustion'
+        : life.illness ? 'illness' : 'starvation');
+    recordLifeEvent(life, 'warning', deathText(life.deathCause));
+    died = true;
   }
 
   // 跨入极差状态时记录育婴告警（只在跨越阈值时记一次）
@@ -127,7 +300,8 @@ function tickLife(life, deltaMs) {
   return {
     hungerDropped: life.hunger < oldHunger,
     thirstDropped: life.thirst < oldThirst,
-    fatigueRecovered: life.fatigue < oldFatigue
+    fatigueRecovered: life.fatigue < oldFatigue,
+    died
   };
 }
 
@@ -154,6 +328,64 @@ function drink(life, amount) {
   const before = life.thirst;
   life.thirst = Math.min(100, life.thirst + amount);
   recordLifeEvent(life, 'drink', `族人饮下一些水，口舌渐润（${describeThirst(before)} → ${describeThirst(life.thirst)}）。`);
+}
+
+// ============ 动作即时刷新 + 按食物表进食 ============
+/**
+ * 即时刷新：把生命状态对齐到"现在"（动作触发的额外一次刷新）。
+ * 原始人无有效计时设备 → 平时按 1 小时粗周期推进；一旦玩家有操作，就立即刷新一次
+ * （哪怕只是"判断野果能不能吃"，也要先刷新，让判定基于当下的真实状态）。
+ * @param {object} life
+ * @param {object} [opts] { night?, inShelter?, hosted? }
+ * @returns {object} tickLife 的结果
+ */
+function refresh(life, opts = {}) {
+  if (!life || life.dead) return {};
+  const dt = Date.now() - (life.lastTick || Date.now());
+  if (dt <= 0) return {};
+  return tickLife(life, dt, opts);
+}
+
+/**
+ * 按食物表进食 / 饮用：先即时刷新，再落食物效果（补饱腹 / 补水 / 饱腹惯性 / 中毒）。
+ * @param {object} life
+ * @param {string} foodId FOODS 的键（berry/berry_juicy/berry_poison/egg/fish/meat/spring…）
+ * @param {object} [opts] 透传给 refresh（如 { inShelter, night }）
+ * @returns {{ok:boolean, food:object|null, text:string, poisonous:boolean}}
+ */
+function applyFood(life, foodId, opts = {}) {
+  const food = FOODS[foodId];
+  if (!life || !food) return { ok: false, food: null, text: '这不是能吃的东西。', poisonous: false };
+
+  // 动作即刷新：先把状态对齐到"现在"，再叠加食物效果
+  refresh(life, opts);
+
+  const beforeH = life.hunger, beforeT = life.thirst;
+
+  // —— 有毒：不补饱腹，扣健康并致病 ——
+  if (food.poisonous) {
+    life.health = Math.max(0, life.health + (food.health || -20));
+    life.illness = true;
+    recordLifeEvent(life, 'warning', `族人误食了${food.label}，腹中绞痛，身子发起热来。`);
+    return {
+      ok: true, food, poisonous: true,
+      text: `你咽下${food.label}，初时并无异样，片刻后腹中却翻江倒海——这不是能吃的东西。（${describeHealth(life.health)}）`
+    };
+  }
+
+  // —— 可食：补饱腹 / 补水 / 抬升饱腹惯性 ——
+  if (food.hunger) life.hunger = Math.min(100, life.hunger + food.hunger);
+  if (food.thirst) life.thirst = Math.max(0, Math.min(100, life.thirst + food.thirst));
+  life.satiety = Math.min(SATIETY_MAX, Math.max(life.satiety || 1, food.satiety || 1));
+
+  const parts = [`${describeHunger(beforeH)} → ${describeHunger(life.hunger)}`];
+  if (food.thirst) parts.push(`${describeThirst(beforeT)} → ${describeThirst(life.thirst)}`);
+  recordLifeEvent(life, food.thirst > 10 ? 'drink' : 'feed', `族人吃了些${food.label}（${parts.join('，')}）。`);
+
+  const fill = (food.satiety || 1) >= 1.5
+    ? '腹中充实，一时半会儿不会再饿。'
+    : (food.thirst >= 10 ? '清甜的汁水润了喉咙，也顶了些饥。' : '腹中稍安。');
+  return { ok: true, food, poisonous: false, text: `你吃下${food.label}，${fill}` };
 }
 
 function updateTemperature(life, y) {
@@ -187,20 +419,48 @@ function describeTemperature(v) {
   if (v <= 70) return '凉爽宜人';
   return '温暖和煦';
 }
+function describeStage(v) {
+  return { infant: '幼年', youth: '青年', adult: '壮年', elder: '老年', dead: '亡故' }[v] || '壮年';
+}
+function describeSleep(v) {
+  if (v >= 70) return '精神饱满';
+  if (v >= 40) return '略显困倦';
+  if (v >= 20) return '昏沉欲睡';
+  return '昏睡难醒';
+}
+function describeHealth(v) {
+  if (v >= 70) return '无恙';
+  if (v >= 40) return '略有不适';
+  if (v >= 20) return '气色不佳';
+  return '命悬一线';
+}
 
 /**
  * 返回生存状态的描述对象（不含数值，供前端展示）
  * @param {object} life
- * @returns {{hunger:string, thirst:string, fatigue:string, temperature:string, overall:string}}
+ * @returns {{hunger:string, thirst:string, fatigue:string, temperature:string, stage:string, sleep:string, health:string, overall:string}}
  */
 function describeLife(life) {
   if (!life) {
-    return { hunger: '未知', thirst: '未知', fatigue: '未知', temperature: '未知', overall: '状态不明' };
+    return { hunger: '未知', thirst: '未知', fatigue: '未知', temperature: '未知', stage: '未知', sleep: '未知', health: '未知', overall: '状态不明' };
   }
   const hunger = describeHunger(life.hunger);
   const thirst = describeThirst(life.thirst);
   const fatigue = describeFatigue(life.fatigue);
   const temperature = describeTemperature(life.temperature);
+  const stage = describeStage(life.stage);
+  const sleep = describeSleep(life.sleep);
+  const health = describeHealth(life.health);
+
+  if (life.dead) {
+    return {
+      hunger, thirst, fatigue, temperature, stage: '亡故', sleep: '—', health: '—',
+      illness: false, dead: true,
+      overall: '已长眠于荒原',
+      inShelter: !!life.inShelter,
+      shelterText: life.inShelter ? '岩洞庇护区内' : '荒原露天'
+    };
+  }
 
   // 整体状态一句话（像照顾婴儿的感受）
   let overall = '状态尚可';
@@ -209,10 +469,16 @@ function describeLife(life) {
   if (life.thirst < 30) bad.push('嘴唇干裂');
   if (life.fatigue > 70) bad.push('手脚发软');
   if (life.temperature <= 30) bad.push('冻得打颤');
+  if (life.sleep < 30) bad.push('困得睁不开眼');
+  if (life.health < 30) bad.push('身子很虚');
+  if (life.illness) bad.push('身子发热');
   if (bad.length) overall = bad.join('，');
 
   return {
-    hunger, thirst, fatigue, temperature, overall,
+    hunger, thirst, fatigue, temperature, stage, sleep, health,
+    illness: !!life.illness,
+    dead: false,
+    overall,
     inShelter: !!life.inShelter,
     shelterText: life.inShelter ? '岩洞庇护区内' : '荒原露天'
   };
@@ -235,6 +501,12 @@ function getHuntDebuff(life) {
   // 疲劳：>70 时降 10%，>85 时再降 5%
   if (life.fatigue > 70) factor *= 0.90;
   if (life.fatigue > 85) factor *= 0.95;
+  // 睡眠：<30 时降 5%
+  if (life.sleep < 30) factor *= 0.95;
+  // 健康：<30 时降 5%
+  if (life.health < 30) factor *= 0.95;
+  // 染病：降 7%
+  if (life.illness) factor *= 0.93;
   // 低温：<30 时疲劳累积加快（这里只给惊扰 debuff）
   if (life.temperature <= 30) factor *= 0.97;
   return Math.max(0.7, Math.min(1.0, factor));
@@ -298,21 +570,37 @@ function formatTime(ts) {
 function generateBriefing(life, { offlineMs = 0, isNewMember = false, name = '族人', before = null } = {}) {
   const now = Date.now();
 
+  // ===== 已长眠：纪念简报 =====
+  if (life.dead) {
+    return {
+      status: 'ready',
+      source: 'template',
+      title: `「${name}」的生存日志 · 长眠`,
+      offlineDuration: offlineMs ? formatDuration(offlineMs) : '—',
+      timeline: [
+        { time: formatTime(now), type: 'warning', text: `${name} 已长眠于荒原——${deathText(life.deathCause)}` }
+      ],
+      summary: `${name} 没有再醒来。荒原收走了又一缕炊烟。`,
+      suggestion: '逝者已矣。若这是你的角色，可另立新族人或重启测试。'
+    };
+  }
+
   // ===== v1：模板生成 =====
   // v2 替换为：调用 ai.generateLifeBriefing(life, context)，返回 status='generating' 后异步回填
 
   if (isNewMember || !before) {
     // 新成员简报
+    const stageText = describeStage(life.stage);
     return {
       status: 'ready',
       source: 'template',
       title: `「${name}」的生存日志 · 新成员入族`,
       offlineDuration: '—',
       timeline: [
-        { time: formatTime(now), type: 'event', text: `${name} 加入了族群，开始在冻土荒原上求生。` },
+        { time: formatTime(now), type: 'event', text: `${name} 加入了族群，开始在冻土荒原上求生。是一位${stageText}的族人。` },
         { time: formatTime(now), type: 'event', text: `初始状态：${describeLife(life).overall}。` }
       ],
-      summary: `${name} 是族群的新成员，当前${describeLife(life).overall}。荒原苦寒，需留意进食、饮水与休息。`,
+      summary: `${name} 是族群的新成员，一位${stageText}，当前${describeLife(life).overall}。荒原苦寒，需留意进食、饮水、睡眠与休息。`,
       suggestion: '靠近浆果丛按 E 可采集充饥，靠近泉眼按 E 可饮水；困倦时减少移动，让族人自行恢复体力。'
     };
   }
@@ -335,6 +623,12 @@ function generateBriefing(life, { offlineMs = 0, isNewMember = false, name = '�
     } else if (life.fatigue > before.fatigue + 5) {
       changes.push(`疲劳从「${describeFatigue(before.fatigue)}」加重到「${describeFatigue(life.fatigue)}」`);
     }
+    if (life.sleep < (before.sleep ?? 100) - 5) {
+      changes.push(`睡眠从「${describeSleep(before.sleep ?? 100)}」降到「${describeSleep(life.sleep)}」`);
+    }
+    if (life.health < (before.health ?? 100) - 5) {
+      changes.push(`健康从「${describeHealth(before.health ?? 100)}」降到「${describeHealth(life.health)}」`);
+    }
   }
 
   // 期间事件回放（取离线期间的 lifeLog）
@@ -352,8 +646,11 @@ function generateBriefing(life, { offlineMs = 0, isNewMember = false, name = '�
   let suggestion = '族人状态尚可，可继续活动。';
   if (life.hunger < 30) suggestion = '族人饥饿难忍，建议尽快采集浆果或组织围猎进食。';
   else if (life.thirst < 30) suggestion = '族人口渴难耐，建议前往泉眼饮水。';
+  else if (life.sleep < 30) suggestion = '族人困得睁不开眼，建议回洞穴火塘边歇息。';
   else if (life.fatigue > 70) suggestion = '族人疲惫不堪，建议减少移动，原地休息恢复体力。';
+  else if (life.health < 30) suggestion = '族人气色极差，需立刻回洞休养、进食饮水。';
   else if (life.temperature <= 30) suggestion = '北境寒风刺骨，建议前往中部或南境暂避严寒。';
+  else if (life.illness) suggestion = '族人染了风寒，回洞避寒静养可慢慢好转。';
 
   const summary = changes.length
     ? `离线 ${duration}，${changes.join('；')}。`
@@ -377,6 +674,8 @@ module.exports = {
   addFatigue,
   feed,
   drink,
+  refresh,
+  applyFood,
   updateTemperature,
   describeLife,
   getHuntDebuff,
@@ -385,6 +684,12 @@ module.exports = {
   snapshot,
   generateBriefing,
   formatDuration,
+  // 年龄/阶段辅助（供 world 生成起始年龄、测试）
+  stageFromAge,
+  describeStage,
+  describeSleep,
+  describeHealth,
+  deathText,
   // 常量供测试
   HUNGER_PER_MIN,
   THIRST_PER_MIN,
@@ -393,5 +698,17 @@ module.exports = {
   FATIGUE_STARTLE_COST,
   FEED_ON_HUNT_SUCCESS,
   FEED_ON_BERRY,
-  DRINK_ON_SPRING
+  DRINK_ON_SPRING,
+  YEAR_MS,
+  AGE_YOUTH,
+  AGE_ADULT,
+  AGE_ELDER,
+  MAX_LIFE_MS,
+  // 时间循环 / 食物规则（供 world 与测试）
+  LIFE_CYCLE_MS,
+  SATIETY_MIN,
+  SATIETY_MAX,
+  SATIETY_DECAY_PER_MIN,
+  FOODS,
+  BERRY_POISON_CHANCE
 };

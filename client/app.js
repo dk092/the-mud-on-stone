@@ -26,15 +26,24 @@ const els = {
   rosterCount: $('roster-count'),
   canvas: $('canvas'),
   terminal: $('terminal'),
-  miniMap: $('mini-map'),
+  playerBar: $('player-bar'),
+  pbDay: $('pb-day'),
+  pbLoc: $('pb-loc'),
+  pbHunger: $('pb-hunger'),
+  pbThirst: $('pb-thirst'),
+  pbFatigue: $('pb-fatigue'),
+  pbTemp: $('pb-temp'),
+  mapBtn: $('map-btn'),
   mapOverlay: $('map-overlay'),
-  miniMapHolder: $('mini-map-holder'),
+  canvasHidden: $('canvas-hidden'),
   mapCanvasHolder: $('map-canvas-holder'),
   exploreConfirm: $('explore-confirm'),
   confirmText: $('confirm-text'),
   confirmButtons: $('confirm-buttons'),
   commandText: $('command-text'),
-  btnCommand: $('btn-command')
+  btnCommand: $('btn-command'),
+  logOnline: $('log-online'),
+  logOffline: $('log-offline')
 };
 const ctx = els.canvas.getContext('2d');
 
@@ -86,6 +95,12 @@ function updateLife(life) {
   els.lifeThirst.textContent = life.thirst || '';
   els.lifeFatigue.textContent = life.fatigue || '';
   els.lifeTemperature.textContent = life.temperature || '';
+  // 顶部状态栏同步
+  els.playerBar.hidden = false;
+  els.pbHunger.textContent = life.hunger || '—';
+  els.pbThirst.textContent = life.thirst || '—';
+  els.pbFatigue.textContent = life.fatigue || '—';
+  els.pbTemp.textContent = life.temperature || '—';
 }
 
 // ============ 经验地图绘制 ============
@@ -104,6 +119,22 @@ function drawMap() {
     ctx.moveTo(0, i * 45 + 10);
     ctx.bezierCurveTo(200, i * 45 - 8, 500, i * 45 + 14, 800, i * 45 + 4);
     ctx.stroke();
+  }
+
+  // 洞穴庇护区（家族之家）：默认可见锚点，不依赖探索
+  if (me && me.shelter) {
+    const sh = me.shelter;
+    ctx.fillStyle = 'rgba(200, 118, 62, 0.16)';
+    ctx.fillRect(sh.x, sh.y, sh.width, sh.height);
+    ctx.strokeStyle = 'rgba(200, 118, 62, 0.55)';
+    ctx.setLineDash([6, 4]);
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(sh.x, sh.y, sh.width, sh.height);
+    ctx.setLineDash([]);
+    ctx.fillStyle = 'rgba(232, 184, 96, 0.95)';
+    ctx.font = 'bold 11px serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(sh.name + '·族群之家', sh.x + sh.width / 2, sh.y + sh.height / 2);
   }
 
   if (!me || !me.marks) return;
@@ -229,24 +260,23 @@ function drawMap() {
   ctx.stroke();
 }
 
-// ============ 小地图 / 大地图切换 ============
-// 地图不是主界面：平时右下角小窗，点击或按 M 展开，Esc / 点击空白关闭
+// ============ 大地图展开 / 关闭 ============
+// 地图不是主界面：平时只有底部按钮，点击或按 M 展开，Esc / 点击空白关闭
 function openMap() {
   if (els.mapOverlay.hidden === false) return;
   els.mapOverlay.hidden = false;
-  els.mapCanvasHolder.appendChild(els.canvas);   // 移动同一个 canvas 到大图容器
+  els.mapCanvasHolder.appendChild(els.canvas);   // 从隐藏容器移到大图
   drawMap();
 }
 function closeMap() {
   if (els.mapOverlay.hidden) return;
   els.mapOverlay.hidden = true;
-  els.miniMapHolder.appendChild(els.canvas);     // 移回小窗
-  drawMap();
+  els.canvasHidden.appendChild(els.canvas);     // 移回隐藏容器
 }
 function toggleMap() {
   if (els.mapOverlay.hidden) openMap(); else closeMap();
 }
-els.miniMap.addEventListener('click', openMap);
+els.mapBtn.addEventListener('click', openMap);
 els.mapOverlay.addEventListener('click', (e) => {
   if (e.target === els.mapOverlay) closeMap();
 });
@@ -292,8 +322,9 @@ function connect() {
       localStorage.setItem('mud_player_id', player.id);
     }
     els.loginOverlay.classList.add('hidden');
+    els.playerBar.hidden = false;
     updateLife(player.life);
-    drawMap();
+    if (!els.mapOverlay.hidden) drawMap();
     termAdd(`<b>${esc(player.name)}</b> 睁开了双眼。（分工：${esc(roleName(player.role))}）`, 'enter');
   });
 
@@ -301,7 +332,16 @@ function connect() {
   socket.on('world:report', (data) => {
     renderReport(data);
     if (data.life) updateLife(data.life);
-    if (me && data.marks) { me.marks = data.marks; drawMap(); }
+    // 顶部栏：天色 + 位置（从 tactical 文本提取）
+    const tac = (data.report?.tactical || []).join('|');
+    const dayMatch = tac.match(/天色：(.+?)(?:[|。]|$)/);
+    if (dayMatch) els.pbDay.textContent = '天色：' + dayMatch[1];
+    const locMatch = tac.match(/所在区域：(.+?)(?:[|。]|$)/);
+    if (locMatch) els.pbLoc.textContent = '位置：' + locMatch[1];
+    if (data.shelter) me.shelter = data.shelter;
+    els.logOnline.href = `/api/logs/${me.id}/online.txt`;
+    els.logOffline.href = `/api/logs/${me.id}/offline.txt`;
+    if (me && data.marks) { me.marks = data.marks; if (!els.mapOverlay.hidden) drawMap(); }
   });
 
   // 行动结果
@@ -310,6 +350,12 @@ function connect() {
   // 帮助
   socket.on('world:help', (text) => {
     termAdd(`<pre class="help-text">${esc(text)}</pre>`, 'help');
+  });
+
+  // 侦查面板（踏勘/兽迹/风向/潜行/瞭望/水源）：追踪者为多行详细面板，普通角色精简
+  socket.on('world:scout', ({ title, lines }) => {
+    const body = (lines || []).map(l => esc(l)).join('\n');
+    termAdd(`<pre class="scout-panel"><span class="scout-title">${esc(title || '')}</span>\n${body}</pre>`, 'scout');
   });
 
   // 赶路日志
@@ -384,6 +430,13 @@ function connect() {
         <div class="briefing-tip">${esc(briefing.suggestion || '')}</div>
       </div>`, 'briefing');
     if (briefing.life) updateLife(briefing.life);
+  });
+
+  // 长眠（在线角色死亡广播）
+  socket.on('life:death', ({ name, cause, text }) => {
+    termAdd(`<b class="death">【长眠】</b>${esc(text || (name + ' 已长眠于荒原。'))}`, 'death');
+    els.commandText.disabled = true;
+    els.btnCommand.disabled = true;
   });
 
   // 编年史进度

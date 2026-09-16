@@ -24,6 +24,23 @@
     </div>
   </header>
 
+  <!-- 顶部角色状态栏 -->
+  <div class="player-bar" id="player-bar" hidden>
+    <span class="pb-item pb-day" id="pb-day">天色：—</span>
+    <span class="pb-item pb-loc" id="pb-loc">位置：—</span>
+    <span class="pb-sep">|</span>
+    <span class="pb-item" id="pb-stage">—</span>
+    <span class="pb-item" id="pb-hunger">饱腹</span>
+    <span class="pb-item" id="pb-thirst">润泽</span>
+    <span class="pb-item" id="pb-sleep">精神</span>
+    <span class="pb-item" id="pb-health">安危</span>
+    <span class="pb-item" id="pb-fatigue">精神</span>
+    <span class="pb-item" id="pb-temp">体温</span>
+    <span class="pb-sep">|</span>
+    <a class="pb-item" id="log-online" href="#" download title="今日你亲手操作的记录">下载·亲手记录</a>
+    <a class="pb-item" id="log-offline" href="#" download title="今日你下线后托管自动做的事">下载·托管记录</a>
+  </div>
+
   <!-- 建立角色遮罩 -->
   <div class="login-overlay" id="login-overlay">
     <div class="login-card">
@@ -44,6 +61,7 @@
         </select>
       </div>
       <button id="btn-enter" type="button">睁开双眼</button>
+      <button id="btn-seed" type="button" class="btn-seed">以「燧」回归（固定测试角色）</button>
       <p class="login-error" id="login-error" hidden></p>
     </div>
   </div>
@@ -58,8 +76,11 @@
           <span class="life-label">族人状态</span>
           <span class="life-overall" id="life-overall">状态尚可</span>
           <span class="life-tags">
+            <span id="life-stage">—</span>
             <span id="life-hunger">饱腹</span>
             <span id="life-thirst">口舌润泽</span>
+            <span id="life-sleep">精神饱满</span>
+            <span id="life-health">无恙</span>
             <span id="life-fatigue">精神饱满</span>
             <span id="life-temperature">凉爽宜人</span>
           </span>
@@ -98,11 +119,15 @@
     </section>
   </main>
 
-  <!-- 右下角小地图（平时收起，点击展开） -->
-  <div class="mini-map" id="mini-map" title="岩壁刻痕 · 点击或按 M 展开">
-    <div id="mini-map-holder" class="mini-map-holder"><canvas id="canvas" width="800" height="500"></canvas></div>
-    <div class="mini-map-caption">岩壁刻痕 <kbd>M</kbd> · <span id="roster-count">同行族人 0</span></div>
+  <!-- 底部地图按钮 + 同行人计数 -->
+  <div class="bottom-bar">
+    <button class="map-btn" id="map-btn" title="岩壁刻痕（M）">
+      <span class="map-btn-icon">🗺</span> 岩壁刻痕
+    </button>
+    <span class="roster-count" id="roster-count">同行族人 0</span>
   </div>
+  <!-- canvas 藏在隐藏容器中，展开时移入遮罩 -->
+  <div id="canvas-hidden" hidden><canvas id="canvas" width="800" height="500"></canvas></div>
 
   <!-- 展开的大地图遮罩（Esc / 点击空白关闭） -->
   <div class="map-overlay" id="map-overlay" hidden>

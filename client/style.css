@@ -594,6 +594,58 @@ select {
   }
 }
 
+/* ============ 顶部角色状态栏 ============ */
+.player-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 20px;
+  background: rgba(31, 27, 23, 0.9);
+  border-bottom: 1px solid #3A3328;
+  font-size: 12px;
+  color: var(--color-text-dim);
+  max-width: 1280px;
+  margin: 0 auto;
+  overflow-x: auto;
+  white-space: nowrap;
+}
+.player-bar .pb-item { color: var(--color-text); }
+.player-bar .pb-day { color: var(--color-accent); font-weight: bold; }
+.player-bar .pb-loc { color: #B89770; }
+.player-bar .pb-sep { color: #5A4F3E; }
+@media (max-width: 600px) {
+  .player-bar { padding: 5px 10px; gap: 6px; font-size: 11px; }
+}
+
+/* ============ 底部地图按钮栏 ============ */
+.bottom-bar {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 0;
+  background: rgba(31, 27, 23, 0.6);
+}
+.map-btn {
+  padding: 6px 18px;
+  background: rgba(58, 51, 40, 0.8);
+  border: 1px solid #5A4F3E;
+  border-radius: 6px;
+  color: var(--color-accent);
+  font-size: 13px;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+.map-btn:hover {
+  border-color: var(--color-accent);
+  background: rgba(58, 51, 40, 1);
+}
+.map-btn-icon { font-size: 14px; }
+.roster-count {
+  font-size: 11px;
+  color: var(--color-text-dim);
+}
+
 /* ============ MUD 探索面板 ============ */
 .explore-panel {
   margin-top: 12px;
@@ -759,6 +811,14 @@ select {
   padding: 10px;
   font-size: 15px;
 }
+.btn-seed {
+  background: rgba(58, 51, 40, 0.6);
+  border: 1px solid #5A4F3E;
+  color: var(--color-accent);
+  font-size: 13px;
+  margin-top: 6px;
+}
+.btn-seed:hover { border-color: var(--color-accent); }
 
 .login-error {
   color: #C8763E;
@@ -814,6 +874,8 @@ select {
 .term-line.action { color: var(--color-text); }
 .term-line.echo .cmd-echo { color: var(--color-ok); font-family: monospace; }
 .term-line.error .cmd-error { color: #C8763E; }
+.term-line.death { color: #C8763E; border-left: 2px solid #6E3B2E; padding-left: 6px; }
+.term-line.death .death { color: #E6B8A0; font-weight: bold; }
 
 .term-report {
   margin: 4px 0;
@@ -841,6 +903,20 @@ select {
   color: var(--color-text-dim);
   font-size: 12px;
 }
+
+/* 侦查面板：追踪者详细测绘信息 */
+.scout-panel {
+  white-space: pre-wrap;
+  font-family: inherit;
+  margin: 4px 0;
+  padding: 8px 10px;
+  font-size: 12px;
+  color: var(--color-text);
+  background: rgba(184, 151, 112, 0.08);
+  border-left: 2px solid #B89770;
+  border-radius: 0 4px 4px 0;
+}
+.scout-title { color: #E8B860; font-weight: bold; }
 
 .briefing-card {
   padding: 8px 10px;
@@ -887,11 +963,6 @@ select {
   flex: 1;
   min-width: 56px;
 }
-/* 小地图悬浮右下角（fixed 218px）：视口不够宽时会盖住快捷指令行，让出安全区 */
-@media (max-width: 1450px) {
-  .quick-commands { padding-right: 240px; }
-}
-
 /* 地图图例 */
 .map-legend {
   display: flex;
@@ -918,49 +989,7 @@ select {
   border-radius: 50%;
 }
 
-/* ============ 右下角小地图 + 展开遮罩 ============ */
-.mini-map {
-  position: fixed;
-  right: 14px;
-  bottom: 14px;
-  width: 218px;
-  background: rgba(31, 27, 23, 0.95);
-  border: 1px solid #5A4F3E;
-  border-radius: 6px;
-  padding: 6px;
-  cursor: pointer;
-  z-index: 50;
-  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.5);
-  transition: transform 0.15s, border-color 0.15s;
-}
-.mini-map:hover {
-  border-color: var(--color-accent);
-  transform: translateY(-2px);
-}
-.mini-map-holder canvas {
-  width: 100%;
-  height: auto;
-  display: block;
-  background: #15120e;
-  border-radius: 4px;
-}
-.mini-map-caption {
-  margin-top: 5px;
-  font-size: 10px;
-  color: var(--color-text-dim);
-  text-align: center;
-  line-height: 1.5;
-}
-.mini-map-caption kbd {
-  background: rgba(0, 0, 0, 0.4);
-  border: 1px solid #5A4F3E;
-  border-radius: 3px;
-  padding: 0 4px;
-  font-family: monospace;
-  color: var(--color-accent);
-}
-
-/* 展开的大地图遮罩 */
+/* ============ 展开的大地图遮罩 ============ */
 .map-overlay {
   position: fixed;
   inset: 0;

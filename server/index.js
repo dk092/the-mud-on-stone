@@ -84,6 +84,19 @@ app.get('/api/ecology', (_req, res) => {
   res.json({ ok: true, ecology: ecology.snapshot() });
 });
 
+// 当日日志下载：online=亲手操作，offline=托管自动。两份同格式，可无缝拼接。
+app.get('/api/logs/:pid/:channel.txt', (req, res) => {
+  const { pid, channel } = req.params;
+  if (!['online', 'offline'].includes(channel)) return res.status(400).end('bad channel');
+  res.setHeader('Content-Disposition', `attachment; filename="${channel}_${pid.slice(0, 6)}.txt"`);
+  res.type('text/plain; charset=utf-8');
+  res.send(world.readLogFile(pid, channel));
+});
+
+app.get('/api/seed', (_req, res) => {
+  res.json({ ok: true, playerId: world.SEED_PLAYER_ID, name: '燧' });
+});
+
 // ============ Socket：纯文字指令交互 ============
 // socket.data.playerId 绑定角色；一个连接 = 一个玩家角色
 io.on('connection', (socket) => {
@@ -99,11 +112,15 @@ io.on('connection', (socket) => {
     socket.data.playerId = result.player.id;
     socket.join('world');
     // 推送角色信息（含持久化 id，客户端存 localStorage）
-    socket.emit('player:you', result.player);
+    socket.emit('player:you', { ...result.player, shelter: world.getShelter() });
     // 初始 / 回归可视范围报告（含生存状态与经验地图）
     socket.emit('world:report', result.report);
     // 生存简报（育婴日志）
-    if (result.briefing) socket.emit('life:briefing', result.briefing);
+    if (result.briefing) {
+      socket.emit('life:briefing', result.briefing);
+      // 离线期间的托管记录，记入 offline 日志
+      world.appendLog(result.player.id, 'offline', (result.briefing.summary || '托管简报') + ' ' + (result.briefing.timeline || []).map(t => t.text).join(' / '));
+    }
     // 离线期间的荒原变迁提醒
     for (const n of (result.notices || [])) socket.emit('world:notice', n);
     // 全局在线名册
@@ -120,9 +137,13 @@ io.on('connection', (socket) => {
       return;
     }
     const result = world.command(playerId, text);
-    if (result.report) socket.emit('world:report', { ...result.report, life: result.life, marks: result.marks });
+    if (result.report) socket.emit('world:report', { ...result.report, life: result.life, marks: result.marks, shelter: world.getShelter() });
     if (result.help) socket.emit('world:help', result.help);
-    if (result.message) socket.emit('world:message', { text: result.message });
+    if (result.message) { socket.emit('world:message', { text: result.message }); world.appendLog(playerId, 'online', result.message); }
+    if (result.action === 'scout') {
+      socket.emit('world:scout', { title: result.title, lines: result.lines });
+      world.appendLog(playerId, 'online', (result.title || '') + ' ' + (result.lines || []).join(' / '));
+    }
     if (result.action === 'task_started') socket.emit('world:task_started', { task: result.task });
     // 聊天广播：说者本人也会收到自己的话（统一呈现）
     if (result.action === 'chat') io.emit('world:chat', result.chat);
@@ -137,7 +158,7 @@ io.on('connection', (socket) => {
     const playerId = socket.data.playerId;
     if (!playerId) return;
     const result = world.confirmEvent(playerId, choice);
-    if (result.report) socket.emit('world:report', { ...result.report, life: result.life, marks: result.marks });
+    if (result.report) socket.emit('world:report', { ...result.report, life: result.life, marks: result.marks, shelter: world.getShelter() });
     if (result.message) socket.emit('world:message', { text: result.message });
     if (typeof ack === 'function') ack(result);
   });
@@ -147,7 +168,7 @@ io.on('connection', (socket) => {
     const playerId = socket.data.playerId;
     if (!playerId) return;
     const result = world.cancelTask(playerId);
-    if (result.report) socket.emit('world:report', { ...result.report, life: result.life, marks: result.marks });
+    if (result.report) socket.emit('world:report', { ...result.report, life: result.life, marks: result.marks, shelter: world.getShelter() });
     if (result.message) socket.emit('world:message', { text: result.message });
     socket.emit('world:task_ended', {});
     if (typeof ack === 'function') ack(result);
@@ -189,20 +210,42 @@ setInterval(() => {
     } else if (e.type === 'arrived') {
       sock.emit('world:arrived', { distanceMeters: e.distanceMeters });
       sock.emit('world:report', { ...e.report, life: e.life, marks: e.marks });
+    } else if (e.type === 'craft') {
+      // 打制石斧：工序/崩刃/完工叙事，走 scout 面板（title + lines）
+      sock.emit('world:scout', { title: e.title, lines: e.lines });
+      world.appendLog(e.player.id, 'online', (e.title || '') + ' ' + (e.lines || []).join(' / '));
+      if (e.report) sock.emit('world:report', { ...e.report, life: e.life, marks: e.marks });
     }
   }
   // 离线角色托管推进（归洞/补给/休息，1:1 真实时间）
   world.tickCaretaker(5000);
+  // 长期跟踪象群：按真实时间推进阶段观测，推给在线跟踪者
+  for (const ev of world.tickTracking([...world.state.players.values()])) {
+    world.applyTrackingEvent(ev);
+    if (ev.player.socket) ev.player.socket.emit('world:scout', { title: '', lines: [ev.text] });
+  }
+  // 陷阱施工（陷坑/落石）：按真实时间推进工序节点，推给施工者本人
+  for (const ev of world.tickConstruction([...world.state.players.values()])) {
+    world.applyConstructionEvent(ev);
+    if (ev.player.socket) ev.player.socket.emit('world:scout', { title: ev.title || '', lines: ev.lines || [ev.text] });
+  }
   // 托管角色位置持续变化，广播全员（含在线/离线状态）
   io.emit('world:roster', roster());
 }, 5000);
 
-// 每分钟：生存消耗 + 食物生命周期 + 兽群游荡/惊逃/迁徙 + 洞狼夜间巡逻 + 昼夜翻转 + 存档
+// 每小时：24h 仿真生命体系推进（原始人无有效计时设备 → 1 小时为一个"生命周期"）。
+// 无操作时按此慢周期推进；玩家一旦有操作（进食/饮水/移动/交互），由 world 指令处理器即时刷新一次。
+setInterval(() => {
+  // 返回本 tick 新死亡角色用于广播（tickLife 内部按 now-lastTick 补算，不会与动作刷新重复计时）
+  const newlyDead = world.tickLife();
+  for (const d of newlyDead) {
+    if (d.socket) d.socket.emit('life:death', { name: d.name, cause: d.life.deathCause, text: life.deathText(d.life.deathCause) });
+  }
+}, life.LIFE_CYCLE_MS);
+
+// 每分钟：食物生命周期 + 兽群游荡/惊逃/迁徙 + 洞狼夜间巡逻 + 昼夜翻转 + 存档
 let lastNightState = null;
 setInterval(() => {
-  for (const p of world.state.players.values()) {
-    life.tickLife(p.life, 60 * 1000);
-  }
   world.advanceResources(Date.now(), false);
   fauna.tick(Date.now(), [...world.state.players.values()]);
   // 洞狼夜间警戒事件（文字事件，需玩家决断）

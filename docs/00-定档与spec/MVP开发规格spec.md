@@ -1,5 +1,9 @@
 # MVP 开发规格（直接交给 Trae Builder）
 
+> ⚠️ **已过期（2026-09-16 标注）**：本文描述的是早期"**多人独立房间 + Canvas 实时位置**"路线的 MVP，该路线经确认为对古早 MUD 形态的**理解错误**，已废弃。
+> 当前实际架构为**单一共享世界**（`world.js` + `caretaker.js` + `fauna.js` / `ecology.js` / `explore.js`），其对应的 `server/game.js`（房间管理）、`hunt.js`、`persist.js` **已于 v0.3.1 物理删除**。
+> **现行依据**：`README.md`（v0.3.1）与 `00-定档与spec/进度检查-2026-09-16.md`；本文仅作历史追溯保留。
+
 > 项目名：The Mud on Stone｜石上泥痕
 > 类型：史前绝境生存 · 文字多人在线表演 MUD
 > 技术栈：Node + Express + Socket.IO
