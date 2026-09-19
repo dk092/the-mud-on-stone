@@ -441,6 +441,19 @@ function savePlayer(player) {
   fs.writeFileSync(playerFile(player.id), JSON.stringify(data, null, 2));
 }
 
+// 施工/打制进度跨重启持久化：载入存档时把起始时间戳顺延"离线时长"，
+// 使真实停工期间进度冻结、回归后从离开处续作——不白送、不丢失。
+// 否则 stageStartedAt 是绝对墙钟，重启后 elapsed 会把停机时长算进去，
+// 玩家"凭空"多出一段施工进度（坑自己挖完 / 石斧自己打完）。
+function freezeWorkDuringOffline(saved, offlineMs) {
+  if (saved.building && typeof saved.building.stageStartedAt === 'number') {
+    saved.building.stageStartedAt += offlineMs;
+  }
+  if (saved.craft && typeof saved.craft.startedAt === 'number') {
+    saved.craft.startedAt += offlineMs;
+  }
+}
+
 function loadPlayer(id) {
   const f = playerFile(id);
   if (!fs.existsSync(f)) return null;
@@ -618,6 +631,7 @@ function enterWorld(socket, { playerId, name, role, token } = {}) {
     // 兜底回归：按存档重建并一次性补算离线代谢（托管保命，不致死）
     const offlineMs = Date.now() - (saved.lastSeen || Date.now());
     life.tickLife(saved.life, offlineMs, { hosted: true });
+    freezeWorkDuringOffline(saved, offlineMs); // 施工/打制进度冻结停机时长
     player = {
       ...saved,
       online: true,
@@ -2177,9 +2191,10 @@ function loadAllPlayers() {
     if (!saved?.id || state.players.has(saved.id)) continue;
     if (saved?.life && saved.life.dead) continue; // 已故角色不再加载进世界（身份可另立新族）
     const online = !!saved.online;
+    // 离线时长（自上次存档算）：用于补算代谢 + 冻结施工/打制进度
+    const offlineMs = Date.now() - (saved.lastSeen || Date.now());
     if (!online) {
       // 离线补算代谢（托管保命：hosted=true 不致死）
-      const offlineMs = Date.now() - (saved.offlineSince || saved.lastSeen || Date.now());
       life.tickLife(saved.life, offlineMs, { hosted: true });
       saved.online = false;
       saved.socket = null;
@@ -2193,6 +2208,7 @@ function loadAllPlayers() {
       saved.materials.rope = saved.materials.rope || 0;
       caretaker.start(saved);
     }
+    freezeWorkDuringOffline(saved, offlineMs); // 不论上线/离线，停机期间进度冻结
     state.players.set(saved.id, saved);
     loaded++;
   }

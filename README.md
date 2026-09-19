@@ -355,13 +355,19 @@ LLM 要求输出严格 JSON `{zh, en}`；调用失败自动降级为基于真实
 - **象群数量演化**：出生 / 老死 / 繁衍 / 灭绝，当前 `ecology.js` / `fauna.js` 只做"情绪 → 难度"。
 - **~~角色永久死亡~~（已落地）**：v0.3.0 起"在线 neglect 会真死"，v0.4.0 增非即时濒死窗口 + 一人一活身份层 + 逝者名录；**跨代传承**（知识的代际延续）仍属 v2 设想。
 - **回归简报 v2 真实 AI**：`generateBriefing()` 接口已预留 `source:'llm'` 分支。
-- **食物腐败计时 / 施工与打制进度跨重启持久化 / 石矛制作 / 邮件微信推送日志**：见 `AGENTS.md` 与 `docs/`，待排期。
+- **食物腐败计时 / 石矛制作 / 邮件微信推送日志**：见 `AGENTS.md` 与 `docs/`，待排期。
 
 ---
 
 ## 十三、开发日志（Changelog）
 
 > 按时间倒序。
+
+### v0.4.1 · 2026-09-19 · 施工与打制进度跨重启持久化（钉死时间语义）
+
+- **施工 / 打制进度跨重启持久化（补全）**：`player.building`（陷坑/落石/滚石）与 `player.craft`（石斧/石矛）本就在 `savePlayer` 落盘、并随每分钟 `flushOnlinePlayers` 全量存档；本次补上**载入时的停机冻结**——`world.js` 新增 `freezeWorkDuringOffline()`，在 `enterWorld`（存档兜底回归）与 `loadAllPlayers`（启动加载）两条路径，把 `stageStartedAt` / `startedAt` 顺延"离线时长"。效果：真实停机期间进度冻结，回归后从离开处续作——**既不白送、也不丢失**（此前因 `stageStartedAt` 是绝对墙钟，重启后 `elapsed` 会把停机时长算进去，等于坑自己挖完/石斧自己打完）。
+- **新增验证 `server/_verify/_verify_persistence.js`**：假时钟复现"已施工 25min + 停机 10min"重启场景，断言① building/craft 落盘存活 ② 起始时间戳顺延停机时长 ③ 续作精确停在 stage2（不被停机白送一整道工序）。PERSISTENCE VERIFY: ALL OK ✅。
+- 同步把 README「待开发」中的"施工与打制进度跨重启持久化"移除（已落地）。
 
 ### v0.4.0 · 2026-09-16 ~ 09-19 · 侦查 / 跟踪 / 背包石斧 / 陷阱施工 / 死亡与身份 / 教程
 
@@ -499,5 +505,5 @@ TheMudOnStone/
 勘探 → 采卵石/燧石 → 打石斧 → 侦查兽迹/跟踪象群 → 选址挖坑或搭小陷阱 → 伪装等待猎物。
 
 ### 待开发（截至 09-19 收口）
-食物腐败计时 / 施工与打制进度跨重启持久化 / 邮件微信推送日志 / 石矛制作。
+食物腐败计时 / 石矛制作 / 邮件微信推送日志。
 （陷阱触发与捕获状态机已落地：`trap_trigger.js` + `traps.js`，含 wounded/captured 态，见 `_verify_trap_trigger.js`。）
