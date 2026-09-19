@@ -987,6 +987,11 @@ function command(playerId, text) {
     return teamCmd(playerId);
   }
 
+  // ===== 应对象群（佯攻 / 真冲）：退开 / 站住 / 快跑 =====
+  for (const c of CHARGE_CHOICE) {
+    if (c.keys.indexOf(raw) >= 0) return confrontHerdCmd(playerId, c.choice);
+  }
+
   // ===== 查看陷坑（被困巨兽）=====
   if (raw === '查看陷坑' || raw === '看陷坑' || raw === '探坑' || raw === '看坑里') {
     return checkPitCmd(playerId);
@@ -1134,6 +1139,10 @@ const HELP_TEXT = [
   '分工 退出 —— 从围猎活计里退出来',
   '队伍 / 分工情况 —— 看看现场有谁、各自领了什么活',
   '查看陷坑 —— 靠近陷坑看坑里的巨兽（愤怒期靠近有被甩伤的风险）',
+  '【象群情绪】看见象时：它是在看你、犹豫、赶你走，还是真要撞你——潜行/瞭望时能看出些门道',
+  '退开 / 慢慢退 —— 象群冲你叫/朝你来时，侧身缓退（最稳当）',
+  '站住 / 别动 / 迎着它 —— 站定大吼，赌它只是吓唬（佯攻多半会收场，真攻不吃这套）',
+  '快跑 —— 转身就跑（记住：背对它等于认输，它多半会追上来）',
   '刺腹 / 扎肌腱 / 捅腋下 —— 用石矛刺杀被困巨兽（部位不同，风险与伤害各异）',
   '刺杀 / 收尾 —— 自动选最优部位给困兽最后一击',
   '检查陷阱 —— 回到落石机关边看有没有压着小兽（空/有货/误响/带血跑了）',
@@ -1735,7 +1744,45 @@ function scoutStealth(playerId, arg) {
     '自身暴露半径约 28 米；奔跑会骤升至 110 米',
     '体力持续消耗，不宜久行'
   ] : ['你压低身体，放轻脚步，小心地移动。'];
+  // 顺带观测附近象群如何评估你（姿态层是双档的，这里只补一段）
+  lines.push(...postureLines(player, isVeteranScout(player)));
   return { ok: true, action: 'scout', title: '【潜行】', lines, ...observe(playerId) };
+}
+
+// —— 象群姿态观测：把「它怎么看你」接进侦察指令 ——
+// 只观测，不改姿态（姿态由 fauna.tick 按在场者与红线推进）。
+// 返回 []：附近没有象群时不留噪声。
+function postureLines(player, isScout) {
+  let nearest = null, bestD = Infinity;
+  for (const h of fauna.state.herds) {
+    if (h.kind !== 'mammoth') continue;
+    const d = explore.distancePx(player.x, player.y, h.x, h.y);
+    if (d < bestD) { bestD = d; nearest = h; }
+  }
+  if (!nearest || bestD > 60) return [];
+  const post = fauna.describePosture(nearest, isScout ? 'scout' : 'member');
+  const head = isScout
+    ? `【象群情绪观测】姿态：${post.name}（约 ${Math.round(bestD * explore.PX_PER_METER)}m 外）`
+    : '你盯着象群那边看：';
+  const lines = [head, ...post.lines];
+  // 风向是个体知识：告诉玩家他的气味正在被怎么送
+  // dot = 人相对象群的方向 · 风的去向：<0 = 人站在象的上风处（气味被送过去）
+  const w = fauna.windVector();
+  const dx = player.x - nearest.x, dy = player.y - nearest.y;
+  const len = Math.hypot(dx, dy) || 1;
+  const dot = (dx / len) * w.x + (dy / len) * w.y;
+  if (isScout) {
+    lines.push(dot < -0.3 ? '> 你在上风：气味正被送过去，它已经闻到你了。'
+             : dot > 0.3 ? '> 你在下风：气味往反方向走，它闻不到你。'
+             : '> 侧风：气味飘忽，时有时无。');
+  } else {
+    if (dot > 0.3) lines.push('你在下风，风把你的气味带走了——它闻不着你。');
+    else if (dot < -0.3) lines.push('风把你的气味直直往它那边送——它八成已经知道你在。');
+  }
+  if (nearest.posture === 'charging' && nearest.chargeWhy && nearest.chargeWhy.length) {
+    lines.push(`> 它冲你来的由头：${nearest.chargeWhy[0]}。`);
+  }
+  return lines;
 }
 
 function scoutLook(playerId, arg) {
@@ -1755,6 +1802,8 @@ function scoutLook(playerId, arg) {
     far ? `约 ${Math.round(1.2 + n)}km 外似有大型兽类（疑似猛犸）轮廓` : '目力所及，未见大型兽群活动',
     '光线充足，远处识别精度中等'
   ] : [far ? `你朝${dir}眺望，远处好像有巨兽的影子，距离太远看不太清。` : `你朝${dir}眺望，视野里只有空旷的荒原。`];
+  // 登高望远：看得见象群此刻的姿态（且不受己方气味影响，因为你在高处远看）
+  lines.push(...postureLines(player, isVeteranScout(player)));
   return { ok: true, action: 'scout', title: isVeteranScout(player) ? '【远距离瞭望面板】' : '【瞭望】', lines, ...observe(playerId) };
 }
 
@@ -2813,7 +2862,57 @@ function checkHerdPitCollisions() {
   return events;
 }
 
-// ============ 查看陷坑（靠近观察被困巨兽）============
+// ============ 应对象群（佯攻 / 真冲）============
+// 依据 docs/02-玩法设计/象群对人的反应-情绪阶梯.md §六：
+//   慢慢退开 → 大概率安全；站住大吼 → 可能逼退也可能激怒；转身就跑 → 屈服信号，招来穷追（最差）
+// 指令：退开 / 后退 / 慢慢退；站住 / 别动 / 迎着它；快跑 / 跑 / 逃
+const CHARGE_CHOICE = [
+  { keys: ['退开', '后退', '慢慢退', '撤开'], choice: 'retreat', verb: '你压着步子往后退' },
+  { keys: ['站住', '别动', '迎着它', '不动', '站定'], choice: 'hold', verb: '你钉在原地没动' },
+  { keys: ['快跑', '跑', '逃', '扭头就跑', '撒腿'], choice: 'flee', verb: '你扭头就跑' }
+];
+
+function confrontHerdCmd(playerId, choice) {
+  const player = state.players.get(playerId);
+  // 找最近的、正在冲你或警告你的象群
+  let target = null, bestD = Infinity;
+  for (const h of fauna.state.herds) {
+    if (h.kind !== 'mammoth') continue;
+    const p = h.posture || 'unaware';
+    if (p !== 'warning' && p !== 'charging') continue;
+    const d = explore.distancePx(player.x, player.y, h.x, h.y);
+    if (d < bestD) { bestD = d; target = h; }
+  }
+  if (!target) {
+    return { ok: false, error: '眼下没有哪群象冲着你来——不必做什么。' };
+  }
+  const r = fauna.resolveCharge(target.id, choice);
+  if (!r.ok) return { ok: false, error: r.error };
+
+  const isScout = player.role === 'scout';
+  const lines = [...r.lines];
+  if (choice === 'flee' && isScout) {
+    lines.push('> 观测：转身背对＝示弱信号。象会把这读成"可以追"，多数追击就是这样引出来的。');
+  }
+  if (choice === 'retreat' && isScout) {
+    lines.push('> 观测：侧身缓退、不背对它，是最省事的解法。');
+  }
+  if (choice === 'hold' && isScout) {
+    lines.push(r.posture === 'retreating'
+      ? '> 观测：站立＋巨响宣告"我不怕"，佯攻的象多半会收场——但真攻不会。'
+      : '> 观测：它没被喝退。真攻不吃这一套，只有跑开或找掩体。');
+  }
+  // 受伤结算：走既有健康体系，不新造数值
+  if (r.damage > 0) {
+    life.refresh(player.life, { night: explore.isNight(), inShelter: inCave(player.x, player.y) });
+    player.life.health = Math.max(0, player.life.health - r.damage);
+    lines.push('你按着伤处，能觉出衣裳底下洇开了血。');
+  }
+  savePlayer(player);
+  return { ok: true, action: 'scout', title: r.title, lines, ...observe(playerId) };
+}
+
+// ============ 查看陷坑（被困巨兽，靠近观察）============
 // 玩家靠近陷坑查看，有被甩伤风险（取决于被困个体的阶段）
 // 双档文案：scout 给原始观测记录，member 给直白感受
 function checkPitCmd(playerId) {

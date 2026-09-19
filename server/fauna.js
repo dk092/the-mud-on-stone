@@ -307,6 +307,8 @@ function tick(now = Date.now(), onlinePlayers = []) {
       }
     }
   }
+  // 姿态层：象群如何评估站在面前的这个人（哨兵/火/人多 → 提高警戒；详见 docs/02-玩法设计/象群对人的反应-情绪阶梯.md）
+  try { updateAwareness(now, onlinePlayers); } catch (e) { /* 姿态推进失败不影响兽群游荡 */ }
   if (changed) save();
 }
 
@@ -949,6 +951,282 @@ function estimateMeat(victim, target) {
   return Math.round(base * t.meatMultiplier);
 }
 
+// ============ 象群对人的「姿态阶梯」（态度层，与 mode 行为层正交）============
+// 依据见 docs/02-玩法设计/象群对人的反应-情绪阶梯.md：
+//   象的首选是避让不是冲突；绝大多数冲锋是佯攻（张耳吼叫、冲到跟前停住）；
+//   真攻的信号恰好相反（沉默、贴耳、卷鼻）。一个人不踩红线不该被真冲。
+const POSTURE_ORDER = ['unaware', 'noticing', 'assessing', 'warning', 'charging'];
+const POSTURE_RETREAT = 'retreating';
+const POSTURE_NAMES = {
+  unaware: '未觉', noticing: '察觉', assessing: '打量',
+  warning: '警告', charging: '真冲', retreating: '避让'
+};
+// 逐级升级所需的「人在近处滞留」时间（毫秒）
+const POSTURE_DWELL_MS = {
+  noticing: 60 * 1000,        // 察觉 → 打量
+  assessing: 2 * 60 * 1000,   // 打量 → 警告
+  warning: 90 * 1000          // 警告 → 真冲（仍需红线，见 chargeRedlines）
+};
+const POSTURE_COOL_MS = 3 * 60 * 1000;   // 人离开后每 3 分钟降一级
+const DOWNWIND_PX = 20;                  // 下风处：象要靠得这么近才发现（≈100m，视力级）
+const CROSSWIND_PX = 34;                 // 侧风
+const UPWIND_PX = 48;                    // 上风处：气味送过去，这个距离就被闻到（≈240m）
+const KIN_CALF_PX = 12;                  // 「离幼象太近」：象群身位半径（≈60m），不是目击距离
+const RETREAT_MIN_HUMANS = 3;            // 几人成伙算「人多势众」
+const CROWD_NOTICE_BONUS = 0.85;         // 每多一人，被发现距离放大比例（气味+声压叠加）
+
+/** 世界级的风：按小时确定性变化（同一时刻全服一致）。返回风的「来向」 */
+function windFrom(now = Date.now()) {
+  const dirs = ['北', '西北', '西', '南'];
+  const h = Math.floor(now / 3600000);
+  const x = Math.abs(Math.sin(h * 12.9898) * 43758.5453) % 1;
+  return dirs[Math.floor(x * dirs.length)];
+}
+/** 风吹向的单位向量（北风＝从北吹向南） */
+function windVector(now = Date.now()) {
+  switch (windFrom(now)) {
+    case '北风': case '北': return { x: 0, y: 1 };
+    case '西北风': case '西北': return { x: 0.7071, y: 0.7071 };
+    case '西风': case '西': return { x: 1, y: 0 };
+    default: return { x: 0, y: -1 };              // 南风：从南吹向北
+  }
+}
+
+/**
+ * 象群对这个人的察觉距离：由这个人相对象群的「上/下风位」决定（嗅觉主导）
+ * @returns {number} 像素；-1 表示人不在场
+ */
+function noticeRangeFor(h, p, now = Date.now()) {
+  if (!p) return -1;
+  const dx = p.x - h.x, dy = p.y - h.y;
+  const len = Math.hypot(dx, dy) || 1;
+  const dot = (dx / len) * windVector(now).x + (dy / len) * windVector(now).y;
+  // dot > 0：人站在象的下风处（气味被吹离象）→ 要贴很近才被发现
+  // dot < 0：人站在象的上风处（气味被吹向象）→ 很远就被闻到
+  if (dot > 0.3) return DOWNWIND_PX;
+  if (dot < -0.3) return UPWIND_PX;
+  return CROSSWIND_PX;
+}
+
+/**
+ * 象群对「这一群人」的察觉距离（取最容易被发现的那个），人多则气味/声压叠加更早暴露
+ * @returns {number} 像素；无人在场返回 0
+ */
+function noticeRange(h, humans, now = Date.now()) {
+  const cfg = KINDS[h.kind] || KINDS.mammoth;
+  if (!humans || !humans.length) return 0;
+  let best = 0;
+  for (const p of humans) best = Math.max(best, noticeRangeFor(h, p, now));
+  // 人多势众：一群人的气味与走动声压叠加，比单人早得多被发现
+  // （也正是这种"看得见的一伙人"才让象群选择避让而非真冲——F1）
+  return Math.min(cfg.sign, best * (1 + CROWD_NOTICE_BONUS * (humans.length - 1)));
+}
+
+/** 人是不是挡在象群要去的方向上（含去水源的路）——真冲红线之一 */
+function blockingPath(h, humans) {
+  const tx = h.targetX, ty = h.targetY;
+  if (tx == null || ty == null) return false;
+  const segLen = explore.distancePx(h.x, h.y, tx, ty);
+  if (segLen < 4) return false;
+  for (const p of humans) {
+    const d = explore.pointToSegmentDistance(p.x, p.y, h.x, h.y, tx, ty);
+    const ahead = explore.distancePx(h.x, h.y, p.x, p.y) < 30;
+    if (d <= 6 && ahead) return true;
+  }
+  return false;
+}
+
+/**
+ * 真冲红线（六条，全部可读可避，不做随机数）
+ * @returns {string[]} 命中的红线说明
+ */
+function chargeRedlines(h, humans, nearest, dist, now) {
+  const why = [];
+  if (!nearest) return why;
+  // 1) 靠近幼崽：猛犸是母系群，恒有幼象护在队伍中央。这是"身位"红线（≈60m），
+  //    比目击距离近得多——远远看见不算，贴到跟前才算。
+  if (h.kind === 'mammoth' && dist <= KIN_CALF_PX) why.push('你离幼象太近了');
+  // 2) 挡住去路（含去水源的路）
+  if (blockingPath(h, humans)) why.push('你挡在它们要走的那条道上');
+  // 3) 无视佯攻继续进逼：警告之后仍朝象群靠近
+  if (h.posture === 'warning' && h.lastDist != null && dist < h.lastDist - 1) why.push('它已经警告过，你还在往前走');
+  // 4) 刚被刺激过（滚石/呐喊）人还在近处 → 阈值降低
+  const fresh = stampedeSources.some(s => now - s.createdAt < STAMPEDE_DECAY_MS);
+  if (fresh && dist <= (KINDS[h.kind] || KINDS.mammoth).sight) why.push('刚被惊过一回，它们眼里全是火');
+  // 5) 坑边有亲属被困 → 最容易真冲
+  const kin = trapped.find(t => !t.dead && !t.escaped && t.herdId === h.id);
+  if (kin && explore.distancePx(h.x, h.y, kin.x, kin.y) <= 25 && dist <= 30) why.push('坑里困着它们的同伴，谁靠近都算敌人');
+  // 6) 生态情绪已进入反抗/逃逸：被猎怕了，见人就狠
+  const mood = ecology.getMood();
+  if ((mood === 'resisting' || mood === 'fleeing') && dist <= (KINDS[h.kind] || KINDS.mammoth).sight * 1.5) {
+    why.push('这一带的人把它们猎狠了，见着人就往前顶');
+  }
+  return why;
+}
+
+/** 推进所有猛犸象群对人的姿态（由 tick 调用） */
+function updateAwareness(now = Date.now(), players = []) {
+  const humans = (players || []).filter(p => p && p.online !== false);
+  let changed = false;
+  for (const h of state.herds) {
+    if (h.kind !== 'mammoth') continue;              // 鹿群沿用既有的惊逃逻辑
+    let nearest = null, dist = Infinity;
+    for (const p of humans) {
+      const d = explore.distancePx(h.x, h.y, p.x, p.y);
+      if (d < dist) { dist = d; nearest = p; }
+    }
+    if (!h.posture) { h.posture = 'unaware'; h.postureAt = now; }
+    const range = noticeRange(h, humans, now);
+
+    // 人不在感知范围内 → 逐级冷却回未觉（人趴着不动、待在下风，象群会习惯化）
+    if (!nearest || dist >= range) {
+      // 人不在感知范围内 → 逐级冷却回未觉（人趴着不动、待在下风，象群会习惯化）
+      if (h.posture !== 'unaware' && now - (h.postureAt || now) >= POSTURE_COOL_MS) {
+        const i = POSTURE_ORDER.indexOf(h.posture);
+        h.posture = i > 0 ? POSTURE_ORDER[i - 1] : 'unaware';
+        h.postureAt = now;
+        changed = true;
+      }
+      h.lastDist = dist === Infinity ? null : dist;
+      continue;
+    }
+
+    // 避让：人多势众又不逼近 → 象群选择不惹你（首选策略是避让，不是冲突；F1）
+    if (humans.length >= RETREAT_MIN_HUMANS && h.posture !== POSTURE_RETREAT && dist < range) {
+      h.posture = POSTURE_RETREAT;
+      h.postureAt = now;
+      const away = Math.atan2(h.y - nearest.y, h.x - nearest.x);
+      h.targetX = clamp(h.x + Math.cos(away) * 24, MARGIN, CANVAS_W - MARGIN);
+      h.targetY = clamp(h.y + Math.sin(away) * 24, MARGIN, CANVAS_H - MARGIN);
+      if (h.mode === 'grazing') h.nextMoveAt = now + 60 * 1000;
+      changed = true;
+      h.lastDist = dist;
+      continue;
+    }
+
+    const redlines = chargeRedlines(h, humans, nearest, dist, now);
+    if (redlines.length) {
+      h.posture = 'charging';
+      h.postureAt = now;
+      h.chargeWhy = redlines;
+      changed = true;
+    } else if (h.posture !== 'charging' && h.posture !== POSTURE_RETREAT) {
+      const i = POSTURE_ORDER.indexOf(h.posture);
+      const next = POSTURE_ORDER[Math.min(POSTURE_ORDER.length - 1, i + 1)];
+      // 升级需要「人在近处滞留」够久；生态情绪越高升得越快
+      const moodFactor = (ecology.getMood() === 'calm') ? 1 : 0.6;
+      const need = (POSTURE_DWELL_MS[h.posture] || 60000) * moodFactor;
+      if (next !== h.posture && now - (h.postureAt || now) >= need) {
+        h.posture = next;
+        h.postureAt = now;
+        changed = true;
+      }
+    }
+    h.lastDist = dist;
+  }
+  if (changed) save();
+}
+
+/** 象群当前姿态的可观察信号（双档：scout 看细节，member 给直白判断） */
+function describePosture(h, role = 'member') {
+  // 容错：既可传兽群对象，也可直接传姿态名（如 'warning'）——传字符串时不得改动任何状态
+  const p = (typeof h === 'string') ? h : ((h && h.posture) || 'unaware');
+  const scout = {
+    unaware:    ['象群照常采食、甩尾，偶有低沉的腹音互相招呼——没有朝你这边。'],
+    noticing:   ['采食停了。几头抬起头，耳朵张开，长鼻举起朝你这边嗅。', '风把你的气味送过去了。'],
+    assessing:  ['一头母象朝你踱了几步又停住，前蹄在原地前后倒腾。', '有象大声折下枯枝、扬起尘土——这是拿不定主意，还没决定打还是走。'],
+    warning:    ['耳朵整个张开、站得极高，鼻子甩得啪啪响。', '它低吼一声，朝你冲了几步——到跟前猛地刹住，又退回去。', '这是佯攻：它在请你走开。注意：佯攻时它耳朵是张开的、还在叫。'],
+    charging:   ['**它不出声了。**耳朵紧紧贴向后脑，长鼻向内卷起护住，头压得很低——直直冲着你来。', '这不是吓唬。佯攻会张耳吼叫，真攻是沉默的。'],
+    retreating: ['成年象把幼象拢到中间，掉头朝反方向走开——它们选择不惹你。']
+  }[p] || ['你看不出它在想什么。'];
+  const member = {
+    unaware:    ['象群没注意到你，自顾自地吃。'],
+    noticing:   ['象群好像闻到什么了，都抬起头朝你这边看。'],
+    assessing:  ['有几头象在朝你这边挪，又犹犹豫豫地停下——它们拿不定主意。这时候退开最好。'],
+    warning:    ['一头大象冲你吼叫、扬起尘土，冲了两步又猛地停住——它是在赶你走。再不走就要出事了。'],
+    charging:   ['它闷着头直冲过来，一声不吭，耳朵紧贴着脑袋——**这次是真的**。'],
+    retreating: ['象群把小的护在中间，掉头走了——不打算跟你计较。']
+  }[p] || ['你看不出它在想什么。'];
+  return { posture: p, name: POSTURE_NAMES[p] || p, lines: role === 'scout' ? scout : member };
+}
+
+/**
+ * 玩家面对 warning / charging 的应对结算（依据：转身逃跑＝屈服信号，会招来穷追；
+ * 站定正对并发出巨响宣告不怕，反倒可能逼退佯攻）
+ * @param {string} herdId
+ * @param {'retreat'|'hold'|'flee'} choice
+ */
+function resolveCharge(herdId, choice, now = Date.now()) {
+  const h = state.herds.find(x => x.id === herdId);
+  if (!h) return { ok: false, error: '附近没有那群象了。' };
+  const p = h.posture || 'unaware';
+  if (p !== 'warning' && p !== 'charging') {
+    return { ok: false, error: '象群并没有冲着你来——你不需要做什么。' };
+  }
+  const wasCharging = p === 'charging';
+  let damage = 0, posture, title, lines;
+
+  if (choice === 'flee') {
+    // 转身就跑＝屈服 → 追击。最差选项。
+    damage = wasCharging ? 34 : 18;
+    posture = 'charging';
+    title = '【转身就跑】';
+    lines = [
+      '你扭头就跑——身后地面震得发麻。',
+      '跑是认输的意思。它追上来了，长牙一挑，你整个人被掀得飞出去，重重摔在冻土上。',
+      '等你爬起来，它已经停下了——它不要你的命，只要你滚远点。'
+    ];
+  } else if (choice === 'hold') {
+    // 站住 + 大吼：宣告不怕。可能逼退，也可能彻底激怒
+    if (Math.random() < (wasCharging ? 0.35 : 0.65)) {
+      posture = POSTURE_RETREAT;
+      damage = 0;
+      title = '【站住大吼】';
+      lines = [
+        '你没动。迎着它，把嗓子里的气全吼了出去——声音在荒原上炸开。',
+        '它在离你几步的地方刹住，耳朵张了一下，又收回去。',
+        '它掉头了。成年象把幼象拢到中间，慢慢走开——你赌赢了这一回。'
+      ];
+    } else {
+      posture = 'charging';
+      damage = wasCharging ? 26 : 14;
+      title = '【站住大吼】';
+      lines = [
+        '你没动，扯着嗓子朝它吼。',
+        '它根本没停。肩膀一沉，重重撞在你身上——你被撞飞出去，肋骨处一阵剧痛。',
+        '它没再补第二下，甩了甩鼻子走开了。'
+      ];
+    }
+  } else {
+    // retreat：慢慢退开。大概率安全，但不是百分之百
+    if (Math.random() < 0.85) {
+      posture = 'assessing';
+      damage = 0;
+      title = '【慢慢退开】';
+      lines = [
+        '你压着步子，眼睛不离它，一步一步往后退。',
+        '它盯着你看了很久，耳朵慢慢放下来，重新低头去掀冻土。',
+        '你退远了。它没追。'
+      ];
+    } else {
+      posture = 'warning';
+      damage = 8;
+      title = '【慢慢退开】';
+      lines = [
+        '你往后退，脚下一滑踩碎了枯枝——啪的一声。',
+        '它猛地转过来，鼻子一甩扫在你肩上，你踉跄着跌坐在地。',
+        '它没追上来，只是又冲你扬了扬耳朵。'
+      ];
+    }
+  }
+
+  h.posture = posture;
+  h.postureAt = now;
+  if (posture !== 'charging') h.chargeWhy = null;
+  save();
+  return { ok: true, posture, postureName: POSTURE_NAMES[posture], wasCharging, damage, title, lines };
+}
+
 module.exports = {
   init,
   state,
@@ -969,6 +1247,16 @@ module.exports = {
   trapped,
   saveTrapped,
   attemptSpear,
+  // —— 象群对人的姿态阶梯 ——
+  updateAwareness,
+  describePosture,
+  resolveCharge,
+  noticeRange,
+  windFrom,
+  windVector,
+  noticeRange,
+  noticeRangeFor,
+  POSTURE_NAMES,
   estimateMeat,
   SPEAR_TARGETS,
   KINDS
