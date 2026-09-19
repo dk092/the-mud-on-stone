@@ -69,7 +69,9 @@ function addTrap(info) {
     ownerId: info.ownerId || null,
     ownerName: info.ownerName || null,
     trapState: info.trapState || 'armed',
-    createdAt: info.createdAt || Date.now()
+    createdAt: info.createdAt || Date.now(),
+    onTrailBend: !!info.onTrailBend,   // 卡在已确认兽道转弯处 → 落坑概率提升
+    onTrail: !!info.onTrail            // 落在已确认兽道上（非转弯）
   };
   const idx = traps.findIndex(x => x.id === t.id);
   if (idx >= 0) traps[idx] = t;

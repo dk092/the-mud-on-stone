@@ -27,6 +27,10 @@ const MARGIN = 12;                 // 兽群活动边距
 const GRAZE_INTERVAL_MS = [1, 4];  // 吃草游荡：换一处目标点的间隔（小时，随机）
 const TICK_GUARD = 30;             // 离线补算最大跃迁次数
 
+// 兽道与饮水规律：陷阱卡在兽道转弯处时，巨兽转弯收不住脚、最易失足落坑
+// 这两个半径只用于"物理判定加成"，玩家文案里不出现数字
+const BEASTTRAIL_PX = { bend: 18, trail: 30 };  // ≈90m / ≈150m
+
 // 各物种参数（距离均为像素，1px = 5m）
 // sight 目击距离 / sound 闻声距离 / sign 见踪迹距离
 // speed* 为每分钟移动像素数（1:1 真实时间）
@@ -66,7 +70,8 @@ const MAMMOTH_MOOD_HINT = {
 
 // ============ 状态 ============
 const state = {
-  herds: []  // 全局共享兽群
+  herds: [],  // 全局共享兽群
+  springs: [] // 地图水源（spring），兽道饮水日程用
 };
 
 // ============ 地图加载 ============
@@ -99,7 +104,16 @@ function loadFromMap() {
         updatedAt: Date.now()
       };
     });
-    console.log(`[fauna] 地图加载：${state.herds.length} 个兽群`);
+    // 收集水源（spring）：兽道饮水日程的目标点
+    state.springs = [];
+    for (const ly of (raw.layers || [])) {
+      for (const o of (ly.objects || [])) {
+        if (o.type === 'spring') state.springs.push({ x: o.x + (o.width || 16) / 2, y: o.y + (o.height || 16) / 2, name: o.name });
+      }
+    }
+    // 为每群猛犸推算固定兽道（夜宿地 → 最近水源，含转弯点）
+    for (const h of state.herds) assignCircuit(h);
+    console.log(`[fauna] 地图加载：${state.herds.length} 个兽群，${state.springs.length} 处水源`);
   } catch (e) {
     console.error('[fauna] 地图加载失败：', e.message);
   }
@@ -136,6 +150,8 @@ function restore() {
         nextMoveAt: s.nextMoveAt || Date.now(),
         updatedAt: s.updatedAt || Date.now()
       });
+      // 兽道按 mapId 确定性重算（与存档位置无关），并清掉瞬态索引
+      if (h.kind === 'mammoth') assignCircuit(h);
     }
     // 离线补算：长时间停机后兽群已换过若干处草场
     catchUp(Date.now());
@@ -172,6 +188,147 @@ function migrateTarget(h) {
     x: MARGIN + Math.random() * (CANVAS_W - MARGIN * 2),
     y: 340 + Math.random() * (CANVAS_H - 350)
   };
+}
+
+// ============ 兽道与饮水规律（猛犸每日固定水道）============
+// 规范阶段 0：象群"每日何时、沿哪条固定兽道、到哪处水源饮水"。
+// 兽道是真实存在于世界里的折线（夜宿地 → 若干转弯点 → 水源）；
+// 玩家通过「勘察兽道」多次观测、跨两个昼夜确认后，才会把转弯点写进自己的私有经验地图。
+// 陷阱卡在真实转弯处 → 落坑概率提升（见 checkPitCollisions）。
+// 所有拐点的生成都按 herd.mapId 确定性算出，重启后不变（已确认的玩家知识仍对得上）。
+function srand(s) {
+  const x = Math.sin(s * 12.9898) * 43758.5453;
+  return x - Math.floor(x);
+}
+
+/** 为某群猛犸推算兽道：最近水源 + 1~2 个确定性转弯点 */
+function computeCircuit(h) {
+  const water = h.circuitWater;
+  if (!water) return null;
+  const dx = water.x - h.homeX, dy = water.y - h.homeY;
+  const len = Math.hypot(dx, dy) || 1;
+  const pxu = -dy / len, pyu = dx / len;     // 垂直于"夜宿地→水源"的单位向量
+  const seed = (h.mapId || 1) * 0.137 + 7;
+  const bendsN = 1 + Math.floor(srand(seed) * 2);  // 1 或 2 个转弯
+  const wps = [];
+  for (let i = 0; i < bendsN; i++) {
+    const t = (i + 1) / (bendsN + 1);
+    const off = (srand(seed + i * 3.3 + 1) - 0.5) * 2 * Math.min(70, len * 0.45);
+    wps.push({
+      x: Math.round(clamp(h.homeX + dx * t + pxu * off, MARGIN, CANVAS_W - MARGIN)),
+      y: Math.round(clamp(h.homeY + dy * t + pyu * off, MARGIN, CANVAS_H - MARGIN))
+    });
+  }
+  const trail = [
+    { x: Math.round(h.homeX), y: Math.round(h.homeY) },
+    ...wps,
+    { x: Math.round(water.x), y: Math.round(water.y) }
+  ];
+  return {
+    roost: { x: Math.round(h.homeX), y: Math.round(h.homeY) },
+    water: { x: Math.round(water.x), y: Math.round(water.y) },
+    wps,
+    bends: wps.slice(),
+    trail
+  };
+}
+
+/** 给兽群挂上兽道（取最近水源）；非猛犸跳过 */
+function assignCircuit(h) {
+  if (h.kind !== 'mammoth') return;
+  let water = null, bestD = Infinity;
+  for (const s of state.springs) {
+    const d = Math.hypot(s.x - h.homeX, s.y - h.homeY);
+    if (d < bestD) { bestD = d; water = s; }
+  }
+  h.circuitWater = water || null;
+  h.circuit = water ? computeCircuit(h) : null;
+  h.circuitIdx = 0;
+  h.circuitTravel = false;
+}
+
+/**
+ * 兽道日程：按真实小时决定猛犸此刻在干嘛
+ * 夜里(20–5) 在夜宿地歇脚；黎明(5–8) 沿兽道去水源；白天(8–17) 在水边饮水游荡；黄昏(17–20) 沿兽道回夜宿地
+ * @returns {{points:Array, travel:boolean, anchor:{x,y}}}
+ */
+function legPoints(c, hr) {
+  if (hr >= 20 || hr < 5) return { points: [], travel: false, anchor: c.roost };
+  if (hr >= 5 && hr < 8) return { points: [c.roost, ...c.wps, c.water], travel: true, anchor: c.water };
+  if (hr >= 8 && hr < 17) return { points: [], travel: false, anchor: c.water };
+  return { points: [c.water, ...c.wps.slice().reverse(), c.roost], travel: true, anchor: c.roost };
+}
+
+/** 锚点附近游荡（歇脚/饮水腿用） */
+function grazeNear(anchor, rngPx) {
+  const ang = Math.random() * Math.PI * 2;
+  const r = Math.sqrt(Math.random()) * rngPx;
+  return {
+    x: clamp(anchor.x + Math.cos(ang) * r, MARGIN, CANVAS_W - MARGIN),
+    y: clamp(anchor.y + Math.sin(ang) * r, MARGIN, CANVAS_H - MARGIN)
+  };
+}
+
+/** 每个 tick 调用：在 grazing 且非 rescuing 时接管目标点 */
+function applyCircuit(h, now) {
+  const hr = new Date(now).getHours();
+  const lp = legPoints(h.circuit, hr);
+  if (lp.travel) {
+    h.circuitTravel = true;
+    if (h.circuitIdx == null || h.circuitIdx >= lp.points.length) h.circuitIdx = 0;
+    const wp = lp.points[h.circuitIdx];
+    h.targetX = wp.x; h.targetY = wp.y;
+    h.nextMoveAt = now + 12 * 60 * 1000;   // 行进腿期间不随机换点
+  } else {
+    h.circuitTravel = false;
+    const near = explore.distancePx(h.x, h.y, lp.anchor.x, lp.anchor.y) < 50;
+    if (now >= (h.nextMoveAt || 0) || !near) {
+      const t = grazeNear(lp.anchor, 36);
+      h.targetX = t.x; h.targetY = t.y;
+      h.nextMoveAt = now + grazingWait();
+    }
+  }
+}
+
+/** 行进腿抵达一个路点 → 推进到下一段；到终点则停下歇脚/饮水 */
+function advanceCircuit(h, now) {
+  const hr = new Date(now).getHours();
+  const lp = legPoints(h.circuit, hr);
+  h.circuitIdx = (h.circuitIdx || 0) + 1;
+  if (h.circuitIdx >= lp.points.length) {
+    h.circuitTravel = false;
+    h.circuitIdx = 0;
+    const t = grazeNear(lp.anchor, 36);
+    h.targetX = t.x; h.targetY = t.y;
+    h.nextMoveAt = now + grazingWait();
+  } else {
+    const wp = lp.points[h.circuitIdx];
+    h.targetX = wp.x; h.targetY = wp.y;
+    h.nextMoveAt = now + 12 * 60 * 1000;
+  }
+}
+
+/** 取某群猛犸的兽道信息（确认玩家知识时用） */
+function circuitInfo(herdId) {
+  const h = state.herds.find(x => x.id === herdId);
+  if (!h || !h.circuit) return null;
+  return h.circuit;
+}
+
+/** 判断一个坑位是否落在已确认兽道的转弯处 / 兽道上（知识门控：只认玩家私有记录） */
+function beastTrailMatch(bends, trail, x, y) {
+  let onTrailBend = false, onTrail = false;
+  for (const b of (bends || [])) {
+    if (explore.distancePx(x, y, b.x, b.y) <= BEASTTRAIL_PX.bend) { onTrailBend = true; break; }
+  }
+  if (!onTrailBend && Array.isArray(trail) && trail.length >= 2) {
+    for (let i = 0; i < trail.length - 1; i++) {
+      if (explore.pointToSegmentDistance(x, y, trail[i].x, trail[i].y, trail[i + 1].x, trail[i + 1].y) <= BEASTTRAIL_PX.trail) {
+        onTrail = true; break;
+      }
+    }
+  }
+  return { onTrailBend, onTrail };
 }
 
 function stepToward(h, speedPxMin, dtMin) {
@@ -239,6 +396,8 @@ function tick(now = Date.now(), onlinePlayers = []) {
 
     if (h.kind === 'mammoth') {
       const mood = ecology.getMood();
+
+      // 生态情绪 → 迁徙（最高优先，覆盖兽道日程）
       if (mood === 'fleeing' && h.mode !== 'migrating') {
         h.mode = 'migrating';
         const t = migrateTarget(h);
@@ -252,7 +411,7 @@ function tick(now = Date.now(), onlinePlayers = []) {
         changed = true;
       }
 
-      // 救援行为：有被困同伴且未被驱离 → 向坑靠拢
+      // 救援行为：有被困同伴且未被驱离 → 向坑靠拢（覆盖兽道日程）
       if (h.mode !== 'migrating' && h.mode !== 'fleeing') {
         const rescueTarget = trapped.find(t =>
           !t.dead && !t.escaped && t.herdId === h.id && t.deterUntil <= now
@@ -260,7 +419,6 @@ function tick(now = Date.now(), onlinePlayers = []) {
         if (rescueTarget) {
           const dist = explore.distancePx(h.x, h.y, rescueTarget.x, rescueTarget.y);
           if (dist > 12) {
-            // 还没到坑边 → 过去
             h.targetX = rescueTarget.x;
             h.targetY = rescueTarget.y;
             if (h.mode !== 'rescuing') {
@@ -268,14 +426,12 @@ function tick(now = Date.now(), onlinePlayers = []) {
               changed = true;
             }
           } else {
-            // 已在坑边 → 停留救援（target 不变，不移动）
             if (h.mode !== 'rescuing') {
               h.mode = 'rescuing';
               changed = true;
             }
           }
         } else if (h.mode === 'rescuing') {
-          // 同伴已死/已逃/已被驱离 → 恢复吃草
           h.mode = 'grazing';
           const t = grazeTarget(h);
           h.targetX = t.x; h.targetY = t.y;
@@ -284,20 +440,25 @@ function tick(now = Date.now(), onlinePlayers = []) {
         }
       }
 
+      // 兽道饮水日程：仅在 grazing 且非 rescuing 时接管目标点
+      if (h.circuit && h.mode === 'grazing') {
+        applyCircuit(h, now);
+      }
+
       const arrived = stepToward(h,
         h.mode === 'migrating' ? cfg.migrateSpeedPxMin :
         h.mode === 'rescuing' ? cfg.grazeSpeedPxMin * 1.2 : cfg.grazeSpeedPxMin,
         dtMin);
       if (arrived) {
         if (h.mode === 'migrating') {
-          // 南迁结束：沿南境继续择处吃草
           h.homeX = h.x; h.homeY = h.y;
           h.mode = ecology.getMood() === 'fleeing' ? 'migrating' : 'grazing';
           const t = h.mode === 'migrating' ? migrateTarget(h) : grazeTarget(h);
           h.targetX = t.x; h.targetY = t.y;
         } else if (h.mode === 'rescuing') {
           // 抵达坑边 → 停留不动，救援进度由 tickTrapped 推进
-          // 不设新 target，就在原地守着
+        } else if (h.circuitTravel) {
+          advanceCircuit(h, now);   // 行进腿：推进到下一站 / 到终点歇脚
         } else {
           const t = grazeTarget(h);
           h.targetX = t.x; h.targetY = t.y;
@@ -554,13 +715,19 @@ function checkPitCollisions(herd, pits) {
   for (const pit of pits) {
     if (pit.name !== '猎象陷坑') continue;
     const d = explore.distancePx(herd.x, herd.y, pit.x, pit.y);
+    let impact = null, base = 0;
     if (d <= pitRadius + herdRadius * 0.3) {
-      // 直接踏入：大概率落坑
-      triggered.push({ pit, herd, impact: 'direct', chance: 0.85 });
+      impact = 'direct'; base = 0.85;       // 直接踏入：大概率落坑
     } else if (d <= pitRadius + herdRadius) {
-      // 擦边而过：小概率踩塌
-      triggered.push({ pit, herd, impact: 'glancing', chance: 0.3 });
+      impact = 'glancing'; base = 0.3;      // 擦边而过：小概率踩塌
     }
+    if (!impact) continue;
+    // 兽道门控加成：坑卡在已确认兽道的转弯处 → 巨兽转弯收不住脚、最易失足；
+    // 仅落在兽道上（非转弯）也有小幅提升。未确认兽道者挖的坑不享受加成。
+    let chance = base;
+    if (pit.onTrailBend) chance = impact === 'direct' ? 0.92 : 0.6;
+    else if (pit.onTrail) chance = impact === 'direct' ? 0.88 : 0.4;
+    triggered.push({ pit, herd, impact, chance });
   }
   return triggered;
 }
@@ -1259,5 +1426,9 @@ module.exports = {
   POSTURE_NAMES,
   estimateMeat,
   SPEAR_TARGETS,
-  KINDS
+  KINDS,
+  // —— 兽道与饮水规律 ——
+  circuitInfo,
+  beastTrailMatch,
+  BEASTTRAIL_PX
 };

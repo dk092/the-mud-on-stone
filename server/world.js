@@ -638,6 +638,7 @@ function enterWorld(socket, { playerId, name, role, token } = {}) {
       online: true,
       socket,
       marks: saved.marks || { confirmed: [], suspected: [], path: [] },
+      beastTrail: saved.beastTrail || { samples: [], confirmed: false, bends: [], trail: [], herdId: null },
       pendingConfirm: null,
       task: null,
       inventory: saved.inventory || [],
@@ -944,6 +945,7 @@ function command(playerId, text) {
   // ===== 侦查指令组（狩猎前置）：踏勘 / 兽迹 / 风向 / 潜行 / 瞭望 / 水源 =====
   if (raw === '踏勘' || raw === '勘察') return scoutSurvey(playerId);
   if (raw === '观察兽迹' || raw === '看足迹') return scoutTrack(playerId);
+  if (raw === '勘察兽道' || raw === '看兽道' || raw === '探兽道') return scoutTrail(playerId);
   if (raw === '感知风向' || raw === '风向') return scoutWind(playerId);
   if (raw === '潜行' || raw.startsWith('潜行 ')) return scoutStealth(playerId, raw.slice(2).trim());
   if (raw === '瞭望' || raw.startsWith('瞭望 ')) return scoutLook(playerId, raw.slice(2).trim());
@@ -1106,6 +1108,7 @@ const HELP_TEXT = [
   '搜索 —— 搜索附近灌木，碰碰雪兔或獾的运气（有概率扑空）',
   '踏勘 —— 查看脚下地形土层；追踪者只给原始观测，自行判断能否设阱',
   '观察兽迹 —— 辨认蹄印的物种、新旧、方向',
+  '勘察兽道 —— 连续多个昼夜察看象群饮水兽道，确认转弯处（陷阱要卡在转弯处）',
   '感知风向 —— 查看风向与气味传播，靠近猎物别顺风',
   '潜行 —— 压低身形移动，降低被发现概率（耗体力）',
   '瞭望 [方向] —— 登高远望，夜间效果差',
@@ -1716,6 +1719,82 @@ function scoutTrack(playerId) {
   return { ok: true, action: 'scout', title: isVeteranScout(player) ? '【兽迹观测报告】' : '【兽迹】', lines, ...observe(playerId) };
 }
 
+function scoutTrail(playerId) {
+  const player = state.players.get(playerId);
+  if (player.life.fatigue > 85) return { ok: false, error: '你已经疲惫不堪，看不清兽道，先歇够了再来。' };
+  life.addFatigue(player.life, 2);
+
+  // 须在最近的猛犸兽道痕迹 300m 内才看得清
+  const pxPerM = explore.PX_PER_METER;
+  let nearest = null, bestD = Infinity;
+  for (const h of fauna.state.herds) {
+    if (h.kind !== 'mammoth') continue;
+    const d = explore.distancePx(player.x, player.y, h.x, h.y);
+    if (d < bestD) { bestD = d; nearest = h; }
+  }
+  if (!nearest || bestD / pxPerM > 300) {
+    return { ok: true, action: 'scout', title: '【兽道】', lines: ['这一带没有新鲜的兽道痕迹，冻土上只有风刮过的旧印。'], ...observe(playerId) };
+  }
+
+  // 记一次观测样本（同天同点不重复刷，避免刷次数）
+  const bt = player.beastTrail || (player.beastTrail = { samples: [], confirmed: false, bends: [], trail: [], herdId: null });
+  const dayKey = new Date().toISOString().slice(0, 10);
+  const last = bt.samples[bt.samples.length - 1];
+  if (!last || last.day !== dayKey || explore.distancePx(player.x, player.y, last.x, last.y) > 60) {
+    bt.samples.push({ day: dayKey, x: Math.round(player.x), y: Math.round(player.y), ts: Date.now() });
+    if (bt.samples.length > 40) bt.samples.shift();
+  }
+
+  // 确认门控：跨至少两个昼夜、累计足够多次 → 把真实拐点点写进私有经验地图
+  const days = new Set(bt.samples.map(s => s.day));
+  if (days.size >= 2 && bt.samples.length >= 6 && !bt.confirmed) {
+    const c = fauna.circuitInfo(nearest.id);
+    if (c) {
+      bt.bends = c.bends.map(p => ({ x: p.x, y: p.y }));
+      bt.trail = c.trail.map(p => ({ x: p.x, y: p.y }));
+      bt.herdId = nearest.id;
+      bt.confirmed = true;
+      savePlayer(player);
+    }
+  }
+
+  const isScout = isVeteranScout(player);
+  let lines;
+  if (bt.confirmed) {
+    const c = fauna.circuitInfo(nearest.id) || { roost: { x: 0, y: 0 }, water: { x: 0, y: 0 }, bends: [] };
+    const b0 = bt.bends[0] || c.bends[0] || { x: 0, y: 0 };
+    if (isScout) {
+      lines = [
+        '兽道走向已确认：',
+        `夜宿地（${c.roost.x}, ${c.roost.y}）→ 水源（${c.water.x}, ${c.water.y}）`,
+        `转折处（${b0.x}, ${b0.y}）最急，巨兽到此须减速拐弯`,
+        '—— 把猎象陷坑卡在转折处，它们转弯时最易失足 ——'
+      ];
+    } else {
+      lines = [
+        '你总算认全了这条兽道：象群每天黎明顺着它去水边，中途有一处绕不开的拐弯。',
+        '把坑卡在拐弯处，它们转弯时最容易失足落坑。'
+      ];
+    }
+  } else {
+    const dx = nearest.x - player.x, dy = nearest.y - player.y;
+    const dirName = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? '向东' : '向西') : (dy > 0 ? '向南' : '向北');
+    if (isScout) {
+      lines = [
+        `兽道观测 #${bt.samples.length}（累计 ${bt.samples.length} 次，跨 ${days.size} 天）`,
+        `此段蹄印宽深一致，朝${dirName}去，方向稳定`,
+        '尚须连续察看多个昼夜，才能定下转折究竟在哪儿'
+      ];
+    } else {
+      lines = [
+        `你又记下一段兽道（已看 ${bt.samples.length} 次，跨 ${days.size} 天），可还看不全它的全貌。`,
+        '得多跟几个昼夜，才能定下拐弯在哪儿——陷阱不能拍脑袋选。'
+      ];
+    }
+  }
+  return { ok: true, action: 'scout', title: '【兽道】', lines, ...observe(playerId) };
+}
+
 function scoutWind(playerId) {
   const player = state.players.get(playerId);
   if (player.life.fatigue > 85) return { ok: false, error: '你已经疲惫不堪，辨不清风向，需要先休息。' };
@@ -2249,6 +2328,7 @@ function ensureSeedPlayer() {
     x: SEED_PLAYER.x, y: SEED_PLAYER.y,
     life: life.createLifeState({ startAgeMs: (SEED_PLAYER.startAgeYears || 28) * life.YEAR_MS }),
     marks: JSON.parse(JSON.stringify(SEED_PLAYER.marks)),
+    beastTrail: { samples: [], confirmed: false, bends: [], trail: [], herdId: null },
     online: false,
     socket: null,
     task: null,

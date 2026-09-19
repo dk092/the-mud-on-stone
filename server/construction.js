@@ -29,6 +29,7 @@ const life = require('./life');
 const explore = require('./explore');
 const deadfallTable = require('./construction_deadfall');
 const traps = require('./traps'); // 全局共享陷阱层（无环：traps 只 require explore）
+const fauna = require('./fauna'); // 兽道信息（无环：fauna 不 require construction/world）
 
 const FATIGUE_START = 6;          // 每道工序开工一次性耗疲劳（疲劳量 0~100，非毫秒）
 const FATIGUE_TICK = 0.05;        // 施工中每 5s tick 缓积疲劳
@@ -470,13 +471,28 @@ function finishBuilding(player, T, lines) {
     player.marks.confirmed.push(mark);
   }
   // 共享物理层：坑位世界共享（用途私有）；owner 归属保留，普通玩家侦查不得暴露
-  traps.addTrap({
+  const tp = traps.addTrap({
     id: mark.id, type: T.type, name: mark.name,
     x: mark.x, y: mark.y,
     ownerId: player.id, ownerName: player.name,
     trapState: mark.trapState || 'armed',
     createdAt: Date.now()
   });
+  // 兽道门控：挖坑者已确认兽道，且坑位落在记录的转弯处/兽道上 → 提升落坑概率
+  // （没确认兽道的人，就算碰巧挖在转弯处也不享受加成——知识私有、且必须自己看出来的）
+  if (T.type === 'big_pit') {
+    const bt = player.beastTrail;
+    if (bt && bt.confirmed) {
+      const m = fauna.beastTrailMatch(bt.bends, bt.trail, mark.x, mark.y);
+      if (m.onTrailBend) {
+        mark.onTrailBend = true; tp.onTrailBend = true; traps.save();
+        lines.push('你把坑卡在了兽道转弯处——转弯的巨兽收不住脚，最易失足落坑。');
+      } else if (m.onTrail) {
+        mark.onTrail = true; tp.onTrail = true; traps.save();
+        lines.push('坑落在兽道上了——象群每日必经此处。');
+      }
+    }
+  }
   player.building = null;
   player.__pendingMark = mark; // tick 事件再带一份给前端；applyConstructionEvent 按 id 去重
 }
