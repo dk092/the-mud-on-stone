@@ -1453,18 +1453,27 @@ function viewInventory(playerId) {
   // 石矛（单独列，背后斜插）
   const spears = inv.filter(i => i.type === 'stone_spear');
   for (const w of spears) lines.push(isScout ? spearObs(w) : spearPlain(w));
-  // 食物（肉/野果按份数列示）
+  // 食物（肉/野果按份数列示；收储久了会发馊）
   const foods = inv.filter(i => i.type === 'food');
   if (foods.length) {
+    const nowFood = Date.now();
     if (isScout) {
-      lines.push('食储：' + foods.map(f => `${f.label}×${f.portions}`).join('，') + '。肉一份顶饿耐放，果一份止渴易烂。');
+      const foodDesc = foods.map(f => {
+        const sp = life.isFoodSpoiled(f.kind, f.storedAt, nowFood);
+        return `${f.label}×${f.portions}${sp ? '（发馊）' : ''}`;
+      }).join('，');
+      lines.push('食储：' + foodDesc + '。肉一份顶饿耐放，果一份止渴易烂，放久了都要坏。');
     } else {
       const meatP = foods.filter(f => MEAT_FOOD.has(f.kind)).reduce((s, f) => s + f.portions, 0);
       const berryP = foods.filter(f => f.kind === 'berry').reduce((s, f) => s + f.portions, 0);
       const parts = [];
       if (meatP) parts.push(`烤好的肉 ${meatP} 份`);
       if (berryP) parts.push(`野果 ${berryP} 份`);
-      lines.push(`怀里揣着${parts.join('、')}。`);
+      const spoiled = foods.filter(f => life.isFoodSpoiled(f.kind, f.storedAt, nowFood));
+      const spoilNote = spoiled.length
+        ? `（其中${spoiled.map(f => `${f.label}×${f.portions}`).join('、')}已经发馊变味，别吃）`
+        : '';
+      lines.push(`怀里揣着${parts.join('、')}${spoilNote}。`);
     }
   } else if (!axes.length && !spears.length) {
     lines.push(isScout ? '（没有可入口的储粮）' : '没什么吃的。');
@@ -1472,19 +1481,39 @@ function viewInventory(playerId) {
   return { ok: true, action: 'scout', title: isScout ? '【行囊清点】' : '【行囊】', lines, ...observe(playerId) };
 }
 
-/** 从背包取出一份食物吃掉：want = 'meat' | 'berry' | 'any' */
+/** 从背包取出一份食物吃掉：want = 'meat' | 'berry' | 'any'；腐坏食物会致病 */
 function eatFromBag(playerId, want) {
   const player = state.players.get(playerId);
   player.inventory = player.inventory || [];
+  const now = Date.now();
+  // 选食：指定类别直接取该类；'any' 优先取"未腐坏"的，实在没有才退而求其次吃腐坏的
+  const fresh = (i) => !life.isFoodSpoiled(i.kind, i.storedAt, now);
   let item = null;
   if (want === 'berry') item = player.inventory.find(i => i.type === 'food' && i.kind === 'berry');
   else if (want === 'meat') item = player.inventory.find(i => i.type === 'food' && MEAT_FOOD.has(i.kind));
-  else item = player.inventory.find(i => i.type === 'food' && MEAT_FOOD.has(i.kind))
-           || player.inventory.find(i => i.type === 'food' && i.kind === 'berry')
-           || player.inventory.find(i => i.type === 'food');
+  else {
+    item = player.inventory.find(i => i.type === 'food' && MEAT_FOOD.has(i.kind) && fresh(i))
+        || player.inventory.find(i => i.type === 'food' && i.kind === 'berry' && fresh(i))
+        || player.inventory.find(i => i.type === 'food' && fresh(i))
+        || player.inventory.find(i => i.type === 'food' && MEAT_FOOD.has(i.kind))
+        || player.inventory.find(i => i.type === 'food' && i.kind === 'berry')
+        || player.inventory.find(i => i.type === 'food');
+  }
   if (!item) {
     const hint = want === 'berry' ? '你腰间没有野果。' : want === 'meat' ? '你腰间没有肉。' : '你腰间空空，没什么可吃的。';
     return { ok: false, error: hint };
+  }
+  // —— 腐败食物：吃了要生病（扣健康 + 染病），且不补饥 ——
+  if (life.isFoodSpoiled(item.kind, item.storedAt, now)) {
+    item.portions -= 1;
+    if (item.portions <= 0) player.inventory.splice(player.inventory.indexOf(item), 1);
+    player.life.illness = true;
+    player.life.health = Math.max(0, player.life.health - 12);
+    life.recordLifeEvent(player.life, 'warning', `族人误食了发馊的${item.label}，腹中绞痛，身子发起热来。`);
+    savePlayer(player);
+    return { ok: true, action: 'message',
+      message: `你摸出一份${item.label}——一股馊味直冲鼻子，分明是发馊变坏了。你还是咽了下去，转眼肚子绞起来，身上也发起热。（${life.describeHealth(player.life.health)}）`,
+      ...observe(playerId) };
   }
   const eaten = life.applyFood(player.life, item.kind, { night: explore.isNight() });
   item.portions -= 1;

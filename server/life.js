@@ -104,6 +104,32 @@ const FOODS = {
 // 当前版本：地图浆果默认可食；每丛浆果偶发有毒（未来可把 poisonous 挂到地图资源上）
 const BERRY_POISON_CHANCE = 0.12;
 
+// ============ 食物腐坏（原始人无计时设备 → 靠"放多久发馊"的自然腐坏叙事） ============
+// 背包食物 item 带 storedAt（收储时刻）；腐坏只按"类别 + 收储时长"判定（不建模逐件温度/位置）。
+// 设计：野果易烂、鱼最易腐（即便烤过）、兽肉/小兽耐放。到期即"发馊"，进食会致病。
+// 时长取真实 1:1（与 LIFE_CYCLE_MS 同一世界观：原始人靠"东西坏没坏"而非钟表判断）。
+const FOOD_SPOIL_MS = {
+  berry:  10 * 3600 * 1000,   // 野果：易烂，约 10 个真实小时
+  fish:    6 * 3600 * 1000,   // 烤鱼：仍最易腐，约 6 小时（腥气先上来）
+  meat:   24 * 3600 * 1000,   // 兽肉（烤）：耐放，约 24 小时
+  rabbit: 24 * 3600 * 1000,   // 烤兔肉
+  badger: 24 * 3600 * 1000    // 烤獾肉
+};
+
+/**
+ * 判定一份背包食物是否已腐坏（发馊）。
+ * @param {string} kind    食物类别（对应 FOOD_SPOIL_MS / FOODS 的键）
+ * @param {number} storedAt 收储时刻（Date.now() 戳）
+ * @param {number} [now]   当前时刻（不传用 Date.now()，便于测试注入假时钟）
+ * @returns {boolean} true=已发馊
+ */
+function isFoodSpoiled(kind, storedAt, now) {
+  const ms = FOOD_SPOIL_MS[kind];
+  if (!ms || typeof storedAt !== 'number') return false;
+  const t = typeof now === 'number' ? now : Date.now();
+  return (t - storedAt) > ms;
+}
+
 // 区域温度（基于 y 坐标：北境 y<160 冷，中部 160-320 凉，南境 y>320 暖）
 function temperatureByY(y) {
   if (y < 160) return 25;   // 北境：寒风刺骨
@@ -805,6 +831,9 @@ module.exports = {
   SATIETY_DECAY_PER_MIN,
   FOODS,
   BERRY_POISON_CHANCE,
+  // 食物腐坏（供 world 行囊/进食与测试）
+  FOOD_SPOIL_MS,
+  isFoodSpoiled,
   // 濒死窗口常量（供测试）
   WOUND_WORSEN_PER_MIN,
   WOUND_HEAL_PER_MIN,
