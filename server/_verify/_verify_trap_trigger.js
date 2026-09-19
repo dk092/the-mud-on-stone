@@ -1,4 +1,13 @@
-// _tmp_trap_trigger_test.js - 临时自测：落石陷阱触发与捕获状态机（用完可留）
+'use strict';
+// —— 隔离：MUD_DATA_DIR 指向临时沙箱（必须在 require 之前设定），与真实 .data 完全隔离（AGENTS.md §3.3） ——
+const _vdFs = require('fs');
+const _vdOs = require('os');
+const _vdPath = require('path');
+const _vdSandbox = _vdFs.mkdtempSync(_vdPath.join(_vdOs.tmpdir(), 'mud-verify-'));
+process.env.MUD_DATA_DIR = _vdSandbox;
+process.on('exit', () => { try { _vdFs.rmSync(_vdSandbox, { recursive: true, force: true }); } catch {} });
+
+// _verify_trap_trigger.js - 落石陷阱触发与捕获状态机验证（原 _tmp_trap_trigger_test.js 提升）
 const world = require('../world');
 world.init();
 

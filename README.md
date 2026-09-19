@@ -364,6 +364,16 @@ LLM 要求输出严格 JSON `{zh, en}`；调用失败自动降级为基于真实
 
 > 按时间倒序。
 
+### v0.4.4 · 2026-09-20 · 清理技术债：食物连坐 / 兽群离线惊逃 / 验证数据隔离
+
+- **修复食物腐坏「连坐」**：`addFoodToBag` 原先把新采食物并入同种类已有条目、沿用旧 `storedAt`，导致刚采的鲜果并入已馊批次后**被误判发馊**。改为仅当同种类**且仍新鲜**时才合并计数；已馊批次保持独立、新采另起一批，各自保留新鲜度。
+  - `world.js` 新增 `addFoodToBag` 导出；`_verify_food_spoil.js` 补 3 条断言（新采另起一批 / 新批判定新鲜 / 旧批仍判馊）。
+- **修复兽群被离线坐标惊逃**：`index.js` 原把 `[...world.state.players.values()]`（含离线托管角色）传给 `fauna.tick`，离线角色的落点坐标会**凭空吓跑鹿群**。改为只传在线角色（`p.online`），并在 `fauna.tick` 内跳过 `online===false` 的坐标；缺省 `online` 字段仍按在场处理（向后兼容）。
+  - 新增 `_verify_fauna.js`：离线不惊逃 / 在线惊逃 / 缺省字段按在场，3 条断言。
+- **落地 `MUD_DATA_DIR` 验证隔离（AGENTS.md §3.3 历史债务）**：新增 `server/_dataRoot.js` 统一解析数据根（默认 `server/.data`，可用 `MUD_DATA_DIR` 覆盖）；7 处模块路径常量（world / fauna / ecology / identities / traps / chronicle / index）改走 `dataRoot()`，**默认行为完全不变**。
+  - `server/_verify/` 全部 11 个脚本改为运行前指向临时沙箱、退出即删，**不再污染真实 `.data`**（此前部分脚本直接 `rmSync` 真实 `.data`、或新建测试角色不回收）。实测跑完全套，真实 `.data/world/players/` 文件数保持 9 不变。
+- 验证：11 个 `_verify` 全绿；13 个改动文件 `node --check` 通过。
+
 ### v0.4.3 · 2026-09-19 · 日志下载改为 HTML 弹窗（纯 txt 直下，不打包 zip）
 
 - **日志下载 UX 改造（弃用微信/邮件推送，改为前端弹窗）**：按用户要求——很多手机用户无法打开 zip，**不做微信/邮件推送**，改为客户端顶部「下载记录」按钮弹出对话框。

@@ -7,13 +7,15 @@
 // 用假时钟控制 Date.now，使"已挖 X 分钟 + 停机 D 分钟"可确定性复现。
 'use strict';
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const PROJ = path.join(__dirname, '..');
-const DATA_DIR = path.join(PROJ, '.data');
 
-// —— 自清：本测试生成的 .data 全部删除（避免污染真实世界） ——
-process.on('exit', () => { try { fs.rmSync(DATA_DIR, { recursive: true, force: true }); } catch {} });
-fs.rmSync(DATA_DIR, { recursive: true, force: true });
+// —— 隔离：MUD_DATA_DIR 指向临时沙箱（必须在 require 之前设定），与真实 .data 完全隔离 ——
+const SANDBOX = fs.mkdtempSync(path.join(os.tmpdir(), 'mud-verify-'));
+process.env.MUD_DATA_DIR = SANDBOX;
+const DATA_DIR = SANDBOX;
+process.on('exit', () => { try { fs.rmSync(SANDBOX, { recursive: true, force: true }); } catch {} });
 
 // —— 假时钟 ——
 let FAKE = 1_700_000_000_000; // 固定锚点，便于推理

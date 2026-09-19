@@ -14,9 +14,10 @@
 const fs = require('fs');
 const path = require('path');
 const ai = require('./ai');
+const { dataRoot } = require('./_dataRoot');
 
 // ============ 存储路径 ============
-const DATA_DIR = path.join(__dirname, '.data');
+const DATA_DIR = dataRoot();
 const CHRONICLES_DIR = path.join(DATA_DIR, 'chronicles');
 const IMAGES_DIR = path.join(CHRONICLES_DIR, 'images');
 const HUNT_LOGS_DIR = path.join(DATA_DIR, 'hunt-logs');

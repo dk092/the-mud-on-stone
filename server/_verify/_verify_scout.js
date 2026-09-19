@@ -1,3 +1,12 @@
+'use strict';
+// —— 隔离：MUD_DATA_DIR 指向临时沙箱（必须在 require 之前设定），与真实 .data 完全隔离（AGENTS.md §3.3） ——
+const _vdFs = require('fs');
+const _vdOs = require('os');
+const _vdPath = require('path');
+const _vdSandbox = _vdFs.mkdtempSync(_vdPath.join(_vdOs.tmpdir(), 'mud-verify-'));
+process.env.MUD_DATA_DIR = _vdSandbox;
+process.on('exit', () => { try { _vdFs.rmSync(_vdSandbox, { recursive: true, force: true }); } catch {} });
+
 // _verify_scout.js - 侦查系统运行时专项验证
 // 真跑：普通玩家 vs 追踪者(scout) 各跑一遍，检查返回结构、体力消耗、双档文案、跟踪启停。
 const world = require('../world');

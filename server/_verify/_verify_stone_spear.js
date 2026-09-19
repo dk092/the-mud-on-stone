@@ -8,12 +8,15 @@
 // 用假时钟 + 固定随机数，使"打 4.5h"可确定性复现、且杜绝崩刃干扰完工判定。
 'use strict';
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const PROJ = path.join(__dirname, '..');
-const DATA_DIR = path.join(PROJ, '.data');
 
-process.on('exit', () => { try { fs.rmSync(DATA_DIR, { recursive: true, force: true }); } catch {} });
-fs.rmSync(DATA_DIR, { recursive: true, force: true });
+// —— 隔离：MUD_DATA_DIR 指向临时沙箱（必须在 require 之前设定），与真实 .data 完全隔离 ——
+const SANDBOX = fs.mkdtempSync(path.join(os.tmpdir(), 'mud-verify-'));
+process.env.MUD_DATA_DIR = SANDBOX;
+const DATA_DIR = SANDBOX;
+process.on('exit', () => { try { fs.rmSync(SANDBOX, { recursive: true, force: true }); } catch {} });
 
 let FAKE = 1_700_000_000_000;
 const REAL_NOW = Date.now;

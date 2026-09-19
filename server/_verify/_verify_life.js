@@ -1,3 +1,12 @@
+'use strict';
+// —— 隔离：MUD_DATA_DIR 指向临时沙箱（必须在 require 之前设定），与真实 .data 完全隔离（AGENTS.md §3.3） ——
+const _vdFs = require('fs');
+const _vdOs = require('os');
+const _vdPath = require('path');
+const _vdSandbox = _vdFs.mkdtempSync(_vdPath.join(_vdOs.tmpdir(), 'mud-verify-'));
+process.env.MUD_DATA_DIR = _vdSandbox;
+process.on('exit', () => { try { _vdFs.rmSync(_vdSandbox, { recursive: true, force: true }); } catch {} });
+
 // _verify_life.js - 24h 仿真生命体系快进验证（直接喂大 dtMs，不动玩法默认 1:1）
 const life = require('../life');
 const Y = life.YEAR_MS;

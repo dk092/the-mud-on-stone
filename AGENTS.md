@@ -53,22 +53,24 @@
 
 ### 3.3 测试脚本必须自清（模板，直接抄）
 
-在 `_verify_*.js` **顶部、`require('../world')` 之前**插入：
+**推荐做法（v0.4.4 起已落地）**：数据目录支持 `MUD_DATA_DIR` 环境变量。验证脚本在 `require` **之前**把数据根指向临时沙箱，则所有模块（world / fauna / ecology / identities / traps / chronicle / index）的读写全部落在沙箱里，与真实 `.data` **零接触**，进程退出即删。
+
+在 `_verify_*.js` **最顶部（任何 `require('../world')` 之前）**插入：
 
 ```js
-// —— 测试数据自清：运行前快照，进程退出时删除本次新增的角色存档 ——
-const fs = require('fs'), path = require('path');
-const PLAYERS = path.join(__dirname, '..', '.data', 'world', 'players');
-const _before = fs.existsSync(PLAYERS) ? new Set(fs.readdirSync(PLAYERS)) : new Set();
-process.on('exit', () => {
-  if (!fs.existsSync(PLAYERS)) return;
-  for (const f of fs.readdirSync(PLAYERS)) {
-    if (!_before.has(f)) { try { fs.rmSync(path.join(PLAYERS, f)); } catch {} }
-  }
-});
+'use strict';
+// —— 隔离：MUD_DATA_DIR 指向临时沙箱（必须在 require 之前设定），与真实 .data 完全隔离 ——
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const SANDBOX = fs.mkdtempSync(path.join(os.tmpdir(), 'mud-verify-'));
+process.env.MUD_DATA_DIR = SANDBOX;
+process.on('exit', () => { try { fs.rmSync(SANDBOX, { recursive: true, force: true }); } catch {} });
 ```
 
-> 更彻底的做法（推荐后续落地）：让数据目录支持 `MUD_DATA_DIR` 环境变量，验证脚本指向临时沙箱，与真实 `.data` 完全隔离。**目前尚未实现，改动需覆盖 7 个模块的路径常量。**
+> 关键约束：各模块在**加载期**就解析数据根（`server/_dataRoot.js` 的 `dataRoot()`，默认 `server/.data`），所以 `MUD_DATA_DIR` **必须在 require 之前设定**，晚设无效。
+> 若脚本内已有 `const fs/path = require(...)`，改用 `_vdFs` / `_vdPath` 之类前缀，避免 `const` 重复声明。
+> 当前 `server/_verify/` 下 11 个脚本已全部按此改造；跑完真实 `.data/world/players/` 应回到原状（可用文件数核对）。
 
 ---
 

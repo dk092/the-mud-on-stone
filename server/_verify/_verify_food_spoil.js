@@ -8,13 +8,15 @@
 // 用假时钟控制 Date.now，使"收储 X 小时"可确定性复现。
 'use strict';
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const PROJ = path.join(__dirname, '..');
-const DATA_DIR = path.join(PROJ, '.data');
 
-// —— 自清：本测试生成的 .data 全部删除（避免污染真实世界） ——
-process.on('exit', () => { try { fs.rmSync(DATA_DIR, { recursive: true, force: true }); } catch {} });
-fs.rmSync(DATA_DIR, { recursive: true, force: true });
+// —— 隔离：MUD_DATA_DIR 指向临时沙箱（必须在 require 之前设定），与真实 .data 完全隔离 ——
+const SANDBOX = fs.mkdtempSync(path.join(os.tmpdir(), 'mud-verify-'));
+process.env.MUD_DATA_DIR = SANDBOX;
+const DATA_DIR = SANDBOX;
+process.on('exit', () => { try { fs.rmSync(SANDBOX, { recursive: true, force: true }); } catch {} });
 
 // —— 假时钟 ——
 let FAKE = 1_700_000_000_000;
@@ -73,6 +75,16 @@ assert(p.life.health < hpBefore, '吃下腐坏兽肉扣减健康');
 let eat3 = world.command(id, '吃一口');
 assert(eat3 && eat3.ok, "'any' 兜底进食成功");
 assert(eat3.message.includes('发馊'), "'any' 在无新鲜食物时兜底吃下腐坏物，文案提示发馊");
+
+// ===== 6) 连坐修复：新采食物不并入已馊批次（不继承旧 storedAt 被判馊） =====
+p.inventory = [{ type: 'food', kind: 'berry', label: '野果', portions: 1, storedAt: FAKE - 30 * H }]; // 先放一份已馊野果
+world.addFoodToBag(p, 'berry', '野果', 2); // 再新采 2 份新鲜野果
+const batches = p.inventory.filter(i => i.type === 'food' && i.kind === 'berry');
+assert(batches.length === 2, '连坐修复：新采野果另起一批，与已馊批次分开（共 2 条）');
+const freshBatch = batches.find(b => !life.isFoodSpoiled(b.kind, b.storedAt, FAKE));
+assert(freshBatch && freshBatch.portions === 2, '连坐修复：新批次为 2 份且判定新鲜（未继承旧 storedAt）');
+const spoiledBatch = batches.find(b => life.isFoodSpoiled(b.kind, b.storedAt, FAKE));
+assert(spoiledBatch && spoiledBatch.portions === 1, '连坐修复：旧已馊批次保持 1 份、仍判馊');
 
 Date.now = REAL_NOW;
 if (process.exitCode) { console.log('\nFOOD SPOIL VERIFY: FAIL ❌'); process.exit(process.exitCode); }

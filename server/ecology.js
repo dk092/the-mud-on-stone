@@ -14,6 +14,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { dataRoot } = require('./_dataRoot');
 
 // ============ 常量 ============
 
@@ -40,7 +41,7 @@ const MOOD_NAMES = {
 
 // ============ 状态 ============
 
-const ECOLOGY_DIR = path.join(__dirname, '.data', 'ecology');
+const ECOLOGY_DIR = path.join(dataRoot(), 'ecology');
 const WORLD_FILE = path.join(ECOLOGY_DIR, 'world.json');
 
 // 内存中的全局生态状态

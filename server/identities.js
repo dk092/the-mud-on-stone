@@ -26,8 +26,9 @@
 
 const fs = require('fs');
 const path = require('path');
+const { dataRoot } = require('./_dataRoot');
 
-const WORLD_DIR = path.join(__dirname, '.data', 'world');
+const WORLD_DIR = path.join(dataRoot(), 'world');
 const IDENTITIES_FILE = path.join(WORLD_DIR, 'identities.json');
 
 // 内存：token -> 身份记录

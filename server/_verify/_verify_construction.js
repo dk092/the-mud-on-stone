@@ -1,4 +1,13 @@
-// _tmp_construction_test.js - 临时自测：陷阱施工链路（用完可留）
+'use strict';
+// —— 隔离：MUD_DATA_DIR 指向临时沙箱（必须在 require 之前设定），与真实 .data 完全隔离（AGENTS.md §3.3） ——
+const _vdFs = require('fs');
+const _vdOs = require('os');
+const _vdPath = require('path');
+const _vdSandbox = _vdFs.mkdtempSync(_vdPath.join(_vdOs.tmpdir(), 'mud-verify-'));
+process.env.MUD_DATA_DIR = _vdSandbox;
+process.on('exit', () => { try { _vdFs.rmSync(_vdSandbox, { recursive: true, force: true }); } catch {} });
+
+// _verify_construction.js - 陷阱施工链路验证（原 _tmp_construction_test.js 提升）
 const world = require('../world');
 world.init();
 Math.random = () => 1; // 确定性：fail = rand<chance，取 1 表示"永远成功"（走成功链路）

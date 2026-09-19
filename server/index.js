@@ -267,9 +267,10 @@ io.on('connection', (socket) => {
 
 
 // 兜底：身份指向的活角色若不在内存，从存档读出来供 claim 摘要
+const { dataRoot: _dataRoot } = require('./_dataRoot');
 function loadPlayerSafe(id) {
   try {
-    const f = require('path').join(__dirname, '.data', 'world', 'players', id.replace(/[^a-zA-Z0-9_-]/g, '') + '.json');
+    const f = require('path').join(_dataRoot(), 'world', 'players', id.replace(/[^a-zA-Z0-9_-]/g, '') + '.json');
     if (!require('fs').existsSync(f)) return null;
     return JSON.parse(require('fs').readFileSync(f, 'utf8'));
   } catch (e) { return null; }
@@ -351,7 +352,7 @@ setInterval(() => {
       });
     }
   } catch (e) {}
-  fauna.tick(Date.now(), [...world.state.players.values()]);
+  fauna.tick(Date.now(), [...world.state.players.values()].filter(p => p.online));
   // 洞狼夜间警戒事件（文字事件，需玩家决断）
   for (const hit of world.nightPatrol()) {
     const sock = world.state.players.get(hit.playerId)?.socket;

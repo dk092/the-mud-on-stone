@@ -19,12 +19,13 @@ const death = require('./death'); // 非即时死亡：受创入口 + 叙事碑�
 const ecology = require('./ecology');
 const tutorial = require('./tutorial');
 const { SEED_PLAYER } = require('./seed');
+const { dataRoot } = require('./_dataRoot');
 
 // ============ 常量 ============
 const CANVAS_W = 800;
 const CANVAS_H = 496;
 const CAVE_AREA = { x: 330, y: 340, width: 130, height: 150 };
-const WORLD_DIR = path.join(__dirname, '.data', 'world');
+const WORLD_DIR = path.join(dataRoot(), 'world');
 const PLAYERS_DIR = path.join(WORLD_DIR, 'players');
 const RES_FILE = path.join(WORLD_DIR, 'resources.json');
 const DAILY_DIR = path.join(WORLD_DIR, 'daily');
@@ -1390,11 +1391,15 @@ function bagFoodPortions(player) {
   return (player.inventory || []).filter(i => i.type === 'food').reduce((s, i) => s + (i.portions || 0), 0);
 }
 
-/** 把一份食物收进背包：同类合并计数 */
+/** 把一份食物收进背包：同类合并计数（但已馊的旧批次不并入新采食物，避免新食物继承旧 storedAt 被误判馊） */
 function addFoodToBag(player, kind, label, n = 1) {
   player.inventory = player.inventory || [];
   const existing = player.inventory.find(i => i.type === 'food' && i.kind === kind);
-  if (existing) { existing.portions += n; return existing; }
+  // 连坐修复：仅当同种类且仍新鲜时才合并计数（保留各自新鲜度）；已馊批次视为独立旧货，新采食物另起一批。
+  if (existing && !life.isFoodSpoiled(existing.kind, existing.storedAt, Date.now())) {
+    existing.portions += n;
+    return existing;
+  }
   const item = { type: 'food', kind, label: label || FOOD_LABEL[kind] || '食物', portions: n, storedAt: Date.now() };
   player.inventory.push(item);
   return item;
@@ -2976,7 +2981,7 @@ module.exports = {
   tickTrapped: () => fauna.tickTrapped(),
   checkHerdPitCollisions,
   appendLog, readLogFile,
-  describeFoodState,
+  describeFoodState, addFoodToBag,
   saveResources, savePlayer,
   SEED_PLAYER_ID: SEED_PLAYER.id
 };

@@ -14,9 +14,10 @@ const fs = require('fs');
 const path = require('path');
 const ecology = require('./ecology');
 const explore = require('./explore');
+const { dataRoot } = require('./_dataRoot');
 
 // ============ 常量 ============
-const WORLD_DIR = path.join(__dirname, '.data', 'world');
+const WORLD_DIR = path.join(dataRoot(), 'world');
 const FAUNA_FILE = path.join(WORLD_DIR, 'fauna.json');
 const MAP_FILE = path.join(__dirname, 'map.json');
 
@@ -206,6 +207,7 @@ function tick(now = Date.now(), onlinePlayers = []) {
         let near = null;
         let bestD = cfg.boltTrigger;
         for (const p of onlinePlayers) {
+          if (p.online === false) continue; // 离线托管角色不在场，其落点坐标不惊扰兽群
           const d = explore.distancePx(h.x, h.y, p.x, p.y);
           if (d < bestD) { bestD = d; near = p; }
         }

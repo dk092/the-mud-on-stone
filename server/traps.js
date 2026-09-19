@@ -21,8 +21,9 @@
 const fs = require('fs');
 const path = require('path');
 const explore = require('./explore');
+const { dataRoot } = require('./_dataRoot');
 
-const WORLD_DIR = path.join(__dirname, '.data', 'world');
+const WORLD_DIR = path.join(dataRoot(), 'world');
 const TRAPS_FILE = path.join(WORLD_DIR, 'traps.json');
 
 // 内存：世界上所有已登记的陷阱（位置共享，用途私有）

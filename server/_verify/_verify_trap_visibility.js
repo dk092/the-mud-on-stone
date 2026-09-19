@@ -1,13 +1,20 @@
 // _verify_trap_visibility.js - 共享陷阱可见性 + 用途私有推断 自动验证
 // 跑法：在 server/ 目录下  node _verify/_verify_trap_visibility.js
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
+
+// —— 隔离：MUD_DATA_DIR 指向临时沙箱（必须在 require 之前设定），与真实 .data 完全隔离 ——
+const SANDBOX = fs.mkdtempSync(path.join(os.tmpdir(), 'mud-verify-'));
+process.env.MUD_DATA_DIR = SANDBOX;
+
 const world = require('../world');
 const traps = require('../traps');
 const explore = require('../explore');
 
-// 干净起步：清掉上一轮遗留的共享陷阱文件（verify_world 同样直接读写 .data）
+// 干净起步：清掉沙箱内上一轮遗留的共享陷阱文件（traps.FILE 已随 MUD_DATA_DIR 落在沙箱）
 try { fs.unlinkSync(traps.FILE); } catch (e) {}
+process.on('exit', () => { try { fs.rmSync(SANDBOX, { recursive: true, force: true }); } catch {} });
 
 world.init();
 
