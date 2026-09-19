@@ -37,8 +37,7 @@
     <span class="pb-item" id="pb-fatigue">精神</span>
     <span class="pb-item" id="pb-temp">体温</span>
     <span class="pb-sep">|</span>
-    <a class="pb-item" id="log-online" href="#" download title="今日你亲手操作的记录">下载·亲手记录</a>
-    <a class="pb-item" id="log-offline" href="#" download title="今日你下线后托管自动做的事">下载·托管记录</a>
+    <button class="pb-item" id="log-btn" type="button" title="下载今日记录（纯文本，手机可直接打开）">下载记录</button>
   </div>
 
   <!-- 身份遮罩一：续用活角色（登录）。活角色存在时显示，点"回到荒原"续进世界 -->
@@ -156,6 +155,17 @@
         <span><i class="dot dot-confirmed"></i>已确认</span>
         <span><i class="dot dot-suspected"></i>存疑</span>
       </div>
+    </div>
+  </div>
+
+  <!-- 日志下载弹窗：纯 .txt 直下，不打包 zip（手机可直接打开） -->
+  <div class="login-overlay hidden" id="log-overlay">
+    <div class="login-card log-modal">
+      <h2>下载今日记录</h2>
+      <p class="muted">两份都是纯文本（.txt），手机也能直接打开，<b>无需解压</b>。可各存一份，或首尾相接拼成完整一日。</p>
+      <a class="dl-link" id="log-online" href="#" download>下载·亲手记录（在线操作）</a>
+      <a class="dl-link" id="log-offline" href="#" download>下载·托管记录（离线自动）</a>
+      <button id="log-close" type="button">关闭</button>
     </div>
   </div>
 

@@ -357,13 +357,22 @@ LLM 要求输出严格 JSON `{zh, en}`；调用失败自动降级为基于真实
 - **象群数量演化**：出生 / 老死 / 繁衍 / 灭绝，当前 `ecology.js` / `fauna.js` 只做"情绪 → 难度"。
 - **~~角色永久死亡~~（已落地）**：v0.3.0 起"在线 neglect 会真死"，v0.4.0 增非即时濒死窗口 + 一人一活身份层 + 逝者名录；**跨代传承**（知识的代际延续）仍属 v2 设想。
 - **回归简报 v2 真实 AI**：`generateBriefing()` 接口已预留 `source:'llm'` 分支。
-- **食物腐败计时 / 石矛制作 / 邮件微信推送日志**：见 `AGENTS.md` 与 `docs/`，待排期。
 
 ---
 
 ## 十三、开发日志（Changelog）
 
 > 按时间倒序。
+
+### v0.4.3 · 2026-09-19 · 日志下载改为 HTML 弹窗（纯 txt 直下，不打包 zip）
+
+- **日志下载 UX 改造（弃用微信/邮件推送，改为前端弹窗）**：按用户要求——很多手机用户无法打开 zip，**不做微信/邮件推送**，改为客户端顶部「下载记录」按钮弹出对话框。
+  - `client/index.html`：玩家栏原两处裸 `<a download>` 链接替换为单一「下载记录」按钮 + 复用登录遮罩样式的弹窗（`#log-overlay` / `.log-modal`）。
+  - `client/app.js`：新增 `logBtn/logOverlay/logClose/logOnline/logOffline` 引用与 `openLogModal/closeLogModal`；点遮罩 / 关闭 / Esc 均可关窗；下载后延迟 300ms 自动关窗。
+  - `client/style.css`：`.log-modal` 限宽 400px（max 92vw），`.dl-link` 沿用 `--color-accent` 绿按钮，「无需解压」文案明示。
+- **后端无需改动**：`/api/logs/:pid/:channel.txt` 早已返回纯文本（`Content-Disposition: attachment` + `text/plain; charset=utf-8`），全项目**无任何 zip 依赖 / 逻辑**，手机可直接打开。
+- 同步把 README「待开发」「v2 待排期」中的「邮件微信推送日志」移除（已被 HTML 弹窗取代）。
+- 验证：`node --check client/app.js` 通过；新增 5 个元素 id 在 HTML / JS 两端一致。
 
 ### v0.4.2 · 2026-09-19 · 食物腐败计时 + 石矛制作（文档与机制补全）
 
@@ -495,7 +504,7 @@ TheMudOnStone/
 
 ### 3. 日志系统
 - 拆为 online（在线操作）/ offline（离线托管）两份当日 txt，格式统一可无缝拼接。
-- 浏览器直接下载：/api/logs/:玩家/:online|offline.txt。后期合成接口预留。
+- 浏览器下载：客户端顶部「下载记录」按钮弹出对话框，两份均为纯文本 .txt **直下、不打包 zip**（手机用户无需解压即可打开）；也可直接访问 `/api/logs/:玩家/:online|offline.txt`。后期合成接口预留。
 
 ### 4. 世界地图与资源生态
 - 河床卵石滩：河流冲积、采集不扣存量，足够百人同时制作武器。
@@ -518,5 +527,4 @@ TheMudOnStone/
 勘探 → 采卵石/燧石 → 打石斧 → 侦查兽迹/跟踪象群 → 选址挖坑或搭小陷阱 → 伪装等待猎物。
 
 ### 待开发（截至 09-19 收口）
-邮件微信推送日志。
 （陷阱触发与捕获状态机已落地：`trap_trigger.js` + `traps.js`，含 wounded/captured 态，见 `_verify_trap_trigger.js`。）

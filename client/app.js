@@ -51,6 +51,9 @@ const els = {
   confirmButtons: $('confirm-buttons'),
   commandText: $('command-text'),
   btnCommand: $('btn-command'),
+  logBtn: $('log-btn'),
+  logOverlay: $('log-overlay'),
+  logClose: $('log-close'),
   logOnline: $('log-online'),
   logOffline: $('log-offline')
 };
@@ -297,8 +300,26 @@ document.addEventListener('keydown', (e) => {
     toggleMap();
   } else if (e.key === 'Escape' && !els.mapOverlay.hidden) {
     closeMap();
+  } else if (e.key === 'Escape' && !els.logOverlay.classList.contains('hidden')) {
+    closeLogModal();
   }
 });
+
+// ============ 日志下载弹窗（纯 .txt，不打包 zip） ============
+function openLogModal() {
+  if (!els.logOverlay.classList.contains('hidden')) return;
+  els.logOverlay.classList.remove('hidden');
+}
+function closeLogModal() {
+  if (els.logOverlay.classList.contains('hidden')) return;
+  els.logOverlay.classList.add('hidden');
+}
+els.logBtn.addEventListener('click', openLogModal);
+els.logClose.addEventListener('click', closeLogModal);
+els.logOverlay.addEventListener('click', (e) => { if (e.target === els.logOverlay) closeLogModal(); });
+// 点击下载后顺手收起弹窗（下载仍由 <a download> 默认行为触发）
+els.logOnline.addEventListener('click', () => setTimeout(closeLogModal, 300));
+els.logOffline.addEventListener('click', () => setTimeout(closeLogModal, 300));
 
 // ============ Socket ============
 function connect() {
