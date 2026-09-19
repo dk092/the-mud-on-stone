@@ -137,6 +137,18 @@ function onHuntFail() {
   return snapshot();
 }
 
+/**
+ * 驱赶/惊扰（滚石、呐喊、火把等）：压力 +0.3（比猎杀轻，但会累积）
+ * 用于围猎前置驱赶阶段——多次驱赶叠加会抬高象群警觉度
+ */
+function onStampede(source) {
+  if (!world) load();
+  world.huntingPressure += 0.3;
+  world.stampedeCount = (world.stampedeCount || 0) + 1;
+  save();
+  return snapshot();
+}
+
 // ============ 对外快照 ============
 
 function snapshot() {
@@ -166,6 +178,7 @@ module.exports = {
   getStartleThreshold,
   onHuntSuccess,
   onHuntFail,
+  onStampede,
   MOOD_NAMES,
   STARTLE_BY_MOOD,
   PRESSURE_ALERT,

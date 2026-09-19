@@ -19,10 +19,16 @@ Thumbs.db
 *.swp
 *.swo
 
-# Trae 工作目录
+# AI 工具工作目录（Trae / WorkBuddy 本地状态）
 .trae/
+.trae-html-share-packages/
+.workbuddy/
 
-# 运行时持久化数据（房间状态、用户会话等）
+# 临时 / 试运行脚本产物
+_tmp_*
+*.tmp
+
+# 运行时持久化数据（世界状态、角色存档、日志等；均由代码再生）
 server/.data/
 
 # Docker 本地构建产物

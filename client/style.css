@@ -811,19 +811,56 @@ select {
   padding: 10px;
   font-size: 15px;
 }
-.btn-seed {
-  background: rgba(58, 51, 40, 0.6);
-  border: 1px solid #5A4F3E;
-  color: var(--color-accent);
-  font-size: 13px;
-  margin-top: 6px;
-}
-.btn-seed:hover { border-color: var(--color-accent); }
 
 .login-error {
   color: #C8763E;
   font-size: 12px;
   margin: 8px 0 0;
+}
+
+/* 归来（续用活角色）文案 */
+.living-line {
+  font-size: 14px;
+  line-height: 1.9;
+  margin: 10px 0 4px;
+  color: var(--color-text);
+}
+.living-line b { color: #E6D8C4; }
+
+/* 看看逝者折叠 */
+.deceased-fold { margin-top: 10px; font-size: 12px; }
+.deceased-fold summary { cursor: pointer; color: var(--color-text-dim); }
+.deceased-fold summary:hover { color: var(--color-accent); }
+.deceased-list { margin-top: 6px; }
+.deceased-item {
+  padding: 5px 8px;
+  border-left: 2px solid #6E3B2E;
+  margin-bottom: 4px;
+  color: var(--color-text-dim);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.deceased-item .d-name { color: #C8763E; font-weight: bold; }
+
+/* 创建遮罩：五角色文字单选（无数值） */
+.role-options { display: flex; flex-direction: column; gap: 6px; }
+.role-option {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid #5A4F3E;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.2);
+  cursor: pointer;
+}
+.role-option:hover { border-color: var(--color-accent); }
+.role-option input { accent-color: var(--color-accent); }
+.role-option .role-name { color: var(--color-text); font-weight: bold; min-width: 48px; }
+.role-option .role-note { color: var(--color-text-dim); font-size: 12px; }
+.role-option:has(input:checked) {
+  border-color: var(--color-accent);
+  background: rgba(138, 154, 123, 0.12);
 }
 
 /* 文字终端 */
@@ -928,6 +965,72 @@ select {
 .briefing-duration { font-size: 11px; color: var(--color-text-dim); }
 .briefing-timeline { margin: 4px 0; font-size: 12px; }
 .briefing-tip { color: var(--color-accent); font-size: 12px; }
+
+/* 新手引导卡片 */
+.tutorial-card {
+  padding: 10px 12px;
+  background: rgba(212, 164, 84, 0.08);
+  border-left: 2px solid var(--color-accent);
+  border-radius: 0 4px 4px 0;
+  margin-bottom: 8px;
+  animation: tutorialFadeIn 0.4s ease-out;
+}
+@keyframes tutorialFadeIn {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.tutorial-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 6px;
+}
+.tutorial-title {
+  color: var(--color-accent);
+  font-weight: bold;
+  font-size: 13px;
+}
+.tutorial-step-indicator {
+  font-size: 11px;
+  color: var(--color-text-dim);
+}
+.tutorial-hint {
+  font-size: 12px;
+  color: var(--color-text);
+  line-height: 1.6;
+  white-space: pre-line;
+}
+.tutorial-reward {
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--color-border);
+  color: var(--color-ok);
+  font-size: 12px;
+  animation: tutorialFadeIn 0.3s ease-out;
+}
+.tutorial-progress {
+  display: flex;
+  gap: 4px;
+  margin-top: 8px;
+}
+.tutorial-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--color-border);
+}
+.tutorial-dot.done {
+  background: var(--color-ok);
+}
+.tutorial-dot.current {
+  background: var(--color-accent);
+  box-shadow: 0 0 4px var(--color-accent);
+}
+.tutorial-finish {
+  color: var(--color-ok);
+  font-size: 12px;
+  font-weight: bold;
+}
 
 /* 指令输入 */
 .command-input {

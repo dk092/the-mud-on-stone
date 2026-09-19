@@ -12,6 +12,12 @@ const fauna = require('./fauna');
 const caretaker = require('./caretaker');
 const tracking = require('./tracking');
 const construction = require('./construction');
+const trapTrigger = require('./trap_trigger');
+const traps = require('./traps'); // 全局共享陷阱物理层（无环依赖）
+const identities = require('./identities'); // 一人一活角色身份层（无环依赖）
+const death = require('./death'); // 非即时死亡：受创入口 + 叙事碑文
+const ecology = require('./ecology');
+const tutorial = require('./tutorial');
 const { SEED_PLAYER } = require('./seed');
 
 // ============ 常量 ============
@@ -69,24 +75,134 @@ const SUSPECTED_CAP = 50;
 // 洞狼夜间警戒：夜间洞外在线角色每分钟触发概率（文字事件，无战斗数值）
 const WOLF_EVENT_RATE = 0.08;
 
-// 打制石斧（1:1 真实时间；测试可用 WORLD_TIME_SCALE 加速）
-// 用料：2 块卵石（一块做锤石、一块做斧坯）+ 3 块燧石（打刃口，敲一点少一点）
-const AXE_PEBBLE_NEED = 2;
-const AXE_FLINT_NEED  = 3;
-const AXE_CRAFT_MS    = 3 * 3600 * 1000;   // 打制约 3 个真实小时（剥毛坯→修形→打刃→装柄）
-const AXE_FAIL_CHANCE = 0.32;              // 每个工序节点崩裂/废品概率
-const AXE_START_FATIGUE = 10;              // 开工一次性耗疲劳（疲劳量 0~100）
-// 工序节点（按进度 0~1 触发）：剥毛坯 → 修形 → 打刃；最后到 1.0 装柄完工
-const AXE_STAGES = [
-  { at: 0.25, name: '剥毛坯' },
-  { at: 0.50, name: '修形' },
-  { at: 0.80, name: '打刃' }
-];
-// 成品刃口描述（随打制水平；纯文字，无数值）
-const AXE_EDGE = {
-  fine:  '月弧光洁，几无崩缺',
-  fair:  '平直，带几处小崩缺',
-  rough: '参差，崩口较多'
+// 打制石器配置表（1:1 真实时间；测试可用 WORLD_TIME_SCALE 加速）
+// 新增石器只需在此追加一项，craftStoneXxx 函数与 advanceCraft 自动适配。
+const CRAFTS = {
+  stone_axe: {
+    label: '石斧',
+    pebbleNeed: 2,     // 一块做锤石、一块做斧坯
+    flintNeed: 3,      // 打刃口用
+    craftMs: 3 * 3600 * 1000,   // 约 3 个真实小时
+    failChance: 0.32,            // 每工序节点崩裂概率
+    startFatigue: 10,            // 开工一次性耗疲劳
+    // 工序节点（按进度 0~1 触发）；最后到 1.0 装柄完工
+    stages: [
+      { at: 0.25, name: '剥毛坯' },
+      { at: 0.50, name: '修形' },
+      { at: 0.80, name: '打刃' }
+    ],
+    // 成品刃口描述（随打制水平；纯文字，无数值）
+    edge: {
+      fine:  '月弧光洁，几无崩缺',
+      fair:  '平直，带几处小崩缺',
+      rough: '参差，崩口较多'
+    },
+    // 双档文案：scout 给原始工艺观测，member 给直白叙事
+    startMember: [
+      '你在背风的石壁下坐定，把一块圆卵石垫在膝头当砧，另一块握在手里做锤。',
+      '面前摊开三块燧石——打刃口用。你深吸一口气，第一锤落下去。',
+      '这一打要剥坯、修形、开刃，得大半天工夫。你人在，它在你手里一点点成形；你走开，活也搁在这儿，回来接着拿。'
+    ],
+    startScout: [
+      '【打制工艺记录】',
+      '你选定一块致密卵石作坯，另一块分量趁手的圆石作锤；膝头垫软皮当砧。',
+      '打片策略：沿脊线两侧交替下打，控制角度在三四十度，求连续贝壳状断口。',
+      '待料：燧石三块，专取断口平直者打刃。——开工，工时约大半天。'
+    ],
+    stageScout: {
+      '剥毛坯': '【工序】剥毛坯。重锤沿脊线交替下打，剥下的石片厚薄初匀，坯体轮廓初现，尚未修型。',
+      '修形':   '【工序】修形。翻面轻敲，控制打片深浅；坯体两面对称度尚可，脊线略偏。',
+      '打刃':   '【工序】打刃。沿刃口轻敲细琢，石片沿贝壳状断口连续剥落，刃线初成。'
+    },
+    stageMember: {
+      '剥毛坯': '几下重锤下去，卵石的圆肚子剥出了一个粗坯的轮廓。',
+      '修形':   '你换成轻敲，把坯子两面修出对称的弧度，越看越像个样子。',
+      '打刃':   '最后对着刃口轻敲细琢，石片层层剥落，露出一道锋利的边。'
+    }
+  },
+
+  stone_spear: {
+    label: '石矛',
+    flintNeed: 2,      // 燧石片：一片打矛尖，一片备崩
+    woodNeed: 1,       // 直木柄一根（需先有石斧才削得动）
+    ropeNeed: 1,       // 皮绳一条（绑石片用）
+    requiresAxe: true, // 背包无 stone_axe 则拒绝开工
+    craftMs: 4.5 * 3600 * 1000,  // 约 4~5 个真实小时（火烤慢，比斧长）
+    failChance: 0.30,            // 每工序节点出岔概率
+    startFatigue: 12,            // 开工一次性耗疲劳
+    finalStageLabel: '拢火慢烤', // 托管状态行末尾那一步的叫法
+    stages: [
+      { at: 0.25, name: '剥燧石片', redo: { flint: 1 } },
+      { at: 0.50, name: '削直木柄',  redo: { wood: 1 } },
+      { at: 0.75, name: '皮绳绑固',  redo: { rope: 1 } },
+      { at: 0.92, name: '火烤硬化', redo: { flint: 1 } }
+    ],
+    // 各工序失败风味（member 直白 / scout 工艺观测）；缺省回落到通用"崩了"
+    fail: {
+      '剥燧石片': {
+        title: '【崩了】',
+        member: '咔——一锤落点重了，石片顺着纹裂整片崩脱，这一薄片刻废了。你叹口气，另剥一片重来。',
+        scout: '【废品记录】剥片：锤角走陡，一石片整片沿断口崩脱，厚薄不合用，弃用。另剥一片（又耗一燧石）。'
+      },
+      '削直木柄': {
+        title: '【削歪了】',
+        member: '你削得太急，一斧子走偏，把直木劈出一道斜岔——这柄弯了，使不得。你重新换一根直木，慢慢削。',
+        scout: '【废品记录】削柄：斧刃沿木纹走偏，枯杆劈出斜岔，木理打弯，不能成柄。另取一根（又耗一木）。'
+      },
+      '皮绳绑固': {
+        title: '【绑松了】',
+        member: '绑松了——皮绳吃不住力，你一抬手，石片就从柄头上滑了出来。你松了口气，解开重缠，这回勒得更死。',
+        scout: '【废品记录】绑固：皮绳打滑、未咬住柄槽，受力即松脱，石片离体。重新绑（又耗一皮绳）。'
+      },
+      '火烤硬化': {
+        title: '【烤焦了】',
+        member: '烤焦了——你一时走神离火太近，尖端烤得发乌发脆，指甲一掐就掉屑。这枚头废了。你拢新火，换片石尖再烤。',
+        scout: '【废品记录】火烤：受热过久，尖端碳化发乌、质脆崩屑，失去韧劲。重烤（又耗一燧石片）。'
+      }
+    },
+    // 成品三档：矛尖直不直 / 捆绑紧不紧 / 火烤成色 / 木柄直不直（纯文字，无数值）
+    edge: {
+      fine:  '矛尖笔直如锥，皮绳缠得紧实不滑，木柄顺直无弯，尖端烤得乌黑发亮',
+      fair:  '矛尖还算直，皮绳缠得够用，木柄略有弯，尖端烤得成色一般',
+      rough: '矛尖歪了，皮绳松松垮垮，木柄打弯，尖端烤得发乌发脆'
+    },
+    // 完工双档（scout 看工艺观测，member 看结果叙事）
+    finish: {
+      scout: {
+        fine:  '【成品观测】精打。刃口角度控制均匀，皮绳交叉咬槽不滑，木理顺直，尖端慢烤干透——矛尖笔直如锥，皮绳缠得紧实不滑，木柄顺直无弯，尖端烤得乌黑发亮。',
+        fair:  '【成品观测】修打。刃口角度较稳，缠绑吃紧尚可，木理略弯，火烤偏浅——矛尖还算直，皮绳缠得够用，木柄略有弯，尖端烤得成色一般。',
+        rough: '【成品观测】粗打。刃口角度参差，缠绑打滑，木理打弯，火烤过头发脆——矛尖歪了，皮绳松松垮垮，木柄打弯，尖端烤得发乌发脆。'
+      },
+      member: {
+        fine:  '矛成了，尖端烧得乌黑发亮，皮绳缠得死紧，木柄顺直趁手——这是件拿得出手的家伙。你把它斜背在身后。',
+        fair:  '矛成了，尖端烤得尚可，皮绳缠得够用，木柄略有点弯——拿在手里趁手。你把它斜背在身后。',
+        rough: '矛成了，就是尖端烤得有点发乌，皮绳也松——是支能使、但不算体面的家伙。你把它斜背在身后。'
+      }
+    },
+    startMember: [
+      '你把那块长条燧石夹在膝头，先剥下两片合用的矛尖片——要薄、要一边利。',
+      '再摸出腰间那把石斧，找根顺直的枯木，一下一下削成趁手的木柄。',
+      '接着用皮绳把石片牢牢缠在柄头，最后拢起一小堆火，把尖端慢慢烤硬。这一烤要慢，火急了就焦。'
+    ],
+    startScout: [
+      '【打制工艺记录·石矛】',
+      '用料：燧石片两枚（取断口平直者），直木柄一根（以石斧削成），皮绳一条。',
+      '工序：剥片 → 削柄 → 缠绑 → 火烤硬化尖端。刃口角度求三四十度，缠绑要吃紧，火烤求干求透而不焦。',
+      '工时约四五个时辰。——开工。'
+    ],
+    stageScout: {
+      '剥燧石片': '【工序】剥燧石片。沿脊线交替下打，剥下两片薄而平直的石片，断口连结成贝壳状——一片做矛尖，一片备崩。',
+      '削直木柄': '【工序】削直木柄。石斧沿木纹剥侧枝、削毛刺，把枯杆修出直顺的握柄；截面见年轮，木理尚直。',
+      '皮绳绑固': '【工序】皮绳绑固。石片卡进柄端刻出的浅槽，皮绳两向交叉缠紧，每绕一圈都咬住——松手不晃为度。',
+      '火烤硬化': '【工序】火烤硬化。把缠着的尖端斜置小火上方慢烘，水汽渐出、木色转深，求干透变硬；距火近一分则焦。'
+    },
+    stageMember: {
+      '剥燧石片': '几下重锤，膝头剥下两片薄燧石——一片挑来做矛尖，另一片搁着备用。',
+      '削直木柄': '你抄起腰间的石斧，把那根枯木的侧枝毛刺一层层削掉，削出一根趁手的直柄。',
+      '皮绳绑固': '把石片嵌进柄头的浅槽，皮绳来回交叉缠紧，勒得指节发白——松开手，石片纹丝不动。',
+      '火烤硬化': '你拢起一小堆火，把尖端斜架在火上慢慢烘，水汽滋滋地冒，木色一点点转深。'
+    }
+  }
 };
 
 // 资源中文名
@@ -254,8 +370,12 @@ function ensureEcology() {
   const berryAdd = [{ x: 240, y: 360 }, { x: 560, y: 250 }, { x: 150, y: 200 }];
   berryAdd.forEach((b, i) => pushOnce({ id: `res_eco_berry_${i}`, mapId: `eco_berry_${i}`, subtype: 'berry',
     type: 'resource', name: '坡地野果', fragment: '坡上零星的野果丛', x: b.x, y: b.y, stock: 5, maxStock: 5, lifeCycle: mkFoodCycle('berry') }));
+  // 直木林/枯木丛：靠河、近矮灌，取之不尽的直木柄来源（打制石矛削柄用）
+  const woodAdd = [{ x: 360, y: 210 }, { x: 600, y: 150 }, { x: 200, y: 280 }];
+  woodAdd.forEach((b, i) => pushOnce({ id: `res_eco_wood_${i}`, mapId: `eco_wood_${i}`, subtype: 'wood',
+    type: 'material', name: i === 1 ? '直木林' : '枯木丛', fragment: '坡上一片顺直的枯枝干', x: b.x, y: b.y, stock: 99999, maxStock: 99999, infinite: true }));
 
-  console.log(`[world] 生态程序化补点：河 ${riverSegs} 段水面、卵石 ${pebbleXs.length}、鱼汛 ${fishXs.length}、缓坡黏地 ${clayXs.length}、象群水洼+草甸、散灌 ${bushAdd.length}、野果 ${berryAdd.length}`);
+  console.log(`[world] 生态程序化补点：河 ${riverSegs} 段水面、卵石 ${pebbleXs.length}、鱼汛 ${fishXs.length}、缓坡黏地 ${clayXs.length}、象群水洼+草甸、散灌 ${bushAdd.length}、野果 ${berryAdd.length}、直木/枯木 ${woodAdd.length}`);
 }
 
 // ============ 持久化 ============
@@ -304,14 +424,18 @@ function savePlayer(player) {
   const data = {
     id: player.id, name: player.name, role: player.role,
     x: player.x, y: player.y,
-    life: player.life, marks: player.marks, materials: player.materials || { pebble: 0, flint: 0 },
+    life: player.life, marks: player.marks, materials: player.materials || { pebble: 0, flint: 0, wood: 0, rope: 0 },
     inventory: player.inventory || [],
     task: player.task || null,
+    building: player.building || null,
+    craft: player.craft || null,
+    tutorial: player.tutorial || null,
     online: !!player.online,
     offlineSince: player.offlineSince || null,
     offlineSnapshot: player.offlineSnapshot || null,
     caretaker: player.caretaker || null,
     pendingNotices: player.pendingNotices || [],
+    identityToken: player.identityToken || null,
     createdAt: player.createdAt, lastSeen: Date.now()
   };
   fs.writeFileSync(playerFile(player.id), JSON.stringify(data, null, 2));
@@ -441,7 +565,7 @@ function globalDedupeName(name) {
  * 玩家进入世界（建立角色 / 重连顶替 / 离线托管回归）
  * @returns {{ok:boolean, isNew:boolean, player:object, report:object, notices:Array, briefing:object}}
  */
-function enterWorld(socket, { playerId, name, role } = {}) {
+function enterWorld(socket, { playerId, name, role, token } = {}) {
   // 1) 世界中已有该角色：在线重连（顶替旧连接）或离线托管中（回归）
   if (playerId && state.players.has(playerId)) {
     const exist = state.players.get(playerId);
@@ -502,6 +626,9 @@ function enterWorld(socket, { playerId, name, role } = {}) {
       pendingConfirm: null,
       task: null,
       inventory: saved.inventory || [],
+      building: saved.building || null,
+      craft: saved.craft || null,
+      tutorial: saved.tutorial || null,
       caretaker: null,
       offlineSince: null,
       offlineSnapshot: null,
@@ -509,6 +636,17 @@ function enterWorld(socket, { playerId, name, role } = {}) {
     };
     state.players.set(player.id, player);
   } else {
+    // 身份一人一活校验：带 token 新建时，若该身份仍指着一个活角色 → 拒绝新建
+    if (token) {
+      const rec = identities.claimIdentity(token);
+      if (rec.living) {
+        const lp = state.players.get(rec.living);
+        if (lp && !lp.life.dead) {
+          return { ok: false, error: '你在荒原上还有个活着的人……' };
+        }
+        identities.clearCharacter(token, null); // 指针已失效（角色已死却没清干净），复位
+      }
+    }
     // 新角色：独立从其他部落出来探索，随机落在野外
     isNew = true;
     const spawn = explore.randomSpawnPosition(CANVAS_W, CANVAS_H, CAVE_AREA);
@@ -528,6 +666,9 @@ function enterWorld(socket, { playerId, name, role } = {}) {
       pendingConfirm: null,
       task: null,
       inventory: [],
+      building: null,
+      craft: null,
+      tutorial: null, // 由 enterWorld 返回后再初始化（确保角色已存入 state）
       caretaker: null,
       offlineSince: null,
       offlineSnapshot: null,
@@ -539,6 +680,10 @@ function enterWorld(socket, { playerId, name, role } = {}) {
     };
     player.life.inShelter = false;
     state.players.set(player.id, player);
+    if (token) {
+      identities.bindCharacter(token, player.id);
+      player.identityToken = token;
+    }
     savePlayer(player);
   }
 
@@ -695,11 +840,67 @@ function observe(playerId) {
     report.tactical.push('洞壁上画着历代族人的记号——手掌、奔鹿、曲折的河流。');
   }
 
+  // 濒死预兆：member 直白警告 / scout 原始伤口观测（不暴露数值）
+  if (player.life.wounded && !player.life.dead) {
+    const prem = life.woundPremonition(player.life, isVeteranScout(player));
+    if (prem) report.survival.push(prem);
+  }
+
   return { report, life: life.describeLife(player.life), marks: player.marks };
 }
 
 function roleName(r) {
   return { scout: '追踪者', crafter: '工匠', spearer: '矛手', leader: '首领', member: '族人' }[r] || '族人';
+}
+
+// 逝者名录：列出本身份已故角色名与碑文（member 直白 / scout 附死因）
+function listDeceasedCmd(playerId) {
+  const player = state.players.get(playerId);
+  const token = player.identityToken;
+  if (!token) {
+    return { ok: true, action: 'message', message: '你还没有把哪个名字攥在手里——这一世族的名录是空的。' };
+  }
+  const deadList = identities.listDeceased(token);
+  if (!deadList.length) {
+    return { ok: true, action: 'message', message: '这一世族还没有人倒下去。石头上只刻着你一个人的记号。' };
+  }
+  const isScout = isVeteranScout(player);
+  const lines = deadList.map((d, i) => {
+    const base = (i + 1) + '. ' + d.name + '（' + roleName(d.role) + '）——' + d.epitaph;
+    return isScout ? base + ' 死因：' + (d.cause || '不详') + '。' : base;
+  });
+  return { ok: true, action: 'scout', title: '【逝者名录】', lines, ...observe(playerId) };
+}
+
+// 近身冲突（PvP 伤口最小占位）：两人相距极近时发起，叙事化地判一方重伤
+function conflictCmd(playerId) {
+  const player = state.players.get(playerId);
+  const CLOSE_PX = 25; // 一步之遥
+  let target = null, best = Infinity;
+  for (const other of state.players.values()) {
+    if (other.id === player.id) continue;
+    if (other.life.dead || other.life.wounded) continue; // 不欺负已倒下的
+    const d = explore.distancePx(player.x, player.y, other.x, other.y);
+    if (d <= CLOSE_PX && d < best) { best = d; target = other; }
+  }
+  if (!target) {
+    return { ok: true, action: 'message', message: '你攥紧了拳头四下看——身边连个人影都没有。动手得有人才行。' };
+  }
+  // 叙事化判输赢：不写任何攻击/护甲/概率数字，只靠夜色与语气
+  const lit = explore.isNight();
+  const narrative = lit
+    ? '夜色里你认不出对面是谁，只当是来抢火堆的。你低吼一声扑上去，手里那块石头照着他要紧处就去了。'
+    : '你心里那股火压不住了，低吼一声朝他撞过去，照着他要紧的地方就下了手。';
+  const res = death.inflictWound(target.life, { cause: 'wound', severity: 'grave', sourceName: player.name });
+  if (target.socket) {
+    target.socket.emit('world:notice', { type: 'wound', text: life.woundPremonition(target.life, isVeteranScout(target)) || res.text });
+  }
+  savePlayer(target);
+  const worldNotice = {
+    type: 'combat',
+    text: '【近身冲突】' + player.name + '朝' + target.name + '动了手！' + res.text + ' ' + target.name + '倒了下去，血顺着草叶往下淌。'
+  };
+  return { ok: true, action: 'scout', title: '【动手】', lines: [narrative, res.text], worldNotice, ...observe(playerId) };
 }
 
 // ============ 文字指令 ============
@@ -743,7 +944,7 @@ function command(playerId, text) {
   }
   if (raw === '停止跟踪') return { ok: true, action: 'message', message: tracking.stopTrack(player), ...observe(playerId) };
 
-  // ===== 陷阱施工（大型猎象陷坑 / 小型落石）：薄转发到 construction 模块 =====
+  // ===== 陷阱施工（大型猎象陷坑 / 小型落石 / 滚石）：薄转发到 construction 模块 =====
   for (const [cmd, fn] of construction.COMMANDS) {
     if (raw === cmd) {
       const r = fn(player, raw, { resources: state.resources });
@@ -752,12 +953,60 @@ function command(playerId, text) {
     }
   }
 
+  // ===== 投放滚石（驱赶道具）=====
+  if (raw === '投放滚石' || raw === '放滚石' || raw === '拉滚石绳') {
+    return releaseBoulderCmd(playerId);
+  }
+
+  // ===== 呐喊驱赶 =====
+  if (raw === '呐喊' || raw === '吼叫' || raw === '吓兽群' || raw === '大声喊') {
+    return shoutCmd(playerId);
+  }
+
+  // ===== 查看陷坑（被困巨兽）=====
+  if (raw === '查看陷坑' || raw === '看陷坑' || raw === '探坑' || raw === '看坑里') {
+    return checkPitCmd(playerId);
+  }
+
+  // ===== 刺杀（困兽收尾，需石矛）=====
+  if (raw.startsWith('刺') || raw.startsWith('扎') || raw.startsWith('捅')) {
+    // 刺腹 / 扎肌腱 / 捅腋下 / 刺杀
+    let target = null;
+    if (/腹|肚子|肚皮/.test(raw)) target = 'belly';
+    else if (/肌腱|腿筋|后腿|脚筋/.test(raw)) target = 'tendon';
+    else if (/腋下|胳肢|肋|心脏|心口/.test(raw)) target = 'armpit';
+    else if (/刺杀|收尾|结果|了断/.test(raw)) target = 'auto'; // 自动选最优部位
+    if (target) return spearKillCmd(playerId, target);
+  }
+
+  // ===== 落石陷阱：检查 / 收陷阱（纯转发到 trap_trigger；只追加，不动既有分支）=====
+  if (raw === '检查陷阱' || raw === '查看机关') {
+    // 非 owner 在别人落石机关附近：不报错也不暴露机关内部状态
+    const nearAny = traps.nearby(player.x, player.y, 20); // 与 trap_trigger CHECK_NEAR_PX 一致
+    const nearOwn = nearAny.find(t => t.type === 'deadfall' && t.ownerId === player.id);
+    if (!nearOwn) {
+      const nearOther = nearAny.find(t => t.type === 'deadfall' && t.ownerId && t.ownerId !== player.id);
+      if (nearOther) {
+        return { ok: true, action: 'scout', title: '【这坑有主】',
+          lines: ['这坑有主——石体与绊线都被人收拾过，你看不出深浅，也不好贸然去动它。'],
+          ...observe(playerId) };
+      }
+    }
+    return trapTrigger.checkTrap(player, { resources: state.resources, ...observe(playerId) });
+  }
+  if (raw === '收陷阱' || raw === '回收机关') {
+    return trapTrigger.collectTrap(player, { resources: state.resources, ...observe(playerId) });
+  }
+
   // ===== 武器材料采集 =====
   if (raw === '捡鹅卵石' || raw === '捡石头') return gatherMaterial(playerId, 'pebble');
   if (raw === '敲燧石' || raw === '找燧石') return gatherMaterial(playerId, 'flint');
+  if (raw === '削木柄' || raw === '取木柄' || raw === '捡枯枝') return gatherMaterial(playerId, 'wood');
+  if (raw === '搓皮绳' || raw === '搓绳子' || raw === '拧皮绳') return twistRope(playerId);
 
   // ===== 打制石器（托管等待，工时 1:1 真实）=====
   if (raw === '制作石斧' || raw === '打石斧' || raw === '打制石斧') return craftStoneAxe(playerId);
+  if (raw === '制作石矛' || raw === '打石矛' || raw === '打制石矛') return craftStoneSpear(playerId);
 
   // ===== 行囊：查看 / 进食 =====
   if (raw === '背包' || raw === '查看携带' || raw === '行囊' || raw === '看背包') return viewInventory(playerId);
@@ -770,6 +1019,10 @@ function command(playerId, text) {
   if (/^(采集|采野果|摘果|摘野果)/.test(raw)) return harvest(playerId, { carry: wantCarry });
   if (/^(捕鱼|抓鱼|捞鱼|烤鱼)/.test(raw)) return fishAt(playerId, { carry: wantCarry });
   if (/^(搜索|搜灌木)/.test(raw)) return searchBush(playerId, { carry: wantCarry });
+
+  // ===== 身份：逝者名录 / 近身冲突（最小分支）=====
+  if (raw === '逝者名录' || raw === '看看逝者' || raw === '看看死者') return listDeceasedCmd(playerId);
+  if (raw === '动手' || raw === '冲突' || raw === '拼命') return conflictCmd(playerId);
 
   // ===== 高阶勘探：哪片缓坡黏地能挖阱、旁边有什么料（双档）=====
   if (raw === '勘探' || raw === '勘探地势' || raw === '查地势' || raw === '找挖陷阱' || raw === '找挖阱') return scoutEcology(playerId);
@@ -832,7 +1085,10 @@ const HELP_TEXT = [
   '停止跟踪 —— 结束尾随',
   '捡鹅卵石 —— 到河边浅滩捡锤石（河床取之不尽，够全族使用）',
   '敲燧石 —— 到山体岩壁敲燧石，打石刃用（露头有限）',
+  '削木柄 / 取木柄 / 捡枯枝 —— 到枯木丛折一根顺直枝干做矛柄',
+  '搓皮绳 —— 消耗背包里一份兽肉，把皮筋搓成细皮绳（绑石矛用）',
   '制作石斧 —— 2 块卵石 + 3 块燧石，打制约半天（托管等待，崩了会废品重来）',
+  '制作石矛 —— 2 块燧石 + 1 根直木柄 + 1 条皮绳（背包先有石斧才开工），打制约四五个时辰（最后火堆慢烤，绑松/烤焦会重来）',
   '背包 / 行囊 —— 查看腰间别着什么、怀里揣着几份肉和野果',
   '采集收着 / 带上鱼 / 存一份 —— 采到的肉果先收进背包不当场吃（不带这几个字，照旧当场吃掉）',
   '吃肉 / 吃野果 / 进食 —— 从背包里取出一份吃了',
@@ -846,6 +1102,15 @@ const HELP_TEXT = [
   '开始挖坑 → 运土出坑 → 插尖桩（需石斧）→ 伪装坑面 → 验收 —— 大型猎象陷坑工序链',
   '看坡设阱 —— 在顺直缓坡选小型落石陷阱（deadfall）的位置',
   '搭石台 → 削肘节 → 绑绊线 → 压发条 → 试机关 —— 小型落石陷阱工序链',
+  '察坡备滚石 —— 在陡坡上位选猎象滚石的位置（驱赶用，轰隆隆惊兽群）',
+  '搬石上坡 → 搭支台（需石斧）→ 设触发绳 → 验收 —— 猎象滚石工序链',
+  '投放滚石 —— 拉绳放石，轰隆隆巨响惊赶兽群（全族都听得见）',
+  '呐喊 —— 大声吼叫惊赶兽群（单人弱，多人齐喊效果强）',
+  '查看陷坑 —— 靠近陷坑看坑里的巨兽（愤怒期靠近有被甩伤的风险）',
+  '刺腹 / 扎肌腱 / 捅腋下 —— 用石矛刺杀被困巨兽（部位不同，风险与伤害各异）',
+  '刺杀 / 收尾 —— 自动选最优部位给困兽最后一击',
+  '检查陷阱 —— 回到落石机关边看有没有压着小兽（空/有货/误响/带血跑了）',
+  '收陷阱 —— 有货取下猎物，误响或跑空就把木料收回另择坡重设',
   '托管 建陷阱 —— 选好址、起了头后，自动把剩余工序一道接一道做完',
   '停建陷阱 —— 放下手头没干完的施工',
   '帮助 —— 显示本指南',
@@ -1057,6 +1322,47 @@ function searchBush(playerId, opts = {}) {
 // 当前为确定性伪随机数据（基于坐标+当前小时），先把指令契约与两档面板跑通；
 // 兽群/水源真实数据接入见进度表。所有知识仍只属本人，不可共享。
 function isVeteranScout(player) { return player.role === 'scout'; }
+
+// 玩家是否掌握象群相关知识（象群夜栖地/跟踪过象群/记录过象道）
+function hasHerdKnowledge(player) {
+  const list = (player && player.marks && player.marks.confirmed) || [];
+  for (const m of list) {
+    const n = m.name || '';
+    if (n.indexOf('象') >= 0 || n.indexOf('猛犸') >= 0) return true;
+  }
+  if (player && player.tracking) return true; // 正在跟踪象群
+  return false;
+}
+
+// 共享陷阱的踏勘可见性：坑位世界共享，用途私有。
+// member：只报"地面异常"，不点破用途、不报 owner；
+// scout 无象群知识：给更细的原始观测但不下结论；
+// scout 有象群知识：可推断用途（仍不知 owner 是谁）。
+function surveyTrapLines(player, t) {
+  if (!isVeteranScout(player)) {
+    return ['地面异常：这一带浮土是新翻的，脚下微微发空，像是底下被人掏过又草草盖了回去。'];
+  }
+  const head = '【地面异常观测】此处浮土新翻，脚下似有空腔，土层被动过。';
+  if (hasHerdKnowledge(player)) {
+    if (t.type === 'big_pit') {
+      return [
+        head,
+        '坑体轮廓规整，边缘留着人工踩踏痕，覆土方向正对着象道来向——这像是为大型兽类设的陷坑。',
+        '> 用途靠你自己判；看不出是谁布的。'
+      ];
+    }
+    return [
+      head,
+      '坡边有石体重压痕与肘节支木残屑——这像是为小兽设的落石，与象道无干。',
+      '> 看不出是谁布的。'
+    ];
+  }
+  return [
+    head,
+    '坑体轮廓规整，覆土方向整齐，不像是自然塌陷。',
+    '> 单凭眼前这处土，说不准是给谁设的。'
+  ];
+}
 function detRand(seed) { const x = Math.sin(seed * 12.9898) * 43758.5453; return x - Math.floor(x); }
 function regionName(y) { return y < 165 ? '北境冻土高原' : y < 330 ? '中部荒原过渡带' : '南境河谷林地'; }
 
@@ -1096,6 +1402,22 @@ function axePlain(w) {
   }[w.quality]) || '腰间别着一把打出来的石斧。';
 }
 
+// 石矛成色描述（scout 给原始工艺观测；member 给直白话，绝无攻击力数值）
+function spearObs(w) {
+  return ({
+    fine:  `背上石矛（精）：矛尖修长，两面对齐，棱线笔挺，尖锋如锥。刃口——${w.edge || '尖锋如锥，两面对齐，棱线笔挺'}。`,
+    fair:  `背上石矛（尚）：矛尖尚可，一面略偏，棱线有小崩，整体还算直。刃口——${w.edge || '尖锋尚可，一面略偏，棱线有小崩'}。`,
+    rough: `背上石矛（粗）：矛尖钝厚，两面不齐，崩口较多，棱线歪斜。刃口——${w.edge || '尖锋钝厚，两面不齐，崩口较多'}。`
+  }[w.quality]) || '背后斜插着一支打出来的石矛。';
+}
+function spearPlain(w) {
+  return ({
+    fine:  '一支石矛，矛尖如锥，棱线笔挺，木柄缠得紧实——扎出去又准又狠。',
+    fair:  '一支石矛，矛尖还算锐利，棱线略有小崩，握在手里趁手。',
+    rough: '一支石矛，矛尖钝厚不齐，木柄缠得也粗——能扎人，但不算趁手。'
+  }[w.quality]) || '背后斜插着一支打出来的石矛。';
+}
+
 /** 查看行囊：遍历 inventory，武器按成色、食物按份数列示；空了如实说 */
 function viewInventory(playerId) {
   const player = state.players.get(playerId);
@@ -1114,6 +1436,9 @@ function viewInventory(playerId) {
   // 武器（石斧按 quality/edge 成色，不写攻击力）
   const axes = inv.filter(i => i.type === 'stone_axe');
   for (const w of axes) lines.push(isScout ? axeObs(w) : axePlain(w));
+  // 石矛（单独列，背后斜插）
+  const spears = inv.filter(i => i.type === 'stone_spear');
+  for (const w of spears) lines.push(isScout ? spearObs(w) : spearPlain(w));
   // 食物（肉/野果按份数列示）
   const foods = inv.filter(i => i.type === 'food');
   if (foods.length) {
@@ -1127,7 +1452,7 @@ function viewInventory(playerId) {
       if (berryP) parts.push(`野果 ${berryP} 份`);
       lines.push(`怀里揣着${parts.join('、')}。`);
     }
-  } else if (!axes.length) {
+  } else if (!axes.length && !spears.length) {
     lines.push(isScout ? '（没有可入口的储粮）' : '没什么吃的。');
   }
   return { ok: true, action: 'scout', title: isScout ? '【行囊清点】' : '【行囊】', lines, ...observe(playerId) };
@@ -1265,6 +1590,11 @@ function scoutSurvey(playerId) {
     const lines = [ok
       ? `你四下查看：这里低洼背风、土层松软，像是个适合挖陷阱的地方。`
       : `你四下查看：这里${softScore >= 1 ? '地势偏陡或离水远' : '地太硬'}，挖陷阱不太合适。`];
+    // 共享物理层：60m 内只报"地面异常"，用途/归属私有
+    const visPx = 60 / pxPerM;
+    for (const t of traps.nearby(player.x, player.y, visPx)) {
+      lines.push(...surveyTrapLines(player, t));
+    }
     return { ok: true, action: 'scout', title: '【踏勘】', lines, ...observe(playerId) };
   }
 
@@ -1279,6 +1609,11 @@ function scoutSurvey(playerId) {
     `背风：北侧地势较高，冬季北风可挡`,
     '— 原始地形数据，是否设阱需结合土层、坡度、水源、兽道自行判断 —'
   ];
+  // 共享物理层：60m 内报地面异常；有象群知识者可推断用途（仍不知 owner）
+  const visPx = 60 / pxPerM;
+  for (const t of traps.nearby(player.x, player.y, visPx)) {
+    lines.push(...surveyTrapLines(player, t));
+  }
   return { ok: true, action: 'scout', title: '【地形踏勘观测报告】', lines, ...observe(playerId) };
 }
 
@@ -1754,7 +2089,33 @@ function tickLife() {
     life.tickLife(p.life, now - (p.life.lastTick || now), { night, inShelter, hosted });
     if (p.life.dead) newlyDead.push(p);
   }
+  for (const p of newlyDead) finalizeDeath(p);
   return newlyDead;
+}
+
+/**
+ * 角色真死后的收尾：写碑文 → 身份清空并通知该 socket → 从世界摘除。
+ * marks/物品随角色文件留在盘上（标 dead），不再加载进 state.players，也不带到新角色。
+ */
+function finalizeDeath(p) {
+  if (!p || !p.life || !p.life.dead) return false;
+  const sock = p.socket || null;
+  const epitaph = death.woundEpitaph(p.name, p.life);
+  const token = identities.findTokenByCharacter(p.id);
+  let deceased = [];
+  if (token) {
+    identities.clearCharacter(token, {
+      characterId: p.id, name: p.name, role: p.role,
+      epitaph, diedAt: Date.now(), cause: p.life.deathCause
+    });
+    deceased = identities.listDeceased(token);
+    if (sock) sock.emit('identity:cleared', { epitaph, deceased });
+  }
+  p.online = false;
+  p.socket = null;
+  savePlayer(p);            // 存档标 dead=true，loadAllPlayers 不再加载
+  state.players.delete(p.id); // 从世界摘除
+  return true;
 }
 
 // ============ 初始化 ============
@@ -1765,6 +2126,8 @@ function init() {
   fauna.init();
   loadAllPlayers();
   ensureSeedPlayer();
+  traps.load(); // 恢复世界共享的陷阱物理层（离线造坑者的坑仍在）
+  identities.load(); // 恢复一人一活身份索引
 }
 
 /** 种子角色：.data 无存档时从 seed.js 创建，保证测试到正式版 ID 不变 */
@@ -1781,6 +2144,9 @@ function ensureSeedPlayer() {
     socket: null,
     task: null,
     inventory: [],
+    building: null,
+    craft: null,
+    tutorial: null,               // 新种子角色无教程进度（此处不引用任何存档变量）
     caretaker: null,
     pendingConfirm: null,
     pendingNotices: [],
@@ -1809,6 +2175,7 @@ function loadAllPlayers() {
     try { saved = JSON.parse(fs.readFileSync(path.join(PLAYERS_DIR, f), 'utf8')); }
     catch { continue; }
     if (!saved?.id || state.players.has(saved.id)) continue;
+    if (saved?.life && saved.life.dead) continue; // 已故角色不再加载进世界（身份可另立新族）
     const online = !!saved.online;
     if (!online) {
       // 离线补算代谢（托管保命：hosted=true 不致死）
@@ -1818,13 +2185,40 @@ function loadAllPlayers() {
       saved.socket = null;
       saved.pendingConfirm = null;
       saved.task = saved.task || null;
+      saved.building = saved.building || null;
+      saved.craft = saved.craft || null;
       saved.inventory = saved.inventory || [];   // 老存档无背包字段，缺省空
+      saved.materials = saved.materials || { pebble: 0, flint: 0, wood: 0, rope: 0 };
+      saved.materials.wood = saved.materials.wood || 0;
+      saved.materials.rope = saved.materials.rope || 0;
       caretaker.start(saved);
     }
     state.players.set(saved.id, saved);
     loaded++;
   }
   if (loaded) console.log(`[world] 已加载 ${loaded} 名角色存档（含离线托管中角色）`);
+}
+
+/**
+ * 搓皮绳：消耗背包一份兽肉，取其皮筋搓成一条细皮绳（绑石矛用）
+ */
+function twistRope(playerId) {
+  const player = state.players.get(playerId);
+  if (player.life.fatigue > 85) return { ok: false, error: '你太累了，手指不听使唤，搓不动皮绳，先歇歇。' };
+  player.inventory = player.inventory || [];
+  const meatItem = player.inventory.find(i => i.type === 'food' && MEAT_FOOD.has(i.kind));
+  if (!meatItem) return { ok: false, error: '腰间没有肉。得先猎一份小兽，取它的皮筋，才搓得出皮绳。' };
+  meatItem.portions -= 1;
+  if (meatItem.portions <= 0) player.inventory.splice(player.inventory.indexOf(meatItem), 1);
+  player.materials = player.materials || { pebble: 0, flint: 0, wood: 0, rope: 0 };
+  player.materials.rope = (player.materials.rope || 0) + 1;
+  life.addFatigue(player.life, 3);
+  savePlayer(player);
+  const isScout = player.role === 'scout';
+  const text = isScout
+    ? `【制绳观测】\n你撕下小兽皮筋，浸软后两股反向拧搓，越搓越紧成一条细皮绳。\n材质：兽皮筋，韧性够缠扎石片。\n（你带了 ${player.materials.rope} 条皮绳）`
+    : `你把猎获小兽的皮筋撕下来，浸软了两股反向拧，搓成一条细皮绳。（现在 ${player.materials.rope} 条）`;
+  return { ok: true, action: 'scout', title: '【搓皮绳】', lines: [text], ...observe(playerId) };
 }
 
 /**
@@ -1837,7 +2231,7 @@ function gatherMaterial(playerId, kind) {
   if (!res) return { ok: false, error: '这里没有可采的材料。' };
   const d = Math.hypot(player.x - res.x, player.y - res.y) * explore.PX_PER_METER;
   if (d > 30) return { ok: false, error: `离「${res.name}」还有约 ${Math.round(d)}m，走过去再采。` };
-  player.materials = player.materials || { pebble: 0, flint: 0 };
+  player.materials = player.materials || { pebble: 0, flint: 0, wood: 0, rope: 0 };
   if (kind === 'flint' && res.stock <= 0) {
     return { ok: false, error: '这处燧石已被敲得七零八落，露在外面的差不多了，过些日子风化出新的再来。' };
   }
@@ -1845,20 +2239,30 @@ function gatherMaterial(playerId, kind) {
   if (kind === 'flint') res.stock = Math.max(0, res.stock - 1); // 卵石为冲积补淤，不扣
   life.addFatigue(player.life, 2);
   const isScout = player.role === 'scout';
-  const text = kind === 'pebble'
-    ? (isScout
-      ? `【河滩采石观测】\n你从浅滩捞起一块磨圆的卵石。\n石质：致密，分量趁手，可作锤石/手斧坯。\n河床：卵石层层叠叠、冲积不断——整族上百人来取也够。\n（你带了 ${player.materials.pebble} 块）`
-      : `你在河边捡到一块趁手的圆卵石。河滩上这样的石头有的是，够全族打造工具。（现在 ${player.materials.pebble} 块）`)
-    : (isScout
-      ? `【燧石开采观测】\n你在岩壁上敲下一块燧石。\n石质：贝壳状断口，可打出锋利石刃。\n露头：本处有限，采一点少一点，靠风化缓慢补充。\n（你带了 ${player.materials.flint} 块）`
-      : `你从岩壁上敲下一块燧石，能打出锋利的石刃。（现在 ${player.materials.flint} 块）`);
-  return { ok: true, action: 'scout', title: kind === 'pebble' ? '【采石】' : '【取燧石】', lines: [text], ...observe(playerId) };
+  const text =
+    kind === 'wood'
+      ? (isScout
+        ? `【直木取材观测】\n你从枯木丛折下一根顺直的枝干，剥去侧枝毛刺。\n木理：直顺，年轮细密，可削成趁手的矛柄。\n（你带了 ${player.materials.wood} 根）`
+        : `你从枯木丛里折下一根顺直的枝干，剥掉侧枝——正好做根矛柄。（现在 ${player.materials.wood} 根）`)
+    : kind === 'pebble'
+      ? (isScout
+        ? `【河滩采石观测】\n你从浅滩捞起一块磨圆的卵石。\n石质：致密，分量趁手，可作锤石/手斧坯。\n河床：卵石层层叠叠、冲积不断——整族上百人来取也够。\n（你带了 ${player.materials.pebble} 块）`
+        : `你在河边捡到一块趁手的圆卵石。河滩上这样的石头有的是，够全族打造工具。（现在 ${player.materials.pebble} 块）`)
+      : (isScout
+        ? `【燧石开采观测】\n你在岩壁上敲下一块燧石。\n石质：贝壳状断口，可打出锋利石刃。\n露头：本处有限，采一点少一点，靠风化缓慢补充。\n（你带了 ${player.materials.flint} 块）`
+        : `你从岩壁上敲下一块燧石，能打出锋利的石刃。（现在 ${player.materials.flint} 块）`);
+  const title = kind === 'pebble' ? '【采石】' : kind === 'wood' ? '【取木柄】' : '【取燧石】';
+  return { ok: true, action: 'scout', title, lines: [text], ...observe(playerId) };
 }
 
-// ============ 打制石斧（托管等待，1:1 真实工时）============
-// 用料：2 卵石（锤石+斧坯）+ N 燧石打刃；开工扣料扣体力，工序节点按概率崩裂废品，
-// 崩了真实再耗一卵石一燧石；完工按崩的次数给 quality（0崩=fine / 1=fair / 2+=rough）。
-function craftStoneAxe(playerId) {
+// ============ 打制石器（托管等待，1:1 真实工时）============
+// 统一入口：开工扣料扣体力，工序节点按概率崩裂废品，崩了真实再耗料；
+// 完工按崩的次数给 quality（0崩=fine / 1=fair / 2+=rough）。
+// 所有配置从 CRAFTS 表读取，新增石器只需在 CRAFTS 里加一项。
+
+function startCraft(playerId, craftType) {
+  const cfg = CRAFTS[craftType];
+  if (!cfg) return { ok: false, error: '没有这种打制活计。' };
   const player = state.players.get(playerId);
   if (player.task && player.task.status === 'moving') {
     return { ok: false, error: '你还在赶路，先停下来再开石。' };
@@ -1870,51 +2274,71 @@ function craftStoneAxe(playerId) {
   if (player.life.fatigue > 85) {
     return { ok: false, error: '你胳膊酸得抬不起来，再打下去也是空挥。先找个背风处歇歇。' };
   }
-  player.materials = player.materials || { pebble: 0, flint: 0 };
+  player.materials = player.materials || { pebble: 0, flint: 0, wood: 0, rope: 0 };
   const m = player.materials;
-  if (m.pebble < AXE_PEBBLE_NEED || m.flint < AXE_FLINT_NEED) {
-    const miss = [];
-    if (m.pebble < AXE_PEBBLE_NEED) miss.push(`还差 ${AXE_PEBBLE_NEED - m.pebble} 块卵石——去南边河边浅滩捡，圆石头磨得趁手，取之不尽。`);
-    if (m.flint < AXE_FLINT_NEED) miss.push(`还差 ${AXE_FLINT_NEED - m.flint} 块燧石——去西边岩壁露头敲，贝壳状断口的那种才打得了刃。`);
-    return { ok: false, error: `打石斧要 2 块卵石（一块做锤石、一块做斧坯）加 ${AXE_FLINT_NEED} 块燧石打刃口。` + miss.join('') };
+  // 通用用料：按 cfg 的 pebbleNeed/flintNeed/woodNeed/ropeNeed 统一检查与扣减
+  const NEED_KEYS = ['pebble', 'flint', 'wood', 'rope'];
+  const NEED_LABEL = { pebble: '块卵石', flint: '块燧石', wood: '根直木柄', rope: '条皮绳' };
+  const NEED_HINT = {
+    pebble: '去河边浅滩捡，圆石头磨得趁手，取之不尽',
+    flint: '去岩壁露头敲，贝壳状断口的那种才打得了刃',
+    wood: '去枯木丛折一根顺直的枝干做柄',
+    rope: '搓一根皮绳——把猎获小兽的皮筋搓细'
+  };
+  // requiresAxe：需背包先有一把石斧才开工（如石矛削柄）
+  if (cfg.requiresAxe && !(player.inventory || []).some(i => i.type === 'stone_axe')) {
+    return { ok: false, error: '你得先有一把称手的石斧，才削得动直木做柄。' };
   }
+  const needOf = (k) => cfg[k + 'Need'] || 0;
+  const needStr = NEED_KEYS.filter(k => needOf(k) > 0).map(k => `${needOf(k)} ${NEED_LABEL[k]}`).join('、');
+  const miss = [];
+  for (const k of NEED_KEYS) {
+    const need = needOf(k);
+    if (need > 0 && (m[k] || 0) < need) miss.push(`还差 ${need - (m[k] || 0)} ${NEED_LABEL[k]}——${NEED_HINT[k]}。`);
+  }
+  if (miss.length) return { ok: false, error: `打${cfg.label}要 ${needStr}。` + miss.join('') };
   // 开工：先扣所用材料，再扣体力
-  m.pebble -= AXE_PEBBLE_NEED;
-  m.flint -= AXE_FLINT_NEED;
+  for (const k of NEED_KEYS) { const need = needOf(k); if (need > 0) m[k] -= need; }
   life.refresh(player.life, { night: explore.isNight(), inShelter: inCave(player.x, player.y) });
-  life.addFatigue(player.life, AXE_START_FATIGUE);
+  life.addFatigue(player.life, cfg.startFatigue);
   player.craft = {
-    type: 'stone_axe',
+    type: craftType,
     startedAt: Date.now(),
-    durationMs: AXE_CRAFT_MS / TIME_SCALE,
-    stage: 0,            // 已跨过的工序节点数
-    spendPebble: AXE_PEBBLE_NEED,
-    spendFlint: AXE_FLINT_NEED,
+    durationMs: cfg.craftMs / TIME_SCALE,
+    stage: 0,
+    spendPebble: cfg.pebbleNeed,
+    spendFlint: cfg.flintNeed,
     failures: 0
   };
   savePlayer(player);
-  const lines = player.role === 'scout' ? craftStartScout() : craftStartMember();
-  return { ok: true, action: 'scout', title: '【打制石斧】', lines, ...observe(playerId) };
+  const lines = player.role === 'scout' ? cfg.startScout : cfg.startMember;
+  return { ok: true, action: 'scout', title: `【打制${cfg.label}】`, lines, ...observe(playerId) };
 }
+
+function craftStoneAxe(playerId)   { return startCraft(playerId, 'stone_axe'); }
+function craftStoneSpear(playerId) { return startCraft(playerId, 'stone_spear'); }
 
 /** tick 推进打制：跨工序节点（可能崩裂废品），到点完工 */
 function advanceCraft(player, now, events) {
   const c = player.craft;
+  const cfg = CRAFTS[c.type];
   const progress = Math.min(1, (now - c.startedAt) / c.durationMs);
   // 坐着挥锤，比走路省力：缓慢积劳
   life.addFatigue(player.life, 0.01);
   player.life.inShelter = inCave(player.x, player.y);
 
-  while (c.stage < AXE_STAGES.length && progress >= AXE_STAGES[c.stage].at) {
-    const st = AXE_STAGES[c.stage];
-    if (Math.random() < AXE_FAIL_CHANCE) {
+  while (c.stage < cfg.stages.length && progress >= cfg.stages[c.stage].at) {
+    const st = cfg.stages[c.stage];
+    if (Math.random() < cfg.failChance) {
       c.failures += 1;
-      player.materials = player.materials || { pebble: 0, flint: 0 };
-      if (player.materials.pebble >= 1 && player.materials.flint >= 1) {
-        player.materials.pebble -= 1;
-        player.materials.flint -= 1;
-        c.spendPebble += 1;
-        c.spendFlint += 1;
+      player.materials = player.materials || { pebble: 0, flint: 0, wood: 0, rope: 0 };
+      // 该工序返工用料：默认卵石+燧石（石斧旧行为），石矛按 st.redo 声明
+      const redo = st.redo || { pebble: 1, flint: 1 };
+      const redoOk = Object.entries(redo).every(([k, v]) => (player.materials[k] || 0) >= v);
+      if (redoOk) {
+        for (const [k, v] of Object.entries(redo)) player.materials[k] -= v;
+        if (redo.pebble) c.spendPebble += redo.pebble;
+        if (redo.flint) c.spendFlint += redo.flint;
         events.push({ player, type: 'craft', ...craftFailureLines(player, st) });
       } else {
         // 续不上料：前功尽弃
@@ -1929,84 +2353,73 @@ function advanceCraft(player, now, events) {
   if (progress >= 1) finishCraft(player, now, events, { ok: true });
 }
 
-/** 完工：成功则把石斧 push 进背包并落盘；失败则叙事废料 */
+/** 完工：成功则把成品 push 进背包并落盘；失败则叙事废料 */
 function finishCraft(player, now, events, result) {
   const c = player.craft;
-  let axe = null;
+  const cfg = CRAFTS[c.type];
   let quality = null;
   if (result.ok) {
     quality = c.failures === 0 ? 'fine' : (c.failures === 1 ? 'fair' : 'rough');
-    axe = { type: 'stone_axe', craftedAt: now, quality, edge: AXE_EDGE[quality] };
+    const item = { type: c.type, craftedAt: now, quality, edge: cfg.edge[quality] };
     player.inventory = player.inventory || [];
-    player.inventory.push(axe);
+    player.inventory.push(item);
   }
+  const finishInfo = craftFinishLines(player, result, quality);
   player.craft = null;
   savePlayer(player);
-  const { title, lines } = craftFinishLines(player, result, quality);
+  const { title, lines } = finishInfo;
   // 离线完工：写进育婴日志，回归简报回放（在线则另由 socket 推送）
   life.recordLifeEvent(player.life, 'event', `${title} ${lines.join(' / ')}`);
   events.push({ player, type: 'craft', title, lines, ...observe(player.id) });
 }
 
 // ---- 双档文案（member 直白叙事；scout 给工艺原始观测，无数值加成）----
-function craftStartMember() {
-  return [
-    '你在背风的石壁下坐定，把一块圆卵石垫在膝头当砧，另一块握在手里做锤。',
-    '面前摊开三块燧石——打刃口用。你深吸一口气，第一锤落下去。',
-    '这一打要剥坯、修形、开刃，得大半天工夫。你人在，它在你手里一点点成形；你走开，活也搁在这儿，回来接着拿。'
-  ];
-}
-function craftStartScout() {
-  return [
-    '【打制工艺记录】',
-    '你选定一块致密卵石作坯，另一块分量趁手的圆石作锤；膝头垫软皮当砧。',
-    '打片策略：沿脊线两侧交替下打，控制角度在三四十度，求连续贝壳状断口。',
-    '待料：燧石三块，专取断口平直者打刃。——开工，工时约大半天。'
-  ];
-}
 function craftStageLines(player, st) {
+  const cfg = CRAFTS[player.craft.type];
   const isScout = player.role === 'scout';
-  const map = isScout ? {
-    '剥毛坯': '【工序】剥毛坯。重锤沿脊线交替下打，剥下的石片厚薄初匀，坯体轮廓初现，尚未修型。',
-    '修形':   '【工序】修形。翻面轻敲，控制打片深浅；坯体两面对称度尚可，脊线略偏。',
-    '打刃':   '【工序】打刃。沿刃口轻敲细琢，石片沿贝壳状断口连续剥落，刃线初成。'
-  } : {
-    '剥毛坯': '几下重锤下去，卵石的圆肚子剥出了一个粗坯的轮廓。',
-    '修形':   '你换成轻敲，把坯子两面修出对称的弧度，越看越像个样子。',
-    '打刃':   '最后对着刃口轻敲细琢，石片层层剥落，露出一道锋利的边。'
-  };
-  return { title: '【打制石斧】', lines: [map[st.name] || `你在打制${st.name}。`] };
+  const map = isScout ? cfg.stageScout : cfg.stageMember;
+  return { title: `【打制${cfg.label}】`, lines: [map[st.name] || `你在打制${st.name}。`] };
 }
 function craftFailureLines(player, st) {
+  const cfg = CRAFTS[player.craft.type];
   const isScout = player.role === 'scout';
+  const f = cfg.fail && cfg.fail[st.name];
+  if (f) return { title: f.title || '【出岔子了】', lines: [isScout ? f.scout : f.member] };
+  // 缺省（石斧）走原"崩了"叙事
   const text = isScout
-    ? `【废品记录】${st.name}：锤石落点贴近脊线、角度偏陡，一石片整片沿断口崩脱，刃向走偏——此坯刃口收不直，弃用。另取一坯重来（又耗一卵石、一燧石）。`
+    ? `【废品记录】${st.name}：锤石落点偏了、角度走陡，一石片整片沿断口崩脱——此坯收不回形，弃用。另取一坯重来（又耗一卵石、一燧石）。`
     : `咔——一锤重了，石片顺着纹裂崩出去，这块${st.name}的坯整个裂作两半，不能用了。你叹口气，从剩下的石头里另取一块，从头再来。`;
   return { title: '【崩了】', lines: [text] };
 }
 function craftStatusLine(player) {
-  const names = ['剥毛坯', '修形', '打刃', '装柄'];
+  const cfg = CRAFTS[player.craft.type];
+  const names = cfg.stages.map(s => s.name).concat([cfg.finalStageLabel || '装柄']);
   const stageName = names[Math.min(player.craft.stage, names.length - 1)];
-  return `你正坐在石壁下打这把石斧，眼下在${stageName}。崩过 ${player.craft.failures} 次。`;
+  return `你正坐在石壁下打这${cfg.label}，眼下在${stageName}。崩过 ${player.craft.failures} 次。`;
 }
 function craftFinishLines(player, result, quality) {
+  const cfg = CRAFTS[player.craft?.type] || CRAFTS.stone_axe;
   const isScout = player.role === 'scout';
   if (!result.ok) {
     const text = isScout
       ? '【停工】续料已尽：卵石、燧石皆空，最后这一坯再无第二块石头接得上。残坯弃置，工时与料皆废。'
-      : '最后一下还没敲下去，你摸摸腰间——卵石和燧石都空了。这把斧坯搁在膝头，再没有第二块石头接得上。你把残坯踢到一边，白忙了半日。';
+      : '最后一下还没敲下去，你摸摸腰间——卵石和燧石都空了。这坯搁在膝头，再没有第二块石头接得上。你把残坯踢到一边，白忙了半日。';
     return { title: '【打制未成】', lines: [text] };
   }
+  if (cfg.finish && cfg.finish[isScout ? 'scout' : 'member']) {
+    const set = cfg.finish[isScout ? 'scout' : 'member'];
+    return { title: `【${cfg.label}成了】`, lines: [set[quality]] };
+  }
   const byQ = isScout ? {
-    fine:  '【成品观测】精打。打片角度控制均匀，贝壳状断口连贯，刃线如弧，几无崩缺。刃口：月弧光洁。',
-    fair:  '【成品观测】修打。两面打片角度较稳，断口平整，刃线连续；局部小崩缺。刃口：平直有小缺。',
-    rough: '【成品观测】粗打。打片深浅不一，断口参差，刃线几处崩缺；锤痕杂乱。刃口：参差多崩口。'
+    fine:  `【成品观测】精打。打片角度控制均匀，贝壳状断口连贯，${cfg.edge.fine}。`,
+    fair:  `【成品观测】修打。两面打片角度较稳，断口平整；局部小崩缺。${cfg.edge.fair}。`,
+    rough: `【成品观测】粗打。打片深浅不一，断口参差，几处崩缺；锤痕杂乱。${cfg.edge.rough}。`
   } : {
-    fine:  '石斧打成了。刃口如月弧，两面弧度匀净，锤痕都收得干净——这是件拿得出手的家伙。你把它别在腰间。',
-    fair:  '石斧打成了。两面敲得齐整，刃口平直，拿在手里沉而不飘。你把它别在腰间。',
-    rough: '石斧打成了。刃口还参差不齐，握柄处也磨得粗粝——是块能使、但不算体面的家伙。你把它别在腰间。'
+    fine:  `${cfg.label}打成了。${cfg.edge.fine}——这是件拿得出手的家伙。你把它别在腰间。`,
+    fair:  `${cfg.label}打成了。${cfg.edge.fair}。拿在手里趁手。你把它别在腰间。`,
+    rough: `${cfg.label}打成了。${cfg.edge.rough}——是块能使、但不算体面的家伙。你把它别在腰间。`
   };
-  return { title: '【石斧成了】', lines: [byQ[quality]] };
+  return { title: `【${cfg.label}成了】`, lines: [byQ[quality]] };
 }
 
 /**
@@ -2029,6 +2442,479 @@ function applyTrackingEvent(ev) {
   } catch (e) { /* 落盘失败不影响游戏 */ }
 }
 
+// ============ 投放滚石（驱赶道具）============
+// 释放已备妥的滚石：广播世界事件（巨大轰鸣）+ 增加生态狩猎压力
+// 后续驱赶系统（A5）将以此为核心道具之一，配合火把/呐喊把象群赶向陷坑
+function releaseBoulderCmd(playerId) {
+  const player = state.players.get(playerId);
+  if (player.task && player.task.status === 'moving') {
+    return { ok: false, error: '你还在赶路，先停下来再拉绳子。' };
+  }
+  const r = construction.releaseBoulder(player, { resources: state.resources });
+  if (!r.ok) return { ok: false, error: r.error };
+  // 生态加压：滚石是强驱赶手段，加 0.3 压力
+  try { ecology.onStampede('boulder'); } catch (e) { /* 生态失败不影响投放 */ }
+  // 兽群惊逃：滚石是强惊扰源（强度 1.0），从释放位置向外扩散
+  let stampedeResult = null;
+  try {
+    stampedeResult = fauna.triggerStampede({
+      x: r.released.x, y: r.released.y,
+      strength: 1.0, type: 'boulder',
+      sourceName: player.name
+    });
+  } catch (e) { /* 兽群驱赶失败不影响投放 */ }
+  // 检查落坑：兽群被惊逃后可能踩进陷坑
+  let pitEvents = [];
+  try { pitEvents = checkHerdPitCollisions(); } catch (e) {}
+  // 保存玩家（marks 已被 construction 改掉）
+  savePlayer(player);
+  // 构造世界公告：全体族人都能听到那声轰鸣
+  const noticeText = `【荒原轰鸣】远处传来轰隆隆的巨响，像天雷滚过地面——有人在坡上放了滚石，大地震得脚底下发麻。`;
+  const isScout = player.role === 'scout';
+  const lines = isScout ? r.scout : [r.member];
+  return {
+    ok: true,
+    action: 'scout',
+    title: '【投放滚石】',
+    lines,
+    worldNotice: { type: 'boulder', text: noticeText, ts: Date.now() },
+    released: r.released,
+    stampede: stampedeResult,
+    pitEvents: pitEvents.length ? pitEvents : undefined,
+    ...observe(playerId)
+  };
+}
+
+// ============ 呐喊驱赶（围猎协作）============
+// 单人呐喊效果弱，多人同时呐喊可叠加强度；用于把兽群赶向陷坑方向
+// 指令：呐喊 / 吼叫 / 喝止 / 吓兽群
+const SHOUT_STRENGTH = 0.35;     // 单人呐喊基础强度
+const SHOUT_FATIGUE_COST = 8;    // 呐喊耗体力
+const SHOUT_COOLDOWN_MS = 8000;  // 单人呐喊冷却 8 秒（避免狂点）
+
+function shoutCmd(playerId, direction) {
+  const player = state.players.get(playerId);
+  if (player.task && player.task.status === 'moving') {
+    return { ok: false, error: '你还在赶路，先停下来再喊。' };
+  }
+  // 冷却检查
+  const now = Date.now();
+  if (player.lastShoutAt && now - player.lastShoutAt < SHOUT_COOLDOWN_MS) {
+    const remain = Math.ceil((SHOUT_COOLDOWN_MS - (now - player.lastShoutAt)) / 1000);
+    return { ok: false, error: `你刚喊过一声，嗓子还哑着——再等 ${remain} 秒。` };
+  }
+  // 体力门槛
+  if (player.life.fatigue > 88) {
+    return { ok: false, error: '你累得气都喘不匀，喊不出声——先歇会儿。' };
+  }
+  life.refresh(player.life, { night: explore.isNight(), inShelter: inCave(player.x, player.y) });
+  life.addFatigue(player.life, SHOUT_FATIGUE_COST);
+  player.lastShoutAt = now;
+
+  // 计算在线同时呐喊的玩家（同一兽群方向附近，5 秒内），叠加强度
+  let totalStrength = SHOUT_STRENGTH;
+  let shouters = [player.name];
+  for (const [pid, p] of state.players) {
+    if (pid === playerId) continue;
+    if (p.lastShoutAt && now - p.lastShoutAt < 5000) {
+      // 同区域内的呐喊叠加（30px 内）
+      const d = explore.distancePx(player.x, player.y, p.x, p.y);
+      if (d <= 30) {
+        totalStrength += SHOUT_STRENGTH * 0.7; // 多人叠加递减
+        shouters.push(p.name);
+      }
+    }
+  }
+  totalStrength = Math.min(1.1, totalStrength); // 上限
+
+  // 触发兽群惊逃
+  let stampedeResult = null;
+  try {
+    stampedeResult = fauna.triggerStampede({
+      x: player.x, y: player.y,
+      strength: totalStrength,
+      type: 'shout',
+      sourceName: shouters.join('、')
+    });
+  } catch (e) {}
+
+  // 生态少量加压（呐喊比滚石弱）
+  try { ecology.onStampede('shout'); } catch (e) {}
+
+  // 检查落坑
+  let pitEvents = [];
+  try { pitEvents = checkHerdPitCollisions(); } catch (e) {}
+
+  savePlayer(player);
+
+  // 文案
+  const isScout = player.role === 'scout';
+  let title, lines;
+  if (shouters.length > 1) {
+    title = '【齐声呐喊】';
+    if (isScout) {
+      lines = [
+        `【驱赶观测】${shouters.length} 人齐声呐喊，声源约 ${Math.round(totalStrength * 100) / 100} 强度。`,
+        '声浪向四周扩散，惊起草间飞鸟。兽群动向待观察。'
+      ];
+    } else {
+      lines = [
+        `你和${shouters.filter(n => n !== player.name).join('、')}齐声呐喊——吼声在荒原上荡开，震得人耳朵嗡嗡响。`,
+        '不知道兽群被吓着了没有，你攥紧了手里的家伙。'
+      ];
+    }
+  } else {
+    title = '【呐喊】';
+    if (isScout) {
+      lines = [
+        '【驱赶观测】单人呐喊，强度约 0.35。',
+        '声浪向四周扩散，距离有限。若有几人齐喊，效果当更强。'
+      ];
+    } else {
+      lines = [
+        '你深吸一口气，朝着兽群可能在的方向大吼一声——声音在荒原上飘出去，惊起了几只草虫。',
+        '单人喊声势薄，要是有几个人一齐喊，恐怕才能惊得动大家伙。'
+      ];
+    }
+  }
+
+  return {
+    ok: true,
+    action: 'scout',
+    title,
+    lines,
+    stampede: stampedeResult,
+    pitEvents: pitEvents.length ? pitEvents : undefined,
+    ...observe(playerId)
+  };
+}
+
+// ============ 兽群陷坑碰撞检测（全局）============
+// 汇总所有玩家的陷坑 mark，检查所有兽群是否踩中
+function checkHerdPitCollisions() {
+  const events = [];
+  // 共享物理层：猎象陷坑世界共享——离线造坑者的坑仍在层内，照样能被象群触发
+  const allPits = traps.allTraps()
+    .filter(t => t.type === 'big_pit')
+    .map(t => ({ ...t }));
+  if (!allPits.length) return events;
+
+  // 检查每个兽群
+  const herds = fauna.state.herds;
+  for (const h of herds) {
+    const collisions = fauna.checkPitCollisions(h, allPits);
+    for (const c of collisions) {
+      // roll 落坑概率
+      if (Math.random() > c.chance) continue;
+      // 落坑！生成被困个体
+      const pit = c.pit;
+      const victim = fauna.trapFromHerd(h, pit, c.impact);
+      const ev = {
+        id: `pitfall_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        herdId: h.id,
+        herdName: h.name,
+        herdKind: h.kind,
+        pitId: pit.id,
+        pitOwnerId: pit.ownerId,
+        pitOwnerName: pit.ownerName,
+        x: pit.x, y: pit.y,
+        impact: c.impact,
+        victimId: victim.id,
+        victimDescription: victim.description,
+        timestamp: Date.now()
+      };
+      events.push(ev);
+      // 触发即报废：从共享物理层移除，并同步删 owner 私有 mark（owner 离线则只删共享层）
+      traps.removeTrap(pit.id);
+      const owner = state.players.get(pit.ownerId);
+      if (owner && owner.marks && owner.marks.confirmed) {
+        owner.marks.confirmed = owner.marks.confirmed.filter(m => m.id !== pit.id);
+        savePlayer(owner);
+      }
+    }
+  }
+  return events;
+}
+
+// ============ 查看陷坑（靠近观察被困巨兽）============
+// 玩家靠近陷坑查看，有被甩伤风险（取决于被困个体的阶段）
+// 双档文案：scout 给原始观测记录，member 给直白感受
+function checkPitCmd(playerId) {
+  const player = state.players.get(playerId);
+  if (player.task && player.task.status === 'moving') {
+    return { ok: false, error: '你还在赶路，先停下来再看坑。' };
+  }
+  // 象群威胁：坑边有象群在救援，不能贸然靠近
+  const threat = fauna.herdThreatAt(player.x, player.y, 25);
+  if (threat.dangerous) {
+    const modeText = threat.mode === 'rescuing' ? '正围着坑救援' : '离得太近';
+    return {
+      ok: false,
+      error: `不行——象群${modeText}，你这时候凑过去就是送命。先把它们赶开再说。`
+    };
+  }
+  // 找附近的被困个体（20px 内）
+  const nearby = fauna.getTrappedNearby(player.x, player.y, 20);
+  if (!nearby.length) {
+    // 也看看有没有空坑（已触发但死了/逃了的）
+    const allPits = [];
+    for (const [pid, p] of state.players) {
+      if (p.marks && p.marks.confirmed) {
+        for (const m of p.marks.confirmed) {
+          if (m.name === '猎象陷坑') allPits.push(m);
+        }
+      }
+    }
+    const closePit = allPits.find(m =>
+      explore.distancePx(player.x, player.y, m.x, m.y) <= 20
+    );
+    if (closePit) {
+      return {
+        ok: true, action: 'scout',
+        title: '【空坑】',
+        lines: ['你走到坑边往下看——坑里空荡荡的，壁上留着几道长鼻刮过的深痕，不知道是逃了还是已经被拖走了。'],
+        ...observe(playerId)
+      };
+    }
+    return { ok: false, error: '附近没看到什么陷坑——先四处找找，或者问问挖坑的族人。' };
+  }
+
+  const victim = nearby[0]; // 只看最近的
+  const isScout = player.role === 'scout';
+
+  // 先做风险判定（靠近过程）
+  const risk = fauna.approachRisk(victim, player.life);
+  savePlayer(player);
+
+  let lines = [];
+  // 风险结果
+  if (!risk.safe) {
+    lines.push(risk.reason);
+    lines.push(`你受了伤，退了回来。`);
+  } else if (risk.reason) {
+    lines.push(risk.reason);
+  }
+
+  // 如果受伤了，不给完整观察（只看到一眼）
+  if (!risk.safe) {
+    return {
+      ok: true, action: 'scout',
+      title: '【陷坑】',
+      lines,
+      ...observe(playerId)
+    };
+  }
+
+  // 完整观察（双档）
+  const stageZh = fauna.stageName(victim.stage);
+  const hoursTrapped = Math.floor((Date.now() - victim.trappedAt) / 3600000);
+
+  if (isScout) {
+    lines = [
+      ...lines,
+      '【陷坑观测记录】',
+      `个体：${victim.description}`,
+      `落坑方式：${victim.impact === 'direct' ? '正面踏空，直坠坑底' : '踩塌坑沿，侧身滑落'}`,
+      `受困时长：约 ${hoursTrapped} 小时`,
+      `阶段：${stageZh}期`,
+      `体力评估：${victim.strength > 70 ? '尚足' : (victim.strength > 30 ? '衰减中' : '极弱')}（${Math.round(victim.strength)}/100）`,
+      `状态：${victim.health > 70 ? '外伤轻微' : (victim.health > 30 ? '有明显外伤' : '伤势颇重')}`,
+      `坑主：${victim.pitOwnerName}`
+    ];
+    // 救援状态
+    const herd = fauna.state.herds.find(h => h.id === victim.herdId);
+    const herdDist = herd ? Math.round(explore.distancePx(player.x, player.y, herd.x, herd.y)) : null;
+    if (victim.rescueProgress > 0) {
+      lines.push(`救援进度：${Math.round(victim.rescueProgress)}%（象群推土填坑）`);
+    }
+    if (victim.deterUntil > Date.now()) {
+      const remainMin = Math.ceil((victim.deterUntil - Date.now()) / 60000);
+      lines.push(`逼退状态：象群被惊走，约 ${remainMin} 分钟后可能回来`);
+    } else if (herd && herd.mode === 'rescuing') {
+      lines.push('> 象群正在救援！需先驱赶（呐喊/滚石）逼退再动手。');
+    }
+    if (victim.stage === 'angry') {
+      lines.push('> 愤怒期不可近身，象鼻横扫范围大，需等其力竭。');
+    } else if (victim.stage === 'exhausted') {
+      lines.push('> 疲惫期反应迟缓，可接近但仍有风险。刺杀需利器。');
+    } else {
+      lines.push('> 绝望期奄奄一息，可安全接近收尾。');
+    }
+  } else {
+    const stageDesc = {
+      angry: '正发着狂——长鼻子乱甩、四蹄乱蹬，坑壁的土簌簌往下掉。你离得远远的都能感觉到地面在颤。',
+      exhausted: '已经没力气闹腾了——趴在坑底喘粗气，偶尔抬抬头，眼睛里满是疲惫。',
+      dying: '躺在坑底一动不动，只有腹部还在微微起伏。看样子撑不了多久了。'
+    };
+    lines = [
+      ...lines,
+      `坑里困着${victim.description}。`,
+      stageDesc[victim.stage] || '',
+      `已经困了大约 ${hoursTrapped} 个时辰。`
+    ];
+    // 象群救援提示（member 视角只给直白警告）
+    const herdM = fauna.state.herds.find(h => h.id === victim.herdId);
+    if (herdM && herdM.mode === 'rescuing' && victim.deterUntil <= Date.now()) {
+      lines.push('象群就在坑边，正围着它打转——好像在想办法把它救出来。这时候别凑太近。');
+    } else if (victim.rescueProgress > 20) {
+      lines.push('坑壁上的土簌簌往下掉，坑口好像比之前浅了些——象群在填土。');
+    }
+  }
+
+  return {
+    ok: true,
+    action: 'scout',
+    title: '【陷坑】',
+    lines,
+    ...observe(playerId)
+  };
+}
+
+// ============ 刺杀（困兽收尾，需石矛）============
+// 玩家靠近陷坑，用石矛刺杀被困巨兽
+// target: 'belly' (腹) / 'tendon' (肌腱) / 'armpit' (腋下) / 'auto' (自动选)
+function spearKillCmd(playerId, target) {
+  const player = state.players.get(playerId);
+  if (player.task && player.task.status === 'moving') {
+    return { ok: false, error: '你还在赶路，先停下来再动手。' };
+  }
+  // 象群威胁：有象群在附近就不能靠近刺杀
+  const threat = fauna.herdThreatAt(player.x, player.y, 25);
+  if (threat.dangerous) {
+    const modeText = threat.mode === 'rescuing' ? '正围着坑救援' : '离得太近';
+    return {
+      ok: false,
+      error: `象群${modeText}——这时候凑上去动刀子，不是你捅它，是它踩你。先把它们赶开。`
+    };
+  }
+  // 找最近的被困个体
+  const nearby = fauna.getTrappedNearby(player.x, player.y, 20);
+  if (!nearby.length) {
+    return { ok: false, error: '附近没看到什么困在坑里的家伙——先找个陷坑去。' };
+  }
+  const victim = nearby[0];
+
+  // 有石矛吗？
+  const spear = (player.inventory || []).find(i => i && i.type === 'stone_spear');
+  if (!spear) {
+    return { ok: false, error: '你手里没有石矛——空手去捅巨兽跟送死没两样。先打一把石矛再来。' };
+  }
+  const spearQ = spear.quality || 'fair';
+
+  // 自动选择：疲惫期先扎肌腱降体力，绝望期直接捅腋下致命
+  if (target === 'auto') {
+    if (victim.stage === 'dying') target = 'armpit';
+    else if (victim.stage === 'exhausted') target = 'tendon';
+    else target = 'tendon'; // 愤怒期只有肌腱有极低概率
+  }
+
+  const tInfo = fauna.SPEAR_TARGETS[target];
+  if (!tInfo) return { ok: false, error: '你不知道该往哪儿扎。' };
+
+  // 先做靠近风险（愤怒期靠近就可能被抽）
+  const isScout = player.role === 'scout';
+  let preLines = [];
+  const approachRisk = fauna.approachRisk(victim, player.life);
+  if (!approachRisk.safe) {
+    // 靠近受伤了，但玩家坚持要刺 → 扣血 + 降低命中
+    preLines.push(approachRisk.reason);
+    preLines.push('你咬着牙，攥紧石矛，硬着头皮凑上去。');
+  } else if (approachRisk.reason) {
+    preLines.push(approachRisk.reason);
+  }
+
+  // 执行刺杀
+  const result = fauna.attemptSpear(victim, target, spearQ);
+
+  // 反扑伤害（叠加到 approachRisk 伤害上）
+  if (result.counterAttack) {
+    life.refresh(player.life, { night: explore.isNight(), inShelter: inCave(player.x, player.y) });
+    player.life.health = Math.max(0, player.life.health - result.counterDamage);
+  }
+
+  // 组装文案
+  const lines = [...preLines];
+
+  if (!result.hit && result.counterAttack && !preLines.length) {
+    // 纯被打，还没刺到
+    lines.push(result.reason);
+    lines.push(`你受了伤，赶紧退了回来。`);
+    savePlayer(player);
+    return {
+      ok: true, action: 'scout',
+      title: '【刺杀失败】',
+      lines,
+      ...observe(playerId)
+    };
+  }
+
+  if (!result.hit) {
+    lines.push(result.reason);
+    lines.push('矛尖偏了，它还活着。你退了回来，喘着粗气。');
+  } else if (result.hit && !result.killed) {
+    lines.push(`矛尖狠狠扎了进去——扎在${tInfo.label}上，它痛得嘶吼一声，血顺着矛杆往下淌。`);
+    if (result.debuff) {
+      lines.push('它后腿一软，挣扎的力道明显弱了下去——肌腱断了。');
+    }
+    if (result.counterAttack) {
+      lines.push(`它临死反扑，${victim.stage === 'angry' ? '象鼻横扫' : '头猛地一甩'}，你被撞得连退几步。`);
+    }
+    lines.push('它还在喘气，没死透。');
+  } else if (result.killed) {
+    // 成功击杀！
+    lines.push(`你把石矛狠狠扎进它的${tInfo.label}——`);
+    lines.push('它浑身一僵，长鼻猛地向上一扬，发出一声沉闷的低吼，然后重重塌进坑里，尘土飞扬。');
+    lines.push('不动了。');
+
+    // 肉料结算
+    const meatPortions = fauna.estimateMeat(victim, target);
+    const meatLabel = victim.kind === 'mammoth' ? '猛犸肉' : '兽肉';
+    const beforeMeat = bagFoodPortions(player);
+    const canCarry = Math.max(0, BAG_FOOD_CAP - beforeMeat);
+    const actualMeat = Math.min(meatPortions, canCarry);
+    if (actualMeat > 0) {
+      addFoodToBag(player, 'meat', meatLabel, actualMeat);
+      lines.push(`你割了 ${actualMeat} 份${meatLabel}收进皮囊。`);
+      if (actualMeat < meatPortions) {
+        lines.push(`皮袋装不下了，还剩 ${meatPortions - actualMeat} 份扔在坑边——回头叫族人来搬。`);
+      }
+    } else {
+      lines.push('你皮囊已经塞满了，一块肉也带不走——先回去叫人。');
+    }
+
+    // 生态：狩猎成功 +1 压力
+    try { ecology.onHuntSuccess(); } catch (e) {}
+
+    // 全族公告
+    const notice = {
+      type: 'hunt_success',
+      text: `【猎有所获】${player.name}在陷坑里放倒了一头${victim.description}——族里又能多撑几日了。`,
+      ts: Date.now(),
+      hunter: player.name,
+      victimDesc: victim.description
+    };
+    savePlayer(player);
+    return {
+      ok: true,
+      action: 'scout',
+      title: '【猎杀成功】',
+      lines,
+      worldNotice: notice,
+      meat: { kind: 'meat', label: meatLabel, portions: actualMeat },
+      ...observe(playerId)
+    };
+  }
+
+  savePlayer(player);
+  return {
+    ok: true,
+    action: 'scout',
+    title: '【刺杀】',
+    lines,
+    ...observe(playerId)
+  };
+}
+
 module.exports = {
   init,
   state,
@@ -2036,11 +2922,14 @@ module.exports = {
   getShelter: () => state.shelter,
   enterWorld, leaveWorld, observe,
   command, confirmEvent, cancelTask,
-  tickTasks, tickCaretaker, tickLife, nightPatrol, advanceResources, flushOnlinePlayers,
+  tickTasks, tickCaretaker, tickLife, finalizeDeath, nightPatrol, advanceResources, flushOnlinePlayers,
   tickTracking: (players) => tracking.tickTracking(players),
   applyTrackingEvent,
   tickConstruction: (players) => construction.tickConstruction(players),
   applyConstructionEvent: (ev) => construction.applyConstructionEvent(ev),
+  tickDeadfall: (players) => trapTrigger.tickDeadfall(players, state.resources),
+  tickTrapped: () => fauna.tickTrapped(),
+  checkHerdPitCollisions,
   appendLog, readLogFile,
   describeFoodState,
   saveResources, savePlayer,

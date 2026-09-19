@@ -19,7 +19,9 @@ console.log('== 长期弃养（非托管/洞外/无食水）→ 必死 ==');
 let a = life.createLifeState({ startAgeMs: 30 * Y });
 a.inShelter = false;
 life.tickLife(a, 3 * 24 * 3600 * 1000, { night: false });
-ok(a.dead === true, '弃养 3 天 → 死亡（cause=' + a.deathCause + '）');
+ok(a.wounded === true && !a.dead, '弃养 3 天 → 进入濒死窗口（不再立即判死）');
+life.tickLife(a, 4 * 3600 * 1000, { night: false }); // 窗口再拖 4 小时仍无人救
+ok(a.dead === true, '再拖 4 小时无人救 → 死亡（cause=' + a.deathCause + '）');
 ok(['starvation', 'dehydration', 'exposure', 'exhaustion', 'illness'].includes(a.deathCause), '死因已判定：' + a.deathCause);
 
 console.log('== 保命托管（hosted+洞内）→ 不致死 ==');
@@ -51,11 +53,14 @@ ok(c.sleep > 80, '洞内 8 小时睡眠恢复：' + c.sleep.toFixed(1));
 console.log('== 寿终（old_age）==');
 let d = life.createLifeState({ startAgeMs: life.MAX_LIFE_MS + 1000 });
 life.tickLife(d, 60000, { night: false });
-ok(d.dead === true && d.deathCause === 'old_age', '超寿限 tick → 寿终（' + d.deathCause + '）');
+ok(d.wounded === true && !d.dead, '超寿限先入濒死（未立即死）');
+life.tickLife(d, 3 * 3600 * 1000, { night: false }); // 寿终窗口耗尽
+ok(d.dead === true && d.deathCause === 'old_age', '窗口耗尽 → 寿终（' + d.deathCause + '）');
 
 console.log('== 死亡后冻结（不再推进年龄）==');
 let e = life.createLifeState({ startAgeMs: life.MAX_LIFE_MS + 1000 });
 life.tickLife(e, 60000, {});
+life.tickLife(e, 3 * 3600 * 1000, {}); // 窗口耗尽才真死
 const ageAfter = e.ageMs;
 life.tickLife(e, 60000, {});
 ok(e.ageMs === ageAfter, '死亡后 ageMs 冻结：' + e.ageMs);

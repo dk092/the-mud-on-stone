@@ -44,6 +44,19 @@ const HEALTH_DRAIN_ILLNESS = 0.04;    // 染病
 const HEALTH_RECOVER = 0.1;           // 各项良好时每分钟恢复
 const ILLNESS_CHANCE_PER_MIN = 0.0005; // 露天受冻时每分钟染病概率
 
+// ============ 非即时死亡：濒死（wounded）窗口 ============
+// health 见底不立即死，而是进入"濒死"态：一段真实时间内按伤口恶化，
+// 期间回洞烤火+进食饮水+歇息可被救回；窗口耗尽才真死。
+// woundProgress ∈ [0,1]：0=刚倒下还能救，1=撒手人寰。
+const WOUND_WORSEN_PER_MIN = 1 / 180;   // 无人照看时每分钟恶化（约 3 小时拖到断气）
+const WOUND_HEAL_PER_MIN = 1 / 40;      // 妥善照看（洞内+饱+润+眠）每分钟好转
+const WOUND_GRAVE_MUL = 2.5;            // 重伤（被人所伤）恶化得更快
+const WOUND_EXPOSURE_MUL = 1.5;         // 露天受冻再加快恶化
+const WOUND_RECOVER_HEALTH = 20;        // 救回后把健康抬到至少这么多
+// 各入口初始 woundProgress：自然衰竭偏轻（0.25，约 2.25h 无人理才死），重伤偏重（0.55）
+const WOUND_START_NATURAL = 0.25;
+const WOUND_START_GRAVE = 0.55;
+
 // 年龄 / 生命周期（纯 1:1 真实时间；不生小孩→无 infant 出生，仅供调试）
 const YEAR_MS = 365 * 24 * 3600 * 1000;
 const AGE_YOUTH = 12 * YEAR_MS;
@@ -114,7 +127,8 @@ function deathText(cause) {
     exposure: '族人冻僵在寒风里，再没能暖回来。',
     exhaustion: '族人累垮了身子，再没醒来。',
     illness: '族人的风寒转为沉疴，撒手去了。',
-    old_age: '族人走完了漫长的一生，安眠在荒原。'
+    old_age: '族人走完了漫长的一生，安眠在荒原。',
+    wound: '族人被人放倒在血泊里，再没能站起来。'
   }[cause] || '族人长眠于荒原。';
 }
 
@@ -139,7 +153,14 @@ function createLifeState(opts = {}) {
     health: 100,                  // 健康（0-100，归零=死亡）
     illness: false,               // 是否染病
     dead: false,                  // 是否已死亡（终态）
-    deathCause: null,             // 'starvation'|'dehydration'|'exposure'|'exhaustion'|'illness'|'old_age'
+    deathCause: null,             // 'starvation'|'dehydration'|'exposure'|'exhaustion'|'illness'|'old_age'|'wound'
+    // —— 非即时死亡：濒死（wounded）态 ——
+    wounded: false,               // 是否正处于濒死窗口（health 见底但未咽气）
+    woundSince: null,            // 倒下时刻（Date.now()）
+    woundCause: null,             // 濒死起因（与 deathCause 同表；无人救治时落定成死因）
+    woundSeverity: null,          // 'natural' | 'light' | 'grave'
+    woundSource: null,            // 被谁所伤（sourceName；自然衰竭为 null）
+    woundProgress: 0,             // 0~1，1 即死
     // 育婴式生存日志：记录进食/饮水/疲劳/告警等事件（上限滚动）
     // v1 由规则模板写入；v2 可由真实 AI 托管写入
     lifeLog: []
@@ -160,6 +181,47 @@ function recordLifeEvent(life, type, desc) {
   if (!Array.isArray(life.lifeLog)) life.lifeLog = [];
   life.lifeLog.push({ ts: Date.now(), type, desc });
   if (life.lifeLog.length > LIFE_LOG_CAP) life.lifeLog.shift();
+}
+
+/**
+ * 让一个活人跌进濒死窗口（health 见底的自然衰竭 / 被人所伤，都走这里）。
+ * @param {object} life
+ * @param {string} cause 与 deathCause 同表
+ * @param {object} [opts] { severity:'natural'|'light'|'grave', sourceName:string|null }
+ */
+function enterWounded(life, cause, opts = {}) {
+  if (!life || life.dead || life.wounded) return false;
+  const severity = opts.severity || 'natural';
+  life.wounded = true;
+  life.woundSince = Date.now();
+  life.woundCause = cause;
+  life.woundSeverity = severity;
+  life.woundSource = opts.sourceName || null;
+  life.woundProgress = severity === 'grave' ? WOUND_START_GRAVE : WOUND_START_NATURAL;
+  recordLifeEvent(life, 'warning',
+    opts.sourceName
+      ? `族人被${opts.sourceName}伤了，倒在地上，血流不止。`
+      : '族人撑不住了，倒在地上，气息渐渐弱下去。');
+  return true;
+}
+
+/**
+ * 濒死预兆双档文案：member 直白警告；scout 给原始伤口观测（不暴露数值）。
+ * @param {object} life
+ * @param {boolean} isScout
+ */
+function woundPremonition(life, isScout) {
+  if (!life || !life.wounded) return null;
+  if (isScout) {
+    // 追踪者的原始观测：伤在哪、怎么个渗法
+    if (life.woundCause === 'wound') {
+      return life.woundSource
+        ? `伤在肋侧，血浸透了皮甲，${life.woundSource}那一击又沉又准——再走下去就要脱力，得有人把你拖回火堆。`
+        : `创口在后腰，血渗过皮甲，再走就要脱力。`;
+    }
+    return `气息浮在胸口，脉象虚得像风里的火星。身子不进洞、口腹不添东西，这口气撑不到天亮。`;
+  }
+  return '你眼前阵阵发黑，伤口还在冒热乎气，得找地方躺下——回洞烤火、吃口东西，兴许还能缓过来。';
 }
 
 /**
@@ -195,6 +257,8 @@ function tickLife(life, deltaMs, opts = {}) {
   if (!life) return {};
   if (life.dead) return { died: false };
   const now = Date.now();
+  // 托管中处于濒死：冻结伤口（不恶化 / 不痊愈 / 不致死），等本人回来亲手救
+  if (life.wounded && opts.hosted) { life.lastTick = now; return { died: false, wounded: true }; }
   const dt = typeof deltaMs === 'number' ? deltaMs : (now - (life.lastTick || now));
   if (dt <= 0) return {};
   const minutes = dt / 60000;
@@ -270,19 +334,46 @@ function tickLife(life, deltaMs, opts = {}) {
     life.health = Math.max(0, Math.min(100, life.health - drain * minutes + recover * minutes));
   }
 
-  // —— 死亡判定（终态；托管保命模式绝不致死）——
+  // —— 濒死窗口：恶化 or 救治；窗口耗尽才真死（托管保命模式绝不走到这一步）——
   let died = false;
-  if (!hosted && !life.dead && (life.health <= 0 || life.ageMs >= MAX_LIFE_MS)) {
-    life.dead = true;
-    life.stage = 'dead';
-    life.deathCause = life.ageMs >= MAX_LIFE_MS ? 'old_age'
+  if (!hosted && life.wounded && !life.dead) {
+    // 妥善救治：回洞烤火 + 吃得饱 + 喝得润 + 睡得着
+    const wellCared = life.inShelter && life.hunger > 40 && life.thirst > 40 && life.sleep > 40;
+    if (wellCared) {
+      life.woundProgress = Math.max(0, life.woundProgress - WOUND_HEAL_PER_MIN * minutes);
+      if (life.woundProgress <= 0) {
+        const cause = life.woundCause;
+        life.wounded = false; life.woundSince = null; life.woundCause = null;
+        life.woundSeverity = null; life.woundSource = null; life.woundProgress = 0;
+        life.health = Math.max(life.health, WOUND_RECOVER_HEALTH);
+        recordLifeEvent(life, 'event', cause === 'wound'
+          ? '你被人搀回洞子，伤口好歹止住了血，又缓过一口气来。'
+          : '你被人搀回洞子，烤着火啃了几口干肉，又缓过一口气来。');
+      }
+    } else {
+      const sevMul = life.woundSeverity === 'grave' ? WOUND_GRAVE_MUL : 1;
+      let worsen = WOUND_WORSEN_PER_MIN * sevMul * minutes;
+      if (life.temperature <= 30 && !life.inShelter) worsen *= WOUND_EXPOSURE_MUL;
+      life.woundProgress = Math.min(1, life.woundProgress + worsen);
+      if (life.woundProgress >= 1) {
+        life.dead = true;
+        life.stage = 'dead';
+        life.deathCause = life.woundCause || 'starvation';
+        recordLifeEvent(life, 'warning', deathText(life.deathCause));
+        died = true;
+      }
+    }
+  }
+
+  // —— health 见底 / 寿尽：不立即死，先跌进濒死窗口（给人救的机会）——
+  if (!hosted && !life.dead && !life.wounded && (life.health <= 0 || life.ageMs >= MAX_LIFE_MS)) {
+    const cause = life.ageMs >= MAX_LIFE_MS ? 'old_age'
       : (life.hunger < 10 ? 'starvation'
         : life.thirst < 10 ? 'dehydration'
         : (life.temperature <= 30 && !life.inShelter) ? 'exposure'
         : life.sleep < 10 ? 'exhaustion'
         : life.illness ? 'illness' : 'starvation');
-    recordLifeEvent(life, 'warning', deathText(life.deathCause));
-    died = true;
+    enterWounded(life, cause, { severity: cause === 'old_age' ? 'light' : 'natural' });
   }
 
   // 跨入极差状态时记录育婴告警（只在跨越阈值时记一次）
@@ -478,6 +569,7 @@ function describeLife(life) {
     hunger, thirst, fatigue, temperature, stage, sleep, health,
     illness: !!life.illness,
     dead: false,
+    wounded: !!life.wounded,
     overall,
     inShelter: !!life.inShelter,
     shelterText: life.inShelter ? '岩洞庇护区内' : '荒原露天'
@@ -681,6 +773,8 @@ module.exports = {
   getHuntDebuff,
   isStartleFumble,
   recordLifeEvent,
+  enterWounded,
+  woundPremonition,
   snapshot,
   generateBriefing,
   formatDuration,
@@ -710,5 +804,12 @@ module.exports = {
   SATIETY_MAX,
   SATIETY_DECAY_PER_MIN,
   FOODS,
-  BERRY_POISON_CHANCE
+  BERRY_POISON_CHANCE,
+  // 濒死窗口常量（供测试）
+  WOUND_WORSEN_PER_MIN,
+  WOUND_HEAL_PER_MIN,
+  WOUND_GRAVE_MUL,
+  WOUND_EXPOSURE_MUL,
+  WOUND_START_NATURAL,
+  WOUND_START_GRAVE
 };

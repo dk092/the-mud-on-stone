@@ -12,6 +12,8 @@ const world = require('./world');
 const fauna = require('./fauna');
 const life = require('./life');
 const explore = require('./explore');
+const tutorial = require('./tutorial');
+const identities = require('./identities');
 
 // ============ 应用初始化 ============
 const app = express();
@@ -102,15 +104,59 @@ app.get('/api/seed', (_req, res) => {
 io.on('connection', (socket) => {
   console.log(`[+] ${socket.id} 已连接`);
 
-  // 进入世界：建立角色 / 角色回归（playerId 由客户端 localStorage 持久化）
-  socket.on('player:enter', ({ playerId, name, role } = {}, ack) => {
-    const result = world.enterWorld(socket, { playerId, name, role });
+  // 身份认领：client 连上后 emit { token|null }；server 查/建身份，回活角色与已故名录
+  socket.on('identity:claim', ({ token } = {}, ack) => {
+    const rec = identities.claimIdentity(token);
+    let living = null;
+    if (rec.living) {
+      const p = world.state.players.get(rec.living)
+        || (loadPlayerSafe(rec.living));
+      if (p && p.life && !p.life.dead) {
+        living = {
+          id: p.id, name: p.name, role: p.role,
+          age: Math.floor((p.life.ageMs || 0) / life.YEAR_MS),
+          note: p.life.wounded ? '气息奄奄，正在荒原上等你回去救' : (p.online ? '在荒原上' : '在族中托管')
+        };
+      } else {
+        // 活角色指针已失效：复位
+        identities.clearCharacter(rec.token, null);
+      }
+    }
+    if (typeof ack === 'function') ack({
+      ok: true, token: rec.token, living,
+      deceased: rec.deceased.map(d => ({ name: d.name, role: d.role, epitaph: d.epitaph, diedAt: d.diedAt }))
+    });
+  });
+
+  // 进入世界：建立角色 / 角色回归（playerId 由客户端 localStorage 持久化；新建走 token）
+  socket.on('player:enter', ({ playerId, name, role, token } = {}, ack) => {
+    const result = world.enterWorld(socket, { playerId, name, role, token });
     if (!result.ok) {
       if (typeof ack === 'function') ack(result);
       return;
     }
     socket.data.playerId = result.player.id;
     socket.join('world');
+    // 新玩家：初始化新手引导
+    if (result.isNew) {
+      const p = world.state.players.get(result.player.id);
+      p.tutorial = tutorial.initTutorial();
+      world.savePlayer(p);
+      socket.emit('tutorial:update', {
+        finished: false,
+        currentStep: tutorial.getCurrentStep(p.tutorial),
+        rewardText: '',
+        completedSteps: p.tutorial.completedSteps
+      });
+    } else if (result.player.tutorial && !result.player.tutorial.finished) {
+      // 老玩家回归且引导未完成：继续显示
+      socket.emit('tutorial:update', {
+        finished: false,
+        currentStep: tutorial.getCurrentStep(result.player.tutorial),
+        rewardText: '',
+        completedSteps: result.player.tutorial.completedSteps
+      });
+    }
     // 推送角色信息（含持久化 id，客户端存 localStorage）
     socket.emit('player:you', { ...result.player, shelter: world.getShelter() });
     // 初始 / 回归可视范围报告（含生存状态与经验地图）
@@ -137,6 +183,23 @@ io.on('connection', (socket) => {
       return;
     }
     const result = world.command(playerId, text);
+
+    // 新手引导：指令后检查是否推进进度
+    const player = world.state.players.get(playerId);
+    if (player && player.tutorial && !player.tutorial.finished) {
+      const tutResult = tutorial.onCommand(player.tutorial, text);
+      if (tutResult.advanced) {
+        world.savePlayer(player);
+        // 推送更新
+        socket.emit('tutorial:update', {
+          finished: tutResult.completed,
+          currentStep: tutResult.step,
+          rewardText: tutResult.rewardText,
+          completedSteps: player.tutorial.completedSteps
+        });
+      }
+    }
+
     if (result.report) socket.emit('world:report', { ...result.report, life: result.life, marks: result.marks, shelter: world.getShelter() });
     if (result.help) socket.emit('world:help', result.help);
     if (result.message) { socket.emit('world:message', { text: result.message }); world.appendLog(playerId, 'online', result.message); }
@@ -147,6 +210,21 @@ io.on('connection', (socket) => {
     if (result.action === 'task_started') socket.emit('world:task_started', { task: result.task });
     // 聊天广播：说者本人也会收到自己的话（统一呈现）
     if (result.action === 'chat') io.emit('world:chat', result.chat);
+    // 世界级公告（如投放滚石的轰鸣）：全体在线族人都能听到
+    if (result.worldNotice) io.emit('world:notice', result.worldNotice);
+    // 落坑事件（兽群踩进陷坑）：全族广播 + 编年史接入
+    if (result.pitEvents && result.pitEvents.length) {
+      for (const pe of result.pitEvents) {
+        const notice = {
+          type: 'pitfall',
+          text: `【轰隆巨响】${pe.herdName}中${pe.victimDescription || '一头'}${pe.impact === 'direct' ? '直直踩进了' : '脚下一滑，跌进了'}${pe.pitOwnerName}挖的陷坑！挣扎着、嘶吼着，却越陷越深。`,
+          pitId: pe.pitId,
+          herdId: pe.herdId,
+          ts: pe.timestamp
+        };
+        io.emit('world:notice', notice);
+      }
+    }
     if (result.action === 'harvest' || result.action === 'drink' || result.action === 'record' || result.action === 'fish' || result.action === 'search') {
       io.emit('world:roster', roster());
     }
@@ -187,6 +265,15 @@ io.on('connection', (socket) => {
   });
 });
 
+
+// 兜底：身份指向的活角色若不在内存，从存档读出来供 claim 摘要
+function loadPlayerSafe(id) {
+  try {
+    const f = require('path').join(__dirname, '.data', 'world', 'players', id.replace(/[^a-zA-Z0-9_-]/g, '') + '.json');
+    if (!require('fs').existsSync(f)) return null;
+    return JSON.parse(require('fs').readFileSync(f, 'utf8'));
+  } catch (e) { return null; }
+}
 function roster() {
   return [...world.state.players.values()].map(p => ({
     id: p.id, name: p.name, role: p.role,
@@ -229,6 +316,12 @@ setInterval(() => {
     world.applyConstructionEvent(ev);
     if (ev.player.socket) ev.player.socket.emit('world:scout', { title: ev.title || '', lines: ev.lines || [ev.text] });
   }
+  // 落石陷阱被动触发：小兽路过才响，事件只发给建造者本人
+  for (const ev of world.tickDeadfall([...world.state.players.values()])) {
+    if (ev.player && ev.player.socket) ev.player.socket.emit('world:scout', { title: ev.title || '', lines: ev.lines || [] });
+  }
+  // 被困个体阶段推进（愤怒→疲惫→绝望）
+  world.tickTrapped();
   // 托管角色位置持续变化，广播全员（含在线/离线状态）
   io.emit('world:roster', roster());
 }, 5000);
@@ -247,6 +340,17 @@ setInterval(() => {
 let lastNightState = null;
 setInterval(() => {
   world.advanceResources(Date.now(), false);
+  // 被动大陷坑周期检测：兽群路过才可能踩中（不路过永不触发）；落坑事件全族广播
+  try {
+    const pitEvts = (world.checkHerdPitCollisions && world.checkHerdPitCollisions()) || [];
+    for (const pe of pitEvts) {
+      io.emit('world:notice', {
+        type: 'pitfall',
+        text: `【轰隆巨响】${pe.herdName}中${pe.victimDescription || '一头'}${pe.impact === 'direct' ? '直直踩进了' : '脚下一滑，跌进了'}${pe.pitOwnerName}挖的陷坑！挣扎着、嘶吼着，却越陷越深。`,
+        pitId: pe.pitId, herdId: pe.herdId, ts: pe.timestamp
+      });
+    }
+  } catch (e) {}
   fauna.tick(Date.now(), [...world.state.players.values()]);
   // 洞狼夜间警戒事件（文字事件，需玩家决断）
   for (const hit of world.nightPatrol()) {

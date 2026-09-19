@@ -2,7 +2,9 @@
 // 一切交互通过文字指令；Canvas 仅显示玩家自己记录过的地标，未探索皆为黑暗
 
 let socket = null;
-let playerId = localStorage.getItem('mud_player_id') || null;
+let playerId = localStorage.getItem('mud_player_id') || null;   // 兼容老玩家（旧键）
+let identityToken = localStorage.getItem('mud_identity_token') || null; // 新身份令牌（新流程以此为准）
+let currentLiving = null;   // identity:claim 返回的活角色（用于"回到荒原"）
 let me = null;                       // 当前角色（含 marks）
 let ecologyMood = null;
 
@@ -13,10 +15,17 @@ const els = {
   statusText: $('status-text'),
   ecologyMood: $('ecology-mood'),
   loginOverlay: $('login-overlay'),
+  createOverlay: $('create-overlay'),
   playerName: $('player-name'),
-  playerRole: $('player-role'),
   btnEnter: $('btn-enter'),
+  btnResume: $('btn-resume'),
   loginError: $('login-error'),
+  createError: $('create-error'),
+  loginName: $('login-name'),
+  loginRole: $('login-role'),
+  loginNote: $('login-note'),
+  loginAge: $('login-age'),
+  deceasedList: $('deceased-list'),
   lifeStatus: $('life-status'),
   lifeOverall: $('life-overall'),
   lifeHunger: $('life-hunger'),
@@ -298,14 +307,25 @@ function connect() {
   socket.on('connect', () => {
     els.statusLed.className = 'status-led online';
     els.statusText.textContent = '已连接';
-    // 自动回归已有角色
-    if (playerId) {
+    // 断线重连且已在世：静默续接，不重新弹遮罩
+    if (me) {
+      if (playerId) socket.emit('player:enter', { playerId });
+      return;
+    }
+    // 新流程：连上即读身份令牌，claim 后由 ack 决定走登录或创建
+    if (identityToken) {
+      claimIdentity(identityToken);
+    } else if (playerId) {
+      // 兼容老玩家：旧 localStorage.mud_player_id 直接走服务端 player:enter {playerId} 续用
       socket.emit('player:enter', { playerId }, (res) => {
         if (res && !res.ok && res.error !== '请先建立角色') {
           playerId = null;
           localStorage.removeItem('mud_player_id');
+          claimIdentity(null); // 旧角色已失效，转入新身份流程
         }
       });
+    } else {
+      claimIdentity(null);
     }
   });
 
@@ -322,6 +342,9 @@ function connect() {
       localStorage.setItem('mud_player_id', player.id);
     }
     els.loginOverlay.classList.add('hidden');
+    els.createOverlay.classList.add('hidden');
+    els.commandText.disabled = false;
+    els.btnCommand.disabled = false;
     els.playerBar.hidden = false;
     updateLife(player.life);
     if (!els.mapOverlay.hidden) drawMap();
@@ -432,11 +455,75 @@ function connect() {
     if (briefing.life) updateLife(briefing.life);
   });
 
+  // 新手引导更新
+  socket.on('tutorial:update', (tut) => {
+    if (!tut) return;
+    if (tut.finished) {
+      // 全部完成：显示完成卡片，3 秒后自动淡出
+      termAdd(`
+        <div class="tutorial-card" id="tutorial-card">
+          <div class="tutorial-header">
+            <span class="tutorial-title">引导完成</span>
+            <span class="tutorial-step-indicator">3 / 3</span>
+          </div>
+          <div class="tutorial-finish">${esc(tut.rewardText || '你已经掌握了在荒原上生存的入门之法。')}</div>
+          <div class="tutorial-progress">
+            <span class="tutorial-dot done"></span>
+            <span class="tutorial-dot done"></span>
+            <span class="tutorial-dot done"></span>
+          </div>
+        </div>`, 'tutorial');
+      // 3 秒后淡出
+      setTimeout(() => {
+        const card = document.getElementById('tutorial-card');
+        if (card) {
+          card.style.transition = 'opacity 0.8s';
+          card.style.opacity = '0';
+          setTimeout(() => { if (card.parentNode) card.parentNode.removeChild(card); }, 800);
+        }
+      }, 5000);
+      return;
+    }
+    // 当前步骤
+    const step = tut.currentStep;
+    if (!step) return;
+    const totalSteps = 3;
+    const dots = [];
+    for (let i = 1; i <= totalSteps; i++) {
+      const isDone = (tut.completedSteps || []).length >= i;
+      const isCurrent = step.step === i;
+      dots.push(`<span class="tutorial-dot ${isDone ? 'done' : ''} ${isCurrent ? 'current' : ''}"></span>`);
+    }
+    const rewardHtml = tut.rewardText
+      ? `<div class="tutorial-reward">✓ ${esc(tut.rewardText)}</div>` : '';
+    termAdd(`
+      <div class="tutorial-card" id="tutorial-card">
+        <div class="tutorial-header">
+          <span class="tutorial-title">${esc(step.title)}</span>
+          <span class="tutorial-step-indicator">${step.step} / ${totalSteps}</span>
+        </div>
+        <div class="tutorial-hint">${esc(step.hint)}</div>
+        ${rewardHtml}
+        <div class="tutorial-progress">${dots.join('')}</div>
+      </div>`, 'tutorial');
+  });
+
   // 长眠（在线角色死亡广播）
   socket.on('life:death', ({ name, cause, text }) => {
     termAdd(`<b class="death">【长眠】</b>${esc(text || (name + ' 已长眠于荒原。'))}`, 'death');
     els.commandText.disabled = true;
     els.btnCommand.disabled = true;
+  });
+
+  // 身份被清算（自己的活角色死亡）：终端打出碑文，回到创建遮罩
+  socket.on('identity:cleared', ({ epitaph, deceased }) => {
+    termAdd(`<b class="death">【长眠】</b>${esc(epitaph || '你的角色已长眠于荒原。')}`, 'death');
+    me = null;
+    playerId = null;
+    els.playerBar.hidden = true;
+    els.commandText.disabled = true;
+    els.btnCommand.disabled = true;
+    showCreate(deceased);
   });
 
   // 编年史进度
@@ -454,26 +541,102 @@ function roleName(r) {
   return { scout: '追踪者', crafter: '工匠', spearer: '矛手', leader: '首领', member: '族人' }[r] || '族人';
 }
 
-// ============ 进入世界 ============
+// ============ 身份引导：claim / 登录 / 创建 ============
+// 角色气质说明（纯文字，无数值）
+function roleNote(r) {
+  return ({
+    scout: '辨兽迹、识风向，独行于荒原边缘',
+    crafter: '打制石器、布设陷阱，以双手养族',
+    spearer: '持矛临阵，护族人于猛兽之前',
+    leader: '凭经验断方向，领族人渡难关',
+    member: '守本分、协同劳作，与众共生死'
+  })[r] || '荒原上的一个族人';
+}
+
+function claimIdentity(token) {
+  socket.emit('identity:claim', { token }, (ack) => {
+    if (!ack) { showCreate(); return; }
+    if (ack.token) {
+      identityToken = ack.token;
+      localStorage.setItem('mud_identity_token', ack.token);
+    }
+    if (ack.living) showLogin(ack.living, ack.deceased || []);
+    else showCreate(ack.deceased || []);
+  });
+}
+
+// 活角色存在 → 显示"归来"登录遮罩
+function showLogin(living, deceased) {
+  currentLiving = living;
+  els.loginName.textContent = living.name || '无名者';
+  els.loginRole.textContent = roleName(living.role);
+  els.loginNote.textContent = living.note || roleNote(living.role);
+  els.loginAge.textContent = (living.age != null ? living.age : '数');
+  renderDeceased(deceased);
+  els.loginError.hidden = true;
+  els.createOverlay.classList.add('hidden');
+  els.loginOverlay.classList.remove('hidden');
+}
+
+// 无活角色 → 显示"睁眼"创建遮罩
+function showCreate(/* deceased */) {
+  // TODO 后续接入场 CG 背景与图标动画
+  els.loginOverlay.classList.add('hidden');
+  els.createOverlay.classList.remove('hidden');
+  els.createError.hidden = true;
+}
+
+// 折叠区：列出逝者碑文
+function renderDeceased(list) {
+  const box = els.deceasedList;
+  box.innerHTML = '';
+  if (!list || !list.length) {
+    box.innerHTML = '<p class="muted">荒原上暂无碑文。</p>';
+    return;
+  }
+  for (const d of list) {
+    const div = document.createElement('div');
+    div.className = 'deceased-item';
+    const died = d.diedAt ? `<div class="muted">卒于 ${esc(d.diedAt)}</div>` : '';
+    div.innerHTML = `<span class="d-name">${esc(d.name)}</span>（${esc(roleName(d.role))}）<br/>${esc(d.epitaph || '长眠于荒原。')}${died}`;
+    box.appendChild(div);
+  }
+}
+
+// "回到荒原"：续用活角色进世界
+els.btnResume.addEventListener('click', () => {
+  if (!currentLiving) return;
+  els.loginError.hidden = true;
+  socket.emit('player:enter', { playerId: currentLiving.id }, (res) => {
+    if (res && !res.ok) {
+      els.loginError.textContent = res.error || '回到荒原失败';
+      els.loginError.hidden = false;
+    }
+  });
+});
+
+// "睁眼入世"：创建新角色进世界
 els.btnEnter.addEventListener('click', enterWorld);
 els.playerName.addEventListener('keydown', (e) => { if (e.key === 'Enter') enterWorld(); });
 
 function enterWorld() {
   const name = els.playerName.value.trim();
   if (!name) {
-    els.loginError.textContent = '先给自己起个名字。';
-    els.loginError.hidden = false;
+    els.createError.textContent = '先给自己起个名字。';
+    els.createError.hidden = false;
     return;
   }
-  els.loginError.hidden = true;
+  const roleEl = document.querySelector('input[name="player-role"]:checked');
+  const role = roleEl ? roleEl.value : 'member';
+  els.createError.hidden = true;
   socket.emit('player:enter', {
-    playerId,
+    token: identityToken,
     name,
-    role: els.playerRole.value
+    role
   }, (res) => {
     if (res && !res.ok) {
-      els.loginError.textContent = res.error || '进入失败';
-      els.loginError.hidden = false;
+      els.createError.textContent = res.error || '进入失败';
+      els.createError.hidden = false;
     }
   });
 }

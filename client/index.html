@@ -41,28 +41,42 @@
     <a class="pb-item" id="log-offline" href="#" download title="今日你下线后托管自动做的事">下载·托管记录</a>
   </div>
 
-  <!-- 建立角色遮罩 -->
-  <div class="login-overlay" id="login-overlay">
+  <!-- 身份遮罩一：续用活角色（登录）。活角色存在时显示，点"回到荒原"续进世界 -->
+  <div class="login-overlay hidden" id="login-overlay">
     <div class="login-card">
-      <h2>进入荒原</h2>
+      <h2>归来</h2>
+      <p class="muted">荒原没有忘记你。</p>
+      <p class="living-line">你是 <b id="login-name">—</b>（<span id="login-role">—</span> · <span id="login-note">—</span>），<br/>已在荒原上活了约 <b id="login-age">—</b> 年。</p>
+      <button id="btn-resume" type="button">回到荒原</button>
+      <details class="deceased-fold">
+        <summary>看看逝者</summary>
+        <div id="deceased-list" class="deceased-list"></div>
+      </details>
+      <p class="login-error" id="login-error" hidden></p>
+    </div>
+  </div>
+
+  <!-- 身份遮罩二：角色创建（睁眼）。无活角色或角色死后显示 -->
+  <div class="login-overlay" id="create-overlay">
+    <div class="login-card">
+      <h2>睁眼</h2>
       <p class="muted">你是一个从远方部落独自走出的原始人。角色一旦建立，生死荣辱皆不可重来。</p>
       <div class="form-row">
         <label for="player-name">你的名字</label>
         <input type="text" id="player-name" maxlength="20" placeholder="族人如何称呼你" />
       </div>
       <div class="form-row">
-        <label for="player-role">在族群中的分工</label>
-        <select id="player-role">
-          <option value="scout">追踪者 · 辨识兽迹</option>
-          <option value="crafter">工匠 · 石器陷阱</option>
-          <option value="spearer">矛手 · 临阵博兽</option>
-          <option value="leader">首领 · 经验判断</option>
-          <option value="member" selected>族人 · 协同求生</option>
-        </select>
+        <label>在族群中的分工</label>
+        <div class="role-options">
+          <label class="role-option"><input type="radio" name="player-role" value="scout" /><span class="role-name">追踪者</span><span class="role-note">辨兽迹、识风向，独行于荒原边缘</span></label>
+          <label class="role-option"><input type="radio" name="player-role" value="crafter" /><span class="role-name">工匠</span><span class="role-note">打制石器、布设陷阱，以双手养族</span></label>
+          <label class="role-option"><input type="radio" name="player-role" value="spearer" /><span class="role-name">矛手</span><span class="role-note">持矛临阵，护族人于猛兽之前</span></label>
+          <label class="role-option"><input type="radio" name="player-role" value="leader" /><span class="role-name">首领</span><span class="role-note">凭经验断方向，领族人渡难关</span></label>
+          <label class="role-option"><input type="radio" name="player-role" value="member" checked /><span class="role-name">族人</span><span class="role-note">守本分、协同劳作，与众共生死</span></label>
+        </div>
       </div>
-      <button id="btn-enter" type="button">睁开双眼</button>
-      <button id="btn-seed" type="button" class="btn-seed">以「燧」回归（固定测试角色）</button>
-      <p class="login-error" id="login-error" hidden></p>
+      <button id="btn-enter" type="button">睁眼入世</button>
+      <p class="login-error" id="create-error" hidden></p>
     </div>
   </div>
 

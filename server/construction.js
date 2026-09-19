@@ -28,6 +28,7 @@
 const life = require('./life');
 const explore = require('./explore');
 const deadfallTable = require('./construction_deadfall');
+const traps = require('./traps'); // 全局共享陷阱层（无环：traps 只 require explore）
 
 const FATIGUE_START = 6;          // 每道工序开工一次性耗疲劳（疲劳量 0~100，非毫秒）
 const FATIGUE_TICK = 0.05;        // 施工中每 5s tick 缓积疲劳
@@ -207,10 +208,156 @@ const DEADFALL = Object.assign({}, deadfallTable, {
   survey: { judge: deadfallJudge }
 });
 
+// ---------------------------------------------------------------------------
+// 猎象滚石（boulder）：在陡坡上位准备巨石，驱赶时投放制造噪音与冲击
+// ---------------------------------------------------------------------------
+function boulderJudge(player, ctx) {
+  if (nearCave(player, ctx)) {
+    return {
+      ok: false,
+      member: '岩洞底下没有高坡可备滚石——到外面山梁子上去找。',
+      scout: ['【滚石选址】脚下为岩洞基岩，地势低平，无上坡重力势能可用。', '> 不宜。移至有坡度的上位坡面再看。']
+    };
+  }
+  const slope = Math.round(4 + detRand(player.x * 0.27 + player.y * 0.53) * 28);
+  // 滚石需要足够坡度（>15°）才能滚得起来，太陡（>30°）石头容易提前翻
+  if (slope < 15) {
+    return {
+      ok: false,
+      member: '这坡太缓了，石头推下去也滚不快，惊不动象群。找道更陡的山梁。',
+      scout: ['【滚石选址】坡面倾角过缓（目测不足十五度），重力加速度不够，滚石动能衰减快。', '> 不宜。另择坡度更大的上位坡面。']
+    };
+  }
+  if (slope > 30) {
+    return {
+      ok: false,
+      member: '这坡太陡，石头放不稳——风一吹都可能自己翻下去。找道稍缓些的梁子。',
+      scout: ['【滚石选址】坡面过陡（目测逾三十度），静摩擦角不足，巨石难以稳定搁置。', '> 不宜。另择坡度适中的坡面。']
+    };
+  }
+  // 附近要有岩石可搬
+  const hasRock = (ctx && ctx.resources) ? ctx.resources.some(r => {
+    if (r.subtype !== 'rock' && r.type !== 'rock') return false;
+    const { cx, cy } = resCenter(r);
+    return explore.distancePx(player.x, player.y, cx, cy) <= DEFAULT_NEAR_PX;
+  }) : true;
+  if (!hasRock) {
+    return {
+      ok: false,
+      member: '这坡上没什么可搬的大石头——得找片有露头岩石的坡。',
+      scout: ['【滚石选址】坡面及周边三十丈内无可搬动的整块岩石，缺料。', '> 不宜。另择有岩石露头的坡面。']
+    };
+  }
+  const dir = player.y < 248 ? '南向' : (player.y < 330 ? '南向偏缓' : '东向');
+  return {
+    ok: true,
+    member: `你站在坡顶往下看——这道坡够陡，石头一推就能滚下去，轰隆隆的能惊得象群往坡下跑。坡上有几块现成的大石头，搬过去支起来就行。`,
+    scout: [
+      '【滚石选址原始观测】',
+      `坐标：约 X${Math.round(player.x)} Y${Math.round(player.y)}`,
+      `坡面倾角：约 ${slope} 度，处于稳定与滚动的临界区间`,
+      `滚落方向：${dir}，坡长充足，滚石可达坡下兽道`,
+      `料源：周边有整块露头岩石，可撬可滚，体量足`,
+      '> 此地可备猎象滚石。'
+    ]
+  };
+}
+
+const BOULDER = {
+  type: 'boulder',
+  label: '猎象滚石',
+  surveyCmd: '察坡备滚石',
+  survey: { judge: boulderJudge },
+  stages: [
+    // 0：定坡址（选址指令自动完成）
+    {
+      id: 'locate', name: '定坡址', instant: true, durationMs: 0, needs: {},
+      startMember: '', doneMember: '坡顶的位置定了。接下来把大石头搬上去、支起来——等象群到了坡下，一推就下去。',
+      startScout: [], doneScout: ['【定坡址】坡顶平台已选定，滚落方向与势能均已测算；标记在脚边。']
+    },
+    // 1：搬石上坡（重体力，耗时长）
+    {
+      id: 'move', name: '搬石上坡', instant: false, durationMs: 6 * 3600 * 1000,
+      needs: { nearResource: 'rock', nearPx: DEFAULT_NEAR_PX, fatigueMax: 85 },
+      startMember: '你在坡下找了块一人高的大圆石，撬棍垫着、一步步往坡上挪。太阳走得比石头快——你搬一程歇一程，汗水把脚下的土都打湿了。',
+      startScout: [
+        '【搬石开工】',
+        '目标石：坡下整块露头岩，体量约一人高，质地致密无裂纹',
+        '方法：撬棍起缝、垫滚木、逐步上挪；每挪一丈歇半刻',
+        '> 预计大半天能搬上坡顶。'
+      ],
+      milestones: [
+        {
+          at: 0.3,
+          member: '石头挪到半坡了，你腿肚子直打颤。坐下灌了几口水，又接着往上搬。',
+          scout: ['【搬石·半坡】巨石已上移约半坡高度；撬痕与滚木印连续，石体无新裂纹。']
+        },
+        {
+          at: 0.7,
+          member: '快到坡顶了，最后这一截最费劲——你把肩膀顶住石头，一步一步往上顶，连喘气都不敢大喘。',
+          scout: ['【搬石·近顶】距坡顶平台约三分之一；坡度在此段略增，需加垫滚木防回滑。']
+        }
+      ],
+      doneMember: '大石头终于挪到了坡顶，稳稳地卧在那儿。你瘫坐在旁边，胳膊腿都不是自己的了。',
+      doneScout: ['【搬石完成】巨石已就位坡顶平台；石体完好、重心稳定；重力势能充足。']
+    },
+    // 2：搭支台（用木头搭个架子把石头支起来，下面留空）
+    {
+      id: 'platform', name: '搭支台', instant: false, durationMs: 2 * 3600 * 1000,
+      needs: { nearResource: 'wood', nearPx: DEFAULT_NEAR_PX, needsAxe: true, fatigueMax: 85 },
+      startMember: '你用石斧砍了几根粗木，横七竖八搭在石头底下——把巨石垫起来，底下留出空。支台要稳，又不能太结实——到时候一抽最关键那根，整座架子就塌。',
+      startScout: [
+        '【搭支台】',
+        '结构：三根主柱承托石体，柱下垫平石分散压强',
+        '机关：关键柱不直接承重，侧面楔入木楔；抽楔则柱倾、石落',
+        '> 木料到齐，开工搭台。'
+      ],
+      doneMember: '支台搭好了。石头稳稳地架在上面，底下空出一大块——只要把最关键那根木楔抽掉，整座架子就塌，石头便顺着坡滚下去。',
+      doneScout: ['【支台完成】巨石架空稳定；关键楔木位置已记清；触发方式：侧向抽楔 → 柱倾 → 石滚。']
+    },
+    // 3：压机关（把触发绳连好，从坡下也能拉）
+    {
+      id: 'trigger', name: '设触发绳', instant: false, durationMs: 1 * 3600 * 1000,
+      needs: { nearResource: 'bush', nearPx: DEFAULT_NEAR_PX, fatigueMax: 85 },
+      startMember: '你找了几根韧藤，拧成一股粗绳，一头系在那根关键的木楔上，另一头顺着坡拉下去——躲在坡下的族人一拉绳子，石头就滚下来。绳子要长，又不能绊到草枝。',
+      startScout: [
+        '【设触发】',
+        '传动：韧藤三股拧成粗绳，一端系楔木、一端顺坡垂下',
+        '走向：沿坡面凹槽布线，避免与灌木纠缠；预留余量供拉扯',
+        '> 绳长与路径布设中。'
+      ],
+      doneMember: '触发绳设好了。你站在坡下拉了拉——绳子绷得直，木楔子动了动，石头稳稳的。到时候，一声喊、一拉绳，轰隆隆的石头就替你们开路。',
+      doneScout: ['【触发完成】绳路通畅、无纠缠；拉动力度适中，楔木响应灵敏；巨石静摩擦稳定，不误触发。']
+    },
+    // 4：验收（即时）
+    {
+      id: 'inspect', name: '验收', instant: true, durationMs: 0, needs: {},
+      startMember: '你最后绕着石头走了一圈，推了推、拉了拉绳——',
+      startScout: ['【验收】绕石一周复检：支台稳定性、楔木松紧、绳路通畅度、滚石路径清障情况。'],
+      doneMember: '滚石备好了。它静静卧在坡顶的支台上，像一头睡着了的巨兽——等象群走到坡下，一拉绳子，它就轰隆隆地醒过来。',
+      doneScout: [
+        '【验收观测】',
+        '巨石架空稳定、重心居中、支台三根主柱受力均匀；',
+        '楔木松紧适度、触发绳路径无遮挡；',
+        '滚落路径：坡面无障碍，预计可达坡下兽道',
+        '> 此猎象滚石已记入你的经验地图（仅你可见）。'
+      ]
+    }
+  ],
+  finishMember: '滚石备好了。你把这道坡在心里记下——等族人把象群赶到坡下，你一拉绳，轰隆隆的巨石就替你们把路砸开。',
+  finishScout: [
+    '【滚石备妥记录】',
+    '一人高整块圆石、坡顶架空、支台+楔木触发、韧藤绳路四件齐备；',
+    '滚落方向：顺坡直下，路径通畅，预计冲至坡下兽道',
+    '> 滚石位已刻入你的经验地图（仅你可见）。'
+  ]
+};
+
 // 注册全部工序表
 const TYPES = {
   big_pit: BIG_PIT,
-  [DEADFALL.type]: DEADFALL
+  [DEADFALL.type]: DEADFALL,
+  [BOULDER.type]: BOULDER
 };
 
 // 资源中心点（width/height 缺省 16）；与 world/observe 取点口径一致
@@ -314,11 +461,22 @@ function finishBuilding(player, T, lines) {
     type: 'landmark',
     x: Math.round(player.x),
     y: Math.round(player.y),
-    name: T.type === 'big_pit' ? '猎象陷坑' : '落石陷阱'
+    name: T.type === 'big_pit' ? '猎象陷坑' : (T.type === 'boulder' ? '猎象滚石' : '落石陷阱')
   };
+  // 落石陷阱（deadfall）完工即进入 armed（已布设待触发），后续由 trap_trigger.js 维护
+  // trapState 状态机；大型猎象陷坑/滚石不走本状态机，mark 字段保持原样。
+  if (T.type === 'deadfall') mark.trapState = 'armed';
   if (player.marks && player.marks.confirmed && !player.marks.confirmed.some(m => m.id === mark.id)) {
     player.marks.confirmed.push(mark);
   }
+  // 共享物理层：坑位世界共享（用途私有）；owner 归属保留，普通玩家侦查不得暴露
+  traps.addTrap({
+    id: mark.id, type: T.type, name: mark.name,
+    x: mark.x, y: mark.y,
+    ownerId: player.id, ownerName: player.name,
+    trapState: mark.trapState || 'armed',
+    createdAt: Date.now()
+  });
   player.building = null;
   player.__pendingMark = mark; // tick 事件再带一份给前端；applyConstructionEvent 按 id 去重
 }
@@ -489,4 +647,50 @@ function applyConstructionEvent(ev) {
   }
 }
 
-module.exports = { COMMANDS, tickConstruction, applyConstructionEvent, TYPES };
+// ---------------------------------------------------------------------------
+// 投放滚石：找到玩家身边最近的已备妥滚石 mark，触发释放
+// 返回 { ok, error, released: { id, x, y, name, direction } }
+// 由 world.js 负责广播世界事件 + 对接生态/兽群
+// ---------------------------------------------------------------------------
+function releaseBoulder(player, ctx) {
+  if (!player.marks || !player.marks.confirmed) {
+    return { ok: false, error: '你没在这儿备过滚石——先「察坡备滚石」选一道坡做一个。' };
+  }
+  // 找最近的滚石标记（30px 内）
+  const boulders = player.marks.confirmed.filter(m => m.name === '猎象滚石');
+  if (!boulders.length) return { ok: false, error: '你还没备过滚石——先找道合适的坡「察坡备滚石」。' };
+  let nearest = null;
+  let minDist = Infinity;
+  for (const m of boulders) {
+    const d = explore.distancePx(player.x, player.y, m.x, m.y);
+    if (d < minDist) { minDist = d; nearest = m; }
+  }
+  if (!nearest || minDist > 30) {
+    return { ok: false, error: `离你最近的滚石在约 ${Math.round(minDist * explore.PX_PER_METER)}m 外——走过去再拉绳。` };
+  }
+  // 释放：移除 mark，返回释放事件
+  player.marks.confirmed = player.marks.confirmed.filter(m => m.id !== nearest.id);
+  traps.removeTrap(nearest.id); // 滚石已离位，共享物理层一并注销
+  const direction = nearest.y < 248 ? '南向' : (nearest.y < 330 ? '南偏东' : '东向');
+  const released = {
+    id: nearest.id,
+    x: nearest.x,
+    y: nearest.y,
+    name: nearest.name,
+    direction
+  };
+  return {
+    ok: true,
+    released,
+    member: '你攥住触发绳，深吸一口气——猛地一拉！木楔子「咔」地一声脱了槽，支台塌了，那块大石头轰隆隆地顺着坡滚下去，越滚越快，地面都跟着发颤。',
+    scout: [
+      '【滚石释放】',
+      '触发：抽楔成功，支台倾塌，巨石失稳',
+      `滚落方向：${direction}，初速约 0，加速度沿坡向`,
+      '动能：随坡长持续累积，撞击声与震动可达数十丈外',
+      '> 滚石已离位，冲向坡下。'
+    ]
+  };
+}
+
+module.exports = { COMMANDS, tickConstruction, applyConstructionEvent, TYPES, releaseBoulder };

@@ -1,0 +1,84 @@
+// _tmp_construction_test.js - 临时自测：陷阱施工链路（用完可留）
+const world = require('../world');
+world.init();
+Math.random = () => 1; // 确定性：fail = rand<chance，取 1 表示"永远成功"（走成功链路）
+const fakeSocket = { data: {}, emit() {} };
+
+let fail = 0;
+function assert(cond, msg) {
+  if (cond) { console.log('  ok  ' + msg); }
+  else { fail++; console.log('  FAIL ' + msg); }
+}
+
+// 1) 新角色 scout
+const r = world.enterWorld(fakeSocket, { name: '测坑', role: 'scout' });
+const p = world.state.players.get(r.player.id);
+console.log('== 1. 踏勘挖坑地 ==');
+// 找一个不在洞里、坡缓的落点：随机试几个坐标
+let surveyed = false;
+for (const [x, y] of [[100, 250], [120, 260], [150, 240], [80, 280], [200, 250]]) {
+  p.x = x; p.y = y;
+  const res = world.command(p.id, '踏勘挖坑地');
+  if (p.building && p.building.type === 'big_pit') {
+    console.log('  选址成功于', x, y, '| 文案首行:', res.lines[0]);
+    surveyed = true;
+    break;
+  }
+}
+assert(surveyed, 'player.building 建立为 big_pit');
+assert(p.building && p.building.stageIndex === 1, '选址后 stageIndex=1（指向挖坑）');
+
+console.log('== 2. 未选址直接喊工序应被拒 ==');
+world.command(p.id, '停建陷阱'); // 清掉，模拟未选址
+const before = world.command(p.id, '运土出坑');
+assert(before.ok === false, '未开工喊"运土出坑"被拒');
+
+console.log('== 3. 重新选址 + 开始挖坑 ==');
+p.x = 100; p.y = 250;
+world.command(p.id, '踏勘挖坑地');
+assert(p.building && p.building.stageIndex === 1, '重选后 building 存在');
+const dig = world.command(p.id, '开始挖坑');
+assert(dig.ok === true, '"开始挖坑" 受理');
+assert(p.building && p.building.startedAtStage === 1, '挖坑工序已下发（startedAtStage=1）');
+console.log('  开工文案:', dig.lines[0]);
+
+console.log('== 4. 回拨 startedAt 后 tick，应产出里程碑+完工事件 ==');
+p.building.stageStartedAt = Date.now() - 12 * 3600 * 1000; // 回拨满 12h
+const evs = world.tickConstruction([p]);
+const texts = evs.map(e => e.title + ' :: ' + e.lines[0]);
+console.log('  tick 事件数:', evs.length);
+texts.forEach(t => console.log('   -', t));
+assert(evs.length >= 3, '至少产出表土/深壁/T沟里程碑或完工事件');
+assert(evs.some(e => e.title.includes('挖坑')), '含挖坑工序事件');
+assert(p.building && p.building.stageIndex === 2, '挖坑完成后 stageIndex 推进到运土出坑');
+assert(!evs.some(e => e.mark), '挖坑阶段不应写地图 mark（mark 只在验收时）');
+
+console.log('== 5. 死档表注册 & deadfall 选址 ==');
+const member = world.enterWorld(fakeSocket, { name: '测阱', role: 'member' });
+const q = world.state.players.get(member.player.id);
+q.x = 250; q.y = 300;
+const surv = world.command(q.id, '看坡设阱');
+console.log('  看坡设阱 ok=', surv.ok, '| building=', q.building && q.building.type, '| 文案:', surv.lines[0]);
+assert(surv.ok === true, 'deadfall 选址指令受理');
+assert(q.building && q.building.type === 'deadfall', 'deadfall building 建立');
+
+console.log('== 6. 停建陷阱清理 ==');
+world.command(q.id, '停建陷阱');
+assert(q.building === null, '停建后 building 清空');
+
+console.log('== 7. deadfall 试机关：instant 阶段也要掷 fail ==');
+// 手动把 deadfall building 推到末道"试机关"(idx5)
+q.building = { type: 'deadfall', stageIndex: 5, stageStartedAt: 0, startedAtStage: 4, auto: false, planned: { surveyed: true }, fails: 0, mileIdx: 0 };
+Math.random = () => 0; // 必失败（0<0.35）→ 误触发
+let t1 = world.command(q.id, '试机关');
+console.log('  误触发文案:', t1.lines[t1.lines.length - 1]);
+assert(q.building && q.building.stageIndex === 5, '误触发后停在"试机关"，等玩家重设');
+Math.random = () => 1; // 必成功（1<0.35 false）
+let t2 = world.command(q.id, '试机关');
+console.log('  重设后完工文案:', t2.lines[t2.lines.length - 1]);
+assert(q.building === null, '重设后试机关成功 → 完工');
+assert(q.marks.confirmed.some(m => m.type === 'landmark' && m.name === '落石陷阱'),
+  '落石陷阱 mark 已写入该玩家私有地图（指令路径直接 push）');
+
+console.log('\nRESULT: ' + (fail === 0 ? 'ALL OK ✅' : fail + ' FAILED'));
+process.exit(fail === 0 ? 0 : 1);
