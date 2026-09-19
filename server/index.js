@@ -225,7 +225,7 @@ io.on('connection', (socket) => {
         io.emit('world:notice', notice);
       }
     }
-    if (result.action === 'harvest' || result.action === 'drink' || result.action === 'record' || result.action === 'fish' || result.action === 'search') {
+    if (result.action === 'harvest' || result.action === 'drink' || result.action === 'record' || result.action === 'fish' || result.action === 'search' || result.huntRoleChanged) {
       io.emit('world:roster', roster());
     }
     if (typeof ack === 'function') ack(result);
@@ -280,7 +280,8 @@ function roster() {
     id: p.id, name: p.name, role: p.role,
     x: Math.round(p.x), y: Math.round(p.y),
     online: !!p.online,
-    caretakerMode: p.online ? null : (p.caretaker?.mode || null)
+    caretakerMode: p.online ? null : (p.caretaker?.mode || null),
+    huntRole: p.huntRole || null
   }));
 }
 
@@ -323,6 +324,8 @@ setInterval(() => {
   }
   // 被困个体阶段推进（愤怒→疲惫→绝望）
   world.tickTrapped();
+  // 轮换歇着的族人按真实时间把力气攒回来
+  world.tickHuntRest();
   // 托管角色位置持续变化，广播全员（含在线/离线状态）
   io.emit('world:roster', roster());
 }, 5000);

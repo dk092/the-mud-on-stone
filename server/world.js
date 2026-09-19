@@ -978,6 +978,15 @@ function command(playerId, text) {
     return shoutCmd(playerId);
   }
 
+  // ===== 围猎分工（协作可见性）：自报活计 / 查看谁在干什么 =====
+  if (raw === '分工' || raw.startsWith('分工 ') || raw.startsWith('领活')) {
+    const arg = raw === '分工' ? '' : raw.replace(/^(分工|领活)/, '').trim();
+    return huntRoleCmd(playerId, arg);
+  }
+  if (raw === '队伍' || raw === '分工情况' || raw === '看队伍' || raw === '谁在干什么') {
+    return teamCmd(playerId);
+  }
+
   // ===== 查看陷坑（被困巨兽）=====
   if (raw === '查看陷坑' || raw === '看陷坑' || raw === '探坑' || raw === '看坑里') {
     return checkPitCmd(playerId);
@@ -1120,7 +1129,10 @@ const HELP_TEXT = [
   '察坡备滚石 —— 在陡坡上位选猎象滚石的位置（驱赶用，轰隆隆惊兽群）',
   '搬石上坡 → 搭支台（需石斧）→ 设触发绳 → 验收 —— 猎象滚石工序链',
   '投放滚石 —— 拉绳放石，轰隆隆巨响惊赶兽群（全族都听得见）',
-  '呐喊 —— 大声吼叫惊赶兽群（单人弱，多人齐喊效果强）',
+  '呐喊 —— 大声吼叫惊赶兽群（单人弱，多人齐喊效果强，全族都听得见是哪边在喊）',
+  '分工 滚石组 / 警戒组 / 刺击组 / 休息 —— 自报在围猎里干什么：滚石出坡更急 / 更早察觉象群 / 补矛手上更稳 / 退下攒力气',
+  '分工 退出 —— 从围猎活计里退出来',
+  '队伍 / 分工情况 —— 看看现场有谁、各自领了什么活',
   '查看陷坑 —— 靠近陷坑看坑里的巨兽（愤怒期靠近有被甩伤的风险）',
   '刺腹 / 扎肌腱 / 捅腋下 —— 用石矛刺杀被困巨兽（部位不同，风险与伤害各异）',
   '刺杀 / 收尾 —— 自动选最优部位给困兽最后一击',
@@ -2505,11 +2517,13 @@ function releaseBoulderCmd(playerId) {
   // 生态加压：滚石是强驱赶手段，加 0.3 压力
   try { ecology.onStampede('boulder'); } catch (e) { /* 生态失败不影响投放 */ }
   // 兽群惊逃：滚石是强惊扰源（强度 1.0），从释放位置向外扩散
+  // 滚石组加成：早把支台垫稳、绳子理顺了，石头出坡更急（强度 1.0 → 1.15）
+  const boulderBoost = player.huntRole === 'boulder';
   let stampedeResult = null;
   try {
     stampedeResult = fauna.triggerStampede({
       x: r.released.x, y: r.released.y,
-      strength: 1.0, type: 'boulder',
+      strength: boulderBoost ? 1.15 : 1.0, type: 'boulder',
       sourceName: player.name
     });
   } catch (e) { /* 兽群驱赶失败不影响投放 */ }
@@ -2521,7 +2535,9 @@ function releaseBoulderCmd(playerId) {
   // 构造世界公告：全体族人都能听到那声轰鸣
   const noticeText = `【荒原轰鸣】远处传来轰隆隆的巨响，像天雷滚过地面——有人在坡上放了滚石，大地震得脚底下发麻。`;
   const isScout = player.role === 'scout';
-  const lines = isScout ? r.scout : [r.member];
+  const lines = [...(isScout ? r.scout : [r.member])];
+  // 滚石组的合力加成给一句体感反馈（不暴露任何数值）
+  if (boulderBoost) lines.push('你早把支台垫稳、绳子理顺了，石头出坡又顺又急，轰声比平日更沉。');
   return {
     ok: true,
     action: 'scout',
@@ -2533,6 +2549,110 @@ function releaseBoulderCmd(playerId) {
     pitEvents: pitEvents.length ? pitEvents : undefined,
     ...observe(playerId)
   };
+}
+
+// ============ 围猎分工（协作可见性）============
+// 族人自报分工：谁在坡上撬石、谁盯象群、谁下坑补矛、谁轮换下来歇着。
+// 分工是当众宣布的社会信息（不是私有的探索知识），全族可查——
+// 围猎主链路（驱赶/落坑/围困/刺杀）早已落地，缺的一直是「别人在干什么看不见」。
+const HUNT_ROLES = {
+  boulder: { label: '滚石组', task: '守在坡上，撬石、拉绳放石' },
+  watch:   { label: '警戒组', task: '盯象群、盯风，给全族报信' },
+  spear:   { label: '刺击组', task: '下坑收尾，补最后一矛' },
+  rest:    { label: '歇着',   task: '轮换下来养力气' }
+};
+const HUNT_ROLE_ALIASES = {
+  '滚石组': 'boulder', '滚石': 'boulder', '放石': 'boulder', '撬石': 'boulder',
+  '警戒组': 'watch', '警戒': 'watch', '放哨': 'watch', '望风': 'watch',
+  '刺击组': 'spear', '刺杀组': 'spear', '刺击': 'spear', '收尾': 'spear',
+  '休息': 'rest', '歇着': 'rest', '歇口气': 'rest', '轮换': 'rest', '撤下': 'rest',
+  '退出': 'none', '撤了': 'none', '不干了': 'none'
+};
+const HUNT_ROLE_ORDER = ['boulder', 'watch', 'spear', 'rest'];
+const REST_TICK_MS = 5 * 60 * 1000;   // 歇着的人每 5 分钟攒回一点力气
+const REST_RECOVER = 4;               // 每次攒回的疲劳值
+const WATCH_ALERT_PX = 50;            // 警戒组能察觉象群的额外距离
+
+/** 分工：自报在围猎里干什么（滚石组/警戒组/刺击组/休息），或退出 */
+function huntRoleCmd(playerId, arg) {
+  const player = state.players.get(playerId);
+  const key = arg ? (HUNT_ROLE_ALIASES[arg] || null) : null;
+  if (arg && !key) {
+    return { ok: false, error: '没听明白你要干什么。可说：分工 滚石组 / 警戒组 / 刺击组 / 休息 / 退出。' };
+  }
+  if (key === 'none') {
+    player.huntRole = null;
+    player.restAt = 0;
+    savePlayer(player);
+    return {
+      ok: true, action: 'scout', title: '【分工】',
+      lines: ['你从围猎的活计里退了出来，站回人群里——谁也叫不动你了。'],
+      huntRoleChanged: true,
+      ...observe(playerId)
+    };
+  }
+  if (!key) {
+    const cur = player.huntRole ? HUNT_ROLES[player.huntRole] : null;
+    return {
+      ok: true, action: 'scout', title: '【分工】',
+      lines: [cur ? `你现在归${cur.label}——${cur.task}。`
+                  : '你还没领活计。可说：分工 滚石组 / 警戒组 / 刺击组 / 休息。'],
+      ...observe(playerId)
+    };
+  }
+  player.huntRole = key;
+  player.restAt = key === 'rest' ? Date.now() : 0;
+  savePlayer(player);
+  const role = HUNT_ROLES[key];
+  const lines = [`你冲族人扬了扬手，归进${role.label}——${role.task}。`];
+  if (key === 'boulder') lines.push('石头要挑圆的、推得动的；一声令下就放。');
+  if (key === 'watch') lines.push('你眯起眼往象群那边扫——谁先动，你先喊。');
+  if (key === 'spear') lines.push('你把石矛在手里掂了掂，等它没了力气再下去。');
+  if (key === 'rest') lines.push('你退到背风处坐下，把力气一点点攒回来。');
+  return { ok: true, action: 'scout', title: '【分工】', lines, huntRoleChanged: true, ...observe(playerId) };
+}
+
+/** 队伍：谁在现场、各自领了什么活（围猎协作的唯一可见面） */
+function teamCmd(playerId) {
+  const player = state.players.get(playerId);
+  // 自己永远算在场（新建角色的 online 标记由 index.js 连线时才置位，此处兜底）
+  const online = [...state.players.values()].filter(p => p.online || p.id === playerId);
+  const offlineCount = state.players.size - online.length;
+  const lines = ['【围猎分工】'];
+  if (!online.length) {
+    lines.push('荒原上就你一个人，四下静得很。');
+  } else {
+    const bucket = { boulder: [], watch: [], spear: [], rest: [], none: [] };
+    for (const p of online) {
+      (p.huntRole && bucket[p.huntRole] ? bucket[p.huntRole] : bucket.none).push(p);
+    }
+    for (const key of HUNT_ROLE_ORDER) {
+      if (!bucket[key].length) continue;
+      lines.push(`${HUNT_ROLES[key].label}：${bucket[key].map(p => p.name).join('、')}`);
+    }
+    if (bucket.none.length) {
+      lines.push(`没领活计：${bucket.none.map(p => p.name).join('、')}`);
+    }
+    lines.push(`（现场共 ${online.length} 人${offlineCount ? `，另有 ${offlineCount} 人不在场` : ''}）`);
+  }
+  // 自己没领活的顺手提醒一句
+  if (!player.huntRole) lines.push('> 你还没领活计——可说：分工 滚石组 / 警戒组 / 刺击组 / 休息。');
+  return { ok: true, action: 'scout', title: '【队伍】', lines, ...observe(playerId) };
+}
+
+/** 歇着的人按真实时间把力气攒回来（由 index.js 的 5 秒循环调用，内部自行节流） */
+function tickHuntRest() {
+  const now = Date.now();
+  for (const p of state.players.values()) {
+    if (p.huntRole !== 'rest') continue;
+    if (!p.online) continue;               // 离线托管者由 caretaker 兜底，不走围猎轮换
+    if (p.restAt && now - p.restAt < REST_TICK_MS) continue;
+    p.restAt = now;
+    life.refresh(p.life, { night: explore.isNight(), inShelter: inCave(p.x, p.y) });
+    const rec = Math.min(REST_RECOVER, Math.max(0, p.life.fatigue || 0));
+    if (rec > 0) life.addFatigue(p.life, -rec);
+    savePlayer(p);
+  }
 }
 
 // ============ 呐喊驱赶（围猎协作）============
@@ -2628,6 +2748,12 @@ function shoutCmd(playerId, direction) {
     }
   }
 
+  // 全族广播：喊声是藏不住的——别人听得见「哪边有人在赶兽群」，但听不出是谁、更没有强度数字
+  const bearing = explore.angleToDirection(Math.atan2(player.y - 248, player.x - 400));
+  const noticeText = shouters.length > 1
+    ? `【荒原喊声】${bearing}边传来一阵大吼，几嗓子叠在一起，惊起草间的飞鸟——有人在那边赶兽群。`
+    : `【荒原喊声】${bearing}边有人吼了一嗓子，孤零零的，在风里散得很快。`;
+
   return {
     ok: true,
     action: 'scout',
@@ -2635,6 +2761,7 @@ function shoutCmd(playerId, direction) {
     lines,
     stampede: stampedeResult,
     pitEvents: pitEvents.length ? pitEvents : undefined,
+    worldNotice: { type: 'shout', text: noticeText, ts: Date.now() },
     ...observe(playerId)
   };
 }
@@ -2729,6 +2856,16 @@ function checkPitCmd(playerId) {
     return { ok: false, error: '附近没看到什么陷坑——先四处找找，或者问问挖坑的族人。' };
   }
 
+  // 警戒组：站得高、看得远——更早察觉象群的动静（只是报信，不改变上面的拦截判定）
+  let watchNote = '';
+  if (player.huntRole === 'watch') {
+    const far = fauna.herdThreatAt(player.x, player.y, WATCH_ALERT_PX);
+    if (far.dangerous && far.herd) {
+      const bearing = explore.angleToDirection(Math.atan2(far.herd.y - player.y, far.herd.x - player.x));
+      watchNote = `你一直留着神——${bearing}面有象群的动静，离这儿还远，可风向一变就不好说了。`;
+    }
+  }
+
   const victim = nearby[0]; // 只看最近的
   const isScout = player.role === 'scout';
 
@@ -2762,6 +2899,7 @@ function checkPitCmd(playerId) {
   if (isScout) {
     lines = [
       ...lines,
+      ...(watchNote ? [watchNote] : []),
       '【陷坑观测记录】',
       `个体：${victim.description}`,
       `落坑方式：${victim.impact === 'direct' ? '正面踏空，直坠坑底' : '踩塌坑沿，侧身滑落'}`,
@@ -2798,6 +2936,7 @@ function checkPitCmd(playerId) {
     };
     lines = [
       ...lines,
+      ...(watchNote ? [watchNote] : []),
       `坑里困着${victim.description}。`,
       stageDesc[victim.stage] || '',
       `已经困了大约 ${hoursTrapped} 个时辰。`
@@ -2849,7 +2988,11 @@ function spearKillCmd(playerId, target) {
   if (!spear) {
     return { ok: false, error: '你手里没有石矛——空手去捅巨兽跟送死没两样。先打一把石矛再来。' };
   }
-  const spearQ = spear.quality || 'fair';
+  // 刺击组加成：这一下天天练，手上更稳——成色等效抬一档（粗→良→精）
+  const baseQ = spear.quality || 'fair';
+  const spearQ = player.huntRole === 'spear'
+    ? ({ rough: 'fair', fair: 'fine', fine: 'fine' }[baseQ] || 'fair')
+    : baseQ;
 
   // 自动选择：疲惫期先扎肌腱降体力，绝望期直接捅腋下致命
   if (target === 'auto') {
@@ -2979,6 +3122,8 @@ module.exports = {
   applyConstructionEvent: (ev) => construction.applyConstructionEvent(ev),
   tickDeadfall: (players) => trapTrigger.tickDeadfall(players, state.resources),
   tickTrapped: () => fauna.tickTrapped(),
+  tickHuntRest,
+  HUNT_ROLES,
   checkHerdPitCollisions,
   appendLog, readLogFile,
   describeFoodState, addFoodToBag,
