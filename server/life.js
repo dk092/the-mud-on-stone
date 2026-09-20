@@ -604,6 +604,21 @@ function tickLife(life, deltaMs, opts = {}) {
 }
 
 // ============ 行为消耗 ============
+// —— 文案辅助：动词按食物形态挑，状态段只写真的跨了档的那一段 ——
+/** 进食动词：水只能"饮"，果肉才是"吃"（"吃了些泉水"读不通） */
+function eatVerb(food) {
+  return (food && !food.hunger && food.thirst > 0) ? '饮下些' : '吃了些';
+}
+/** 玩家视角动词（第二人称） */
+function eatVerbYou(food) {
+  return (food && !food.hunger && food.thirst > 0) ? '饮下' : '吃下';
+}
+/** 状态推进段：前后分段相同就整段不写（"饥饿 → 饥饿"是废话） */
+function stepText(before, after, describeFn) {
+  const b = describeFn(before), a = describeFn(after);
+  return b === a ? '' : `${b} → ${a}`;
+}
+
 function addFatigue(life, amount) {
   if (!life) return;
   const before = life.fatigue;
@@ -618,14 +633,20 @@ function feed(life, amount) {
   if (!life) return;
   const before = life.hunger;
   life.hunger = Math.min(100, life.hunger + amount);
-  recordLifeEvent(life, 'feed', `族人进食了一些食物，饥饿感稍解（${describeHunger(before)} → ${describeHunger(life.hunger)}）。`);
+  const step = stepText(before, life.hunger, describeHunger);
+  recordLifeEvent(life, 'feed', step
+    ? `族人进食了一些食物，饥饿感稍解（${step}）。`
+    : '族人进食了一些食物，腹中如故。');
 }
 
 function drink(life, amount) {
   if (!life) return;
   const before = life.thirst;
   life.thirst = Math.min(100, life.thirst + amount);
-  recordLifeEvent(life, 'drink', `族人饮下一些水，口舌渐润（${describeThirst(before)} → ${describeThirst(life.thirst)}）。`);
+  const step = stepText(before, life.thirst, describeThirst);
+  recordLifeEvent(life, 'drink', step
+    ? `族人饮下一些水，口舌渐润（${step}）。`
+    : '族人饮下一些水，口舌如故。');
 }
 
 // ============ 动作即时刷新 + 按食物表进食 ============
@@ -676,14 +697,24 @@ function applyFood(life, foodId, opts = {}) {
   if (food.thirst) life.thirst = Math.max(0, Math.min(100, life.thirst + food.thirst));
   life.satiety = Math.min(SATIETY_MAX, Math.max(life.satiety || 1, food.satiety || 1));
 
-  const parts = [`${describeHunger(beforeH)} → ${describeHunger(life.hunger)}`];
-  if (food.thirst) parts.push(`${describeThirst(beforeT)} → ${describeThirst(life.thirst)}`);
-  recordLifeEvent(life, food.thirst > 10 ? 'drink' : 'feed', `族人吃了些${food.label}（${parts.join('，')}）。`);
+  // 只写"真跨了档"的那一段；一段都没跨就不写括号（"饥饿 → 饥饿"是废话）
+  const steps = [];
+  const hStep = stepText(beforeH, life.hunger, describeHunger);
+  if (hStep) steps.push(hStep);
+  if (food.thirst) {
+    const tStep = stepText(beforeT, life.thirst, describeThirst);
+    if (tStep) steps.push(tStep);
+  }
+  recordLifeEvent(life, food.thirst > 10 ? 'drink' : 'feed',
+    `族人${eatVerb(food)}${food.label}${steps.length ? `（${steps.join('，')}）` : ''}。`);
 
-  const fill = (food.satiety || 1) >= 1.5
-    ? '腹中充实，一时半会儿不会再饿。'
-    : (food.thirst >= 10 ? '清甜的汁水润了喉咙，也顶了些饥。' : '腹中稍安。');
-  return { ok: true, food, poisonous: false, text: `你吃下${food.label}，${fill}` };
+  // 收尾感受：纯水解渴 ≠ 顶饿，别写成"也顶了些饥"
+  let fill;
+  if (!food.hunger && food.thirst >= 10) fill = '清冽的水滑下喉咙，干渴退了几分。';
+  else if (food.thirst >= 10) fill = '汁水润过喉咙，也顶了些饥。';
+  else if ((food.satiety || 1) >= 1.5) fill = '腹中充实，一时半会儿不会再饿。';
+  else fill = '腹中稍安。';
+  return { ok: true, food, poisonous: false, text: `你${eatVerbYou(food)}${food.label}，${fill}` };
 }
 
 function updateTemperature(life, y) {
