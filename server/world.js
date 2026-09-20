@@ -27,6 +27,10 @@ const tutorial = require('./tutorial');
 const { SEED_PLAYER } = require('./seed');
 const { dataRoot } = require('./_dataRoot');
 
+// 指令拆分模块（commands/ 目录下每个文件导出 dispatch(raw, playerId, worldRef) → result|null）
+// worldRef 暴露 state/observe/savePlayer 等，避免循环依赖
+const commands_smoke = require('./commands/smoke');
+
 // ============ 常量 ============
 // 世界尺寸从 map.json 动态读取（loadMap 里覆写），此处给测试/兜底初值
 let WORLD_W = 800;
@@ -1273,6 +1277,19 @@ function command(playerId, text) {
   if (!player) return { ok: false, error: 'not_in_world' };
   const raw = text.trim();
 
+  // worldRef：给 commands/ 模块访问 world 内部函数/数据，避免循环依赖
+  const worldRef = {
+    state, observe, savePlayer, inCave, addFoodToBag,
+    smoke, life, explore, transport, carcass, larder,
+    traps, trapTrigger, construction, tracking, fauna, ecology,
+    CONFIG, quant, FOOD_LABEL
+  };
+
+  // commands/ 目录下的 dispatch 模块（先尝试，不匹配返回 null 则继续硬编码分支）
+  let r = null;
+  r = r || commands_smoke(raw, playerId, worldRef);
+  if (r) return r;
+
   if (raw === '观察' || raw === '查看周围' || raw === 'look') {
     return { ok: true, action: 'report', ...observe(playerId) };
   }
@@ -1435,30 +1452,6 @@ function command(playerId, text) {
     return attachTravoisCmd(playerId);
   }
 
-  // ===== 火塘 / 熏沟 / 熏房（v0.6.0 大型狩猎的后半场）=====
-  if (raw === '生火' || raw === '点火' || raw === '架火' || raw === '烧火') {
-    return igniteFireCmd(playerId);
-  }
-  if (raw === '添柴' || raw === '加柴' || raw === '加火' || raw === '续火' ||
-      raw.startsWith('添柴 ') || raw.startsWith('加柴 ')) {
-    const arg = raw.replace(/^(添柴|加柴|加火|续火)\s*/, '').trim();
-    return feedFireCmd(playerId, arg);
-  }
-  if (raw === '查看火' || raw === '看火' || raw === '看火塘' || raw === '查看火塘') {
-    return inspectFireCmd(playerId);
-  }
-  if (raw === '装熏' || raw === '码熏' || raw === '上熏' || raw.startsWith('装熏 ') || raw.startsWith('码熏 ')) {
-    const arg = raw.replace(/^(装熏|码熏|上熏)\s*/, '').trim();
-    return loadSmokeCmd(playerId, arg);
-  }
-  if (raw === '取熏' || raw === '收熏' || raw === '取肉干' || raw.startsWith('取熏 ') || raw.startsWith('收熏 ')) {
-    const arg = raw.replace(/^(取熏|收熏|取肉干)\s*/, '').trim();
-    return takeSmokeCmd(playerId, arg);
-  }
-  if (raw === '查看熏制' || raw === '看熏房' || raw === '看熏沟' || raw === '查看熏房' || raw === '查看熏沟') {
-    return inspectSmokeCmd(playerId);
-  }
-
   // ===== 武器材料采集 =====
   if (raw === '捡鹅卵石' || raw === '捡石头' || raw === '河滩捡拾砾石' || raw === '捡砾石') return gatherMaterial(playerId, 'pebble');
   if (raw === '敲燧石' || raw === '找燧石' || raw === '岩壁敲取石料') return gatherMaterial(playerId, 'flint');
@@ -1470,12 +1463,9 @@ function command(playerId, text) {
   if (raw === '剥离树皮纤维') return gatherMaterial(playerId, 'bark');
 
   // ===== 火塘 / 运维指令（荒原一日剧本）=====
-  if (raw === '查看火堆状态' || raw === '查看火塘' || raw === '看火塘') return {
-    ok: true, action: 'scout', title: '【火塘状态】',
-    lines: smoke.describe(smoke.fires()[0], player),
-    ...observe(playerId)
-  };
-  if (raw === '添加枯枝' || raw === '添加干柴' || raw === '补柴' || raw === '添柴' || raw === '烧火') {
+  // 注：'查看火塘'/'添柴'/'加柴' 在上方行 ≈1444/1439 已由 inspectFireCmd/feedFireCmd 捕获（v0.6.0 smoke 系统）
+  // 这里只保留老系统里独有的入口：添加枯枝（igniteOrFeed 可无现成火堆直接点燃）+ 加固火堆
+  if (raw === '添加枯枝' || raw === '添加干柴' || raw === '补柴') {
     return igniteOrFeed(playerId);
   }
   if (raw === '加固火堆' || raw === '彻夜稳燃' || raw === '彻夜燃火') return igniteOrFeed(playerId, 3);
@@ -1487,7 +1477,8 @@ function command(playerId, text) {
     return markResource(playerId, raw);
   }
   if (raw === '过滤储备清水' || raw === '储备清水' || raw === '过滤清水' || raw === '取水') return filterWater(playerId);
-  if (raw === '饮水' || raw === '喝一口水' || raw === '喝水') return drinkWater(playerId);
+  // 注：'饮水' 在上方行 ≈1299 已由 drink() 捕获（泉眼旁即时喝）；这里 drinkWater() 只匹配"明确喝储备水"
+  if (raw === '喝一口水' || raw === '喝水') return drinkWater(playerId);
   if (raw === '踏勘地形' || raw === '观察地形') return scoutSurvey(playerId);
 
   // ===== 托管 / 日志查询 =====
@@ -2445,16 +2436,6 @@ function markResource(playerId, raw) {
   savePlayer(player);
   return { ok: true, action: 'scout', title: '【标记完成】',
     lines: [ `你把脚下${name}默默记在心里。坐标已入私人地图，以后查「我的标记」就能回来。` ], ...observe(playerId) };
-}
-
-/** 踏勘地形（轻量侦查 + 提示附近有啥） */
-function scoutSurvey(playerId) {
-  const player = state.players.get(playerId);
-  const env = observe(playerId);
-  const fires = smoke.fires().filter(f => Math.hypot(player.x - f.x, player.y - f.y) < 800);
-  const lines = [ `你停下来端详脚下：土层${inCave(player.x, player.y) ? '洞中风干' : '露天湿润'}，${fires.length ? `附近有 ${fires.length} 处火堆。` : '附近没火堆，夜里要当心。'}`,
-    `周边最近的资源点：${env.nearestResource || '暂无'}。` ];
-  return { ok: true, action: 'scout', title: '【踏勘地形】', lines, ...observe(playerId) };
 }
 
 /** 查看托管任务列表：player.craft / player.manualCraft / 半成品工序 */
