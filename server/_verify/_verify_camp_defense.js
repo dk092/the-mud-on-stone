@@ -111,15 +111,17 @@ console.log('== 4. 夜袭（在线守洞）：决断事件 + 三选一结算 =='
   const d = new Date(); d.setHours(23, 0, 0, 0);
   let now = d.getTime();
   let out = null;
+  let raidAt = now; // 夜袭真正落地的时刻：冷却与后续时钟都从这一刻起算（不用真实时钟）
   for (let i = 0; i < 200; i++) {
+    const t = now + i * 6 * 60 * 1000;
     q = [0]; // 必中概率 roll
-    out = defense.tickNight(now + i * 6 * 60 * 1000, {
+    out = defense.tickNight(t, {
       shelters: world.getShelters().concat(world.getHalfBuiltShelters()).filter(s => s.id === sh.id),
       players: [...world.state.players.values()],
       inCave: () => true,
       savePlayer: (p) => world.savePlayer(p)
     });
-    if (out.events.length) break;
+    if (out.events.length) { raidAt = t; break; }
   }
   assert(!!out && out.events.length === 1, '夜袭触发在线决断事件');
   const ev = out.events[0].event;
@@ -130,14 +132,14 @@ console.log('== 4. 夜袭（在线守洞）：决断事件 + 三选一结算 =='
   assert(larder.usedCapacity(store) === usedBefore, '决断前不掉粮');
   // 结算：威慑（火+工事 → 大概率退敌）
   q = [0.1]; // 威慑成功
-  const res = world.confirmEvent(watcher.id, '威慑');
+  const res = world.confirmEvent(watcher.id, '威慑', { now: raidAt + 30 * 60 * 1000 });
   assert(res.ok === true && /退|吼/.test(res.message || ''), '威慑结算：' + (res.message || '').slice(0, 40) + '…');
   assert(watcher.pendingConfirm === null, '决断后事件清空');
   const fort = defense.fortFor(sh.id);
   assert(fort.lastRaidAt > 0 && fort.lastNightText, '夜袭痕迹已记录（查看洞口可见）');
   // 冷却：同一夜不再来第二回
   q = [0];
-  const again = defense.tickNight(now + 300 * 60 * 1000, {
+  const again = defense.tickNight(raidAt + 300 * 60 * 1000, {
     shelters: world.getShelters().filter(s => s.id === sh.id),
     players: [...world.state.players.values()], inCave: () => true
   });

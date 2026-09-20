@@ -395,10 +395,14 @@ function damageObstacle(fort) {
 /**
  * @param {object} player 决断者
  * @param {string} choice '威慑' | '添加枯枝' | '躲避'
- * @param {object} ctx { shelters, savePlayer(p) }
+ * @param {object} ctx { shelters, savePlayer(p), now? }
+ *   — `now` 可注入：本模块其余函数（tickNight / resolveOfflineRaid）都吃传入的时钟，
+ *     此处若擅自用 Date.now() 会把 lastRaidAt 戳到真实时钟上，冷却判定随之失真
+ *     （离线补算 / 验证脚本都传模拟时钟）。不传则退回 Date.now()，线上行为不变。
  * @returns {{ message: string }}
  */
 function resolveRaid(player, choice, ctx = {}) {
+  const now = ctx.now || Date.now();
   setShelters(ctx.shelters);
   const sh = SHELTERS.find(s => s.id === player.pendingConfirm?.shelterId)
     || findNearbyShelter(player.x, player.y)
@@ -409,7 +413,7 @@ function resolveRaid(player, choice, ctx = {}) {
   const fire = smoke.litFireNear(cx, cy, 40);
   const att = meatAttraction(cx, cy);
   const obs = obstacleCount(fort);
-  fort.lastRaidAt = Date.now();
+  fort.lastRaidAt = now;
   let message = '';
 
   if (choice === '威慑') {
@@ -420,7 +424,7 @@ function resolveRaid(player, choice, ctx = {}) {
         + (obs ? '洞口的工事被它扒乱了一角。' : '');
     } else {
       damageObstacle(fort);
-      const r = stealFromLarder(cx, cy, 1);
+      const r = stealFromLarder(cx, cy, 1, now);
       life.addFatigue(player.life, 4);
       message = '你吼了几声，黑影退开几步又绕回来——趁你换气的空当，它从仓边叼了点东西就跑。'
         + (r ? '洞口的工事也被扒坏了一处。' : '');
@@ -435,7 +439,7 @@ function resolveRaid(player, choice, ctx = {}) {
   } else {
     // 躲避：人不动，让它翻——非致死，可能损粮
     life.addFatigue(player.life, 1);
-    const r = stealFromLarder(cx, cy, 2);
+    const r = stealFromLarder(cx, cy, 2, now);
     if (r) {
       damageObstacle(fort);
       message = '你缩在洞内最深的阴影里，屏住呼吸。外面窸窣了半晌，翻动了什么，最后拖着东西走了。洞口的工事被扒坏了一处。';
@@ -450,11 +454,11 @@ function resolveRaid(player, choice, ctx = {}) {
 }
 
 /** 从最近仓里叼走 n 份肉（有存货才成功） */
-function stealFromLarder(x, y, n) {
+function stealFromLarder(x, y, n, now = Date.now()) {
   const store = larder.nearby(x, y, 60).find(s => larder.usedCapacity(s) > 0);
   if (!store) return false;
   for (let i = 0; i < n; i++) {
-    const r = larder.withdraw(store.id, 'meat', 1, Date.now());
+    const r = larder.withdraw(store.id, 'meat', 1, now);
     if (!r.ok) return i > 0;
   }
   return true;

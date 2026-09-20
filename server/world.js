@@ -3347,7 +3347,9 @@ function nightPatrol(now = Date.now()) {
 /**
  * 途中发现的决断（继续 / 记录 / 采集 / 饮水 / 停止 / 洞狼应对）
  */
-function confirmEvent(playerId, choice) {
+function confirmEvent(playerId, choice, opts = {}) {
+  // `opts.now` 可注入：夜袭决断会把 lastRaidAt 落进防御层，须与 tickNight 同一时钟口径
+  const now = opts.now || Date.now();
   const player = state.players.get(playerId);
   if (!player?.pendingConfirm) return { ok: false, error: '没有待决断的发现。' };
 
@@ -3374,7 +3376,7 @@ function confirmEvent(playerId, choice) {
 
   // 洞口夜袭：营地防御决断（威慑 / 添加枯枝 / 躲避；无战斗数值、非致死）
   if (player.pendingConfirm.type === 'raid') {
-    const r = defense.resolveRaid(player, choice, { shelters: state.shelters, savePlayer: (pp) => savePlayer(pp) });
+    const r = defense.resolveRaid(player, choice, { shelters: state.shelters, savePlayer: (pp) => savePlayer(pp), now });
     player.pendingConfirm = null;
     savePlayer(player);
     return { ok: true, message: r.message, ...observe(playerId) };
