@@ -14,6 +14,7 @@ const tracking = require('./tracking');
 const construction = require('./construction');
 const trapTrigger = require('./trap_trigger');
 const trapRepair = require('./trap_repair'); // 大坑破损→修复→复用状态机（无环依赖）
+const defense = require('./defense');        // 营地防御：洞口工事/夜袭判定/掩埋尸体（无环依赖）
 const traps = require('./traps'); // 全局共享陷阱物理层（无环依赖）
 const identities = require('./identities'); // 一人一活角色身份层（无环依赖）
 const death = require('./death'); // 非即时死亡：受创入口 + 叙事碑文
@@ -3371,6 +3372,14 @@ function confirmEvent(playerId, choice) {
     return { ok: true, message, ...observe(playerId) };
   }
 
+  // 洞口夜袭：营地防御决断（威慑 / 添加枯枝 / 躲避；无战斗数值、非致死）
+  if (player.pendingConfirm.type === 'raid') {
+    const r = defense.resolveRaid(player, choice, { shelters: state.shelters, savePlayer: (pp) => savePlayer(pp) });
+    player.pendingConfirm = null;
+    savePlayer(player);
+    return { ok: true, message: r.message, ...observe(playerId) };
+  }
+
   // 兽群遭遇：仅可继续/停止（围猎下一轮接回）
   if (player.pendingConfirm.herdId) {
     const h = fauna.state.herds.find(x => x.id === player.pendingConfirm.herdId);
@@ -3643,6 +3652,8 @@ function init() {
   transport.restore(); // 恢复拖架层（谁拖着、架上还剩什么货，都要跨重启认人）
   smoke.restore();   // 恢复火与熏制层（火塘按真实时长补烧；离线无人守火自然烧尽）
   larder.init();     // 恢复公共粮仓 / 冻窖
+  defense.load();    // 恢复营地防御层（洞口工事/夜袭记录）
+  defense.setShelters(state.shelters);
   initCaveLarder();  // 岩洞公共仓（按岩洞坐标登记一次）
 }
 
@@ -5801,6 +5812,13 @@ module.exports = {
   applyConstructionEvent: (ev) => construction.applyConstructionEvent(ev),
   tickTrapRepair: (players) => trapRepair.tickRepairs(players),
   trapRepair,
+  tickDefenseNight: () => defense.tickNight(Date.now(), {
+    shelters: state.shelters,
+    players: [...state.players.values()],
+    inCave,
+    savePlayer: (p) => savePlayer(p)
+  }),
+  defense,
   tickDeadfall: (players) => trapTrigger.tickDeadfall(players, state.resources),
   tickTrapped: () => fauna.tickTrapped(),
   tickHuntRest,

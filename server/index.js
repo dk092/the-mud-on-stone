@@ -404,6 +404,15 @@ setInterval(() => {
     const sock = world.state.players.get(hit.playerId)?.socket;
     if (sock) sock.emit('world:event', { discovery: hit.event });
   }
+  // 营地防御：夜间野兽侵扰判定（洞口有火/有工事压概率；离线营地直接结算，掉粮不致死）
+  try {
+    const rd = (world.tickDefenseNight && world.tickDefenseNight()) || { events: [], notices: [] };
+    for (const hit of rd.events) {
+      const sock = world.state.players.get(hit.playerId)?.socket;
+      if (sock) sock.emit('world:event', { discovery: hit.event });
+    }
+    for (const nt of rd.notices) io.emit('world:notice', nt);
+  } catch (e) {}
   // 昼夜翻转：给全体在线族人一句天色提示（真实钟点，18:00 入夜 / 06:00 天亮）
   const nightNow = explore.isNight();
   if (lastNightState !== null && lastNightState !== nightNow) {
