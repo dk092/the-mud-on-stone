@@ -90,8 +90,12 @@ const H = CONFIG.config.hunt;
      !!p.craft && p.craft.type === 'travois');
 
   // 快进到完工（把 startedAt 拨回去，走真实 advanceCraft → finishCraft）
+  // mock Math.random 恒 0.999 跳过打制失手：travois failChance=0.15，失手+无返工料会
+  // out_of_material 前功尽弃——本段只测拖架产出链路，不测失手分支（15% flaky 根治）
+  const _realRnd = Math.random; Math.random = () => 0.999;
   p.craft.startedAt = Date.now() - p.craft.durationMs - 1;
   world.tickTasks();
+  Math.random = _realRnd;
   const mine = transport.attachedOf(p.id);
   ok('完工后产出**世界实体**拖架（而非背包物品）', !!mine, 'attachedOf=null');
   ok('完工后自动挂上肩索（attachedTo = 自己）', !!mine && mine.attachedTo === p.id);

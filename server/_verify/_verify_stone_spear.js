@@ -1,3 +1,12 @@
+'use strict';
+// —— 隔离：MUD_DATA_DIR 指向临时沙箱（必须在 require 之前设定），与真实 .data 完全隔离（AGENTS.md §3.3） ——
+const _vdFs = require('fs');
+const _vdOs = require('os');
+const _vdPath = require('path');
+const _vdSandbox = _vdFs.mkdtempSync(_vdPath.join(_vdOs.tmpdir(), 'mud-verify-'));
+process.env.MUD_DATA_DIR = _vdSandbox;
+process.on('exit', () => { try { _vdFs.rmSync(_vdSandbox, { recursive: true, force: true }); } catch {} });
+
 // _verify_stone_spear.js
 // 验证「石矛制作」全链路（代码此前已实现，本脚本确认其可用）：
 //   1) 无石斧时 '制作石矛' 被拒（requiresAxe）；

@@ -1,3 +1,12 @@
+'use strict';
+// —— 隔离：MUD_DATA_DIR 指向临时沙箱（必须在 require 之前设定），与真实 .data 完全隔离（AGENTS.md §3.3） ——
+const _vdFs = require('fs');
+const _vdOs = require('os');
+const _vdPath = require('path');
+const _vdSandbox = _vdFs.mkdtempSync(_vdPath.join(_vdOs.tmpdir(), 'mud-verify-'));
+process.env.MUD_DATA_DIR = _vdSandbox;
+process.on('exit', () => { try { _vdFs.rmSync(_vdSandbox, { recursive: true, force: true }); } catch {} });
+
 // _verify_dried_meat.js
 // 验证「现代猎手冬储」这条链的后半段（此前只有前端能力、没有出口）：
 //   1) 皮囊里没有新鲜鲜肉时，「熏肉」被拒（原料门槛）；
