@@ -14,9 +14,11 @@
 const explore = require('./explore');
 const life = require('./life');
 
-// 岩洞（族群的"家"，每个族人心中刻死的方位）
-const CAVE_CENTER = { x: 395, y: 415 };
-const CAVE_AREA = { x: 330, y: 340, width: 130, height: 150 };
+// 岩洞系统（多洞版）：CAVE_CENTER/CAVE_AREA 是旧单洞口径保留给 exports 兼容
+let SHELTERS = []; // 由 world 在 loadMap 后注入所有完整洞
+// 向后兼容导出变量：setCave / setShelters 会覆写它们
+let CAVE_CENTER = { x: 1165, y: 1315 }; // 主洞中心（南境主洞 (1100+65, 1240+75)）
+let CAVE_AREA = { x: 1100, y: 1240, width: 130, height: 150 };
 
 // 真实步速：4km/h = 1.111 m/s ÷ 5(px/m) ≈ 0.222 px/s
 const PX_PER_SEC = explore.WALK_SPEED_MPS / explore.PX_PER_METER;
@@ -28,16 +30,58 @@ const EAT_UNTIL = 70;
 const CHECK_INTERVAL_MS = 60 * 1000;   // 洞内阈值检查频率（1 分钟）
 
 function inCave(x, y) {
-  return x >= CAVE_AREA.x && x <= CAVE_AREA.x + CAVE_AREA.width &&
-         y >= CAVE_AREA.y && y <= CAVE_AREA.y + CAVE_AREA.height;
+  for (const sh of SHELTERS) {
+    if (sh.halfBuilt) continue;
+    if (x >= sh.x && x <= sh.x + sh.width &&
+        y >= sh.y && y <= sh.y + sh.height) return true;
+  }
+  return false;
 }
 
-// 由 world 在加载地图后注入洞穴区域（单一数据源，覆盖默认常量）
+// 玩家到最近完整洞的中心点
+function nearestCaveCenter(px, py) {
+  let best = null, bestDist = Infinity;
+  for (const sh of SHELTERS) {
+    if (sh.halfBuilt) continue;
+    const cx = sh.x + sh.width / 2;
+    const cy = sh.y + sh.height / 2;
+    const d = Math.hypot(cx - px, cy - py);
+    if (d < bestDist) { bestDist = d; best = { x: cx, y: cy }; }
+  }
+  // 兜底（无洞时返回原硬编码坐标，避免归向 0,0）
+  return best || { x: 395, y: 415 };
+}
+
+// 由 world 在加载地图后注入所有完整洞（多洞数据源）
+function setShelters(shelters) {
+  SHELTERS = (shelters || []).filter(s => !s.halfBuilt);
+  // 向后兼容：取主洞给 CAVE_CENTER / CAVE_AREA 导出
+  const primary = SHELTERS.find(s => s.isPrimary) || SHELTERS[0];
+  if (primary) {
+    CAVE_CENTER.x = primary.x + primary.width / 2;
+    CAVE_CENTER.y = primary.y + primary.height / 2;
+    CAVE_AREA.x = primary.x;
+    CAVE_AREA.y = primary.y;
+    CAVE_AREA.width = primary.width;
+    CAVE_AREA.height = primary.height;
+  }
+}
+// setCave 保留旧签名：传入单个洞矩形（兼容旧调用）
 function setCave(area) {
   if (!area) return;
-  Object.assign(CAVE_AREA, area);
+  // 如果 SHELTERS 还没初始化，就用这一个
+  if (SHELTERS.length === 0) {
+    SHELTERS = [{
+      x: area.x, y: area.y, width: area.width, height: area.height,
+      halfBuilt: false, isPrimary: true
+    }];
+  }
   CAVE_CENTER.x = area.x + area.width / 2;
   CAVE_CENTER.y = area.y + area.height / 2;
+  CAVE_AREA.x = area.x;
+  CAVE_AREA.y = area.y;
+  CAVE_AREA.width = area.width;
+  CAVE_AREA.height = area.height;
 }
 
 function log(player, type, desc) {
@@ -149,9 +193,10 @@ function step(player, dtMs, ctx) {
     return;
   }
 
-  // ===== 归洞 =====
+  // ===== 归洞（多洞版：归向最近的完整洞） =====
   if (c.mode === 'returning') {
-    if (moveToward(CAVE_CENTER.x, CAVE_CENTER.y)) {
+    const target = nearestCaveCenter(player.x, player.y);
+    if (moveToward(target.x, target.y)) {
       c.mode = 'resting';
       c.lastCheck = 0; c.warned = false;
       player.life.inShelter = true;
@@ -208,6 +253,8 @@ module.exports = {
   resumeAll,
   inCave,
   setCave,
-  CAVE_CENTER,
-  CAVE_AREA
+  setShelters,
+  nearestCaveCenter,
+  CAVE_CENTER,     // 兼容导出（主洞中心）
+  CAVE_AREA        // 兼容导出（主洞矩形）
 };

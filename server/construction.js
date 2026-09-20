@@ -748,12 +748,25 @@ function resCenter(r) {
  * 改为按庇护区矩形判定（与 world.inCave 同源）；ctx 未带 shelter 时退回旧口径。
  */
 function nearCave(player, ctx) {
+  // 多洞版：优先用 ctx.shelters 数组（完整洞们）
+  const shelters = ctx && ctx.shelters;
+  if (shelters && shelters.length > 0) {
+    for (const sh of shelters) {
+      if (typeof sh.width !== 'number' || sh.width <= 0) continue;
+      const dx = Math.max(sh.x - player.x, 0, player.x - (sh.x + sh.width));
+      const dy = Math.max(sh.y - player.y, 0, player.y - (sh.y + sh.height));
+      if (Math.sqrt(dx * dx + dy * dy) <= CAVE_NEAR_PX) return true;
+    }
+    return false;
+  }
+  // 兼容旧接口：单洞矩形判定
   const sh = ctx && ctx.shelter;
   if (sh && typeof sh.width === 'number' && sh.width > 0 && typeof sh.height === 'number' && sh.height > 0) {
     const dx = Math.max(sh.x - player.x, 0, player.x - (sh.x + sh.width));
     const dy = Math.max(sh.y - player.y, 0, player.y - (sh.y + sh.height));
     return Math.sqrt(dx * dx + dy * dy) <= CAVE_NEAR_PX;
   }
+  // 最兜底：resources 里找 cave subtype
   const res = (ctx && ctx.resources) || [];
   for (const r of res) {
     if (r.subtype !== 'cave') continue;

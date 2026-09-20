@@ -28,9 +28,12 @@ const { SEED_PLAYER } = require('./seed');
 const { dataRoot } = require('./_dataRoot');
 
 // ============ 常量 ============
-const CANVAS_W = 800;
-const CANVAS_H = 496;
-const CAVE_AREA = { x: 330, y: 340, width: 130, height: 150 };
+// 世界尺寸从 map.json 动态读取（loadMap 里覆写），此处给测试/兜底初值
+let WORLD_W = 800;
+let WORLD_H = 496;
+// 多岩洞：初始空，loadMap 解析所有 cave/shelter 元素后填充。
+// state.shelter 保留为"主洞"（第一个或 has_hearth=true 的），作为向后兼容别名
+let CAVE_AREA = null; // { x, y, width, height } 主洞
 const WORLD_DIR = path.join(dataRoot(), 'world');
 const PLAYERS_DIR = path.join(WORLD_DIR, 'players');
 const RES_FILE = path.join(WORLD_DIR, 'resources.json');
@@ -359,7 +362,9 @@ const state = {
   regions: [],
   landmarks: [],  // 命名地标（探索点亮层：正式名亲到才点亮，听来只显示残片）
   resources: [],   // 全局共享资源点（含生命周期）
-  shelter: null,  // 洞穴庇护区（家族之家）：从 map.json 的 shelter 元素解析，位置/归洞的单一数据源
+  shelters: [],   // 多岩洞数组：从 map.json 所有 cave/shelter 元素解析
+  shelter: null,  // 主洞别名（shelters 里 has_hearth=true 或第一个），向后兼容
+  playerHomes: new Map(), // playerId -> home shelter id（离线归洞的"家"，可由玩家选择/分配）
   players: new Map()  // 在线玩家 playerId -> player
 };
 
@@ -367,6 +372,9 @@ const state = {
 function loadMap() {
   try {
     const raw = JSON.parse(fs.readFileSync(path.join(__dirname, 'map.json'), 'utf8'));
+    // 世界尺寸：从 map.json 动态读取，全局唯一数据源
+    WORLD_W = raw.pixelwidth || 800;
+    WORLD_H = raw.pixelheight || 496;
     const regionLayer = raw.layers.find(l => l.name === 'regions');
     const elemLayer = raw.layers.find(l => l.name === 'elements');
     const landmarkLayer = raw.layers.find(l => l.name === 'landmarks');
@@ -400,10 +408,8 @@ function loadMap() {
       };
       if (FOOD_TYPES.has(res.subtype)) {
         if (res.subtype === 'fish') {
-          // 鱼汛：初始都在游动，无自然消退（只有被惊扰才散）
           res.lifeCycle = { state: 'active', since: Date.now(), nextAt: null };
         } else {
-          // 浆果：初始随机进入生命周期（多数处于生长期，少数成熟）
           const ripeAt = Math.random() < 0.25
             ? Date.now() + Math.floor(Math.random() * BERRY_RIPE_WIN_MS * TIME_SCALE)
             : Date.now() + Math.floor((1 + Math.random() * 6) * 24 * 3600 * 1000 * TIME_SCALE);
@@ -413,17 +419,20 @@ function loadMap() {
       if (res.type === 'trap') res.trapState = p.state || 'idle';
       return res;
     });
-    // 洞穴庇护区（家族之家）：从 shelter 元素解析，作为位置/归洞的单一数据源，覆盖硬编码常量
-    const caveObj = elemLayer.objects.find(o =>
-      (o.properties || []).some(p => p.name === 'element_type' && p.value === 'shelter') || o.type === 'cave');
-    if (caveObj) {
+
+    // ===== 多岩洞解析 =====
+    // 收集所有 cave / shelter 类型元素，解析 env 环境参数
+    state.shelters = [];
+    const isCaveObj = (o) => (o.properties || []).some(p => p.name === 'element_type' && p.value === 'shelter') || o.type === 'cave';
+    const allCaves = (elemLayer?.objects || []).filter(isCaveObj);
+    for (const caveObj of allCaves) {
       const cp = propsOf(caveObj);
-      // env：仅描述洞穴"客观环境参数"，不含任何角色生命逻辑。
-      // 服务端规则模块（life.js）读取这些参数去运算角色生存状态（睡眠/健康恢复、体温恒定等）。
-      state.shelter = {
+      const shelter = {
         id: 'res_' + caveObj.id, name: caveObj.name,
         x: caveObj.x, y: caveObj.y, width: caveObj.width, height: caveObj.height,
         desc: cp.desc, fragment: cp.fragment,
+        isPrimary: cp.is_primary === true || cp.is_primary === 'true', // 是否主洞（粮仓/熏房锚点）
+        halfBuilt: cp.half_built === true || cp.half_built === 'true', // 半成品洞：需要玩家施工才能变成真正庇护所
         env: {
           shelter: cp.shelter === true || cp.shelter === 'true',
           noWind: cp.no_wind === true || cp.no_wind === 'true',
@@ -431,10 +440,24 @@ function loadMap() {
           hasHearth: cp.has_hearth === true || cp.has_hearth === 'true'
         }
       };
-      Object.assign(CAVE_AREA, { x: caveObj.x, y: caveObj.y, width: caveObj.width, height: caveObj.height });
-      caretaker.setCave({ x: caveObj.x, y: caveObj.y, width: caveObj.width, height: caveObj.height });
-      console.log(`[world] 洞穴庇护区：「${caveObj.name}」(${caveObj.x},${caveObj.y} ${caveObj.width}x${caveObj.height})`);
+      state.shelters.push(shelter);
     }
+    // 选主洞：优先 isPrimary=true；否则 has_hearth=true；否则第一个
+    const primary = state.shelters.find(s => s.isPrimary)
+      || state.shelters.find(s => s.env.hasHearth)
+      || state.shelters[0]
+      || null;
+    state.shelter = primary; // 向后兼容别名
+    CAVE_AREA = primary ? { x: primary.x, y: primary.y, width: primary.width, height: primary.height } : null;
+    // 同步给 caretaker：多洞数组 + 旧兼容单洞
+    const fullShelters = state.shelters.filter(s => !s.halfBuilt);
+    caretaker.setShelters(state.shelters); // 传全部（含半成品，让 caretaker 自己过滤）
+    if (primary) caretaker.setCave({ x: primary.x, y: primary.y, width: primary.width, height: primary.height });
+
+    const mainCount = state.shelters.filter(s => !s.halfBuilt).length;
+    const halfCount = state.shelters.filter(s => s.halfBuilt).length;
+    console.log(`[world] 世界尺寸 ${WORLD_W}×${WORLD_H}px`);
+    console.log(`[world] 岩洞 ${state.shelters.length} 个（完整 ${mainCount} + 半成品 ${halfCount}），主洞：「${primary?.name || '无'}」`);
     console.log(`[world] 地图加载：${state.resources.length} 个资源点，${state.landmarks.length} 个命名地标，${state.regions.length} 个区域`);
     ensureMaterials();
     ensureEcology();
@@ -458,7 +481,8 @@ function ensureMaterials() {
 // ============ 生态程序化补点（不写 map.json；启动时补齐，保证可探索范围内生态自洽） ============
 // 一条确定性的河：西→东穿越南境河谷，正弦微弯，沿河等距铺水面/卵石/鱼汛/黏坡。
 // 不随机跳动——玩家沿河走，水不会凭空断流；一直走到地图边界才止。
-function riverY(x) { return 330 + 45 * Math.sin(x / 110); }
+// 新地图 y 范围 0-1488，南境 y=992-1488，河居中：基线 1240
+function riverY(x) { return 1240 + 45 * Math.sin(x / 180); }
 
 // 与 loadMap 一致地为程序化新增的食物点初始化生命周期
 function mkFoodCycle(kind) {
@@ -473,47 +497,51 @@ function ensureEcology() {
   const seen = new Set(state.resources.map(r => r.id));
   const pushOnce = (r) => { if (!seen.has(r.id)) { seen.add(r.id); state.resources.push(r); } };
 
-  // (4) 连续河流：水面（spring，可饮水）沿河等距布置，间距 30px，从西岸 x≈30 到东岸 x≈770
+  // (4) 连续河流：水面（spring，可饮水）沿河等距布置，间距 30px，从西岸 x≈30 到东岸 x≈2370
   let riverSegs = 0;
-  for (let x = 30; x <= 770; x += 30) {
+  for (let x = 30; x <= 2370; x += 30) {
     riverSegs++;
     const y = Math.round(riverY(x));
     const tag = riverSegs % 6 === 0 ? '河深潭' : (riverSegs % 3 === 0 ? '河湾回水' : '河浅滩');
     pushOnce({ id: `res_eco_river_${riverSegs}`, mapId: `eco_river_${riverSegs}`, subtype: 'spring',
       type: 'terrain', name: tag, fragment: '南境那条弯弯曲曲的河', x, y, stock: 0, maxStock: 0, infinite: true });
   }
-  // 沿河卵石滩（冲积，取之不尽）——弯内侧补几处，出门顺手捡锤石
-  const pebbleXs = [120, 270, 420, 570, 720];
+  // 沿河卵石滩（冲积，取之不尽）
+  const pebbleXs = [200, 500, 800, 1100, 1400, 1700, 2000, 2300];
   pebbleXs.forEach((x, i) => {
     pushOnce({ id: `res_eco_pebble_${i}`, mapId: `eco_pebble_${i}`, subtype: 'pebble', type: 'material',
       name: '河卵石滩', x, y: Math.round(riverY(x)) + 12, stock: 99999, maxStock: 99999, infinite: true });
   });
-  // 沿河鱼汛（深潭回水处）：补中段，与 map.json 两端鱼汛连成一线
-  const fishXs = [210, 360, 520, 660];
+  // 沿河鱼汛（深潭回水处）
+  const fishXs = [350, 650, 950, 1250, 1550, 1850, 2150];
   fishXs.forEach((x, i) => {
     pushOnce({ id: `res_eco_fish_${i}`, mapId: `eco_fish_${i}`, subtype: 'fish', type: 'resource',
       name: '河湾鱼汛', x, y: Math.round(riverY(x)), stock: 0, maxStock: 0, lifeCycle: mkFoodCycle('fish') });
   });
   // (2) 缓坡黏土地：近水、坡缓、土软——适合挖陷坑
-  const clayXs = [60, 180, 300, 420, 540, 660, 750];
+  const clayXs = [100, 300, 500, 700, 900, 1100, 1300, 1500, 1700, 1900, 2100, 2300];
   clayXs.forEach((x, i) => {
     pushOnce({ id: `res_eco_clay_${i}`, mapId: `eco_clay_${i}`, subtype: 'clay_slope', type: 'terrain',
       name: '缓坡黏土地', fragment: '河边一片踩上去软乎乎的胶泥地', x, y: Math.round(riverY(x)) + 18, stock: 0, maxStock: 0 });
   });
-  // (1) 猛犸象群活动带：象群 home≈(468,68)、漫游半径140，在圈内补一处饮水泥洼与啃食草甸
-  pushOnce({ id: 'res_eco_mammoth_water', mapId: 'eco_mam_water', subtype: 'spring', type: 'terrain',
-    name: '冻土水洼', fragment: '北境象群常去饮水的泥沼洼', x: 455, y: 112, stock: 0, maxStock: 0, infinite: true });
-  pushOnce({ id: 'res_eco_mammoth_scrub', mapId: 'eco_mam_scrub', subtype: 'bush', type: 'terrain',
-    name: '象道干草甸', fragment: '象群来回啃食的高草甸子', x: 520, y: 90, stock: 0, maxStock: 0 });
-  // (3) 小灌木/野果散点：别全堆一处，中部与南境都补上
-  const bushAdd = [{ x: 300, y: 250 }, { x: 520, y: 180 }, { x: 180, y: 320 }];
+  // (1) 猛犸象群活动带：补三处兽道饮水泥洼与啃食草甸
+  pushOnce({ id: 'res_eco_mammoth_water1', mapId: 'eco_mam_water1', subtype: 'spring', type: 'terrain',
+    name: '北境象群水洼', fragment: '北境象群常去饮水的泥沼洼', x: 260, y: 180, stock: 0, maxStock: 0, infinite: true });
+  pushOnce({ id: 'res_eco_mammoth_scrub1', mapId: 'eco_mam_scrub1', subtype: 'bush', type: 'terrain',
+    name: '北境象道草甸', fragment: '北境象群来回啃食的高草甸子', x: 450, y: 110, stock: 0, maxStock: 0 });
+  pushOnce({ id: 'res_eco_mammoth_water2', mapId: 'eco_mam_water2', subtype: 'spring', type: 'terrain',
+    name: '中北象群水洼', fragment: '中北象群饮水的低洼处', x: 1100, y: 500, stock: 0, maxStock: 0, infinite: true });
+  pushOnce({ id: 'res_eco_mammoth_scrub2', mapId: 'eco_mam_scrub2', subtype: 'bush', type: 'terrain',
+    name: '中北象道草甸', fragment: '中北象群啃食的草甸', x: 900, y: 600, stock: 0, maxStock: 0 });
+  // (3) 小灌木/野果散点：北境与中南都补上
+  const bushAdd = [{ x: 400, y: 240 }, { x: 1600, y: 550 }, { x: 2000, y: 600 }];
   bushAdd.forEach((b, i) => pushOnce({ id: `res_eco_bush_${i}`, mapId: `eco_bush_${i}`, subtype: 'bush',
     type: 'terrain', name: '疏枝矮灌', fragment: '野兔常钻的矮灌', x: b.x, y: b.y, stock: 0, maxStock: 0 }));
-  const berryAdd = [{ x: 240, y: 360 }, { x: 560, y: 250 }, { x: 150, y: 200 }];
+  const berryAdd = [{ x: 500, y: 350 }, { x: 1700, y: 500 }, { x: 300, y: 1050 }];
   berryAdd.forEach((b, i) => pushOnce({ id: `res_eco_berry_${i}`, mapId: `eco_berry_${i}`, subtype: 'berry',
     type: 'resource', name: '坡地野果', fragment: '坡上零星的野果丛', x: b.x, y: b.y, stock: 5, maxStock: 5, lifeCycle: mkFoodCycle('berry') }));
   // 直木林/枯木丛：靠河、近矮灌，取之不尽的直木柄来源（打制石矛削柄用）
-  const woodAdd = [{ x: 360, y: 210 }, { x: 600, y: 150 }, { x: 200, y: 280 }];
+  const woodAdd = [{ x: 500, y: 350 }, { x: 1600, y: 1000 }, { x: 2100, y: 650 }, { x: 300, y: 1100 }];
   woodAdd.forEach((b, i) => pushOnce({ id: `res_eco_wood_${i}`, mapId: `eco_wood_${i}`, subtype: 'wood',
     type: 'material', name: i === 1 ? '直木林' : '枯木丛', fragment: '坡上一片顺直的枯枝干', x: b.x, y: b.y, stock: 99999, maxStock: 99999, infinite: true }));
 
@@ -836,7 +864,7 @@ function enterWorld(socket, { playerId, name, role, token } = {}) {
     }
     // 新角色：独立从其他部落出来探索，随机落在野外
     isNew = true;
-    const spawn = explore.randomSpawnPosition(CANVAS_W, CANVAS_H, CAVE_AREA);
+    const spawn = explore.randomSpawnPosition(WORLD_W, WORLD_H, null);
     const finalName = globalDedupeName((name || '无名族人').trim().slice(0, 20));
     const caveRes = state.resources.find(r => r.subtype === 'cave');
     player = {
@@ -921,16 +949,45 @@ function publicPlayer(p) {
 }
 
 // ============ 观察报告 ============
-/** 是否在岩洞庇护区内 */
+/** 是否在任意完整岩洞庇护区内（多洞版，含主洞） */
 function inCave(x, y) {
-  return x >= CAVE_AREA.x && x <= CAVE_AREA.x + CAVE_AREA.width &&
-         y >= CAVE_AREA.y && y <= CAVE_AREA.y + CAVE_AREA.height;
+  for (const sh of state.shelters) {
+    if (sh.halfBuilt) continue; // 半成品洞不算
+    if (x >= sh.x && x <= sh.x + sh.width &&
+        y >= sh.y && y <= sh.y + sh.height) return true;
+  }
+  return false;
 }
 
-// 玩家到洞穴矩形最近边的距离（px），用于判断"靠近洞穴"
+/** 查找玩家所在的岩洞（洞内返回该洞，洞外返回 null） */
+function whichCave(x, y) {
+  for (const sh of state.shelters) {
+    if (sh.halfBuilt) continue;
+    if (x >= sh.x && x <= sh.x + sh.width &&
+        y >= sh.y && y <= sh.y + sh.height) return sh;
+  }
+  return null;
+}
+
+/** 玩家到最近完整岩洞的距离（px），及那个洞 */
+function nearestShelter(px, py) {
+  let best = null, bestDist = Infinity;
+  for (const sh of state.shelters) {
+    if (sh.halfBuilt) continue; // 半成品洞不算真正的庇护所
+    const dx = Math.max(sh.x - px, 0, px - (sh.x + sh.width));
+    const dy = Math.max(sh.y - py, 0, py - (sh.y + sh.height));
+    const d = Math.sqrt(dx * dx + dy * dy);
+    if (d < bestDist) { bestDist = d; best = sh; }
+  }
+  return { shelter: best, dist: bestDist };
+}
+
+// 玩家到洞穴矩形最近边的距离（px），用于判断"靠近洞穴"（兼容旧接口，默认主洞）
 function shelterDist(px, py, sh) {
-  const dx = Math.max(sh.x - px, 0, px - (sh.x + sh.width));
-  const dy = Math.max(sh.y - py, 0, py - (sh.y + sh.height));
+  const target = sh || state.shelter;
+  if (!target) return Infinity;
+  const dx = Math.max(target.x - px, 0, px - (target.x + target.width));
+  const dy = Math.max(target.y - py, 0, py - (target.y + target.height));
   return Math.sqrt(dx * dx + dy * dy);
 }
 
@@ -1135,9 +1192,8 @@ function command(playerId, text) {
   // ===== 陷阱施工（大型猎象陷坑 / 小型落石 / 滚石）：薄转发到 construction 模块 =====
   for (const [cmd, fn] of construction.COMMANDS) {
     if (raw === cmd) {
-      // ctx 带上庇护区矩形：construction.nearCave 按"洞内/洞旁"判定
-      // （cave 资源条目本身不带 width/height，光靠资源点会把洞心判成洞外，见 construction.js 注释）
-      const r = fn(player, raw, { resources: state.resources, shelter: state.shelter });
+      // ctx 带上所有完整庇护区：construction.nearCave 按"洞内/洞旁"判定（多洞版）
+      const r = fn(player, raw, { resources: state.resources, shelter: state.shelter, shelters: state.shelters.filter(s => !s.halfBuilt) });
       if (r.__notMine) continue;   // 该工序不属于玩家当前的工程（同名工序被多类共用）→ 试下一个
       if (!r.ok) return { ok: false, error: r.error };
       return { ok: true, action: 'scout', title: r.title || '【施工】', lines: r.lines, ...observe(playerId) };
@@ -1329,7 +1385,7 @@ function command(playerId, text) {
       direction: cmd.direction, purpose: cmd.purpose,
       durationMs: cmd.durationMs / TIME_SCALE,
       startX: player.x, startY: player.y,
-      endX: clamp(end.x, 0, CANVAS_W), endY: clamp(end.y, 0, CANVAS_H),
+      endX: clamp(end.x, 0, WORLD_W), endY: clamp(end.y, 0, WORLD_H),
       distanceMeters: end.distanceMeters,
       dragging: !!haul.t, loaded: haul.loaded,
       startedAt: Date.now(), lastLogKey: -1,
@@ -1343,8 +1399,8 @@ function command(playerId, text) {
   // 即时移动：向东（走 5 分钟）
   const haulNow = haulerState(player);
   const end = explore.computeEndPoint(player.x, player.y, cmd.direction, 5 * 60 * 1000, haulNow.speedMul);
-  player.x = clamp(end.x, 0, CANVAS_W);
-  player.y = clamp(end.y, 0, CANVAS_H);
+  player.x = clamp(end.x, 0, WORLD_W);
+  player.y = clamp(end.y, 0, WORLD_H);
   // 拖着装货的拖架 → 跟上主人，并且更费体力
   if (haulNow.t) transport.syncPos(player);
   // 动作即刷新：移动前先把生命状态对齐到"现在"（原始人无计时设备，靠"做事"驱动刷新）
@@ -2409,8 +2465,8 @@ function tickTasks() {
     const dir = explore.DIRECTIONS[task.direction];
     const len = Math.sqrt(dir.dx ** 2 + dir.dy ** 2);
     const total = Math.sqrt((task.endX - task.startX) ** 2 + (task.endY - task.startY) ** 2);
-    player.x = clamp(task.startX + (dir.dx / len) * total * progress, 0, CANVAS_W);
-    player.y = clamp(task.startY + (dir.dy / len) * total * progress, 0, CANVAS_H);
+    player.x = clamp(task.startX + (dir.dx / len) * total * progress, 0, WORLD_W);
+    player.y = clamp(task.startY + (dir.dy / len) * total * progress, 0, WORLD_H);
     // 每 5 秒 tick 累积少量疲劳（修复：此前误加 5000 导致一步耗尽）
     // 拖着装货的拖架 → 疲劳按倍率放大（拖比走累）
     const dragMul = task.dragging ? (task.loaded ? CONFIG.config.transport.fatigueMul : 1) : 1;
@@ -4448,8 +4504,11 @@ function tickDecay(now = Date.now()) {
 module.exports = {
   init,
   state,
-  CANVAS_W, CANVAS_H,
+  WORLD_W, WORLD_H,
   getShelter: () => state.shelter,
+  getShelters: () => state.shelters.filter(s => !s.halfBuilt),
+  getHalfBuiltShelters: () => state.shelters.filter(s => s.halfBuilt),
+  nearestShelter, inCave, whichCave, shelterDist,
   enterWorld, leaveWorld, observe,
   command, confirmEvent, cancelTask,
   tickDecay,

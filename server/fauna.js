@@ -1,4 +1,4 @@
-// fauna.js - 共享世界兽群（猎物）
+﻿// fauna.js - 共享世界兽群（猎物）
 // 兽群与浆果、泉眼一样，是全局唯一世界地图上的实体：有位置、会游荡迁徙、会被玩家惊扰
 // 所有玩家看到的是同一群兽、同一片蹄印——围猎（下一轮文字化重做）将是多名玩家角色
 // 对同一兽群实体的协作行动；本模块已预留该数据接口（herd 全局唯一 + 情绪/状态字段）
@@ -22,11 +22,12 @@ const WORLD_DIR = path.join(dataRoot(), 'world');
 const FAUNA_FILE = path.join(WORLD_DIR, 'fauna.json');
 const MAP_FILE = path.join(__dirname, 'map.json');
 
-const CANVAS_W = 800;
-const CANVAS_H = 496;
 const MARGIN = 12;                 // 兽群活动边距
 const GRAZE_INTERVAL_MS = [1, 4];  // 吃草游荡：换一处目标点的间隔（小时，随机）
 const TICK_GUARD = 30;             // 离线补算最大跃迁次数
+
+// 地图尺寸从 map.json 动态读取（init 时覆写）
+let WORLD_W = 800, WORLD_H = 496;
 
 // 兽道与饮水规律：陷阱卡在兽道转弯处时，巨兽转弯收不住脚、最易失足落坑
 // 这两个半径只用于"物理判定加成"，玩家文案里不出现数字
@@ -36,7 +37,8 @@ const BEASTTRAIL_PX = { bend: 18, trail: 30 };  // ≈90m / ≈150m
 // 内部用整数 count 建模；玩家文案绝不出现数字，status 仅驱动叙事
 const LIFECYCLE_STEP_MS = 30 * 24 * 3600 * 1000;   // 评估节奏：每 1 个游戏月推演一次
 const HERD_DEFAULT_COUNT = { mammoth: 12, deer: 8 };
-// 承载量 K：地图 800×496px（1px=5m）≈ 9.9 km²；无天敌的猛犸荒原承载 ≈1.2 头/km² → K≈12
+// 承载量 K：每群独立 K 值；整体承载力随 map.json 尺寸放大
+// 2400×1488 ≈ 89.3km²，≈1.2 头/km² → 3 群猛犸 (K=12/12/8) + 2 群鹿 (K=8/6)
 const HERD_CAPACITY = { mammoth: 12, deer: 8 };
 const HERD_BIRTH_RATE = { calm: 0.12, stressed: 0.04 };   // 春季每头可育个体产仔基准比例
 const HERD_THRIVING = 16, HERD_STABLE = 9, HERD_STRESSED = 4;  // status 阈值（count）
@@ -117,6 +119,8 @@ function drainNaturalDeaths() {
 function loadFromMap() {
   try {
     const raw = JSON.parse(fs.readFileSync(MAP_FILE, 'utf8'));
+    WORLD_W = raw.pixelwidth || WORLD_W;
+    WORLD_H = raw.pixelheight || WORLD_H;
     const layer = raw.layers.find(l => l.name === 'fauna');
     const propsOf = (o) => {
       const p = {};
@@ -240,16 +244,16 @@ function grazeTarget(h) {
   const r = Math.sqrt(Math.random()) * KINDS[h.kind].roamRadius;
   const seasonY = h.kind === 'mammoth' ? seasonalOffsetY() : 0;
   return {
-    x: clamp(h.homeX + Math.cos(ang) * r, MARGIN, CANVAS_W - MARGIN),
-    y: clamp(h.homeY + seasonY + Math.sin(ang) * r, MARGIN, CANVAS_H - MARGIN)
+    x: clamp(h.homeX + Math.cos(ang) * r, MARGIN, WORLD_W - MARGIN),
+    y: clamp(h.homeY + seasonY + Math.sin(ang) * r, MARGIN, WORLD_H - MARGIN)
   };
 }
 
 function migrateTarget(h) {
   // 猛犸逃亡性迁徙：奔赴南境随机点
   return {
-    x: MARGIN + Math.random() * (CANVAS_W - MARGIN * 2),
-    y: 340 + Math.random() * (CANVAS_H - 350)
+    x: MARGIN + Math.random() * (WORLD_W - MARGIN * 2),
+    y: 340 + Math.random() * (WORLD_H - 350)
   };
 }
 
@@ -278,8 +282,8 @@ function computeCircuit(h) {
     const t = (i + 1) / (bendsN + 1);
     const off = (srand(seed + i * 3.3 + 1) - 0.5) * 2 * Math.min(70, len * 0.45);
     wps.push({
-      x: Math.round(clamp(h.homeX + dx * t + pxu * off, MARGIN, CANVAS_W - MARGIN)),
-      y: Math.round(clamp(h.homeY + dy * t + pyu * off, MARGIN, CANVAS_H - MARGIN))
+      x: Math.round(clamp(h.homeX + dx * t + pxu * off, MARGIN, WORLD_W - MARGIN)),
+      y: Math.round(clamp(h.homeY + dy * t + pyu * off, MARGIN, WORLD_H - MARGIN))
     });
   }
   const trail = [
@@ -327,8 +331,8 @@ function grazeNear(anchor, rngPx) {
   const ang = Math.random() * Math.PI * 2;
   const r = Math.sqrt(Math.random()) * rngPx;
   return {
-    x: clamp(anchor.x + Math.cos(ang) * r, MARGIN, CANVAS_W - MARGIN),
-    y: clamp(anchor.y + Math.sin(ang) * r, MARGIN, CANVAS_H - MARGIN)
+    x: clamp(anchor.x + Math.cos(ang) * r, MARGIN, WORLD_W - MARGIN),
+    y: clamp(anchor.y + Math.sin(ang) * r, MARGIN, WORLD_H - MARGIN)
   };
 }
 
@@ -594,8 +598,8 @@ function tick(now = Date.now(), onlinePlayers = []) {
           const away = Math.atan2(h.y - near.y, h.x - near.x);
           const bolt = cfg.boltDistance[0] + Math.random() * (cfg.boltDistance[1] - cfg.boltDistance[0]);
           h.mode = 'fleeing';
-          h.targetX = clamp(h.x + Math.cos(away) * bolt, MARGIN, CANVAS_W - MARGIN);
-          h.targetY = clamp(h.y + Math.sin(away) * bolt, MARGIN, CANVAS_H - MARGIN);
+          h.targetX = clamp(h.x + Math.cos(away) * bolt, MARGIN, WORLD_W - MARGIN);
+          h.targetY = clamp(h.y + Math.sin(away) * bolt, MARGIN, WORLD_H - MARGIN);
           changed = true;
         }
       }
@@ -879,13 +883,13 @@ function triggerStampede(src) {
 
       if (mood === 'fleeing') {
         // 已在迁徙：调整方向（不切换 mode）
-        h.targetX = clamp(h.x + Math.cos(awayAngle) * actualDist * 1.5, MARGIN, CANVAS_W - MARGIN);
-        h.targetY = clamp(h.y + Math.sin(awayAngle) * actualDist * 1.5, MARGIN, CANVAS_H - MARGIN);
+        h.targetX = clamp(h.x + Math.cos(awayAngle) * actualDist * 1.5, MARGIN, WORLD_W - MARGIN);
+        h.targetY = clamp(h.y + Math.sin(awayAngle) * actualDist * 1.5, MARGIN, WORLD_H - MARGIN);
       } else {
         // 进入惊逃模式（mammoth 也用 fleeing 表示短距离惊逃，migrating 才是长迁徙）
         h.mode = 'fleeing';
-        h.targetX = clamp(h.x + Math.cos(awayAngle) * actualDist, MARGIN, CANVAS_W - MARGIN);
-        h.targetY = clamp(h.y + Math.sin(awayAngle) * actualDist, MARGIN, CANVAS_H - MARGIN);
+        h.targetX = clamp(h.x + Math.cos(awayAngle) * actualDist, MARGIN, WORLD_W - MARGIN);
+        h.targetY = clamp(h.y + Math.sin(awayAngle) * actualDist, MARGIN, WORLD_H - MARGIN);
       }
       affected++;
     }
@@ -893,8 +897,8 @@ function triggerStampede(src) {
     // 鹿群：直接惊逃
     if (h.kind === 'deer') {
       h.mode = 'fleeing';
-      h.targetX = clamp(h.x + Math.cos(awayAngle) * boltDist * 1.2, MARGIN, CANVAS_W - MARGIN);
-      h.targetY = clamp(h.y + Math.sin(awayAngle) * boltDist * 1.2, MARGIN, CANVAS_H - MARGIN);
+      h.targetX = clamp(h.x + Math.cos(awayAngle) * boltDist * 1.2, MARGIN, WORLD_W - MARGIN);
+      h.targetY = clamp(h.y + Math.sin(awayAngle) * boltDist * 1.2, MARGIN, WORLD_H - MARGIN);
       affected++;
     }
   }
@@ -1516,8 +1520,8 @@ function updateAwareness(now = Date.now(), players = []) {
       h.posture = POSTURE_RETREAT;
       h.postureAt = now;
       const away = Math.atan2(h.y - nearest.y, h.x - nearest.x);
-      h.targetX = clamp(h.x + Math.cos(away) * 24, MARGIN, CANVAS_W - MARGIN);
-      h.targetY = clamp(h.y + Math.sin(away) * 24, MARGIN, CANVAS_H - MARGIN);
+      h.targetX = clamp(h.x + Math.cos(away) * 24, MARGIN, WORLD_W - MARGIN);
+      h.targetY = clamp(h.y + Math.sin(away) * 24, MARGIN, WORLD_H - MARGIN);
       if (h.mode === 'grazing') h.nextMoveAt = now + 60 * 1000;
       changed = true;
       h.lastDist = dist;
@@ -1704,3 +1708,4 @@ module.exports = {
   HERD_STABLE,
   HERD_STRESSED
 };
+
