@@ -28,6 +28,9 @@ Thumbs.db
 _tmp_*
 *.tmp
 
+# git commit message 临时文件
+.gitmsg.txt
+
 # 运行时持久化数据（世界状态、角色存档、日志等；均由代码再生）
 server/.data/
 

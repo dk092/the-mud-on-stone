@@ -24,16 +24,13 @@ const HANDLERS = [
       raw === '队伍' || raw === '分工情况' || raw === '看队伍' || raw === '谁在干什么',
     run: (w, pid) => w.teamCmd(pid) },
 
-  // === 应对象群（退开/站住/快跑）===
-  { test: (raw) => {
-      const keys = ['退开','后退','慢慢退','站住','别动','迎着它','迎着','快跑','跑','逃'];
-      return keys.includes(raw);
+  // === 应对象群（退开/站住/快跑）—— 从 world.CHARGE_CHOICE 动态读取 ===
+  { test: (raw, w) => {
+      return w.CHARGE_CHOICE.some(c => c.keys.includes(raw));
     },
     run: (w, pid, raw) => {
-      const choiceMap = { '退开':'退开','后退':'退开','慢慢退':'退开',
-                          '站住':'站住','别动':'站住','迎着它':'站住','迎着':'站住',
-                          '快跑':'快跑','跑':'快跑','逃':'快跑' };
-      return w.confrontHerdCmd(pid, choiceMap[raw] || raw);
+      const match = w.CHARGE_CHOICE.find(c => c.keys.includes(raw));
+      return w.confrontHerdCmd(pid, match ? match.choice : raw);
     } },
 
   // === 查看陷坑 ===
@@ -80,9 +77,9 @@ const HANDLERS = [
 ];
 
 module.exports = function dispatch(raw, playerId, _worldRef) {
+  const w = require('../world');
   for (const h of HANDLERS) {
-    if (h.test(raw)) {
-      const w = require('../world');
+    if (h.test(raw, w)) {
       return h.run(w, playerId, raw);
     }
   }

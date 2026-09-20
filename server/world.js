@@ -29,10 +29,8 @@ const { dataRoot } = require('./_dataRoot');
 
 // 指令拆分模块（commands/ 目录下每个文件导出 dispatch(raw, playerId, worldRef) → result|null）
 // worldRef 暴露 state/observe/savePlayer 等，避免循环依赖
-const commands_smoke = require('./commands/smoke');
-const commands_transport = require('./commands/transport');
-const commands_hunt = require('./commands/hunt');
-const commands_craft = require('./commands/craft');
+// 所有 dispatch 模块在 commands/index.js 汇总；此处按执行顺序引入
+const COMMAND_DISPATCHERS = require('./commands/index');
 
 // ============ 常量 ============
 // 世界尺寸从 map.json 动态读取（loadMap 里覆写），此处给测试/兜底初值
@@ -1290,11 +1288,10 @@ function command(playerId, text) {
 
   // commands/ 目录下的 dispatch 模块（先尝试，不匹配返回 null 则继续硬编码分支）
   let r = null;
-  r = r || commands_smoke(raw, playerId, worldRef);
-  r = r || commands_transport(raw, playerId, worldRef);
-  r = r || commands_hunt(raw, playerId, worldRef);
-  r = r || commands_craft(raw, playerId, worldRef);
-  if (r) return r;
+  for (const dispatchFn of COMMAND_DISPATCHERS) {
+    r = dispatchFn(raw, playerId, worldRef);
+    if (r) return r;
+  }
 
   if (raw === '观察' || raw === '查看周围' || raw === 'look') {
     return { ok: true, action: 'report', ...observe(playerId) };
@@ -5549,6 +5546,7 @@ module.exports = {
   // hunt group handlers（供 commands/hunt.js lazy require 委托）
   releaseBoulderCmd, huntRoleCmd, teamCmd, shoutCmd, confrontHerdCmd, checkPitCmd, spearKillCmd,
   inspectCarcassCmd, butcherCmd, flayHideCmd, scrapeFatCmd, stripSinewCmd, scavengeCmd,
+  CHARGE_CHOICE,
   // craft group handlers（供 commands/craft.js lazy require 委托）
   harvest, fishAt, searchBush, twistRope, startCraft, craftStoneAxe, craftStoneSpear, craftDriedMeat,
   dispatchManualCraft, eatFromBag, startCraftFromHosting,
