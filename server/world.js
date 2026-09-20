@@ -1519,6 +1519,13 @@ function command(playerId, text) {
   // 拖架（印第安雪橇）：两根长杆 + 皮绳，需石斧削杆；完工落在脚下（世界实体）
   if (raw === '造拖架' || raw === '做拖架' || raw === '打拖架' ||
       raw === '打制拖架' || raw === '做雪橇' || raw === '造雪橇') return craftTravois(playerId);
+  // 鞣制 / 缝制：岩洞环境，原料从 inventory + materials 扣
+  if (raw === '鞣制软皮' || raw === '鞣皮' || raw === '做鞣皮' ||
+      raw === '制作鞣制软皮' || raw === '鞣制兽皮') return startCraft(playerId, 'tann_hide');
+  if (raw === '做斗篷' || raw === '缝制斗篷' || raw === '制作斗篷' ||
+      raw === '兽皮斗篷' || raw === '做兽皮斗篷') return startCraft(playerId, 'cloak_hide');
+  if (raw === '做裹腿' || raw === '缝制裹腿' || raw === '制作裹腿' ||
+      raw === '兽皮裹腿' || raw === '做兽皮裹腿') return startCraft(playerId, 'leggings_hide');
 
   // ===== 查询指令（craft_commands.md §四）=====
   if (raw === '查询制作进度' || raw === '查看制作进度' || raw === '当前打制') return queryCraftProgress(playerId);
@@ -1724,7 +1731,13 @@ const HELP_MENU = [
       { keys: ['搓皮绳'], desc: '消耗背包里一份兽肉，搓成细皮绳（绑石矛用）' },
       { keys: ['制作石斧'], desc: '2卵石 + 3燧石，打制约半天（托管等待）' },
       { keys: ['制作石矛'], desc: '2燧石 + 1直木柄 + 1皮绳（需先有石斧），制约四五个时辰' },
-      { keys: ['造拖架'], desc: '两根削直长杆 + 皮绳捆成 A 字框（需石斧，约两个半时辰）' }
+      { keys: ['造拖架'], desc: '两根削直长杆 + 皮绳捆成 A 字框（需石斧，约两个半时辰）' },
+      { keys: ['剥皮', '剥离兽皮'], desc: '从附近尸体上剥下整张生兽皮（需石片/石斧/石矛）' },
+      { keys: ['刮脂', '刮取兽脂'], desc: '从附近尸体上刮下皮肉间的黄色软脂（鞣制用）' },
+      { keys: ['剥筋', '剥离兽筋'], desc: '从附近尸体后肢/脊椎附近剥下半透明长筋（缝制用）' },
+      { keys: ['鞣制软皮', '鞣皮'], desc: '岩洞环境：生兽皮 + 兽脂 → 鞣制软皮（约 5 小时，分步/托管均可）' },
+      { keys: ['做斗篷', '缝制斗篷'], desc: '岩洞环境：鞣制软皮 + 兽筋 → 兽皮斗篷（约 2.5 小时）' },
+      { keys: ['做裹腿', '缝制裹腿'], desc: '岩洞环境：鞣制软皮 + 兽筋 → 兽皮裹腿（约 1.5 小时）' }
     ]
   },
   {
@@ -1790,7 +1803,10 @@ const HELP_MENU = [
     group: '⚙️ 其他',
     commands: [
       { keys: ['帮助', 'help', '指令'], desc: '显示本指南' },
-      { keys: ['跳过引导'], desc: '如果你不想看新手引导了，直接跳过开始玩' }
+      { keys: ['跳过引导'], desc: '如果你不想看新手引导了，直接跳过开始玩' },
+      { keys: ['当前打制', '查询制作进度'], desc: '查看正在托管的打制工序进度' },
+      { keys: ['当前环境', '查询场景环境'], desc: '当前时辰、季节、洞内外状态' },
+      { keys: ['兽皮状态', '查询兽皮'], desc: '查看生皮腐败倒计时、鞣皮状态、衣物保暖度' }
     ]
   }
 ];
@@ -2250,6 +2266,33 @@ function viewInventory(playerId) {
     }
   } else if (!axes.length && !spears.length) {
     lines.push(isScout ? '（没有可入口的储粮）' : '没什么吃的。');
+  }
+  // —— 皮张（hide）+ 衣物（gear）——
+  const hides = inv.filter(i => i.type === 'hide');
+  if (hides.length) {
+    const nowInv = Date.now();
+    for (const h of hides) {
+      if (h.kind === 'raw_hide') {
+        const remainH = h.spoilAt ? Math.max(0, Math.round((h.spoilAt - nowInv) / 3600000 * 10) / 10) : 0;
+        const spoil = remainH <= 0 ? '已坏' : remainH <= 6 ? `快坏（剩${remainH}h）` : `剩${remainH}h`;
+        lines.push(isScout
+          ? `生皮（${h.label}）：${spoil}。${h.edge || ''}`
+          : `一张生兽皮，${spoil}${h.edge ? '——' + h.edge : ''}。`);
+      } else if (h.kind === 'tanned_hide') {
+        lines.push(isScout
+          ? `鞣软皮（${h.label}）：${h.edge || h.quality || ''}`
+          : `一张鞣好的软皮，${h.quality === 'fine' ? '揉得软而润' : h.quality === 'fair' ? '大部分吃脂了' : '硬邦邦的'}。${h.edge || ''}`);
+      }
+    }
+  }
+  const gears = inv.filter(i => i.type === 'gear');
+  if (gears.length) {
+    for (const g of gears) {
+      const warmth = g.quality === 'fine' ? '严实挡风' : g.quality === 'fair' ? '大体挡得住' : '漏风漏得厉害';
+      lines.push(isScout
+        ? `穿戴：${g.label}——${warmth}。${g.edge || ''}`
+        : `身上穿着${g.label}，${warmth}。${g.edge || ''}`);
+    }
   }
   return { ok: true, action: 'scout', title: isScout ? '【行囊清点】' : '【行囊】', lines, ...observe(playerId) };
 }
@@ -3741,6 +3784,25 @@ function craftDriedMeat(playerId)  { return startCraft(playerId, 'dried_meat'); 
 function advanceCraft(player, now, events) {
   const c = player.craft;
   const cfg = CRAFTS[c.type];
+  // 兼容：如果 craft 没有显式 stages 但有 manualSteps（如 tann_hide/cloak_hide/leggings_hide），
+  // 托管模式自动按 manualSteps 等分生成伪 stages，每步 at = i/n
+  if (!cfg.stages && cfg.manualSteps && cfg.manualSteps.length) {
+    cfg.stages = cfg.manualSteps.map((s, i) => ({
+      at: (i + 1) / cfg.manualSteps.length,
+      name: s.cmd,
+      lines: [s.done],
+      // 失败叙事：沿用 CRAFTS.failChance，re-done 用 manualSteps 的 redo（若无则空）
+      redo: s.redo || {}
+    }));
+  }
+  if (!cfg.stages) {
+    // 既无 stages 也无 manualSteps → 到点直接完工，不分阶段
+    const progress = Math.min(1, (now - c.startedAt) / c.durationMs);
+    life.addFatigue(player.life, 0.01);
+    player.life.inShelter = inCave(player.x, player.y);
+    if (progress >= 1) finishCraft(player, now, events, { ok: true });
+    return;
+  }
   const progress = Math.min(1, (now - c.startedAt) / c.durationMs);
   // 坐着挥锤，比走路省力：缓慢积劳
   life.addFatigue(player.life, 0.01);
@@ -3809,18 +3871,24 @@ function craftStageLines(player, st) {
   const cfg = CRAFTS[player.craft.type];
   const isScout = player.role === 'scout';
   const map = isScout ? cfg.stageScout : cfg.stageMember;
-  return { title: `【打制${cfg.label}】`, lines: [map[st.name] || `你在打制${st.name}。`] };
+  // 优先查显式 stageMember/stageScout map，其次用 manualStep.done 文案，最后才通用 fallback
+  const text = (map && map[st.name])
+    || (st.lines && st.lines[0])
+    || (isScout ? `【工序】${st.name}。` : `你正做：${st.name}。`);
+  return { title: `【打制${cfg.label}】`, lines: [text] };
 }
 function craftFailureLines(player, st) {
   const cfg = CRAFTS[player.craft.type];
   const isScout = player.role === 'scout';
   const f = cfg.fail && cfg.fail[st.name];
   if (f) return { title: f.title || '【出岔子了】', lines: [isScout ? f.scout : f.member] };
-  // 缺省（石斧）走原"崩了"叙事
+  const redoText = st.redo && Object.keys(st.redo).length
+    ? `返工补耗：${Object.entries(st.redo).map(([k,v])=>`${v}${k}`).join('、')}。`
+    : '材料损失，需补料。';
   const text = isScout
-    ? `【废品记录】${st.name}：锤石落点偏了、角度走陡，一石片整片沿断口崩脱——此坯收不回形，弃用。另取一坯重来（又耗一卵石、一燧石）。`
-    : `咔——一锤重了，石片顺着纹裂崩出去，这块${st.name}的坯整个裂作两半，不能用了。你叹口气，从剩下的石头里另取一块，从头再来。`;
-  return { title: '【崩了】', lines: [text] };
+    ? `【废品记录】${st.name}：操作失当，此步作废。${redoText}`
+    : `糟糕，${st.name}这步没做好——废掉了。${redoText}`;
+  return { title: '【出岔子了】', lines: [text] };
 }
 function craftStatusLine(player) {
   const cfg = CRAFTS[player.craft.type];
