@@ -37,6 +37,30 @@ const config = {
     shelterWhileOffline: true
   },
 
+  // ============ 一之二、死因约束：只约束"怎么死的"，不约束资源 ============
+  // 【用户定案 · 不要改回去】**不对无主资源做任何约束**——不加归属字段、不加配额、不加账目、不加锁。
+  //   依据：真实的原始人也这么处理。替代"锁"的是**社会机制**——
+  //   生产力低下时，一个人偷不走多少；而他从此失去后续合作，撑不过夏天（食物难存）那段，
+  //   第二个冬天必死（除非他不想玩了）。任何游戏都躲不开恶意玩家，所以"防"是没有意义的。
+  //   ⇒ 公共粮仓 / 冻窖 / 尸体 / 拖架**一律无归属、可随意取用**，这是设计，不是欠债。
+  //   详见 AGENTS.md 第 7 条。
+  // 【唯一保留的约束】**死因**。自然死（饥荒 / 寿终 / 病痛 / 被兽杀）不受任何惩罚；
+  //   但**恶意死亡**（守着粮堆自绝、或靠"死了重开"反复来去恶心别人）会限制该身份**立刻重生**。
+  death: {
+    // 自然死亡的重生冷却（默认 0：自然死不受罚，即刻可重生）
+    naturalCooldownMs: 0,
+    // 恶意死亡的重生限制窗口
+    maliciousCooldownMs: 24 * 3600 * 1000,
+    // 判定一（自绝）：饥 / 渴而死，且**人就在庇护区、近旁存粮不少于这么多份** → 判恶意
+    //   （有粮可吃偏不吃，躺着等死，不是"世界没粮"）
+    neglectPortions: 30,
+    // 判定一：庇护区判定半径（px）；同时看这个半径内有没有存粮
+    neglectRadiusPx: 120,
+    // 判定二（惯犯）：同一身份在一个窗口内累计死亡达这次数 → 判恶意（无论死因）
+    repeatDeathsInWindow: 3,
+    repeatWindowMs: 72 * 3600 * 1000
+  },
+
   // ============ 二、大型狩猎：围猎人数 → 成事概率 ============
   // 现实依据：猛犸是高风险大型猎物，越少人越赶不动、越围不住。
   // 机制落点：fauna.checkPitCollisions 的有效概率会乘上 partyFactor(参与人数)。
@@ -80,6 +104,52 @@ const config = {
     frozenBlocks: true, // 冻结后石器切不动
     // 刚冻上还切得动；**冻透**才切不动。这段宽限期 = 你那"一夜"的时间窗。
     freezeGraceMs: 12 * 3600 * 1000
+  },
+
+  // ============ 四之一、资源再生：矿脉的缓慢风化 ============
+  // 全图只有一处燧石矿脉（南境），石矛/石斧都吃它——若采完永不再生，
+  // 全服最多打 3 把石矛就永远瘫痪（而叙事还承诺"过些日子风化出新的再来"）。
+  // 【一键调控】要收紧/放宽材料压力，改这两个数字；设 regrowMs: 0 = 关闭再生（硬核模式）。
+  resources: {
+    flintRegrowMs: 3 * 24 * 3600 * 1000,  // 每 3 个真实日风化出 1 块新燧石
+    flintRegrowCap: 6                     // 单矿脉露头存量上限（可采空，慢慢长回来）
+  },
+
+  // ============ 四、火与熏制：大型狩猎的"后半场" ============
+  // 【为什么要有这一块】v0.5.2 审计（docs/02-玩法设计/大型狩猎玩法审计与待议清单.md）查出两条硬伤：
+  //   A1 熏制吞吐是天花板：手熏 10800 人·秒/份 → 一冬要 60–90 人·日连轴；
+  //   冻透墙：落尸后 12 小时割不完，剩下的整块作废（冻窖只装得下一头象的 56%）。
+  //   两者其实是同一件事 —— **火**。有火：尸体不冻透（分割窗口变成"柴烧多久就多久"）；
+  //   有熏房：量产肉干（效率 ×30）。而且**两件都要求"人多"**，于是"大量和玩家合作"成为必需。
+  // 【现实锚点】篝火保温是旧石器/极地营地的常识；沟壑式熏坑与半地下熏房是各地的传统保存法。
+  // 【一键调控】要放宽/收紧"熏制能力"，只改这一块；关掉整套设施 → enabled:false。
+  smoke: {
+    enabled: true,
+    // —— 火塘 ——
+    fireWarmRadiusPx: 45,      // 保温半径（45px ≈ 225m）：半径内尸体不冻透
+    fireSecPerWood: 3600,      // 1 根枯木烧 1 小时（现实里一把火就是这么耗柴的）
+    maxFireWood: 24,           // 一堆火最多堆多少根（防离线囤成无限火）
+    tendRadiusPx: 45,          // "在场作业"的判定半径（45px ≈ 225m）：熏制点只数这个圈里的人
+    // —— 熏沟（现场粗制）——
+    trenchCapacity: 60,        // 一批装多少（份鲜肉当量）
+    trenchPersonSecPerPortion: 240,  // 240 人·秒/份 → 满装一批 = 4 人·小时
+    trenchNeedsFirePx: 60,     // 熏沟须紧邻一处**点着的**火塘（60px ≈ 300m）
+    // —— 熏房（营地量产，须多人）——
+    houseCapacity: 1200,             // 一批最多装多少（份鲜肉当量）
+    housePersonSecPerPortion: 360,   // 360 人·秒/份 → 满装一批 = 120 人·小时（3 人 × 40h / 5 人 × 24h）
+    houseMinTenders: 3,              // 在场少于 3 人 → 不推进（"烟压不住"）
+    houseWoodPerBatch: 12,           // 满装一批耗柴（按投入量折算）
+    // —— 转化（份数比）——
+    // 两条互不相同，别混用：粗制只脱水、熏干才掉热量。
+    //   trench 熏沟：鲜肉 → 半干肉，**1:1**。只脱表层水 → 份数不变、单份变轻（0.375→0.24 kg，0.64×）、
+    //                热量不损失。价值在"减重 36% + 保质 24h→5 天"，成本是人力（4 人·小时/批）。
+    //   house  熏房：鲜肉 → 肉干，**6:2**（重度脱水，热量损耗 ≈50%，与 CRAFTS.dried_meat 一致）。
+    //                半干肉与鲜肉**同份同热量**（饱腹 45），故并入同一条曲线——于是
+    //                "先沟后房"与"直接进房"总产出完全一致（粗制那一段不额外损耗）。
+    conversion: {
+      trench: { in: 1, out: 1 },
+      house:  { in: 6, out: 2 }
+    }
   }
 };
 
@@ -131,6 +201,53 @@ function carveBudget(elapsedMs) {
   return Math.floor(sec / config.butcher.secPerPortion);
 }
 
+/** 火与熏制是否启用 */
+function smokeEnabled() { return !!config.smoke.enabled; }
+
+/**
+ * 重生冷却（ms）：自然死 vs 恶意死。
+ * 玩家文案**永不出现这个数**，仅供服务端结算"身份何时才能再诞生一个角色"。
+ * @param {boolean} malicious
+ */
+function rebirthCooldownMs(malicious) {
+  return malicious ? (config.death.maliciousCooldownMs || 0) : (config.death.naturalCooldownMs || 0);
+}
+
+/**
+ * 熏制转化：把投入折算成产出份数。
+ * @param {number} inputPortions      投入的鲜肉份数
+ * @param {'trench'|'house'} mode     熏沟只出半干肉；熏房出肉干
+ * @param {number} [halfDriedPortions] 熏房里同时投进去的半干肉（与鲜肉同份同热量，合并折算）
+ * @returns {number} 产出份数（半干肉 or 肉干）
+ */
+function smokeYield(inputPortions, mode, halfDriedPortions = 0) {
+  const n = Math.max(0, Math.floor(Number(inputPortions) || 0));
+  const h = Math.max(0, Math.floor(Number(halfDriedPortions) || 0));
+  if (mode === 'trench') {
+    const { in: IN, out: OUT } = config.smoke.conversion.trench;
+    return Math.floor(n / IN * OUT);          // 1:1 —— 只脱水，不失热量
+  }
+  const { in: IN, out: OUT } = config.smoke.conversion.house;
+  // 合并后一次取整：避免"鲜肉 5 + 半干 1"被拆成两段各取整而白丢一份
+  return Math.floor((n + h) / IN * OUT);
+}
+
+/** 熏制一批所需的人·秒（按投入量线性） */
+function smokeLaborSec(inputPortions, mode) {
+  const n = Math.max(0, Math.floor(Number(inputPortions) || 0));
+  const per = mode === 'trench' ? config.smoke.trenchPersonSecPerPortion
+                                : config.smoke.housePersonSecPerPortion;
+  return n * per;
+}
+
+/** 熏房一批所需柴火（按投入量折算，满装 = houseWoodPerBatch） */
+function smokeWoodNeeded(inputPortions, mode) {
+  if (mode !== 'house') return 0;
+  const cap = config.smoke.houseCapacity || 1;
+  const n = Math.max(0, Math.floor(Number(inputPortions) || 0));
+  return Math.max(1, Math.ceil(n / cap * config.smoke.houseWoodPerBatch));
+}
+
 // ============ 调控自述（给运维/文档看，不给玩家看）============
 function describe() {
   const h = config.hunt;
@@ -145,7 +262,15 @@ function describe() {
     `携带上限 carry.maxKg = ${config.carry.maxKg} kg ≈ ${carryPortions()} 份（背运）`,
     `拖架 transport.maxKg = ${travoisKg()} kg ≈ ${travoisPortions()} 份；拖行 ${config.transport.speedMul}× 步速，疲劳 ${config.transport.fatigueMul}×（${transportEnabled() ? '启用' : '已关闭'}）`,
     `一人一趟可挪走 ${kgPerHaulerTrip()} kg（背 ${config.carry.maxKg} + ${transportEnabled() ? '拖 ' + travoisKg() : '无拖架'}）`,
-    `分割 butcher.secPerPortion = ${config.butcher.secPerPortion}s/份；冻结禁割 = ${config.butcher.frozenBlocks}（冻透宽限 ${config.butcher.freezeGraceMs / 3600000}h）`
+    `分割 butcher.secPerPortion = ${config.butcher.secPerPortion}s/份；冻结禁割 = ${config.butcher.frozenBlocks}（冻透宽限 ${config.butcher.freezeGraceMs / 3600000}h）`,
+    `火塘 smoke.fireWarmRadiusPx = ${config.smoke.fireWarmRadiusPx}px（≈${config.smoke.fireWarmRadiusPx * 5}m）；1 根枯木 = ${config.smoke.fireSecPerWood / 3600}h 火（${smokeEnabled() ? '启用' : '已关闭'}）`,
+    `熏沟 trench：容量 ${config.smoke.trenchCapacity} 份 / ${config.smoke.trenchPersonSecPerPortion} 人·秒·份 → 满批 ${(config.smoke.trenchCapacity * config.smoke.trenchPersonSecPerPortion / 3600).toFixed(1)} 人·小时`,
+    `熏房 house：容量 ${config.smoke.houseCapacity} 份 / ${config.smoke.housePersonSecPerPortion} 人·秒·份 → 满批 ${(config.smoke.houseCapacity * config.smoke.housePersonSecPerPortion / 3600).toFixed(0)} 人·小时；最少在场 ${config.smoke.houseMinTenders} 人；满批耗柴 ${config.smoke.houseWoodPerBatch} 根`,
+    `转化 smoke.conversion = 熏沟 ${config.smoke.conversion.trench.in}:${config.smoke.conversion.trench.out}（鲜肉→半干肉，只脱水不失热量）` 
+      + `；熏房 ${config.smoke.conversion.house.in}:${config.smoke.conversion.house.out}（鲜肉/半干肉→肉干，损耗 ≈50%）`,
+    `死因约束 death：自然死冷却 ${(config.death.naturalCooldownMs / 3600000).toFixed(1)}h / 恶意死限制 ${(config.death.maliciousCooldownMs / 3600000).toFixed(1)}h`
+      + `；自绝判定 = 庇护区内守粮 ≥${config.death.neglectPortions} 份；惯犯判定 = ${config.death.repeatWindowMs / 3600000}h 内死 ${config.death.repeatDeathsInWindow} 次`,
+    `【资源约束】无主资源一律不设归属 / 配额 / 账目（设计如此，见 AGENTS.md 第 7 条）`
   ].join('\n');
 }
 
@@ -161,5 +286,10 @@ module.exports = {
   kgPerHaulerTrip,
   haulSpeedMul,
   carveBudget,
+  smokeEnabled,
+  smokeYield,
+  smokeLaborSec,
+  smokeWoodNeeded,
+  rebirthCooldownMs,
   describe
 };

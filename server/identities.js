@@ -12,7 +12,9 @@
 //       [token]: {
 //         token,
 //         livingCharacterId,            // 当前活角色 id；无活角色为 null
-//         deceased: [ { characterId, name, role, epitaph, diedAt, cause } ]
+//         deceased: [ { characterId, name, role, epitaph, diedAt, cause, malicious, judgedAs } ],
+//         restoreAt,                    // >0 且未到 → 该身份不许诞生新角色（恶意死亡约束）
+//         restrictReason                // 'repeat' | 'neglect' | 'malicious'
 //       }
 //     }
 //   }
@@ -20,8 +22,10 @@
 // 【契约】
 //   claimIdentity(token) -> { token, living: livingCharacterId|null, deceased }
 //   bindCharacter(token, playerId)
-//   clearCharacter(token, deathRecord)
-//   listDeceased(token) -> [{characterId,name,role,epitaph,diedAt,cause}]
+//   clearCharacter(token, deathRecord)      // deathRecord 可带 malicious/judgedAs/restoreAt
+//   listDeceased(token) -> [{characterId,name,role,epitaph,diedAt,cause,malicious,judgedAs}]
+//   rebirthStatus(token, now) -> { restricted, until, reason, recentDeaths }   // 死因约束入口
+//   deathsWithin(token, windowMs, now) -> number                              // 惯犯判定
 // ============================================================================
 
 const fs = require('fs');
@@ -95,7 +99,8 @@ function bindCharacter(token, playerId) {
 /**
  * 角色真死：清空活角色指针，并把死亡记录压入已故名录。
  * @param {string} token
- * @param {object|null} deathRecord { characterId, name, role, epitaph, diedAt, cause }
+ * @param {object|null} deathRecord { characterId, name, role, epitaph, diedAt, cause,
+ *                                    malicious, judgedAs, restoreAt, restrictReason }
  */
 function clearCharacter(token, deathRecord) {
   if (!token) return false;
@@ -110,11 +115,51 @@ function clearCharacter(token, deathRecord) {
       role: deathRecord.role || 'member',
       epitaph: deathRecord.epitaph || '长眠于荒原。',
       diedAt: deathRecord.diedAt || Date.now(),
-      cause: deathRecord.cause || null
+      cause: deathRecord.cause || null,
+      malicious: !!deathRecord.malicious,
+      judgedAs: deathRecord.judgedAs || null
     });
+    // 死因约束：只有"恶意死亡"才写重生限制；自然死传 0 → 清掉旧限制
+    const until = deathRecord.restoreAt || 0;
+    rec.restoreAt = until > Date.now() ? until : 0;
+    rec.restrictReason = rec.restoreAt ? (deathRecord.restrictReason || deathRecord.judgedAs || 'malicious') : null;
   }
   save();
   return true;
+}
+
+/**
+ * 死因约束入口：该身份现在能不能诞生新角色？
+ * @param {string} token
+ * @param {number} [now]
+ * @returns {{restricted:boolean, until:number, reason:string|null, recentDeaths:number}}
+ */
+function rebirthStatus(token, now = Date.now()) {
+  if (!token) return { restricted: false, until: 0, reason: null, recentDeaths: 0 };
+  claimIdentity(token);                 // 副作用：确保记录存在
+  const rec = identities[token] || {};  // 注意：claimIdentity 返回的是投影，不含 restoreAt
+  const until = Number(rec.restoreAt) || 0;
+  const restricted = until > now;
+  return {
+    restricted,
+    until: restricted ? until : 0,
+    reason: restricted ? (rec.restrictReason || 'malicious') : null,
+    recentDeaths: (rec.deceased || []).length
+  };
+}
+
+/**
+ * 惯犯判定：窗口内该身份累计死了几次。
+ * @param {string} token
+ * @param {number} windowMs 0 或负数 → 返回全部死亡次数
+ * @param {number} [now]
+ */
+function deathsWithin(token, windowMs, now = Date.now()) {
+  if (!token || !identities[token]) return 0;
+  const list = identities[token].deceased || [];
+  if (!(windowMs > 0)) return list.length;
+  const since = now - windowMs;
+  return list.filter(d => (d.diedAt || 0) >= since).length;
 }
 
 /** 本身份已故名录（只读副本） */
@@ -134,6 +179,7 @@ function findTokenByCharacter(characterId) {
 
 module.exports = {
   claimIdentity, bindCharacter, clearCharacter, listDeceased,
+  rebirthStatus, deathsWithin,
   findTokenByCharacter,
   load, save,
   FILE: IDENTITIES_FILE

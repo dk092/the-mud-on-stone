@@ -32,6 +32,8 @@ const fs = require('fs');
 const path = require('path');
 const life = require('./life');
 const CONFIG = require('./config');
+const smoke = require('./smoke');   // 火塘：半径内尸体不冻透（"守火的人"换"分割时间"）
+const quant = require('./quant');   // 量感措辞（割下多少只说量感，不给裸数）
 const { dataRoot } = require('./_dataRoot');
 
 const WORLD_DIR = path.join(dataRoot(), 'world');
@@ -196,10 +198,14 @@ function decay(now = Date.now(), silent = false) {
     const age = now - c.killedAt;
 
     // —— 冷冻计时（与腐坏并行，不互斥）——
-    if (temp <= 0) {
+    // **火塘优先**（v0.6.0）：半径 45px 内有明火 → 这具尸体不冻（frozenSince 清零、不累积）。
+    // 于是"想在坑边慢慢割，就得留下人守火、不断添柴"——冻透倒计时变成柴火与人力的开销，
+    // 而不是一个到点即死的硬墙。这是 v0.5.2 审计里"冻透墙"的正解。
+    const warm = smoke.isWarmAt(c.x, c.y);
+    if (!warm && temp <= 0) {
       if (!c.frozenSince) c.frozenSince = since;   // 用上次结算点起算，离线补算更准
     } else if (c.frozenSince) {
-      c.frozenSince = 0;                           // 回到零上：解冻，又能下刀了
+      c.frozenSince = 0;                           // 回到零上（或有火）：解冻，又能下刀了
     }
 
     // —— 冻透 → 石器切不动，剩下的肉只能整块浪费掉 ——
@@ -242,7 +248,8 @@ function decay(now = Date.now(), silent = false) {
 function describe(c, player) {
   const scout = isScout(player);
   const temp = life.ambientTempC(Date.now(), c.y);
-  const frozen = temp <= 0;
+  const warm = smoke.isWarmAt(c.x, c.y);   // 火塘边上：冻不住（但也不是冷藏，见下）
+  const frozen = !warm && temp <= 0;
   // 冻透：石刀再也切不动，剩下的肉成了废物
   if (c.frozenHard) {
     return scout
@@ -258,8 +265,11 @@ function describe(c, player) {
   const ageH = (Date.now() - c.killedAt) / 3600000;
   if (scout) {
     const lines = ['【尸体观测】'];
-    lines.push(`倒毙已约 ${ageH < 1 ? '一个时辰' : Math.round(ageH) + ' 小时'}，创口处的血已凝成暗色。`);
-    if (frozen) {
+    lines.push(`倒毙${ageH < 1 ? '还不到一个时辰' : `已约 ${Math.round(ageH)} 小时`}，创口处的血已凝成暗色。`);
+    if (warm) {
+      // 火塘保温：冻不住 —— 但**火只解冻，不解腐**（热了反而坏得快），所以仍要赶时间
+      lines.push('火塘的热浪扫过尸身，表层化开、渗着水光——一点没冻；但也别拖，热气一走，皮肉就馊得快。');
+    } else if (frozen) {
       const frozenH = c.frozenSince ? (Date.now() - c.frozenSince) / 3600000 : 0;
       lines.push(`表层已结霜，冻了约 ${Math.round(frozenH)} 个时辰——眼下还下得去刀，冻透了就再切不动了，得分秒必争。`);
     } else {
@@ -269,7 +279,8 @@ function describe(c, player) {
     return lines;
   }
   const lines = [`${c.desc}还撂在地上。`];
-  if (frozen) lines.push('天寒地冻，尸体冻得硬邦邦的——肉能放住，可石刀也快切不动了，得赶紧分割。');
+  if (warm) lines.push('火塘烧着，尸身没冻上，石刀下去顺当——可这火得有人守着。');
+  else if (frozen) lines.push('天寒地冻，尸体冻得硬邦邦的——肉能放住，可石刀也快切不动了，得赶紧分割。');
   else lines.push('天不冷，肉搁不住，腐味一天重过一天，得尽快分割。');
   lines.push('肉还多着呢，凭一个人一次是搬不完的。');
   return lines;
@@ -281,12 +292,12 @@ function carveFeedback(c, n, player) {
   const left = c.remaining;
   if (scout) {
     return [
-      `你沿着肌理下刀，割下 ${n} 份沉甸甸的肉。`,
+      `你沿着肌理下刀，割下${quant.carveWord(n)}肉。`,
       left > n * 3 ? '皮下的肉还厚得很，这一刀不过开了个头。' : left > 0 ? '剩下些边角与筋膜。' : '尸体只剩骨架了。'
     ];
   }
   return [
-    `你割下 ${n} 份肉塞进皮囊。`,
+    `你割下${quant.carveWord(n)}肉塞进皮囊。`,
     left > 0 ? '那具尸体还躺在原地，剩的肉比拿走的多得多。' : '这具尸体算是清空了，只剩骨架。'
   ];
 }

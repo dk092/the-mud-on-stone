@@ -41,6 +41,7 @@
 const fs = require('fs');
 const path = require('path');
 const CONFIG = require('./config');
+const quant = require('./quant');   // 量感措辞（身体可说量感、不说裸数）
 const { dataRoot } = require('./_dataRoot');
 
 const WORLD_DIR = path.join(dataRoot(), 'world');
@@ -249,8 +250,10 @@ function describe(t, player, opts = {}) {
   const cap = capacityKg();
   const filled = kg / cap;
   const kinds = loadSummary(t);
-  const labelOf = { meat: '生肉', dried_meat: '肉干', rabbit: '兔肉', badger: '獾肉', fish: '鱼', berry: '野果' };
-  const cargo = Object.keys(kinds).map(k => `${labelOf[k] || k} ${kinds[k]} 份`).join('、');
+  const labelOf = { meat: '生肉', dried_meat: '肉干', half_dried: '半干肉', rabbit: '兔肉', badger: '獾肉', fish: '鱼', berry: '野果' };
+  // 架上货物：只说"码着什么、装了几成"，不报份数（审计 A3：几成/量感，不给裸数）
+  const kindNames = Object.keys(kinds).map(k => labelOf[k] || k);
+  const cargo = kindNames.join('、');
   const pos = opts.attached ? '' : `（在${bearing(player ? player.x : t.x, player ? player.y : t.y, t)}）`;
 
   if (scout) {
@@ -283,7 +286,7 @@ function describe(t, player, opts = {}) {
 
 /** 装货时的一句反馈（含"装满/装不下"的叙事，无数字概率） */
 function loadFeedback(t, loaded, full) {
-  const out = [`你把 ${loaded} 份码上皮兜，绳子勒紧。`];
+  const out = [`你把${quant.bagWord(loaded)}的肉码上皮兜，绳子勒紧。`];
   if (full) out.push('杆子沉甸甸地压下去——再放，这副架子怕是要散架。');
   return out;
 }

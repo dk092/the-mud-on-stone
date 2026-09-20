@@ -30,10 +30,12 @@ const explore = require('./explore');
 const deadfallTable = require('./construction_deadfall');
 const traps = require('./traps'); // 全局共享陷阱层（无环：traps 只 require explore）
 const fauna = require('./fauna'); // 兽道信息（无环：fauna 不 require construction/world）
+const smoke = require('./smoke'); // 火塘/熏制点（无环：smoke 只 require config/life/_dataRoot）
+const CONFIG = require('./config'); // 熏制平衡量（容量/半径/人数门槛）
 
 const FATIGUE_START = 6;          // 每道工序开工一次性耗疲劳（疲劳量 0~100，非毫秒）
 const FATIGUE_TICK = 0.05;        // 施工中每 5s tick 缓积疲劳
-const CAVE_NEAR_PX = 15;          // 离岩洞资源点多近算"在洞里"
+const CAVE_NEAR_PX = 20;          // 距庇护区矩形多远算"在洞旁"（0 = 洞内；见 nearCave）
 const DEFAULT_NEAR_PX = 30;       // needs.nearPx 缺省
 
 // 确定性伪随机（照 world.js detRand：同坐标同结果，玩家复现观测）
@@ -470,15 +472,263 @@ const CACHE_PIT = {
   ]
 };
 
+// ---------------------------------------------------------------------------
+// 熏沟（SMOKE_TRENCH）· 现场粗制
+// ---------------------------------------------------------------------------
+// 为什么要有它：v0.5.2 审计查出"冻透墙"——落尸后 12 小时割不完，剩下的整块作废。
+// 熏沟解决两件事：① 借旁边火塘的余烬持续发烟（火塘由 smoke.js 维护）；
+// ② 把鲜肉粗制成**半干肉**——只脱表层水：份数不变、单份只余 64% 重（0.375 → 0.24 kg），
+//    热量**不损失**，保质 24 小时 → 5 天。于是"先熏一批再运回营地"成为可能
+//    （搬运量立减 36%，还赢得 5 天缓冲）。转化率 1:1 见 config.smoke.conversion.trench。
+// 考古依据：沟壑式熏坑（trench smoking）是高纬民族通行的批量保存法。
+// ---------------------------------------------------------------------------
+function trenchJudge(player, ctx) {
+  const low = detRand(player.x * 0.19 + player.y * 0.43);      // 越大越低洼背风
+  const dry = detRand(player.x * 0.53 + player.y * 0.11);      // 越大越干燥
+  const hasFire = !!smoke.litFireNear(player.x, player.y, CONFIG.config.smoke.trenchNeedsFirePx);
+  const ok = low > 0.35;
+  const soil = dry > 0.55 ? '碎石夹砂，坑壁干爽' : '土偏黏湿，得先垫一层碎石';
+  return {
+    ok,
+    member: !ok
+      ? '这地方当风，沟挖下去烟存不住，一冒就散——换一处背风的低地。'
+      : (hasFire
+        ? '这条低洼地背风，沟挖在这儿烟散不出去；旁边火塘烧着，正好借它的余烬引烟。'
+        : '低洼地是挑对了，可旁边还没有火——先「生火」，火塘点着了才好往里引烟。'),
+    scout: !ok
+      ? ['【沟址观测】', `低洼背风度：${(low * 100).toFixed(0)}%，地势敞，烟易被风带走；`, '> 不宜。另择背风低地（如河谷两侧的沟壑）。']
+      : ['【沟址观测】',
+         `低洼背风度：约 ${(low * 100).toFixed(0)}%，两侧有土坎挡风；`,
+         `土层：${soil}；`,
+         `邻近火塘：${hasFire ? '有（可借余烬引烟）' : '无 —— 需先就地生火'}；`,
+         `> ${hasFire ? '可掘一处熏沟。' : '地势可行，但须先点火塘。'}`]
+  };
+}
+
+const SMOKE_TRENCH = {
+  type: 'smoke_trench',
+  label: '熏沟',
+  surveyCmd: '挖熏沟',
+  survey: { judge: trenchJudge },
+  surveyTitle: '【择沟址】',
+  stages: [
+    // 0：定沟址（选址指令自动完成）
+    {
+      id: 'locate', name: '定沟址', instant: true, durationMs: 0, needs: {},
+      startMember: '', doneMember: '沟口的位置定了——就在这道背风低地上，顺着风向开。',
+      startScout: [], doneScout: ['【定沟址】沟线已划出，取低洼背风处顺风开沟。']
+    },
+    // 1：掘沟（须紧邻点着的火塘——熏沟是"借火"的）
+    {
+      id: 'dig', name: '掘沟', instant: false, durationMs: 6 * 3600 * 1000,
+      needs: { fatigueMax: 85, nearFire: true },
+      startMember: '你顺着划好的线往下挖，挖出一条一人长、齐膝深的浅沟。沟底拍实，沟壁修出斜坡——这样盖上枝叶，烟才会顺着沟走。',
+      startScout: [
+        '【掘沟开工】',
+        '法：顺风开沟，长一人余、深及膝，沟壁修坡；',
+        '要：沟底拍实防返潮，两端留引烟口；',
+        '> 单人下掘，跨半日。'
+      ],
+      milestones: [
+        { at: 0.5, member: '沟挖到齐膝深了，沟底拍得结实，脚踩上去发闷。', scout: ['【掘沟·半深】沟深及膝，底面密实，渗水少。'] }
+      ],
+      doneMember: '沟成了，齐膝深，一头通向火塘的方向——待会儿把炭火引过来，烟就能灌满整条沟。',
+      doneScout: ['【掘沟完成】沟长一人余、深及膝、底实；引烟口朝向火塘一侧，具备通路。']
+    },
+    // 2：砌石膛（把沟底铺成能存炭火、又不糊肉的石膛）
+    {
+      id: 'hearth', name: '砌石膛', instant: false, durationMs: 2 * 3600 * 1000,
+      needs: { nearResource: 'rock', nearPx: DEFAULT_NEAR_PX, fatigueMax: 85 },
+      startMember: '你搬来平石，一块块铺在沟底，又沿着沟壁垒起半尺高的挡墙——炭火坐在石头上，热气均匀，肉不会直接贴着灰烧糊。',
+      startScout: [
+        '【砌石膛开工】',
+        '法：沟底铺平石成膛，两侧垒石为壁，高约半尺；',
+        '要：石块间留细缝导烟，膛面平整不塌；',
+        '> 约两个时辰。'
+      ],
+      doneMember: '石膛砌好了，火炭坐在上面稳稳的，热气顺着沟壁往两头走。',
+      doneScout: ['【石膛完成】膛面平石密铺、两侧挡墙成形、导烟缝隙均匀。']
+    },
+    // 3：架横杆（把肉条挂在沟上，离火不近不远）
+    {
+      id: 'rack', name: '架横杆', instant: false, durationMs: 1.5 * 3600 * 1000,
+      // v0.6.0 修正：横杆用的是"砍好扛来的直木"，不该要求沟边正好长着树。
+      // （白骨河谷最近的枯木在 122px 外——原约束让熏沟在任何地方都建不成。）
+      // 真正的门槛是石斧 + 就近有平石（砌石膛那步），这也正是白骨河谷成为首选沟址的原因。
+      needs: { needsAxe: true, fatigueMax: 85 },
+      startMember: '你用石斧削了几根直枝，横架在沟口上，离石膛足有一臂高——挂在那儿的肉条，只吃烟不吃火。',
+      startScout: [
+        '【架横杆开工】',
+        '法：削直木横架沟口，离膛面约一臂；',
+        '要：横杆承重、间距均匀，便于码条翻面；',
+        '> 约一个多时辰。'
+      ],
+      doneMember: '横杆架好了，一排排空着——就等肉挂上去。',
+      doneScout: ['【横杆完成】横杆承重稳固、离膛面一臂；码条条件具备。']
+    },
+    // 4：验沟（instant）
+    {
+      id: 'inspect', name: '验沟', instant: true, durationMs: 0, needs: {},
+      startMember: '你把手伸到横杆下，又探了探石膛——',
+      startScout: ['【验沟】复检膛面平整、导烟缝隙、横杆高度与引烟通路。'],
+      doneMember: '烟顺着沟爬，从另一头缓缓溢出去——这条沟能用了。（沟位已记进你的经验里，仅你可见。）',
+      doneScout: [
+        '【熏沟验收】',
+        '膛平、壁整、杆稳、导烟通路通畅；',
+        '> 此熏沟已记入你的经验之地（仅你可见）。'
+      ]
+    }
+  ],
+  finishMember: '熏沟成了。往后在坑边割下的肉，不必都往回背——先在这沟里粗熏一批，轻了、也耐放了，再往营地运。',
+  finishScout: [
+    '【熏沟记录】',
+    '背风低地顺风开沟、沟底砌石为膛、沟口架横杆；借邻近火塘余烬持续发烟；',
+    '粗制得半干肉：只脱表层水——同量肉轻三成多、热量不减，可多搁数日；',
+    '> 沟位已刻入你的经验之地（仅你可见）。'
+  ]
+};
+
+// ---------------------------------------------------------------------------
+// 熏房（SMOKE_HOUSE）· 营地量产（**必须多人合作**）
+// ---------------------------------------------------------------------------
+// 为什么要有它：A1——手熏 10800 人·秒/份，一冬要 60–90 人·日连轴，单人绝无可能。
+// 熏房把效率提到 360 人·秒/份（×30），但**在场少于 houseMinTenders(3) 人它根本不转**
+// （"烟压不住"）。于是"大量和玩家合作"不是口号，是机制上的必需——
+// 而且它不进组队面板（铁律 5），只数"物理上到场的人"。
+// 考古依据：半地下熏房/熏窖是高纬民族的冬季量产手段，需多人轮作（码肉、看火、翻面）。
+// ---------------------------------------------------------------------------
+function houseJudge(player, ctx) {
+  const shelter = nearCave(player, ctx);
+  const wind = detRand(player.x * 0.37 + player.y * 0.23);
+  const ok = shelter;
+  return {
+    ok,
+    member: ok
+      ? '岩洞近旁这块地背风，墙一立起来烟就存得住了——熏房就该建在这儿。'
+      : '这儿四面透风，烟一升起来就被吹散，存不住；熏房得建在岩洞近旁的背风处。',
+    scout: ok
+      ? ['【房址观测】',
+         '位于岩洞背风侧，可得洞壁挡风；',
+         `地面坡度：约 ${(wind * 8).toFixed(1)} 度，宜起墙；`,
+         '> 可建一处熏房。']
+      : ['【房址观测】', '远离岩洞、四向受风，烟柱无法在梁下压成层。', '> 不宜。移至岩洞近旁背风处。']
+  };
+}
+
+const SMOKE_HOUSE = {
+  type: 'smoke_house',
+  label: '熏房',
+  surveyCmd: '建熏房',
+  survey: { judge: houseJudge },
+  surveyTitle: '【择房址】',
+  stages: [
+    // 0：定房址
+    {
+      id: 'locate', name: '定房址', instant: true, durationMs: 0, needs: {},
+      startMember: '', doneMember: '四角的位置钉下了，方方正正一间——够挂下好几排肉。',
+      startScout: [], doneScout: ['【定房址】四角已标定，取背风侧立基。']
+    },
+    // 1：立柱（须在庇护区内）
+    {
+      id: 'post', name: '立柱', instant: false, durationMs: 8 * 3600 * 1000,
+      // v0.6.0 修正：熏房建在营地（岩洞旁），而洞周 200px 内一根柴都没有——
+      // "立柱要近处有木"是伪约束，木料是砍好扛回营地的。保留石斧门槛与"须在庇护区内"。
+      needs: { needsAxe: true, fatigueMax: 85, nearCave: true },
+      startMember: '你砍来四根粗些的木杆，一根根砸进土里，用石头垫稳——这是四面墙的骨架，塌了整间房就白搭。',
+      startScout: [
+        '【立柱开工】',
+        '法：四角立木入土夯实，梁杆连成整体；',
+        '要：柱脚垫石防潮、柱身垂直，承得住顶盖；',
+        '> 单人立柱，跨整日。'
+      ],
+      milestones: [
+        { at: 0.5, member: '两根立住了，你扶着第三根掂了掂——够沉，扛得住雪压。', scout: ['【立柱·半】两柱就位，柱脚垫石防潮；柱身垂直度良好。'] }
+      ],
+      doneMember: '四根柱子都立稳了，晃晃不摇——可以往上编墙了。',
+      doneScout: ['【立柱完成】四柱垂直入土、柱脚垫石、整体稳定。']
+    },
+    // 2：编墙（藤蔓/灌丛编成挡风墙）
+    {
+      id: 'weave', name: '编墙', instant: false, durationMs: 6 * 3600 * 1000,
+      // v0.6.0 修正：藤条灌枝同样是四野采来、扛回营地用的；此处只留体力门槛。
+      needs: { fatigueMax: 85 },
+      startMember: '你把藤条灌枝一圈圈缠在柱子间，编出一面密实的墙——烟要从这儿走，就不能留大缝。',
+      startScout: [
+        '【编墙开工】',
+        '法：藤枝横向缠绕立柱成墙，自下而上逐层压紧；',
+        '要：墙面密实少隙，仅留一门一烟口；',
+        '> 单人编织，跨半日。'
+      ],
+      doneMember: '三面墙编好了，只留一门一烟口——外头风是进不来了。',
+      doneScout: ['【编墙完成】三面墙体密实、仅留门与烟口；挡风条件达成。']
+    },
+    // 3：抹泥封顶（抹泥 + 覆顶，存住烟）
+    {
+      id: 'daub', name: '抹泥封顶', instant: false, durationMs: 5 * 3600 * 1000,
+      needs: { fatigueMax: 85 },
+      startMember: '你和了泥，把墙缝一道道抹死，又架上横梁铺枝覆土做成顶——烟只能从烟口走，一点不浪费。',
+      startScout: [
+        '【抹泥封顶开工】',
+        '法：泥封墙面缝隙；横梁铺枝、覆土成顶；',
+        '要：顶厚可承雪、烟口单一可控；',
+        '> 单人操作，跨半日。'
+      ],
+      doneMember: '顶封好了，泥墙也抹平了——点起烟来，能听见它在梁下压成一层。',
+      doneScout: ['【封顶完成】墙面泥封无漏、顶盖覆土成形、烟口单一。']
+    },
+    // 4：架熏杆（房内分层挂肉）
+    {
+      id: 'rails', name: '架熏杆', instant: false, durationMs: 3 * 3600 * 1000,
+      // v0.6.0 修正：同"立柱"——熏杆是扛回营地的木料削的，不在洞边现砍。
+      needs: { needsAxe: true, fatigueMax: 85 },
+      startMember: '你在梁下横架起一排排熏杆，高低错开——底下挂大块，上头挂条子，一批能挂下好几个人一起干。',
+      startScout: [
+        '【架熏杆开工】',
+        '法：梁下分层横架熏杆，高低错开；',
+        '要：杆距均匀、承重足够，便于多人同时码条；',
+        '> 约三个时辰。'
+      ],
+      doneMember: '熏杆架满了梁下，一排排空着——能一次挂下好大一批。',
+      doneScout: ['【熏杆完成】分层熏杆稳固、间距均匀；批量码条条件具备。']
+    },
+    // 5：验房（instant）
+    {
+      id: 'check', name: '验房', instant: true, durationMs: 0, needs: {},
+      startMember: '你推门进去，抬头看梁——',
+      startScout: ['【验房】复检墙体密实、顶盖承重、烟口开合与熏杆承重。'],
+      doneMember: '烟在梁下压成一层，慢慢往杆子上走——这间房能用了。往后人多些，一次能出好大一批。（房址已记进你的经验里，仅你可见。）',
+      doneScout: [
+        '【熏房验收】',
+        '墙体密实、顶盖承重、烟口可控、熏杆分层；',
+        '> 此熏房已记入你的经验之地（仅你可见）。'
+      ]
+    }
+  ],
+  finishMember: '熏房立起来了。这不是一个人干得动的活——往后得凑够人手，一起码、一起看火，才出得来一批。',
+  finishScout: [
+    '【熏房记录】',
+    '背风处立柱、藤枝编墙、泥封覆顶、梁下分层架杆；',
+    '成批熏制需多人同时在场（少于三人烟压不住）；',
+    '> 房址已刻入你的经验之地（仅你可见）。'
+  ]
+};
+
 // 注册全部工序表
 const TYPES = {
   big_pit: BIG_PIT,
   [DEADFALL.type]: DEADFALL,
   [BOULDER.type]: BOULDER,
-  [CACHE_PIT.type]: CACHE_PIT
+  [CACHE_PIT.type]: CACHE_PIT,
+  [SMOKE_TRENCH.type]: SMOKE_TRENCH,
+  [SMOKE_HOUSE.type]: SMOKE_HOUSE
 };
 // 完工 mark 名称（陷阱与设施分开命名）
-const MARK_NAME = { big_pit: '猎象陷坑', boulder: '猎象滚石', deadfall: '落石陷阱', cache_pit: '冻窖' };
+const MARK_NAME = {
+  big_pit: '猎象陷坑', boulder: '猎象滚石', deadfall: '落石陷阱', cache_pit: '冻窖',
+  smoke_trench: '熏沟', smoke_house: '熏房'
+};
+// 完工后登记为"熏制点"的设施类型
+const SMOKE_TYPES = new Set(['smoke_trench', 'smoke_house']);
 
 // 资源中心点（width/height 缺省 16）；与 world/observe 取点口径一致
 function resCenter(r) {
@@ -487,7 +737,23 @@ function resCenter(r) {
 // ---------------------------------------------------------------------------
 // 工具：就近资源 / 岩洞
 // ---------------------------------------------------------------------------
+/**
+ * 是否在庇护区（岩洞）之内或其近旁。
+ *
+ * v0.6.0 修正：原先按"离 cave 资源点 15px"判定，但 cave 资源条目**不带 width/height**
+ * （130×150 只挂在 state.shelter 上）——真正的洞心 (395,415) 距资源点 (330,340) 有 106px，
+ * 于是"在洞里"实际上只剩洞的西北角一小块：
+ *   · 负面闸门（"岩洞底下挖不了坑/陷阱"）形同虚设，洞里大半个区域照样能挖；
+ *   · 正面闸门（熏房须建在庇护区）则在洞心也判为"远离岩洞"，熏房根本建不起来。
+ * 改为按庇护区矩形判定（与 world.inCave 同源）；ctx 未带 shelter 时退回旧口径。
+ */
 function nearCave(player, ctx) {
+  const sh = ctx && ctx.shelter;
+  if (sh && typeof sh.width === 'number' && sh.width > 0 && typeof sh.height === 'number' && sh.height > 0) {
+    const dx = Math.max(sh.x - player.x, 0, player.x - (sh.x + sh.width));
+    const dy = Math.max(sh.y - player.y, 0, player.y - (sh.y + sh.height));
+    return Math.sqrt(dx * dx + dy * dy) <= CAVE_NEAR_PX;
+  }
   const res = (ctx && ctx.resources) || [];
   for (const r of res) {
     if (r.subtype !== 'cave') continue;
@@ -505,6 +771,12 @@ const RES_NAME = { rock: '平石', wood: '枯木', bush: '藤蔓/灌丛', flint:
 // needs 校验；ctx 可能缺 resources（tick 自动续作时），此时跳过近资源检查
 function checkNeeds(player, st, ctx) {
   const n = st.needs || {};
+  // "有无资源上下文"：指令路径传真实 state.resources（非空）；
+  // 托管自动续作（tick 内 startStage(p,T,{resources:[]})）传空数组 → 视为无上下文。
+  // v0.6.0 修正：原先只判 `ctx.resources` 真值，空数组也是真值 → 近资源校验照跑且必然失败，
+  // 于是"托管建陷阱"会在第一个带 nearResource 的工序上被静默停掉（b.auto=false），
+  // 与下方注释声明的"跳过"行为相反。改为显式判长度。
+  const hasResCtx = !!(ctx && Array.isArray(ctx.resources) && ctx.resources.length);
   if (n.fatigueMax != null && player.life.fatigue > n.fatigueMax) {
     return '你累得胳膊抬不起来，这步先搁一搁，找个背风处歇够了再来。';
   }
@@ -512,7 +784,7 @@ function checkNeeds(player, st, ctx) {
     const hasAxe = (player.inventory || []).some(i => i && i.type === 'stone_axe');
     if (!hasAxe) return '这步要用石斧削木——你腰间没有石斧，先去「制作石斧」打一把再来。';
   }
-  if (n.nearResource && ctx && ctx.resources) {
+  if (n.nearResource && hasResCtx) {
     // nearPx 单位=像素，不再乘 PX_PER_METER（30px ≈ 150m）
     const near = ctx.resources.some(r => {
       if (r.subtype !== n.nearResource) return false;
@@ -520,6 +792,18 @@ function checkNeeds(player, st, ctx) {
       return explore.distancePx(player.x, player.y, cx, cy) <= (n.nearPx || DEFAULT_NEAR_PX);
     });
     if (!near) return `手边就近没有${RES_NAME[n.nearResource] || n.nearResource}，先把这步要用的料凑到手边再开。`;
+  }
+  // 须紧邻一处**点着的**火塘（熏沟借火；火塘由 smoke.js 维护，不受 ctx.resources 缺省影响）
+  if (n.nearFire) {
+    const r = n.nearFirePx || CONFIG.config.smoke.trenchNeedsFirePx;
+    if (!smoke.litFireNear(player.x, player.y, r)) {
+      return '这步得挨着一堆点着的火——先在旁边「生火」，火不旺就「添柴」。';
+    }
+  }
+  // 须在庇护区内（熏房靠洞壁挡风；无资源上下文时跳过，保证托管续作不被卡住。
+  // 房址在「建熏房」选址时已由 houseJudge 校验过一次，托管期间玩家位置不移动。）
+  if (n.nearCave && hasResCtx && !nearCave(player, ctx)) {
+    return '这地方四面透风，烟存不住——熏房得建在岩洞近旁的背风处。';
   }
   return null;
 }
@@ -577,7 +861,7 @@ function advance(player, T, ctx, lines) {
 function finishBuilding(player, T, lines) {
   lines.push(...linesFor(player, T.finishMember, T.finishScout));
   const mark = {
-    id: `${T.type === 'cache_pit' ? 'cache' : 'trap'}_${player.id}_${Date.now()}`,
+    id: `${T.type === 'cache_pit' ? 'cache' : T.type === 'smoke_trench' ? 'trench' : T.type === 'smoke_house' ? 'house' : 'trap'}_${player.id}_${Date.now()}`,
     type: 'landmark',
     x: Math.round(player.x),
     y: Math.round(player.y),
@@ -595,6 +879,17 @@ function finishBuilding(player, T, lines) {
       const larder = require('./larder');
       larder.registerCache(mark.id, mark.x, mark.y, '冻窖');
     } catch (e) { console.error('[construction] 登记冻窖失败：', e.message); }
+    player.building = null;
+    player.__pendingMark = mark;
+    return;
+  }
+  // 熏沟 / 熏房同样不是陷阱：登记为"熏制点"（共享物理设施），不进 traps 层。
+  // 它们靠"谁到场、谁干活"运转（smoke.tick 按物理在场人数推进），不需要任何队伍关系。
+  if (SMOKE_TYPES.has(T.type)) {
+    try {
+      if (T.type === 'smoke_trench') smoke.registerTrench({ id: mark.id, x: mark.x, y: mark.y, ownerId: player.id, ownerName: player.name });
+      else smoke.registerHouse({ id: mark.id, x: mark.x, y: mark.y, ownerId: player.id, ownerName: player.name });
+    } catch (e) { console.error('[construction] 登记熏制点失败：', e.message); }
     player.building = null;
     player.__pendingMark = mark;
     return;
@@ -660,7 +955,8 @@ function makeSurveyHandler(type) {
     };
     const st0 = T.stages[0];
     lines.push(...linesFor(player, st0.doneMember, st0.doneScout));
-    const surveyTitle = type === 'big_pit' ? '【挖坑选址】' : (type === 'cache_pit' ? '【察地备窖】' : '【择坡】');
+    const surveyTitle = T.surveyTitle
+      || (type === 'big_pit' ? '【挖坑选址】' : (type === 'cache_pit' ? '【察地备窖】' : '【择坡】'));
     return { ok: true, title: surveyTitle, lines };
   };
 }
@@ -692,19 +988,21 @@ function makeStageHandler(type, idx) {
 // 托管：自动推进剩余工序
 function hostHandler(player) {
   const b = player.building;
-  if (!b) return { ok: false, error: '你还没定下要建什么陷阱——先选好址、起了头再说。' };
+  if (!b) return { ok: false, error: '你还没定下要建什么——先选好址、起了头再说。' };
   b.auto = true;
+  const what = (TYPES[b.type] && TYPES[b.type].label) || '工程';
   return {
     ok: true, title: '【托管】',
-    lines: ['你定了定神，把手上这道工序接着往下做——接下来照着工序一道接一道，直到陷阱成了才停。']
+    lines: [`你定了定神，把手上这道工序接着往下做——接下来照着工序一道接一道，直到${what}成了才停。`]
   };
 }
 
 // 停建
 function stopHandler(player) {
-  if (!player.building) return { ok: false, error: '你这会儿没在建陷阱。' };
+  if (!player.building) return { ok: false, error: '你这会儿没在建东西。' };
+  const what = (TYPES[player.building.type] && TYPES[player.building.type].label) || '工程';
   player.building = null;
-  return { ok: true, title: '【停建】', lines: ['你停下手里的活，拍了拍手上的土。这处坑（或机关）先晾着，不挪它，也不接着干了。'] };
+  return { ok: true, title: '【停建】', lines: [`你停下手里的活，拍了拍手上的土。这处${what}先晾着，不挪它，也不接着干了。`] };
 }
 
 // ---------------------------------------------------------------------------

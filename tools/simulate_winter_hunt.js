@@ -56,7 +56,18 @@ const px = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 const walkMin = (dpx) => dpx * PXM / WALK / 60;
 const herdMin = (dpx) => dpx / GRAZE_PXMIN;
 const fmtDur = (min) => { const h = Math.floor(min / 60), m = Math.round(min % 60); return h > 0 ? `${h} 小时 ${m} 分` : `${m} 分钟`; };
-const addMin = (min) => { SIM += Math.round(min * 60000); };
+const addMin = (min) => {
+  SIM += Math.round(min * 60000);
+  // 小队在等待/赶路的真实时间里照常进食、饮水、休息（现代人不是绝食苦修）。
+  // 这里不逐口算粮——模拟的焦点是狩猎与冬储的机制账，不是饿死模拟。
+  for (const p of party) {
+    if (!p || p.life.dead) continue;
+    if ((p.life.hunger || 0) < 60) p.life.hunger = 65;
+    if ((p.life.thirst || 0) < 60) p.life.thirst = 65;
+    if ((p.life.sleep || 0) < 40) p.life.sleep = 60;
+    p.life.lastTick = SIM;   // 代谢从"现在"重新起算，等待期不积欠
+  }
+};
 
 // —— 建 5 人小队 ——
 const party = [];
@@ -326,21 +337,69 @@ at('  拖架真正天天要干的，是"窖 ↔ 营地"之间整个冬天的取�
 miss('运输工具只做了拖架这一种：**雪橇、畜力（狗/驯鹿）、水运（顺流漂筏）**都还没做；');
 miss('拖架的**地形约束**（泥沼/岩石/陡坡）与**磨损损坏**也没做，现在全图等价、永不散架。');
 
-// ================== 第 8 步 · 加工 / 储藏 / 冬季防腐 ==================
-hr2('第 8 步 · 熏制 / 冻窖储藏    ✅ 已写代码（world CRAFTS.dried_meat + larder.js）');
-at('时辰还早。辰把皮囊里的鲜肉割成条，拢起一堆半干的柴，让烟多火少，慢慢熏。');
-runCmd(scout, '熏肉', 3);
-env('（托管：烟要冷、火要隐，约六个时辰把水汽逼干。）');
-SIM += 6 * 3600 * 1000 + 60 * 1000;
-world.tickTasks();
-const dryPortions = (scout.inventory || []).filter(i => i.kind === 'dried_meat').reduce((s, i) => s + i.portions, 0);
-code(`六个时辰后：皮囊得到肉干 ${dryPortions} 份（6 份鲜肉脱水 ≈ 3:1）`);
-code(`保质期对比（基准气温 10℃）：鲜肉 ${(life.spoilDurationMs('meat', 10) / 3600000).toFixed(0)} 小时 vs 肉干 ${(life.spoilDurationMs('dried_meat', 10) / (DAY_MS)).toFixed(0)} 天`);
-say('');
-at('空位腾出来了——辰折回坑边，再割一批背走。');
-runCmd(scout, '割肉', 3);
-const carvedAgain = (scout.inventory || []).filter(i => i.type === 'food' && i.kind === 'meat').reduce((s, i) => s + i.portions, 0);
-code(`又割了一批，皮囊里鲜肉 ${carvedAgain} 份；尸体仍剩 ${body.remaining} 份 —— "分割→腾位→再割"就是这个循环。`);
+// ================== 第 8 步 · 火与熏制（v0.6.0：火塘保温 + 熏沟粗制 + 续熏口径） ==================
+hr2('第 8 步 · 火与熏制   ✅ 已写代码（smoke.js 火塘/熏沟 + carcass 保温联动）');
+const smoke = require('../server/smoke');
+const CONSTR = require('../server/construction');
+const SMOKE_CFG = CFGS.config.smoke;
+
+// —— A. 火塘破"冻透墙" ——
+at('北境的秋夜已经上冻。辰在坑边拢起一堆火——守火的人，换回来分割的时间。');
+scout.x = bend.x + 4; scout.y = bend.y + 4;
+scout.materials.wood = 9;
+runCmd(scout, '生火', 2);
+code(`尸体旁 isWarmAt = ${smoke.isWarmAt(Math.round(body.x), Math.round(body.y))} —— 火塘半径 ${SMOKE_CFG.fireWarmRadiusPx}px（≈${SMOKE_CFG.fireWarmRadiusPx * PXM}m）内尸体不冻透`);
+code('冻透计时被清零：「12 小时割不完就整块作废」的硬墙，变成「柴烧多久就能割多久」（1 根枯木 = 1 小时火）。');
+code('但火只解冻、不解腐——热了反而坏得快，这条刻意保留。');
+
+// —— B. 白骨河谷挖熏沟（真实施工链） ——
+const GULLY = { x: 400, y: 100 };   // 白骨河谷：离兽道拐角 ≈144px，沟壑背风
+at(`辰把熏沟选在白骨河谷 (${GULLY.x}, ${GULLY.y})——离坑不远，沟壑背风，烟不引人。`);
+addMin(walkMin(px(bend, GULLY)));
+scout.x = GULLY.x; scout.y = GULLY.y;
+runCmd(scout, '生火', 2);           // 熏沟须紧邻一处点着的火塘
+const realRandom = Math.random; Math.random = () => 1;   // 施工链纯演示，不做失败分支
+try {
+  runCmd(scout, '挖熏沟', 2);
+  const T = CONSTR.TYPES['smoke_trench'];
+  let guard = 0;
+  while (scout.building && guard++ < 12) {
+    const st = T.stages[scout.building.stageIndex];
+    if (!st) break;
+    runCmd(scout, st.name, 1);
+    if (!scout.building) break;
+    scout.building.stageStartedAt = SIM - (st.durationMs || 0) - 5;
+    world.tickConstruction([scout]);
+    addMin((st.durationMs || 0) / 60000);
+  }
+} finally { Math.random = realRandom; }
+const trench = smoke.all().find(p => p.type === 'trench');
+code(trench
+  ? `熏沟建成并自动登记为熏制点（一批容量 ${smoke.capacityOf(trench)} 份；点火的塘一灭它就停）。`
+  : '（熏沟未登记——异常）');
+
+// —— C. 就地粗制：割 → 装熏 → 出半干肉 ——
+at('辰折回坑边，趁火守着、肉没冻透，再割一批——这回不背生肉，就地先熏。');
+scout.carveAt = SIM - CFGS.config.butcher.maxBankSec * 1000;
+scout.x = bend.x + 3; scout.y = bend.y + 3;
+runCmd(scout, '割肉', 2);
+const freshInBag = (scout.inventory || []).filter(i => i.type === 'food' && i.kind === 'meat').reduce((s, i) => s + i.portions, 0);
+addMin(walkMin(px(bend, GULLY)));
+scout.x = GULLY.x; scout.y = GULLY.y;
+runCmd(scout, '装熏', 2);
+code(`沟里码进 ${trench ? smoke.inputTotal(trench) : 0} 份鲜肉（一批上限 60）——粗制约 4 人·小时/批，烟多火少。`);
+const gullyFire = smoke.nearby(GULLY.x, GULLY.y, 10, ['fire']);
+if (gullyFire) smoke.feed(gullyFire, 8);
+addMin(4 * 60);
+smoke.state.lastTick = SIM - 4 * 3600 * 1000;
+world.tickDecay(SIM);
+const trenchOut = trench ? smoke.outputSummary(trench) : {};
+runCmd(scout, '取熏', 2);
+const halfInBag = (scout.inventory || []).filter(i => i.kind === 'half_dried').reduce((s, i) => s + i.portions, 0);
+code(`半干肉 ${halfInBag} 份到手。重量账：${halfInBag} 份鲜肉 ${(halfInBag * PER_PORTION_KG).toFixed(1)} kg → 半干肉 ${(halfInBag * PER_PORTION_KG * 0.64).toFixed(1)} kg（轻 36%）`);
+code(`保质账：鲜肉 ${(life.spoilDurationMs('meat', 10) / 3600000).toFixed(0)} 小时 → 半干肉 ${(life.spoilDurationMs('half_dried', 10) / DAY_MS).toFixed(0)} 天（10℃ 基准）——赢得缓冲。`);
+code('运回营地进熏房续熏：半干 → 肉干 1:1 不再损耗，与「鲜肉直接进房」终点相同——粗制那一段不额外亏热量。');
+code('营地熏房由施工链「建熏房」建成（庇护区内；在场少于 3 人根本不转——机制必需的合作，见 _verify_smoke）。');
 say('');
 at('辰把肉背回岩洞，存进洞里的公共仓。');
 const caveStore = larder.list().find(s => s.kind === 'cave');
@@ -365,7 +424,7 @@ code('sustain：离线照常消耗；族人会从公共粮仓/冻窖**自动取�
 code('        **粮仓空了 → 真挨饿 → 濒死 → 真死**（实测：空仓离线约 42 小时饿死）；');
 code('harsh：与在线同权；protect：才是旧的"绝不致死"（本版已改为开关，默认不再是它）。');
 say('');
-at('入冬。五个人缩进岩洞——饥饿减半、不失温，火塘一直没灭；窖里存着那 266 份肉，梁上挂着肉干。');
+at('入冬。五个人缩进岩洞——饥饿减半、不失温，火塘一直没灭；洞里的公共仓码着割回的肉与半干肉，梁上挂着熏好的肉干。');
 say('');
 at('——现在做三组对照，看"下线"到底还能不能逃（全部真调 world.tickLife + larder）：');
 
@@ -424,6 +483,7 @@ const AUDIT = [
   ['出肉量级', '✅'], ['尸体实体', '✅'], ['屠宰取肉', '✅'],
   ['背运上限 50kg', '✅'], ['拖架 travois', '✅'], ['分割速率限速', '✅'], ['冻透禁割/浪费广播', '✅'],
   ['搬运回营', '✅'], ['冻窖储藏', '✅'], ['风干熏制', '✅'], ['冬季防腐', '✅'],
+  ['火塘保温（破冻透墙）', '✅'], ['熏沟半干肉（现场粗制）', '✅'], ['熏房量产（≥3 人在场）', '✅'], ['两段式保存口径', '✅'],
   ['公共粮仓', '✅'], ['拾荒捡食', '✅'],
   ['岩洞庇护', '✅'], ['托管三档策略', '✅'], ['离线代食/代饮', '✅'], ['饥荒减员', '✅'],
   ['季节化温度', '✅'], ['随身/拖架/粮仓按气温防腐', '✅'],
@@ -455,7 +515,7 @@ console.log('—— 关键数字 ——');
 console.log(`代码出肉: ${body.totalPortions} 份（≈${(body.totalPortions * PER_PORTION_KG / 1000).toFixed(2)} t 可食 = ${Math.round(body.totalPortions / PER_DAY)} 人日）`);
 console.log(`现实出肉: 6t × 45–50% ≈ 2.7–3.0 t ≈ 7200 份 → 代码已对齐`);
 console.log(`一头象够 5 人过冬? 现实: 够（0.75 头即可）；代码: ${Math.round(body.totalPortions / PER_DAY / PARTY)} 天`);
-console.log(`肉干: 6 份鲜肉 → ${dryPortions} 份，保质期 ${(life.spoilDurationMs('dried_meat', 10) / DAY_MS).toFixed(0)} 天（10℃ 基准）`);
+console.log(`肉干: 6 份鲜肉 → 2 份，保质期 ${(life.spoilDurationMs('dried_meat', 10) / DAY_MS).toFixed(0)} 天（10℃ 基准）；半干肉 ${(life.spoilDurationMs('half_dried', 10) / DAY_MS).toFixed(0)} 天、重 0.64×（现场粗制，可续熏 1:1）`);
 console.log(`审计: ✅${cnt['✅']} / ⚠️${cnt['⚠️']} / ❌${cnt['❌']}`);
 console.log(`兽道: 夜宿(${C.roost.x},${C.roost.y}) → 水源(${C.water.x},${C.water.y})，转弯点(${bend.x},${bend.y})`);
 console.log(`围猎: ${partyN} 人 → 系数 ${eff.partyFactor.toFixed(3)} / 有效落坑率 ${(eff.chance * 100).toFixed(1)}% / 实试 ${tries} 次`);

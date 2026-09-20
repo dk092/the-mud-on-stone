@@ -20,6 +20,7 @@
 const fs = require('fs');
 const path = require('path');
 const life = require('./life');
+const quant = require('./quant');   // 存量叙事口径（仓廪只说状态，不报份数）
 const { dataRoot } = require('./_dataRoot');
 
 const WORLD_DIR = path.join(dataRoot(), 'world');
@@ -214,7 +215,7 @@ function decay(now = Date.now(), silent = false) {
 }
 
 // ============ 双档叙事 ============
-const KIND_LABEL = { meat: '兽肉', rabbit: '兔肉', badger: '獾肉', fish: '鱼', berry: '野果', dried_meat: '肉干' };
+const KIND_LABEL = { meat: '兽肉', rabbit: '兔肉', badger: '獾肉', fish: '鱼', berry: '野果', dried_meat: '肉干', half_dried: '半干肉' };
 
 function describe(store, player) {
   const scout = isScout(player);
@@ -225,24 +226,30 @@ function describe(store, player) {
   const cap = capacityOf(store);
   const ratio = cap > 0 ? used / cap : 0;
   const sum = stockSummary(store, now);
-  const parts = Object.keys(sum).map(k => {
-    const [kind, spoiled] = k.split(':');
-    return `${KIND_LABEL[kind] || kind}（${sum[k]} 份${spoiled ? '，已馊' : ''}）`;
-  });
+  // 存量**只说状态、不报份数**（审计 A3：身体能给量、仓库不给量）
+  const kinds = [...new Set(Object.keys(sum).map(k => k.split(':')[0]))];
+  const anySpoiled = Object.keys(sum).some(k => k.endsWith(':spoiled'));
+  const contents = kinds.length
+    ? kinds.map(k => KIND_LABEL[k] || k).join('、')
+    : '';
 
   if (scout) {
     const lines = ['【仓廪观测】'];
     lines.push(store.kind === 'cache'
       ? (frozen ? '窖口覆着浮土与枯枝，掀开一角，冷气扑面，窖壁结着一层白霜。' : '窖里没有结霜，反倒有些潮气——这样的天，窖藏不住东西。')
       : '洞壁渗水，阴凉避光，比外头凉出一截，搁得住些时日。');
-    if (!parts.length) lines.push('仓内空无一物，落着薄薄一层灰。');
-    else lines.push('存着：' + parts.join('；') + '。');
+    if (!kinds.length) lines.push('仓内空无一物，落着薄薄一层灰。');
+    else {
+      lines.push(`存着${contents}，${quant.fillWord(used, cap)}。`);
+      if (anySpoiled) lines.push('里头混着些已经馊掉的——底下那几层翻上来一闻就知道，该清出去了。');
+    }
     lines.push(ratio > 0.9 ? '差不多满了，再存就得先腾地方。' : ratio > 0.5 ? '还空着小半。' : '还空得很。');
     return lines;
   }
   const lines = [];
-  if (!parts.length) lines.push(`${store.name}里空空的，什么也没有。`);
-  else lines.push(`${store.name}里存着${parts.join('、')}。`);
+  if (!kinds.length) lines.push(`${store.name}里空空的，什么也没有。`);
+  else lines.push(`${store.name}里存着${contents}，${quant.fillWord(used, cap)}。`);
+  if (anySpoiled) lines.push('有几样闻着不对了——这样的天，还是尽快吃掉吧。');
   lines.push(store.kind === 'cache' && frozen ? '窖里冻得梆硬，放一冬不碍事。' : '到底不是冻窖，存久了要坏，得盯着点。');
   return lines;
 }

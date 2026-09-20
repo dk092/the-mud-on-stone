@@ -17,6 +17,8 @@ const world = require('../world');
 const life = require('../life');
 const identities = require('../identities');
 const death = require('../death');
+const larder = require('../larder');
+const CONFIG = require('../config');
 
 world.init();
 
@@ -78,6 +80,98 @@ ok(r3.ok && r3.isNew && r3.player.id !== pid1, '同 token 新建成功，新角�
 const p3 = world.state.players.get(r3.player.id);
 ok(Array.isArray(p3.marks.confirmed) && p3.marks.confirmed.length <= 1,
   '新角色不继承旧 marks（confirmed 仅新点亮洞穴=' + p3.marks.confirmed.length + '）');
+
+console.log('== 5) 死因约束：自然死不受罚，恶意死亡限制重生（config.death） ==');
+const D = CONFIG.config.death;
+ok(D.naturalCooldownMs === 0 && D.maliciousCooldownMs > 0,
+  '调控块就位：自然冷却 0 / 恶意冷却 ' + (D.maliciousCooldownMs / 3600000) + ' 小时（可一键改）');
+
+// —— 5.1 荒野饿死（远离庇护区、近旁无粮）→ 不受限，即刻重生 ——
+const tNat = tok + '_nat';
+const rn = world.enterWorld(sock, { token: tNat, name: '野饿甲', role: 'member' });
+ok(rn.ok, '5.1 建号成功');
+{
+  const p = world.state.players.get(rn.player.id);
+  p.x = 60; p.y = 470; p.life.inShelter = false;      // 南境荒野
+  p.life.dead = true; p.life.deathCause = 'starvation';
+  const v = world.judgeDeath(p, tNat);
+  ok(v.malicious === false, '荒野饿死判为自然死（reason=' + v.reason + '）');
+  world.finalizeDeath(p);
+  ok(identities.rebirthStatus(tNat).restricted === false, '自然死 → 无重生限制');
+  const again = world.enterWorld(sock, { token: tNat, name: '野饿甲二世', role: 'member' });
+  ok(again.ok && again.isNew, '自然死后立刻新建成功');
+}
+
+// —— 5.2 守粮自绝（洞里 + 近旁存粮充足 + 饿死）→ 判恶意，新建被拒 ——
+const tNeg = tok + '_neg';
+const rg = world.enterWorld(sock, { token: tNeg, name: '守粮乙', role: 'member' });
+ok(rg.ok, '5.2 建号成功');
+{
+  const p = world.state.players.get(rg.player.id);
+  const sh = world.getShelter();
+  p.x = Math.round(sh.x); p.y = Math.round(sh.y);
+  p.life.inShelter = true;
+  const store = larder.ensureCaveStore(p.x, p.y);
+  larder.deposit(store.id, 'meat', Math.max(60, D.neglectPortions * 2), Date.now(), p);
+  ok(larder.usedCapacity(store) >= D.neglectPortions,
+    '近旁存粮 ' + larder.usedCapacity(store) + ' 份 ≥ 阈值 ' + D.neglectPortions + '（阈值可一键改）');
+  p.life.dead = true; p.life.deathCause = 'starvation';
+  const v = world.judgeDeath(p, tNeg);
+  ok(v.malicious === true && v.reason === 'neglect', '守着粮堆饿死判为恶意（neglect）');
+  world.finalizeDeath(p);
+  const rs = identities.rebirthStatus(tNeg);
+  ok(rs.restricted === true && rs.reason === 'neglect', '恶意死 → 身份进入限制窗口');
+  const denied = world.enterWorld(sock, { token: tNeg, name: '守粮乙二世', role: 'member' });
+  ok(denied.ok === false && /守着满仓|荒原/.test(denied.error || ''), '新建被拒且给出叙事：' + (denied.error || '').slice(0, 40));
+}
+
+// —— 5.3 被他人所杀 → 受害者不受罚 ——
+const tVic = tok + '_vic';
+const rv = world.enterWorld(sock, { token: tVic, name: '受害丙', role: 'member' });
+{
+  const p = world.state.players.get(rv.player.id);
+  p.life.dead = true; p.life.deathCause = 'wound'; p.life.woundSource = '暴徒丁';
+  const v = world.judgeDeath(p, tVic);
+  ok(v.malicious === false, '被丁所杀判为受害者（不受罚）');
+  world.finalizeDeath(p);
+  const again = world.enterWorld(sock, { token: tVic, name: '受害丙二世', role: 'member' });
+  ok(again.ok && again.isNew, '受害者立刻可重生');
+}
+
+// —— 5.4 惯犯：窗口内第 3 次死亡（无论死因）→ 判恶意 ——
+const tRep = tok + '_rep';
+let repVerdict = null;
+for (let i = 1; i <= 3; i++) {
+  const r = world.enterWorld(sock, { token: tRep, name: '惯犯' + i, role: 'member' });
+  if (!r.ok) { ok(false, '5.4 第 ' + i + ' 次建号被拒：' + r.error); break; }
+  const p = world.state.players.get(r.player.id);
+  p.x = 60; p.y = 470; p.life.inShelter = false;
+  p.life.dead = true; p.life.deathCause = 'starvation';
+  const v = world.judgeDeath(p, tRep);
+  repVerdict = v;
+  world.finalizeDeath(p);
+  if (i < 3) ok(v.malicious === false, '第 ' + i + ' 次荒野饿死仍属自然（past=' + identities.deathsWithin(tRep, D.repeatWindowMs) + '）');
+}
+ok(repVerdict && repVerdict.malicious === true && repVerdict.reason === 'repeat',
+  '第 3 次死亡触发惯犯判定（repeat）');
+ok(identities.rebirthStatus(tRep).restricted === true, '惯犯 → 身份受限');
+const repDenied = world.enterWorld(sock, { token: tRep, name: '惯犯4', role: 'member' });
+ok(repDenied.ok === false && /反复来去/.test(repDenied.error || ''), '新建被拒：' + (repDenied.error || '').slice(0, 36));
+
+// —— 5.5 窗口过后自动放行（用未来时钟验证，不动真实时间） ——
+{
+  const st = identities.rebirthStatus(tRep, Date.now() + D.maliciousCooldownMs + 1000);
+  ok(st.restricted === false, '冷却窗口过后自动放行');
+}
+
+// —— 5.6 死因与碑文留痕：deceased 记录带 malicious / judgedAs ——
+{
+  const rec = identities.listDeceased(tNeg)[0];
+  ok(rec && rec.malicious === true && rec.judgedAs === 'neglect',
+    '已故名录留痕（malicious=true, judgedAs=neglect）');
+  const recNat = identities.listDeceased(tNat)[0];
+  ok(recNat && recNat.malicious === false, '自然死同样留痕（malicious=false）');
+}
 
 console.log(fails === 0 ? '\nDEATH IDENTITY OK' : `\n${fails} FAILED`);
 process.exit(fails === 0 ? 0 : 1);

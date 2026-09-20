@@ -19,8 +19,10 @@ const death = require('./death'); // 非即时死亡：受创入口 + 叙事碑�
 const ecology = require('./ecology');
 const carcass = require('./carcass');   // 尸体实体（杀完之后：分割/变质/拾荒/冻透）
 const larder = require('./larder');     // 公共粮仓 / 冻窖（冬储）
+const smoke = require('./smoke');       // 火塘 / 熏沟 / 熏房（大型狩猎的后半场：保温 + 量产）
 const transport = require('./transport'); // 拖架 / 印第安雪橇（搬运工具：背 50kg → 拖 200kg）
 const CONFIG = require('./config');     // 运营调控单一入口（托管策略 / 围猎曲线 / 携带上限 / 分割速率 / 拖架）
+const quant = require('./quant');       // 存量/量感措辞唯一出处（铁律 1 + 审计 A3：不给裸数）
 const tutorial = require('./tutorial');
 const { SEED_PLAYER } = require('./seed');
 const { dataRoot } = require('./_dataRoot');
@@ -628,6 +630,28 @@ function describeFoodState(res) {
 function advanceResources(now = Date.now(), silent = false) {
   let changed = false;
   for (const res of state.resources) {
+    // —— 燧石矿脉：缓慢风化再生（v0.6.0）——
+    // 叙事承诺"过些日子风化出新的再来"，此前却无代码支撑：全图 3 块燧石采完，
+    // 石矛/石斧永远瘫痪。现按 config.resources 的节奏长回来（可采空，不会凭空溢出）。
+    if (res.subtype === 'flint') {
+      const R = CONFIG.config.resources;
+      if (R && R.flintRegrowMs > 0 && (res.stock || 0) < R.flintRegrowCap) {
+        if (res.lastRegrowAt == null) { res.lastRegrowAt = now; changed = true; saveResources(); continue; }
+        const steps = Math.floor((now - res.lastRegrowAt) / R.flintRegrowMs);
+        if (steps > 0) {
+          const before = res.stock || 0;
+          res.stock = Math.min(R.flintRegrowCap, before + steps);
+          res.lastRegrowAt = res.lastRegrowAt + steps * R.flintRegrowMs;
+          if (res.stock !== before) {
+            changed = true;
+            if (!silent) notifyResourceChange(res);
+          }
+        }
+      } else {
+        res.lastRegrowAt = now;   // 满仓期间不积攒"欠账"
+      }
+      continue;
+    }
     if (!res.lifeCycle || !res.lifeCycle.nextAt) continue;
     // 可能连续跃迁多次（长期停机）
     let guard = 0;
@@ -803,6 +827,11 @@ function enterWorld(socket, { playerId, name, role, token } = {}) {
           return { ok: false, error: '你在荒原上还有个活着的人……' };
         }
         identities.clearCharacter(token, null); // 指针已失效（角色已死却没清干净），复位
+      }
+      // 死因约束：恶意死亡 → 约束窗口内不许诞生新角色（自然死无冷却，直接放行）
+      const rs = identities.rebirthStatus(token);
+      if (rs.restricted) {
+        return { ok: false, error: rebirthRestrictionText(rs.reason) };
       }
     }
     // 新角色：独立从其他部落出来探索，随机落在野外
@@ -1106,7 +1135,9 @@ function command(playerId, text) {
   // ===== 陷阱施工（大型猎象陷坑 / 小型落石 / 滚石）：薄转发到 construction 模块 =====
   for (const [cmd, fn] of construction.COMMANDS) {
     if (raw === cmd) {
-      const r = fn(player, raw, { resources: state.resources });
+      // ctx 带上庇护区矩形：construction.nearCave 按"洞内/洞旁"判定
+      // （cave 资源条目本身不带 width/height，光靠资源点会把洞心判成洞外，见 construction.js 注释）
+      const r = fn(player, raw, { resources: state.resources, shelter: state.shelter });
       if (r.__notMine) continue;   // 该工序不属于玩家当前的工程（同名工序被多类共用）→ 试下一个
       if (!r.ok) return { ok: false, error: r.error };
       return { ok: true, action: 'scout', title: r.title || '【施工】', lines: r.lines, ...observe(playerId) };
@@ -1217,6 +1248,30 @@ function command(playerId, text) {
   }
   if (raw === '拉起' || raw === '挂肩索' || raw === '拖架起来' || raw === '拾起拖架') {
     return attachTravoisCmd(playerId);
+  }
+
+  // ===== 火塘 / 熏沟 / 熏房（v0.6.0 大型狩猎的后半场）=====
+  if (raw === '生火' || raw === '点火' || raw === '架火' || raw === '烧火') {
+    return igniteFireCmd(playerId);
+  }
+  if (raw === '添柴' || raw === '加柴' || raw === '加火' || raw === '续火' ||
+      raw.startsWith('添柴 ') || raw.startsWith('加柴 ')) {
+    const arg = raw.replace(/^(添柴|加柴|加火|续火)\s*/, '').trim();
+    return feedFireCmd(playerId, arg);
+  }
+  if (raw === '查看火' || raw === '看火' || raw === '看火塘' || raw === '查看火塘') {
+    return inspectFireCmd(playerId);
+  }
+  if (raw === '装熏' || raw === '码熏' || raw === '上熏' || raw.startsWith('装熏 ') || raw.startsWith('码熏 ')) {
+    const arg = raw.replace(/^(装熏|码熏|上熏)\s*/, '').trim();
+    return loadSmokeCmd(playerId, arg);
+  }
+  if (raw === '取熏' || raw === '收熏' || raw === '取肉干' || raw.startsWith('取熏 ') || raw.startsWith('收熏 ')) {
+    const arg = raw.replace(/^(取熏|收熏|取肉干)\s*/, '').trim();
+    return takeSmokeCmd(playerId, arg);
+  }
+  if (raw === '查看熏制' || raw === '看熏房' || raw === '看熏沟' || raw === '查看熏房' || raw === '查看熏沟') {
+    return inspectSmokeCmd(playerId);
   }
 
   // ===== 武器材料采集 =====
@@ -1364,9 +1419,18 @@ const HELP_TEXT = [
   '取窖 / 取粮 [种类] —— 从近旁储藏点取吃食（先取最早存下的，免得老粮烂在底下）',
   '查看粮仓 / 盘点 —— 看近旁储藏点存着什么、窖口是否结霜（冬天冻得梆硬，放一冬不碍事）',
   '吃肉干 / 嚼肉干 —— 取一份肉干充饥（越嚼越渴，记得带水）',
+  '【火 · 大型狩猎的后半场】',
+  '生火 / 点火 —— 在脚下点一堆火塘（耗一根枯木）：半径内尸首冻不住，割多久都行——但得有人守火',
+  '添柴 [根数] / 加柴 —— 往最近的（火塘 / 熏房灶膛）里添枯木（不加数字就添一根）',
+  '查看火 / 看火 —— 看火势、灰层、柴堆还够不够',
+  '挖熏沟 —— 施工链：定沟址 → 掘沟 → 砌石膛 → 架横杆 → 验沟（须紧邻一处点着的火塘）',
+  '建熏房 —— 施工链：定房址 → 立柱 → 编墙 → 抹泥封顶 → 架熏杆 → 验房（须在岩洞近旁背风处）',
+  '装熏 [份数] —— 把皮囊里的鲜肉 / 半干肉码进近旁的熏制点（先码快坏的）',
+  '取熏 / 收熏 —— 取近旁熏制点的成品（先进先出）',
+  '查看熏制 / 看熏房 —— 待熏多少、出了多少、烟够不够、还差几个人手',
   '【搬运 · 拖架（印第安雪橇）】',
   '造拖架 / 做拖架 —— 两根削直长杆 + 皮绳捆成 A 字框，肩索牵引在地面拖行（需石斧；约两个半时辰，可托管）',
-  '上架 [份数] —— 从近旁尸体上割肉**直接码上皮兜**，不必先压在自己背上',
+  '上架 [份数] —— 从近旁尸体上割肉直接码上皮兜，不必先压在自己背上',
   '装架 —— 把背上（皮囊里）的肉倒到架上，腾出背来接着割',
   '卸架 / 下货 —— 把架上的货卸进近旁仓（窖）；仓装不下的转背上；还装不下的留在架上',
   '松架 / 放下拖架 —— 解下肩索，把拖架撂在原地（谁都能再拖走）',
@@ -1628,8 +1692,8 @@ function regionName(y) { return y < 165 ? '北境冻土高原' : y < 330 ? '中�
 // ============ 行囊（背包）系统 ============
 // 叙事化小量：一把斧别在腰上，怀里揣几份肉/果。不写重量数字，只给叙事。
 const BAG_FOOD_CAP = 8;                 // 皮囊：果/蛋这类小食最多揣 8 份（叙事容量）
-const MEAT_FOOD = new Set(['meat', 'rabbit', 'badger', 'fish']);
-const FOOD_LABEL = { meat: '兽肉', rabbit: '烤兔肉', badger: '烤獾肉', fish: '烤鱼', berry: '野果', dried_meat: '肉干' };
+const MEAT_FOOD = new Set(['meat', 'rabbit', 'badger', 'fish', 'half_dried']);
+const FOOD_LABEL = { meat: '兽肉', rabbit: '烤兔肉', badger: '烤獾肉', fish: '烤鱼', berry: '野果', dried_meat: '肉干', half_dried: '半干肉' };
 
 // ============ 背肉上限（v0.5.2 校准）：一个人一次**背**得动 50 kg ============
 // 与"皮囊揣果子"分开：果子按份揣，肉按斤背。一头猛犸 2.7 t，光靠背，一个人一趟走不掉 2%——
@@ -1638,11 +1702,19 @@ const FOOD_LABEL = { meat: '兽肉', rabbit: '烤兔肉', badger: '烤獾肉', f
 // 本版把 100 kg 归位给拖架（transport，150 kg），肩上只留现实的 50 kg。
 const MEAT_KG_PER_PORTION = CONFIG.KG_PER_PORTION;          // 鲜肉：0.375 kg/份
 const DRY_KG_PER_PORTION = CONFIG.KG_PER_PORTION / 3;       // 肉干脱水后约 1/3 重
-/** 身上背着的肉（含肉干）合计多少公斤 */
+const HALF_KG_PER_PORTION = CONFIG.KG_PER_PORTION * 0.64;   // 半干肉只脱表层水：0.24 kg/份
+/** 某类食物"单份"有多重——背包称重与拖架装载共用同一口径，避免两处各写各的 */
+function kgPerPortionOf(kind) {
+  if (kind === 'dried_meat') return DRY_KG_PER_PORTION;
+  if (kind === 'half_dried') return HALF_KG_PER_PORTION;
+  return MEAT_KG_PER_PORTION;
+}
+/** 身上背着的肉（含半干肉、肉干）合计多少公斤 */
 function bagMeatKg(player) {
   return (player.inventory || []).filter(i => i.type === 'food').reduce((s, i) => {
-    if (i.kind === 'dried_meat') return s + (i.portions || 0) * DRY_KG_PER_PORTION;
-    if (MEAT_FOOD.has(i.kind)) return s + (i.portions || 0) * MEAT_KG_PER_PORTION;
+    if (i.kind === 'dried_meat' || i.kind === 'half_dried' || MEAT_FOOD.has(i.kind)) {
+      return s + (i.portions || 0) * kgPerPortionOf(i.kind);
+    }
     return s;
   }, 0);
 }
@@ -1810,15 +1882,16 @@ function viewInventory(playerId) {
       const otherP = foods.filter(f => !MEAT_FOOD.has(f.kind) && f.kind !== 'dried_meat' && f.kind !== 'berry')
         .reduce((s, f) => s + f.portions, 0);
       const parts = [];
-      if (meatP) parts.push(`烤好的肉 ${meatP} 份`);
-      if (dryP) parts.push(`肉干 ${dryP} 份`);
-      if (berryP) parts.push(`野果 ${berryP} 份`);
-      if (otherP) parts.push(`其余吃食 ${otherP} 份`);
+      if (meatP) parts.push('烤好的肉');
+      if (dryP) parts.push('肉干');
+      if (berryP) parts.push('野果');
+      if (otherP) parts.push('其余吃食');
+      const bagFeel = quant.bagWord(meatP + dryP + berryP + otherP);
       const spoiled = foods.filter(f => life.isFoodSpoiled(f.kind, f.storedAt, nowFood, spoilOpts(player)));
       const spoilNote = spoiled.length
         ? `（其中${spoiled.map(f => `${f.label}×${f.portions}`).join('、')}已经发馊变味，别吃）`
         : '';
-      lines.push(`怀里揣着${parts.join('、')}${spoilNote}。`);
+      lines.push(`怀里揣着${parts.join('、')}，${bagFeel}${spoilNote}。`);
     }
   } else if (!axes.length && !spears.length) {
     lines.push(isScout ? '（没有可入口的储粮）' : '没什么吃的。');
@@ -2682,7 +2755,61 @@ function settleOfflineLife(p, offlineMs) {
 }
 
 /**
- * 角色真死后的收尾：写碑文 → 身份清空并通知该 socket → 从世界摘除。
+ * 死因判定：这次死是否"恶意"？
+ * ---------------------------------------------------------------------------
+ * 【为什么只判死因，不判资源】用户定案：无主资源不设任何约束（见 AGENTS.md 第 7 条）。
+ *   替代"锁"的是社会机制（失去合作 → 撑不过夏天 → 第二个冬天必死）。所以本函数**只看死法**，
+ *   绝不因为"谁拿了谁的东西"去惩罚任何人。
+ *
+ * 三种结论：
+ *   - 自然死（饥荒 / 寿终 / 病痛 / 被兽或人所杀）→ 不受罚，可即刻重生。
+ *   - **自绝**（neglect）：人在庇护区、近旁就有存粮，却因饥/渴而死 —— 有粮不吃、躺着等死。
+ *   - **惯犯**（repeat）：同一身份在一个窗口内死了 N 次 —— 靠"死了重开"反复来去。
+ *
+ * @param {object} p 已死角色（p.life.dead === true）
+ * @param {string|null} token 身份 token
+ * @param {number} [now]
+ * @returns {{malicious:boolean, reason:string|null}}
+ */
+function judgeDeath(p, token, now = Date.now()) {
+  const D = CONFIG.config.death || {};
+  const cause = p.life.deathCause;
+
+  // 被他人所伤致死 → 是受害者，绝不受罚
+  if (cause === 'wound' && p.life.woundSource) return { malicious: false, reason: null };
+
+  // 判定一 · 自绝：守着粮堆饿死 / 渴死
+  if ((cause === 'starvation' || cause === 'dehydration') && (D.neglectPortions || 0) > 0) {
+    const sheltered = !!p.life.inShelter || inCave(p.x, p.y);
+    if (sheltered) {
+      const stores = larder.nearby(p.x, p.y, D.neglectRadiusPx || 120);
+      const stock = stores.reduce((s, st) => s + larder.usedCapacity(st), 0);
+      if (stock >= D.neglectPortions) return { malicious: true, reason: 'neglect' };
+    }
+  }
+
+  // 判定二 · 惯犯：窗口内累计死亡次数达阈值（"这次"还没写进名录，故 +1）
+  if (token && (D.repeatDeathsInWindow || 0) > 1) {
+    const past = identities.deathsWithin(token, D.repeatWindowMs || 0, now);
+    if (past + 1 >= D.repeatDeathsInWindow) return { malicious: true, reason: 'repeat' };
+  }
+
+  return { malicious: false, reason: null };
+}
+
+/** 恶意死亡的重生限制的叙事（不出现任何数字） */
+function rebirthRestrictionText(reason) {
+  if (reason === 'neglect') {
+    return '守着满仓的吃食把自己饿死，荒原不接纳这样的脚步——先让风冷一冷，再来。';
+  }
+  if (reason === 'repeat') {
+    return '荒原不认得反复来去的人——上一个族人刚倒下不久，脚印还没被风吹平。且歇一歇。';
+  }
+  return '荒原还没把上一个族人的血迹吹干——这会儿不该有新的脚步落下来。';
+}
+
+/**
+ * 角色真死后的收尾：写碑文 → 判死因 → 身份清空并通知该 socket → 从世界摘除。
  * marks/物品随角色文件留在盘上（标 dead），不再加载进 state.players，也不带到新角色。
  */
 function finalizeDeath(p) {
@@ -2690,14 +2817,26 @@ function finalizeDeath(p) {
   const sock = p.socket || null;
   const epitaph = death.woundEpitaph(p.name, p.life);
   const token = identities.findTokenByCharacter(p.id);
+  const verdict = judgeDeath(p, token);
   let deceased = [];
   if (token) {
     identities.clearCharacter(token, {
       characterId: p.id, name: p.name, role: p.role,
-      epitaph, diedAt: Date.now(), cause: p.life.deathCause
+      epitaph, diedAt: Date.now(), cause: p.life.deathCause,
+      malicious: verdict.malicious,
+      judgedAs: verdict.reason,
+      restoreAt: verdict.malicious ? Date.now() + CONFIG.rebirthCooldownMs(true) : 0
     });
     deceased = identities.listDeceased(token);
-    if (sock) sock.emit('identity:cleared', { epitaph, deceased });
+    const status = identities.rebirthStatus(token);
+    if (sock) sock.emit('identity:cleared', {
+      epitaph, deceased,
+      restricted: status.restricted,
+      notice: status.restricted ? rebirthRestrictionText(status.reason) : null
+    });
+    if (verdict.malicious) {
+      console.log(`[world] 恶意死亡判定：${p.name}（${verdict.reason}）→ 该身份 ${(CONFIG.config.death.maliciousCooldownMs / 3600000).toFixed(0)}h 内不得重生`);
+    }
   }
   p.online = false;
   p.socket = null;
@@ -2719,6 +2858,7 @@ function init() {
   identities.load(); // 恢复一人一活身份索引
   carcass.restore(); // 恢复尸体层（离线期间按其位置气温补算变质）
   transport.restore(); // 恢复拖架层（谁拖着、架上还剩什么货，都要跨重启认人）
+  smoke.restore();   // 恢复火与熏制层（火塘按真实时长补烧；离线无人守火自然烧尽）
   larder.init();     // 恢复公共粮仓 / 冻窖
   initCaveLarder();  // 岩洞公共仓（按岩洞坐标登记一次）
 }
@@ -2832,9 +2972,18 @@ function twistRope(playerId) {
 function gatherMaterial(playerId, kind) {
   const player = state.players.get(playerId);
   if (player.life.fatigue > 85) return { ok: false, error: '你太累了，弯腰捡不动东西，先歇着。' };
-  const res = state.resources.find(r => r.subtype === kind);
-  if (!res) return { ok: false, error: '这里没有可采的材料。' };
-  const d = Math.hypot(player.x - res.x, player.y - res.y) * explore.PX_PER_METER;
+  // 找【离玩家最近】的同类资源点——不能 find() 取"数组里第一个"：
+  // 否则地图上同名资源点再多，玩家永远只能对着第一个采（v0.6.0 修复）。
+  // 距离按【资源点中心】算：map.json 的对象 x,y 是左上角，量半径要加上宽高一半
+  // （否则 16×16 的点会平白多出 ~57m，把人堵在门外——v0.6.0 修复）。
+  const center = r => ({ x: (r.x || 0) + ((r.width || 16) / 2), y: (r.y || 0) + ((r.height || 16) / 2) });
+  const near = state.resources
+    .filter(r => r.subtype === kind)
+    .map(r => { const c = center(r); return { r, d: Math.hypot(player.x - c.x, player.y - c.y) }; })
+    .sort((a, b) => a.d - b.d)[0];
+  if (!near) return { ok: false, error: '这里没有可采的材料。' };
+  const res = near.r;
+  const d = near.d * explore.PX_PER_METER;
   if (d > 30) return { ok: false, error: `离「${res.name}」还有约 ${Math.round(d)}m，走过去再采。` };
   player.materials = player.materials || { pebble: 0, flint: 0, wood: 0, rope: 0 };
   if (kind === 'flint' && res.stock <= 0) {
@@ -3088,7 +3237,7 @@ function releaseBoulderCmd(playerId) {
   if (player.task && player.task.status === 'moving') {
     return { ok: false, error: '你还在赶路，先停下来再拉绳子。' };
   }
-  const r = construction.releaseBoulder(player, { resources: state.resources });
+  const r = construction.releaseBoulder(player, { resources: state.resources, shelter: state.shelter });
   if (!r.ok) return { ok: false, error: r.error };
   // 生态加压：滚石是强驱赶手段，加 0.3 压力
   try { ecology.onStampede('boulder'); } catch (e) { /* 生态失败不影响投放 */ }
@@ -3704,7 +3853,7 @@ function spearKillCmd(playerId, target) {
         actualMeat = r.portions;
         player.carveAt = carveNow;
         addFoodToBag(player, 'meat', meatLabel, r.portions);
-        lines.push(`你就地割下 ${r.portions} 份${meatLabel}，塞进皮囊。`);
+        lines.push(`你就地割下${quant.carveWord(r.portions)}${meatLabel}，塞进皮囊。`);
       }
     } else {
       lines.push('你皮囊已经塞满了，一块也割不走——先腾出手来。');
@@ -3850,7 +3999,7 @@ function storeToLarderCmd(playerId, arg) {
   for (const it of foods.slice()) {
     const r = larder.deposit(store.id, it.kind, it.portions);
     if (!r.ok) { if (r.full) { full = true; break; } continue; }
-    bits.push(`${it.label} ${r.stored} 份`);
+    bits.push(it.label);
     if (r.stored >= it.portions) {
       const idx = player.inventory.indexOf(it);
       if (idx >= 0) player.inventory.splice(idx, 1);
@@ -3897,8 +4046,8 @@ function takeFromLarderCmd(playerId, arg) {
   savePlayer(player);
   const isScout = player.role === 'scout';
   const lines = [];
-  lines.push(isScout ? `【出仓观测】你从最靠里（最早存下）的那批里取出 ${r.portions} 份${label}。`
-                     : `你从${store.name}里取出 ${r.portions} 份${label}。`);
+  lines.push(isScout ? `【出仓观测】你从最靠里（最早存下）的那批里取出${quant.carveWord(r.portions)}${label}。`
+                     : `你从${store.name}里取出${quant.carveWord(r.portions)}${label}。`);
   if (anySpoiled) lines.push('有几份已经发馊变味——这样的别入口，吃了要闹肚子。');
   return { ok: true, action: 'scout', title: '【出仓】', lines, ...observe(playerId) };
 }
@@ -3911,6 +4060,165 @@ function inspectLarderCmd(playerId) {
   const lines = [];
   for (const s of stores) lines.push(...larder.describe(s, player));
   return { ok: true, action: 'scout', title: '【仓廪】', lines, ...observe(playerId) };
+}
+
+// ============ 火塘 / 熏沟 / 熏房（v0.6.0）============
+// 现代人的思路：火不只是取暖与做熟——**火就是"时间"**。
+//   火塘在旁 → 尸首不冻透，割多久都行（把"12 小时到点即废"的硬墙，换成"柴烧多久就多久"的开销）；
+//   熏沟/熏房 → 把"存不住"变成"存得住"，把人力瓶颈用"多人同场"摊平。
+// 面向玩家的文案**不出现份数 / 人·小时 / 半径 / 剩余燃料**（铁律 1 + 审计结论 A3）。
+
+/** 附近最近的熏制点（熏沟 / 熏房） */
+function nearestSmokePoint(player, rangePx = 20) {
+  return smoke.nearby(player.x, player.y, rangePx, ['trench', 'house']);
+}
+
+/** 生火 / 点火：在脚下点一堆火塘（耗 1 根枯木） */
+function igniteFireCmd(playerId) {
+  const player = state.players.get(playerId);
+  if (!CONFIG.smokeEnabled()) return { ok: false, error: '眼下这世道，火还点不起来。' };
+  if (player.task && player.task.status === 'moving') {
+    return { ok: false, error: '你还在赶路，先停下再生火。' };
+  }
+  player.materials = player.materials || { pebble: 0, flint: 0, wood: 0, rope: 0 };
+  const near = smoke.nearby(player.x, player.y, 12, ['fire']);
+  if (near && smoke.isLit(near)) {
+    return { ok: false, error: '脚边这堆火还烧着——要它更久，就「添柴」。' };
+  }
+  if ((player.materials.wood || 0) < 1) {
+    return { ok: false, error: '身上一根柴都没有——先去枯木丛「捡枯枝」折几根回来。' };
+  }
+  player.materials.wood -= 1;
+  const f = smoke.ignite(player);
+  life.refresh(player.life, { night: explore.isNight(), inShelter: inCave(player.x, player.y) });
+  life.addFatigue(player.life, 1.5);
+  savePlayer(player);
+  const lines = ['你拢起一堆干枝，用火绒引着——火苗先是一跳一跳，随后稳稳烧起来。'];
+  lines.push(...smoke.describe(f, player));
+  return { ok: true, action: 'scout', title: '【生火】', lines, ...observe(playerId) };
+}
+
+/** 添柴 [n]：往最近的（火塘 / 熏房灶膛）里添枯木 */
+function feedFireCmd(playerId, arg) {
+  const player = state.players.get(playerId);
+  player.materials = player.materials || { pebble: 0, flint: 0, wood: 0, rope: 0 };
+  const p = smoke.nearby(player.x, player.y, 20, ['fire', 'house']);
+  if (!p) return { ok: false, error: '近旁没有火塘（也没有熏房灶膛）——先「生火」，或走到火边添。' };
+  const m = /(\d+)/.exec(arg || '');
+  let want = m ? Math.max(1, parseInt(m[1], 10)) : 1;
+  const have = player.materials.wood || 0;
+  if (have <= 0) return { ok: false, error: '身上一根柴都没有——先去枯木丛「捡枯枝」。' };
+  want = Math.min(want, have);
+  const added = smoke.feed(p, want);
+  if (added <= 0) {
+    return { ok: false, error: '这堆柴已经堆得不能再高了——烧掉些再添。' };
+  }
+  player.materials.wood -= added;
+  life.refresh(player.life, { night: explore.isNight(), inShelter: inCave(player.x, player.y) });
+  life.addFatigue(player.life, 1.0);
+  savePlayer(player);
+  const lines = [`你往${p.type === 'house' ? '灶膛' : '火塘'}里添了几根枯木，火头一旺，热浪又逼上来。`];
+  if ((player.materials.wood || 0) === 0) lines.push('身上最后一根柴也用完了——要接着烧，得再去折。');
+  lines.push(...smoke.describe(p, player));
+  return { ok: true, action: 'scout', title: '【添柴】', lines, ...observe(playerId) };
+}
+
+/** 查看火 / 看火：近旁火塘的双档描述 */
+function inspectFireCmd(playerId) {
+  const player = state.players.get(playerId);
+  const f = smoke.nearby(player.x, player.y, CONFIG.config.smoke.fireWarmRadiusPx, ['fire'])
+    || smoke.nearby(player.x, player.y, CONFIG.config.smoke.fireWarmRadiusPx, ['house']);
+  if (!f) return { ok: false, error: '近旁看不见火——先「生火」，或走近些。' };
+  return { ok: true, action: 'scout', title: '【火塘】', lines: smoke.describe(f, player), ...observe(playerId) };
+}
+
+/** 装熏 [n]：把皮囊里的鲜肉 / 半干肉码进近旁的熏制点（先进先出，先码快坏的） */
+function loadSmokeCmd(playerId, arg) {
+  const player = state.players.get(playerId);
+  if (player.task && player.task.status === 'moving') {
+    return { ok: false, error: '你还在赶路，先停下再码货。' };
+  }
+  const p = nearestSmokePoint(player);
+  if (!p) return { ok: false, error: '近旁没有熏制的地方——先「挖熏沟」或「建熏房」。' };
+  const items = (player.inventory || [])
+    .filter(i => i.type === 'food' && smoke.canSmoke(i.kind) && (i.portions || 0) > 0)
+    .sort((a, b) => (a.storedAt || 0) - (b.storedAt || 0));
+  if (!items.length) {
+    return { ok: false, error: '你身上没有可熏的肉——先去「割肉」，或取些半干肉来。' };
+  }
+  if (smoke.freeCapacity(p) <= 0) {
+    return { ok: false, error: '这里塞满了——先出一批成品，腾出位置再来。' };
+  }
+  const m = /(\d+)/.exec(arg || '');
+  let budget = m ? Math.max(1, parseInt(m[1], 10)) : Infinity;
+
+  let total = 0;
+  const kinds = new Set();
+  for (const it of items) {
+    if (budget <= 0) break;
+    const want = Math.max(1, Math.min(it.portions, budget));
+    const r = smoke.deposit(p, it.kind, it.label, want, it.storedAt, player);
+    if (!r.ok || r.took <= 0) break;
+    it.portions -= r.took;
+    total += r.took;
+    kinds.add(FOOD_LABEL[it.kind] || it.kind);
+    budget -= r.took;
+  }
+  if (total <= 0) return { ok: false, error: '没能码进去——先清清位置。' };
+  player.inventory = (player.inventory || []).filter(i => !(i.type === 'food' && (i.portions || 0) <= 0));
+  life.refresh(player.life, { night: explore.isNight(), inShelter: inCave(player.x, player.y) });
+  life.addFatigue(player.life, 2.0);
+  savePlayer(player);
+
+  const what = p.type === 'house' ? '熏房' : '熏沟';
+  const lines = [`你把${[...kinds].join('、')}一条条挂上${what}的横杆，摊开、不叠着——烟才走得均匀。`];
+  if (p.type === 'house' && (p.wood || 0) <= 0) {
+    lines.push('灶膛里还没柴——得有人「添柴」，烟才起得来。');
+  } else if (p.type === 'house') {
+    lines.push(`成批出肉干得凑人手：在场的人不够，烟在梁下压不成层。`);
+  } else {
+    lines.push('沟里得一直有火塘的热气引着，烟才顺着沟走。');
+  }
+  lines.push(...smoke.describe(p, player));
+  return { ok: true, action: 'scout', title: `【装熏】`, lines, ...observe(playerId) };
+}
+
+/** 取熏 / 收熏 [n]：取走近旁熏制点的成品（先进先出，**保留原收储时刻**） */
+function takeSmokeCmd(playerId, arg) {
+  const player = state.players.get(playerId);
+  const p = nearestSmokePoint(player);
+  if (!p) return { ok: false, error: '近旁没有熏制的地方——先「挖熏沟」或「建熏房」。' };
+  if (smoke.outputTotal(p) <= 0) {
+    if (p.lastStall === 'tenders') return { ok: false, error: '还没熏出来——人不够，烟压不住。多叫几个人来守着。' };
+    if (p.lastStall === 'wood') return { ok: false, error: '还没熏出来——灶膛缺柴，火头续不上。' };
+    if (p.lastStall === 'fire') return { ok: false, error: '还没熏出来——旁边那堆火灭了，沟里凉着。' };
+    return { ok: false, error: '还没熏出东西来——得等烟火慢慢把水汽逼出去。' };
+  }
+  const m = /(\d+)/.exec(arg || '');
+  const want = m ? Math.max(1, parseInt(m[1], 10)) : Infinity;
+  const r = smoke.take(p, want);
+  if (!r) return { ok: false, error: '梁上已经没剩下什么了。' };
+  addFoodToBag(player, r.kind, r.label, r.portions, r.storedAt);   // 带上原 storedAt：转移不许洗白
+  life.refresh(player.life, { night: explore.isNight(), inShelter: inCave(player.x, player.y) });
+  life.addFatigue(player.life, 1.0);
+  savePlayer(player);
+  const lines = smoke.batchFeedback(p, player);
+  lines.unshift(`你从横杆上取下一批${FOOD_LABEL[r.kind] || r.label}，收进皮囊。`);
+  return { ok: true, action: 'scout', title: '【取熏】', lines, ...observe(playerId) };
+}
+
+/** 查看熏制 / 看熏房：近旁熏制点（和火塘）的双档描述 */
+function inspectSmokeCmd(playerId) {
+  const player = state.players.get(playerId);
+  const pts = smoke.nearbyAll(player.x, player.y, 20, ['trench', 'house']);
+  const fire = smoke.nearby(player.x, player.y, CONFIG.config.smoke.fireWarmRadiusPx, ['fire']);
+  if (!pts.length && !fire) {
+    return { ok: false, error: '近旁没有火，也没有熏制的地方——先「生火」「挖熏沟」或「建熏房」。' };
+  }
+  const lines = [];
+  for (const p of pts) lines.push(...smoke.describe(p, player));
+  if (fire) lines.push(...smoke.describe(fire, player));
+  return { ok: true, action: 'scout', title: '【熏制】', lines, ...observe(playerId) };
 }
 
 // ============ 拖架（印第安雪橇）：把"搬不完"变成"拖得动" ============
@@ -3979,7 +4287,7 @@ function loadTravoisFromCarcassCmd(playerId, arg) {
   life.addFatigue(player.life, 1 + r.portions * 0.04);
   savePlayer(player);
 
-  const lines = [`你顺着肌理下刀，把 ${put.loaded} 份肉直接码上皮兜——不必先往自己背上压。`];
+  const lines = [`你顺着肌理下刀，把${quant.carveWord(put.loaded)}肉直接码上皮兜——不必先往自己背上压。`];
   if (put.full) lines.push('杆子沉甸甸地压下去，皮兜快蹭着地——再放，这副架子怕是要散。');
   else lines.push('杆子只是微微弯着。拖着走，比压在自己肩上省力得多。');
   lines.push(c.remaining > 0
@@ -3996,7 +4304,8 @@ function loadTravoisFromBagCmd(playerId) {
     return { ok: false, error: '你肩上没拖着架子——先「造拖架」，或走到撂下的拖架旁「拉起」。' };
   }
   const movable = (player.inventory || []).filter(i =>
-    i.type === 'food' && i.portions > 0 && (MEAT_FOOD.has(i.kind) || i.kind === 'dried_meat'));
+    i.type === 'food' && i.portions > 0 &&
+    (MEAT_FOOD.has(i.kind) || i.kind === 'dried_meat' || i.kind === 'half_dried'));
   if (!movable.length) {
     return { ok: false, error: '你身上没有可倒腾的肉——皮囊里的果子就不必挪了。' };
   }
@@ -4004,7 +4313,7 @@ function loadTravoisFromBagCmd(playerId) {
   const bits = [];
   let full = false;
   for (const it of movable.slice()) {
-    const kpp = it.kind === 'dried_meat' ? DRY_KG_PER_PORTION : MEAT_KG_PER_PORTION;
+    const kpp = kgPerPortionOf(it.kind);
     const put = transport.addLoad(t, it.kind, it.label, it.portions, kpp, it.storedAt);
     if (put.loaded > 0) {
       moved += put.loaded;
@@ -4055,7 +4364,7 @@ function unloadTravoisCmd(playerId) {
       transport.addLoad(t, b.kind, b.label, rest, b.kgPerPortion, b.storedAt);
       back += rest;
     }
-    if (b.portions > rest) bits.push(`${b.label} ${b.portions - rest} 份`);
+    if (b.portions > rest) bits.push(`${b.label}（${quant.bagWord(b.portions - rest)}）`);
   }
   savePlayer(player);
   transport.save();
@@ -4116,6 +4425,23 @@ function tickDecay(now = Date.now()) {
   } catch (e) {}
   try { for (const e of carcass.decay(now)) events.push(e); } catch (e) {}
   try { for (const e of larder.decay(now)) events.push(e); } catch (e) {}
+  // 火与熏制：火塘按真实时间烧柴；熏沟/熏房按【物理在场人数】推进。
+  // 只数"人在圈里"——不读队伍关系、不需要组队面板（铁律 5）。
+  try {
+    const countNear = (x, y, r) => {
+      const r2 = r * r, out = [];
+      for (const p of state.players.values()) {
+        if (!p.online || (p.life && p.life.dead)) continue;
+        if ((p.x - x) ** 2 + (p.y - y) ** 2 <= r2) out.push({ id: p.id, name: p.name });
+      }
+      return out;
+    };
+    const nowMs = typeof now === 'number' ? now : Date.now();
+    for (const e of smoke.tick(nowMs, { countNear })) {
+      const nt = smoke.noticeFor(e);
+      if (nt) events.push({ ...e, notice: nt });
+    }
+  } catch (e) { console.error('[world] smoke tick 失败：', e.message); }
   return events;
 }
 
@@ -4127,7 +4453,7 @@ module.exports = {
   enterWorld, leaveWorld, observe,
   command, confirmEvent, cancelTask,
   tickDecay,
-  tickTasks, tickCaretaker, tickLife, finalizeDeath, nightPatrol, advanceResources, flushOnlinePlayers,
+  tickTasks, tickCaretaker, tickLife, finalizeDeath, judgeDeath, rebirthRestrictionText, nightPatrol, advanceResources, flushOnlinePlayers,
   // 托管策略（config.hosting.policy）的两条离线路径：主循环逐 tick / 重启分段补算
   autoFeedOffline, autoDrinkOffline, settleOfflineLife,
   tickTracking: (players) => tracking.tickTracking(players),
@@ -4141,6 +4467,9 @@ module.exports = {
   checkHerdPitCollisions,
   // 拖架（搬运工具）：世界实体层 + 拖运状态（供 _verify 驱动）
   transport, haulerState, craftTravois,
+  // 火塘 / 熏沟 / 熏房：世界实体层 + 熏制推进（供 _verify 驱动）
+  smoke, igniteFireCmd, feedFireCmd, loadSmokeCmd, takeSmokeCmd, kgPerPortionOf,
+  bagMeatKg, meatSpace,
   ambientHere, spoilOpts,
   appendLog, readLogFile,
   describeFoodState, addFoodToBag,

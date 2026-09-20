@@ -101,6 +101,13 @@ const FOODS = {
   badger:       { label: '肥獾', edible: true,  poisonous: false, hunger: 42, thirst: 0,  satiety: 2.3 },
   // 肉干（熏制/风干所得）：脱水浓缩，同样体积顶饿得多，且极耐放——冬储与远行的主粮
   dried_meat:   { label: '肉干', edible: true,  poisonous: false, hunger: 68, thirst: -4, satiety: 3.0 },
+  // 半干肉（坑边熏沟粗制所得）：**中间产物**，不是终品。它买的是"时间"与"重量"——
+  // 比鲜肉耐放（5 天 vs 24 小时）、比鲜肉轻（0.64×），且**运回营地后可续熏成肉干**。
+  // 关键：**饱腹与鲜肉相同（45）**——粗制只脱表层水，不掉热量。若给更高饱腹，
+  // "把肉放进沟里过一遍"就成了凭空增产，那是经济漏洞而不是玩法。
+  // 于是它与鲜肉**同份同热量**，可在熏房里并进同一条 6:2 曲线：
+  // "先沟后房"与"直接进房"总产出完全一致（见 config.smokeYield）。
+  half_dried:   { label: '半干肉', edible: true, poisonous: false, hunger: 45, thirst: -2, satiety: 2.6 },
   spring:       { label: '泉水', edible: true,  poisonous: false, hunger: 0,  thirst: 50, satiety: 1.0 }
 };
 // 当前版本：地图浆果默认可食；每丛浆果偶发有毒（未来可把 poisonous 挂到地图资源上）
@@ -117,7 +124,9 @@ const FOOD_SPOIL_MS = {
   rabbit: 24 * 3600 * 1000,   // 烤兔肉
   badger: 24 * 3600 * 1000,   // 烤獾肉
   // 肉干：脱水熏制，基准气温下可放一两个月——这正是"秋季猎获吃到开春"的抓手
-  dried_meat: 60 * 24 * 3600 * 1000
+  dried_meat: 60 * 24 * 3600 * 1000,
+  // 半干肉：只脱了表层水，是"把 5 天缓冲买回来"的过渡品（基准 10℃ 下 5 天）
+  half_dried: 5 * 24 * 3600 * 1000
 };
 
 // ============ 季节与气温（现代人懂"低温抑菌" → 冬季天然冷冻） ============
