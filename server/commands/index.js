@@ -13,6 +13,7 @@ const hosting = require('./hosting');
 const state = require('./state');
 const trap = require('./trap');
 const conflict = require('./conflict');
+const medical = require('./medical');
 
-// 顺序：高频常用 → 低频运维 → 冲突（最后匹配，避免覆盖其他组）
-module.exports = [smoke, transport, hunt, craft, scout, larder, hosting, state, trap, conflict];
+// 顺序：高频常用 → 低频运维 → 医疗 → 冲突（最后匹配，避免覆盖）
+module.exports = [smoke, transport, hunt, craft, scout, larder, hosting, state, trap, medical, conflict];

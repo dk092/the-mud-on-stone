@@ -1353,9 +1353,7 @@ function intimidateCmd(playerId, targetName) {
     worldNotice, ...observe(playerId) };
 }
 
-/** 破坏陷阱：拆除 / 刨开伪装 / 推倒石台
- *  type: 'destroy'（拆除=彻底毁）| 'reveal'（刨开伪装=暴露但不毁）| 'overturn'（推倒石台=毁落石）
- */
+/** 破坏陷阱：拆除 / 刨开伪装 / 推倒石台 */
 function sabotageTrapCmd(playerId, type) {
   const player = state.players.get(playerId);
   player.materials = player.materials || { pebble: 0, flint: 0, wood: 0, rope: 0 };
@@ -1418,6 +1416,101 @@ function sabotageTrapCmd(playerId, type) {
     lines.push(`动静不小——附近有人大概听见了。`);
   }
   return { ok: true, action: 'scout', title: '【破坏】', lines, ...observe(playerId) };
+}
+
+// ============ 医疗指令（mud-commands v0.2 §七）============
+
+/** 检视伤口：查看自身/附近角色伤势 */
+function examineWoundCmd(playerId) {
+  const player = state.players.get(playerId);
+  // 优先看自己的，其次看附近最近的 wounded 角色
+  let target = player;
+  if (!player.life.wounded) {
+    let best = Infinity;
+    for (const other of state.players.values()) {
+      if (other.id === player.id) continue;
+      if (!other.life.wounded || other.life.dead) continue;
+      const d = explore.distancePx(player.x, player.y, other.x, other.y);
+      if (d <= 80 && d < best) { best = d; target = other; }
+    }
+  }
+  const isScout = isVeteranScout(player);
+  const text = life.describeWound(target.life, isScout);
+  const lines = [];
+  if (target.id === player.id) {
+    lines.push(text);
+  } else {
+    lines.push(`你蹲下来查看${target.name}的伤口——` + text);
+  }
+  // 高阶玩家额外给包扎建议
+  if (isScout && target.life.infected) {
+    lines.push('伤口已经感染了，光敷兽脂压不住——得找桦树焦油（强效抗菌）。');
+  } else if (isScout && !target.life.woundDressings) {
+    lines.push('伤口还没处理，用树皮纤维先包上（降低恶化速度），再考虑敷兽脂。');
+  }
+  return { ok: true, action: 'scout', title: '【检视伤口】', lines, ...observe(playerId) };
+}
+
+/** 包扎：用树皮纤维（materials.bark or inventory 里的树皮纤维） */
+function bandageWoundCmd(playerId) {
+  const player = state.players.get(playerId);
+  if (!player.life.wounded) {
+    return { ok: false, error: '你没伤口要包扎。先「检视伤口」看看情况。' };
+  }
+  // 找树皮纤维：materials 或 inventory
+  player.materials = player.materials || { pebble: 0, flint: 0, wood: 0, rope: 0, bark: 0 };
+  let hasBark = (player.materials.bark || 0) > 0;
+  if (!hasBark && player.inventory) {
+    for (const it of player.inventory) {
+      if (it.type === 'material' && it.kind === 'bark' && it.portions > 0) {
+        hasBark = true;
+        // 从 inventory 扣
+        it.portions -= 1;
+        if (it.portions <= 0) {
+          const idx = player.inventory.indexOf(it);
+          player.inventory.splice(idx, 1);
+        }
+        break;
+      }
+    }
+  }
+  if (!hasBark && (player.materials.bark || 0) <= 0) {
+    return { ok: false, error: '你没有树皮纤维——先「剥离树皮纤维」。' };
+  }
+  if (player.materials.bark > 0) player.materials.bark -= 1;
+  const r = life.healWound(player.life, 'bandage');
+  life.addFatigue(player.life, 1.5);
+  savePlayer(player);
+  return { ok: true, action: 'scout', title: '【包扎】',
+    lines: [`你撕下一条树皮纤维，缠在伤口上勒紧——${r.text}`], ...observe(playerId) };
+}
+
+/** 敷兽脂：用 inventory 里的兽脂（skin 类里的 fat） */
+function applyFatCmd(playerId) {
+  const player = state.players.get(playerId);
+  if (!player.life.wounded) {
+    return { ok: false, error: '你没伤口要敷。先「检视伤口」看看情况。' };
+  }
+  // 找兽脂：inventory 里的 fat
+  let fatItem = null;
+  if (player.inventory) {
+    for (const it of player.inventory) {
+      if (it.kind === 'fat' && it.portions > 0) { fatItem = it; break; }
+    }
+  }
+  if (!fatItem) {
+    return { ok: false, error: '你没有兽脂——先从兽皮上「刮取兽脂」。' };
+  }
+  fatItem.portions -= 1;
+  if (fatItem.portions <= 0) {
+    const idx = player.inventory.indexOf(fatItem);
+    player.inventory.splice(idx, 1);
+  }
+  const r = life.healWound(player.life, 'fat');
+  life.addFatigue(player.life, 1.0);
+  savePlayer(player);
+  return { ok: true, action: 'scout', title: '【敷兽脂】',
+    lines: [`你挖出一点兽脂，抹在伤口上——${r.text}`], ...observe(playerId) };
 }
 
 // ============ 文字指令 ============
@@ -5621,6 +5714,8 @@ module.exports = {
   viewInventory, listDeceasedCmd, conflictCmd,
   // conflict group handlers（供 commands/conflict.js lazy require 委托）
   throwStoneCmd, intimidateCmd, sabotageTrapCmd,
+  // medical group handlers（供 commands/medical.js lazy require 委托）
+  examineWoundCmd, bandageWoundCmd, applyFatCmd,
   // trap 模块（供 commands/trap.js 直接调用）
   traps, trapTrigger, construction, tracking,
   bagMeatKg, meatSpace,

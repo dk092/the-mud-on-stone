@@ -57,6 +57,20 @@ const WOUND_RECOVER_HEALTH = 20;        // 救回后把健康抬到至少这么�
 const WOUND_START_NATURAL = 0.25;
 const WOUND_START_GRAVE = 0.55;
 
+// 医疗外敷效果：不治愈伤口，只降低恶化速度 + 降低感染概率
+const WOUND_HEAL_BUFF = {
+  bandage:   { slowMul: 0.4, infectionMul: 0.3, label: '树皮纤维包扎' },
+  fat:       { slowMul: 0.7, infectionMul: 0.5, label: '兽脂涂抹' },
+  yarrow:    { slowMul: 0.5, infectionMul: 0.35, label: '蓍草外敷' },
+  ochre:     { slowMul: 0.8, infectionMul: 0.4, label: '赭石粉外敷' },
+  birchTar:  { slowMul: 0.3, infectionMul: 0.15, label: '桦树焦油' },
+};
+
+// 感染机制：露天 + 非包扎 每分钟有极低概率触发；已包扎但效果过期也会触发
+const INFECTION_BASE_PER_MIN = 1 / 600;    // 每分钟 1/600 ≈ 10 小时 1% 概率（基准）
+const INFECTION_EXPOSURE_MUL = 3;          // 露天受冻时感染概率 ×3
+const INFECTION_WORSEN_PER_MIN = 0.003;    // 已感染后 woundProgress 额外加速（每分钟 +0.003）
+
 // 年龄 / 生命周期（纯 1:1 真实时间；不生小孩→无 infant 出生，仅供调试）
 const YEAR_MS = 365 * 24 * 3600 * 1000;
 const AGE_YOUTH = 12 * YEAR_MS;
@@ -253,6 +267,11 @@ function createLifeState(opts = {}) {
     woundSeverity: null,          // 'natural' | 'light' | 'grave'
     woundSource: null,            // 被谁所伤（sourceName；自然衰竭为 null）
     woundProgress: 0,             // 0~1，1 即死
+    // —— 感染（医疗系统）——
+    woundDressings: [],           // [{type, appliedAt}]：包扎/敷药记录（最多 3 条，新的顶旧的）
+    infected: false,              // 是否已感染
+    infectedSince: null,          // 感染时刻
+    infectionCleansed: false,     // 感染后是否被治疗过（true 后恶化速度减半）
     // 育婴式生存日志：记录进食/饮水/疲劳/告警等事件（上限滚动）
     // v1 由规则模板写入；v2 可由真实 AI 托管写入
     lifeLog: []
@@ -314,6 +333,66 @@ function woundPremonition(life, isScout) {
     return `气息浮在胸口，脉象虚得像风里的火星。身子不进洞、口腹不添东西，这口气撑不到天亮。`;
   }
   return '你眼前阵阵发黑，伤口还在冒热乎气，得找地方躺下——回洞烤火、吃口东西，兴许还能缓过来。';
+}
+
+/**
+ * 外敷治疗：不直接治愈伤口，只降低恶化速度 + 降低感染概率。
+ * @param {object} life
+ * @param {'bandage'|'fat'|'yarrow'|'ochre'|'birchTar'} dressingType
+ * @returns {{ok:boolean, text:string, label:string}}
+ */
+function healWound(life, dressingType) {
+  if (!life || !life.wounded || life.dead) {
+    return { ok: false, text: '现在没伤口要处理。' };
+  }
+  const buff = WOUND_HEAL_BUFF[dressingType];
+  if (!buff) return { ok: false, text: `没有这种外敷材料（${dressingType}）。` };
+
+  // 记录包扎/敷药（最多 3 条，新的顶旧的）
+  life.woundDressings = life.woundDressings || [];
+  life.woundDressings.push({ type: dressingType, appliedAt: Date.now() });
+  if (life.woundDressings.length > 3) life.woundDressings.shift();
+
+  // 已感染的话，外敷降低恶化速度但不能逆转
+  const lines = [
+    `你把${buff.label}敷在伤口上——`,
+    life.infected
+      ? '感染已经在往里走，这敷上只能慢一点，不能指望全好。'
+      : '创面被盖住，血渗得慢了些，也少了脏土落进去的可能。'
+  ];
+  // 立即效果：小幅降低 woundProgress（让伤口往"还能撑"的方向挪）
+  const before = life.woundProgress;
+  life.woundProgress = Math.max(0, life.woundProgress - 0.03); // 敷一次 -3%（温和，不治愈）
+  const msg = lines.join('');
+  return { ok: true, text: msg, label: buff.label, reducedBy: (before - life.woundProgress).toFixed(2) };
+}
+
+/**
+ * 生成伤口检视报告（member 简洁；scout 详细）。
+ */
+function describeWound(life, isScout) {
+  if (!life || !life.wounded) return '没伤口。';
+  const sev = life.woundSeverity;
+  const prog = life.woundProgress;
+  const pct = Math.round(prog * 100);
+  const dressingType = life.woundDressings && life.woundDressings.length
+    ? life.woundDressings[life.woundDressings.length - 1].type : null;
+  const dressingLabel = dressingType ? WOUND_HEAL_BUFF[dressingType].label : null;
+
+  let base;
+  if (isScout) {
+    if (prog < 0.2) base = '伤得不深，血流已经缓了，歇一歇能撑住。';
+    else if (prog < 0.45) base = '伤口在渗血，还没到要命的地步，但不能再动了。';
+    else if (prog < 0.7) base = '血一直渗，撑不了太久——得拖回火堆。';
+    else base = '气息奄奄，血渗得止不住，再不拖回火堆就要没了。';
+  } else {
+    base = `伤口状态：${sev === 'grave' ? '重伤' : sev === 'light' ? '轻伤' : '伤'}，危急度 ${pct}%。`;
+  }
+  const parts = [base];
+  if (life.infected) parts.push('**伤口已经感染了**——发热渗脓，光靠静养拖不过去。');
+  else if (!dressingLabel) parts.push('伤口还没处理，露天晾着，有感染风险。');
+  else parts.push(`已经敷了${dressingLabel}。`);
+  return parts.join(' ');
 }
 
 /**
@@ -459,7 +538,30 @@ function tickLife(life, deltaMs, opts = {}) {
       const sevMul = life.woundSeverity === 'grave' ? WOUND_GRAVE_MUL : 1;
       let worsen = WOUND_WORSEN_PER_MIN * sevMul * minutes;
       if (life.temperature <= 30 && !life.inShelter) worsen *= WOUND_EXPOSURE_MUL;
+      // 外敷减速：取最新一条 dressing 的 slowMul（没包扎 = 1.0 不变）
+      const latest = life.woundDressings && life.woundDressings.length
+        ? life.woundDressings[life.woundDressings.length - 1] : null;
+      const slowMul = latest ? WOUND_HEAL_BUFF[latest.type].slowMul : 1.0;
+      worsen *= slowMul;
+      // 感染已存在：额外加速
+      if (life.infected) {
+        const infMul = life.infectionCleansed ? 0.5 : 1;
+        worsen += INFECTION_WORSEN_PER_MIN * minutes * infMul;
+      }
       life.woundProgress = Math.min(1, life.woundProgress + worsen);
+
+      // 感染概率：每分钟极低概率；露天 ×3；外敷后 ×infectionMul（降低）
+      if (!life.infected) {
+        let infChance = INFECTION_BASE_PER_MIN * minutes;
+        if (life.temperature <= 30 && !life.inShelter) infChance *= INFECTION_EXPOSURE_MUL;
+        if (latest) infChance *= WOUND_HEAL_BUFF[latest.type].infectionMul;
+        if (Math.random() < infChance) {
+          life.infected = true;
+          life.infectedSince = Date.now();
+          recordLifeEvent(life, 'warning', '伤口开始发热渗脓——感染了。');
+        }
+      }
+
       if (life.woundProgress >= 1) {
         life.dead = true;
         life.stage = 'dead';
@@ -913,6 +1015,8 @@ module.exports = {
   recordLifeEvent,
   enterWounded,
   woundPremonition,
+  healWound,
+  describeWound,
   snapshot,
   generateBriefing,
   formatDuration,
@@ -963,5 +1067,9 @@ module.exports = {
   WOUND_GRAVE_MUL,
   WOUND_EXPOSURE_MUL,
   WOUND_START_NATURAL,
-  WOUND_START_GRAVE
+  WOUND_START_GRAVE,
+  INFECTION_BASE_PER_MIN,
+  INFECTION_EXPOSURE_MUL,
+  INFECTION_WORSEN_PER_MIN,
+  WOUND_HEAL_BUFF
 };
