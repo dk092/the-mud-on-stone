@@ -43,6 +43,14 @@ const CARCASS_FILE = path.join(WORLD_DIR, 'carcass.json');
 // 1 份 ≈ 0.375 kg 肉（≈ 一顿正餐的肉量）。成年猛犸 6t、可食 45–50% → ≈2.7t → ≈7200 份。
 // 鹿按 ~55kg 可食折算。数值只用于服务端结算，不直接给玩家看。
 const EDIBLE_PORTIONS = { mammoth: 7200, deer: 140 };
+// 副产品产量：每种野兽一张皮、若干脂和筋。只取一次——剥完就没了。
+const BYPRODUCT_YIELDS = {
+  mammoth: { hide: 1, fat: 4, sinew: 3 },
+  deer:    { hide: 1, fat: 1, sinew: 1 },
+  rabbit:  { hide: 1, fat: 0, sinew: 0 },
+  badger:  { hide: 1, fat: 1, sinew: 0 },
+  default: { hide: 1, fat: 1, sinew: 1 }
+};
 const PER_PORTION_KG = 0.375;
 
 // —— 变质：食腐动物啄食速率（每分钟占残余比例），随气温变化 ——
@@ -85,6 +93,7 @@ function restore() {
 
 /** 一具尸体能出多少份肉（按体重，服务端结算用） */
 function yieldFor(kind) { return EDIBLE_PORTIONS[kind] || 40; }
+function yieldByproduct(kind) { return BYPRODUCT_YIELDS[kind] || BYPRODUCT_YIELDS.default; }
 
 // ============ 落尸 ============
 /**
@@ -114,7 +123,11 @@ function spawn(o = {}) {
     // 刚冻上还切得动；气温持续 ≤0 超过宽限期就**冻透**，石刀再也砍不进去，
     // 剩下的肉只能整块烂在原地——这就是"处理不及时 = 资源被浪费"的机制化。
     frozenSince: 0,     // 低于冰点的起算时刻（回零上则清零）
-    frozenHard: false   // 已冻透：不可再分割
+    frozenHard: false,   // 已冻透：不可再分割
+    // —— 副产品一次性剥取标记（v0.7.0：兽皮/兽脂/兽筋）——
+    flayed: false,        // 已剥皮
+    fatScraped: false,    // 已刮脂
+    sinewStripped: false  // 已剥筋
   };
   state.carcasses.push(c);
   save();
@@ -311,9 +324,9 @@ function drainNotices() {
 
 module.exports = {
   state, save, restore,
-  yieldFor, spawn, spawnFromVictim, list, get,
+  yieldFor, yieldByproduct, spawn, spawnFromVictim, list, get,
   nearbyWithMeat, nearbyAny, carve, canCarve, decay,
   describe, carveFeedback,
   drainNotices,
-  EDIBLE_PORTIONS, PER_PORTION_KG, scavLossPerMin
+  EDIBLE_PORTIONS, BYPRODUCT_YIELDS, PER_PORTION_KG, scavLossPerMin
 };

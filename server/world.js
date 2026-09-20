@@ -329,6 +329,77 @@ const CRAFTS = {
     startScout:  [ '【拖架制作记录】原料：直木杆二，皮绳二。工序：A 字框架 + 横档 + 皮兜。' ],
     stageScout:  { '捆绑': '【工序】捆绑。A 字框架成形，横档皮兜固定好。' },
     stageMember: { '捆绑': '你把两根杆捆成 A 字框，横档固定好——架子晃了晃，稳了。' }
+  },
+
+  // ============ 兽皮鞣制 / 斗篷 / 裹腿（cloth_craft.md §二～四）============
+  tann_hide: {
+    label: '鞣制软皮',
+    craftMs: 5 * 3600 * 1000,  // 约 5 小时鞣制（分步指令每步各耗疲劳 + 累计）
+    // 材料：从 inventory 取 1 张生兽皮 + materials 取 1 份兽脂；岩洞环境才能开（露天腐败加速）
+    inventoryNeed: [{ type: 'hide', kind: 'raw_hide', count: 1, consumeOn: 'firstStep' }],
+    fatNeed: 1, sinewNeed: 0,
+    caveOnly: true,
+    failChance: 0.2,  // 露天/连续劳作 2h 以上概率翻倍
+    product: { type: 'hide', kind: 'tanned_hide', label: '鞣制软皮' },
+    edge: {
+      fine:  '皮面揉软，脂吃匀了，拉扯起来像布，不会硬裂。',
+      fair:  '皮面大部分吃进脂了，局部还有发硬的地方——晒起来要小心。',
+      rough: '硬邦邦的——脂没揉匀，拉扯几次就裂。先别做东西。'
+    },
+    startMember: [ '你在岩洞深处找了块平坦的地方，把生兽皮摊开。' ],
+    startScout:  [ '【鞣制记录】原料：生兽皮一，兽脂一份。工序：清理残肉 → 刮筋膜 → 涂脂 → 拉扯软化 → 悬挂晾晒。' ],
+    manualSteps: [
+      { cmd: '清理兽皮，剔除残肉', prereq: null, hint: '用石片把皮上的残肉刮干净', done: '你用石片把皮上的残肉一点点刮干净——灰白色的筋膜露出来了。', failLine: '刮破了！石片划透了皮，多了一道裂口——后面拉扯要小心。' },
+      { cmd: '用石片刮除皮内侧筋膜', prereq: '清理兽皮，剔除残肉', hint: '刮干净内侧筋膜，不然鞣出来硬', done: '你翻过皮，石片顺着纹理把内侧筋膜刮净——皮变得薄而均匀。', failLine: '刮狠了，皮被刮薄了一层——做不了大斗篷，只能裁小块。' },
+      { cmd: '涂抹兽脂揉搓皮面', prereq: '用石片刮除皮内侧筋膜', hint: '取 1 份兽脂，先涂内侧再涂外侧', done: '你把兽脂抹在掌心，顺着皮面来回揉搓——油慢慢渗进去，皮变深变润。', failLine: '脂抹多了，沾了一手，浪费了半份。' },
+      { cmd: '反复拉扯皮张，软化兽皮', prereq: '涂抹兽脂揉搓皮面', hint: '左右手各扯一头，反复拉长，每拉一段停一停', done: '你把皮绷在两膝之间，反复拉扯——一开始硬得像板，拉到第 17 次，终于软了。', failLine: '扯狠了，皮被撕出一道口子——做斗篷不影响，但做裹腿就差一块。' },
+      { cmd: '岩洞悬挂晾晒兽皮', prereq: '反复拉扯皮张，软化兽皮', hint: '挂在岩洞通风处，别晒露天', done: '你把皮挂在岩洞通风处——半柱香后取下来，软而不塌，润而不油。鞣成了！' }
+    ]
+  },
+
+  cloak_hide: {
+    label: '兽皮斗篷',
+    craftMs: 2.5 * 3600 * 1000,
+    inventoryNeed: [{ type: 'hide', kind: 'tanned_hide', count: 1, consumeOn: 'firstStep' }],
+    sinewNeed: 1,
+    caveOnly: true,
+    failChance: 0.15,
+    product: { type: 'gear', kind: 'cloak', label: '兽皮斗篷' },
+    edge: {
+      fine:  '斗篷针脚匀密，皮面拉顺，穿上身能裹到小腿——北境寒风也挡得住。',
+      fair:  '斗篷针脚有疏有密，穿上身能挡风但腰眼漏风——凑合用。',
+      rough: '斗篷针脚歪歪扭扭，有几处漏针——风一吹就往里灌。'
+    },
+    startMember: [ '你在洞口坐下，把鞣好的软皮摊在膝头。' ],
+    startScout:  [ '【斗篷制作记录】原料：鞣制软皮一，兽筋一。工序：修整边缘 → 石片穿孔 → 兽筋缝合 → 修剪。' ],
+    manualSteps: [
+      { cmd: '摊开鞣制兽皮，修整边缘', prereq: null, hint: '用石片把毛茬和不整齐的边缘裁掉', done: '你用石片把皮缘上参差不齐的毛茬裁掉——皮方方正正地铺在膝头。' },
+      { cmd: '石片在皮上戳穿孔眼', prereq: '摊开鞣制兽皮，修整边缘', hint: '孔间距约两指宽，沿缝口戳两排', done: '石片尖头依次扎下去——孔眼均匀整齐，两排对齐。' },
+      { cmd: '兽筋穿孔，缝合皮边', prereq: '石片在皮上戳穿孔眼', hint: '兽筋浸软了再穿，每孔绕两圈', done: '你把泡软的兽筋穿针般送进孔眼，每绕两圈紧一次——皮边一点点合上了。' },
+      { cmd: '修剪多余皮料', prereq: '兽筋穿孔，缝合皮边', hint: '把缝口多余的皮角裁掉，穿上试试', done: '最后裁掉缝口多余的皮角，兜头一披——够大，裹得到小腿。斗篷成了！', finalStep: true }
+    ]
+  },
+
+  leggings_hide: {
+    label: '兽皮裹腿',
+    craftMs: 1.5 * 3600 * 1000,
+    inventoryNeed: [{ type: 'hide', kind: 'tanned_hide', count: 1, consumeOn: 'firstStep' }],
+    sinewNeed: 1,
+    caveOnly: true,
+    failChance: 0.1,
+    product: { type: 'gear', kind: 'leggings', label: '兽皮裹腿' },
+    edge: {
+      fine:  '裹腿合身，缠紧后不下滑——长途走一天也不磨腿。',
+      fair:  '裹腿大体合腿，上端有点松——走久了要往下滑。',
+      rough: '裹腿太松太皱，绑紧了硌得慌——走不了长路。'
+    },
+    startMember: [ '你裁下鞣皮的一小块，打算做对裹腿。' ],
+    startScout:  [ '【裹腿制作记录】原料：小块鞣皮一，兽筋一。工序：裁切 → 穿孔 → 缝绑。' ],
+    manualSteps: [
+      { cmd: '裁切小块兽皮', prereq: null, hint: '裁成小腿长的长条，上下留穿绳孔', done: '你用石片裁下两条长条——比一下长度，正好裹到膝盖。' },
+      { cmd: '石片在长条上戳穿孔眼', prereq: '裁切小块兽皮', hint: '上下各戳一排，兽筋穿过去能绑', done: '上下各一排孔，均匀整齐。' },
+      { cmd: '兽筋缝合，做成绑腿', prereq: '石片在长条上戳穿孔眼', hint: '浸软兽筋穿孔，最后留一截当绑绳', done: '兽筋穿好，最后多留一截当绑绳——缠到腿上，勒紧，合适！', finalStep: true }
+    ]
   }
 };
 // 简易工具（无 stage、仅一次性原料 + 简单叙事）
@@ -1321,6 +1392,10 @@ function command(playerId, text) {
     const arg = raw.replace(/^(割肉|屠宰|分割)\s*/, '').trim();
     return butcherCmd(playerId, arg);
   }
+  // ===== 兽皮副产品（v0.7.0：剥离兽皮 / 刮脂 / 剥筋，需石片）=====
+  if (raw === '剥离兽皮' || raw === '剥皮' || raw === '剥兽皮' || raw === '取皮') return flayHideCmd(playerId);
+  if (raw === '刮取兽脂' || raw === '刮兽脂' || raw === '刮脂' || raw === '取脂') return scrapeFatCmd(playerId);
+  if (raw === '剥离兽筋' || raw === '剥兽筋' || raw === '剥筋' || raw === '取筋') return stripSinewCmd(playerId);
   if (raw === '拾荒' || raw === '寻找尸体' || raw === '找尸体' || raw === '搜寻尸骸') {
     return scavengeCmd(playerId);
   }
@@ -2866,6 +2941,8 @@ function tickTasks() {
   for (const player of state.players.values()) {
     // 打制石器托管推进（与移动任务独立，离线也由 tick 走完）
     if (player.craft) advanceCraft(player, now, events);
+    // 生兽皮腐败：不管玩家在做什么、在线与否，都在走倒计时
+    tickHideSpoilage(player, now, events);
     const task = player.task;
     if (!task || task.status !== 'moving') continue;
     const offline = !player.online;
@@ -3020,7 +3097,7 @@ function tickAutoRefuel(player, dtMs) {
   if (!near || nearD > 400) return; // 太远，不管
   const secLeft = (near.burnLeftSec || 0) + (near.wood || 0) * smoke.fireSecPerWood;
   if (secLeft > 180) return; // 还够烧 3 分钟以上，先不添
-  const materials = player.materials || (player.materials = { pebble: 0, flint: 0, wood: 0, rope: 0, bark: 0 });
+  const materials = player.materials || (player.materials = { pebble: 0, flint: 0, wood: 0, rope: 0, bark: 0, fat: 0, sinew: 0 });
   if ((materials.wood || 0) < 1) return; // 没柴了
   materials.wood -= 1;
   smoke.feed(near, 1);
@@ -3028,7 +3105,40 @@ function tickAutoRefuel(player, dtMs) {
 }
 
 /**
- * 洞狼夜间巡逻（每分钟由 index.js 调用）：
+ * 生兽皮腐败倒计时检查。
+ * 每 tickTasks 推进：扫 inventory 里 type=hide, kind=raw_hide 且 spoilAt<=now 的条目 → 移除并叙事告知。
+ * 鞣好的皮（tanned_hide）不走这里——鞣制后油脂吃进去了，能放很久（暂不设腐败）。
+ * 注：flayHideCmd 设定的 spoilAt 是"剥取时刻的环境基线"（岩洞 72h / 露天 24h），
+ *     目前不做动态速率调整（比如剥在洞里拿到露天腐败加速），简化处理。
+ */
+function tickHideSpoilage(player, now, events) {
+  const inv = player.inventory || [];
+  let changed = false;
+  const spoiledHides = [];
+  for (let i = inv.length - 1; i >= 0; i--) {
+    const it = inv[i];
+    if (it.type !== 'hide' || it.kind !== 'raw_hide') continue;
+    if (it.spoilAt && it.spoilAt <= now) {
+      spoiledHides.push(it);
+      inv.splice(i, 1);
+      changed = true;
+    }
+  }
+  if (!changed) return;
+  // 清掉空条目
+  player.inventory = inv.filter(i => (i.portions || 1) > 0);
+  savePlayer(player);
+  if (spoiledHides.length > 0) {
+    const labels = spoiledHides.map(h => h.label || '生兽皮');
+    const text = player.role === 'scout'
+      ? `【腐败观测】你身上 ${labels.join('、')} 已过保鲜期——生皮发馊发黑，油脂渗出来糊满手指，不能再鞣了。弃置。`
+      : `你翻了翻身上——${spoiledHides.length === 1 ? '那张生兽皮' : '几张生兽皮'}已经发馊发黑，油脂糊满手指，不能再鞣了。你叹气把它丢在地上。`;
+    events.push({ player, type: 'system', title: '【生皮坏了】', lines: [text], ...observe(player.id) });
+    life.recordLifeEvent(player.life, 'event', `生皮腐败，弃置。${spoiledHides.length} 张。`);
+  }
+}
+
+/**（每分钟由 index.js 调用）：
  * 夜间在洞外的在线角色有概率触发警戒事件（文字事件，需玩家决断，无战斗数值）
  * @returns {Array<{playerId:string, event:object}>}
  */
@@ -3525,17 +3635,24 @@ function startCraft(playerId, craftType) {
   if (player.life.fatigue > 85) {
     return { ok: false, error: '你胳膊酸得抬不起来，再打下去也是空挥。先找个背风处歇歇。' };
   }
-  player.materials = player.materials || { pebble: 0, flint: 0, wood: 0, rope: 0 };
+  player.materials = player.materials || { pebble: 0, flint: 0, wood: 0, rope: 0, bark: 0, fat: 0, sinew: 0 };
   const m = player.materials;
-  // 通用用料：按 cfg 的 pebbleNeed/flintNeed/woodNeed/ropeNeed 统一检查与扣减
-  const NEED_KEYS = ['pebble', 'flint', 'wood', 'rope'];
-  const NEED_LABEL = { pebble: '块卵石', flint: '块燧石', wood: '根直木柄', rope: '条皮绳' };
+  // 通用用料：按 cfg 的 pebbleNeed/flintNeed/woodNeed/ropeNeed/barkNeed/fatNeed/sinewNeed 统一检查与扣减
+  const NEED_KEYS = ['pebble', 'flint', 'wood', 'rope', 'bark', 'fat', 'sinew'];
+  const NEED_LABEL = { pebble: '块卵石', flint: '块燧石', wood: '根直木柄', rope: '条皮绳', bark: '块树皮纤维', fat: '份兽脂', sinew: '条兽筋' };
   const NEED_HINT = {
     pebble: '去河边浅滩捡，圆石头磨得趁手，取之不尽',
     flint: '去岩壁露头敲，贝壳状断口的那种才打得了刃',
     wood: '去枯木丛折一根顺直的枝干做柄',
-    rope: '搓一根皮绳——把猎获小兽的皮筋搓细'
+    rope: '搓一根皮绳——把猎获小兽的皮筋搓细',
+    bark: '去树皮上割，纤维韧得很',
+    fat: '在尸体上「刮脂」——皮肉间的黄色软脂',
+    sinew: '在尸体上「剥筋」——后肢和脊椎附近的半透明长筋'
   };
+  // caveOnly：必须在岩洞才能开工（鞣制/缝制不能露天做）
+  if (cfg.caveOnly && !inCave(player.x, player.y)) {
+    return { ok: false, error: `在露天做${cfg.label}不行——风吹日晒，皮会硬、线会松。先找个岩洞。` };
+  }
   // requiresAxe：需背包先有一把石斧才开工（如石矛削柄）
   if (cfg.requiresAxe && !(player.inventory || []).some(i => i.type === 'stone_axe')) {
     return { ok: false, error: '你得先有一把称手的石斧，才削得动直木做柄。' };
@@ -3547,7 +3664,18 @@ function startCraft(playerId, craftType) {
     const need = needOf(k);
     if (need > 0 && (m[k] || 0) < need) miss.push(`还差 ${need - (m[k] || 0)} ${NEED_LABEL[k]}——${NEED_HINT[k]}。`);
   }
-  if (miss.length) return { ok: false, error: `打${cfg.label}要 ${needStr}。` + miss.join('') };
+  // inventoryNeed：从 inventory 拿原料（如 raw_hide / tanned_hide），开工时扣
+  if (cfg.inventoryNeed) {
+    const inv = player.inventory || [];
+    for (const req of cfg.inventoryNeed) {
+      const have = inv.filter(i => i.type === req.type && (!req.kind || i.kind === req.kind)).length;
+      if (have < req.count) {
+        const want = `${req.count} 张${req.kind === 'raw_hide' ? '生兽皮' : req.kind === 'tanned_hide' ? '鞣制软皮' : (req.kind || req.type)}`;
+        miss.push(`还差 ${want}。`);
+      }
+    }
+  }
+  if (miss.length) return { ok: false, error: `打${cfg.label}要 ${needStr}${cfg.inventoryNeed ? '、' + cfg.inventoryNeed.map(r => `${r.count} 张${r.kind === 'raw_hide' ? '生兽皮' : r.kind === 'tanned_hide' ? '鞣制软皮' : (r.kind || r.type)}`).join('、') : ''}。` + miss.join('') };
   // 从皮囊取料的加工（如熏肉干）：原料不是石器材料，而是身上的吃食——必须先备足新鲜货
   if (cfg.fromBag) {
     const src = cfg.fromBag;
@@ -3562,6 +3690,21 @@ function startCraft(playerId, craftType) {
   }
   // 开工：先扣所用材料，再扣体力
   for (const k of NEED_KEYS) { const need = needOf(k); if (need > 0) m[k] -= need; }
+  // 扣 inventoryNeed 原料（生皮/鞣皮等，consumeOn:'firstStep' → 托管开工即扣）
+  if (cfg.inventoryNeed) {
+    for (const req of cfg.inventoryNeed) {
+      let want = req.count;
+      const inv = player.inventory || [];
+      for (let i = inv.length - 1; i >= 0 && want > 0; i--) {
+        const it = inv[i];
+        if (it.type !== req.type) continue;
+        if (req.kind && it.kind !== req.kind) continue;
+        inv.splice(i, 1); want--;
+      }
+    }
+    // 清理空 inventory 条目
+    player.inventory = (player.inventory || []).filter(i => (i.portions || 1) > 0);
+  }
   // 扣皮囊原料（此刻肉条已割下上架，即便后头熏糊了也回不来——已扣不退）
   if (cfg.fromBag) {
     let want = cfg.fromBag.portions;
@@ -3643,7 +3786,11 @@ function finishCraft(player, now, events, result) {
       // 产出**世界实体**（拖架）：落在脚下，且立刻挂上肩索——不用再"捡起来"
       transport.craft(player, now, quality);
     } else {
-      const item = { type: c.type, craftedAt: now, quality, edge: cfg.edge[quality] };
+      // 有 product 字段（鞣皮/衣物）→ 用指定 type/kind/label；否则默认 type=craftType（石器）
+      const prod = cfg.product;
+      const item = prod
+        ? { type: prod.type, kind: prod.kind, label: prod.label, craftedAt: now, quality, edge: cfg.edge[quality] }
+        : { type: c.type, craftedAt: now, quality, edge: cfg.edge[quality] };
       player.inventory = player.inventory || [];
       player.inventory.push(item);
     }
@@ -3743,7 +3890,7 @@ function dispatchManualCraft(playerId, raw) {
   }
 
   const mc = player.manualCraft;
-  const NEED_LABEL = { pebble: '块卵石', flint: '块燧石', wood: '根直木柄', rope: '条皮绳' };
+  const NEED_LABEL = { pebble: '块卵石', flint: '块燧石', wood: '根直木柄', rope: '条皮绳', bark: '块树皮纤维', fat: '份兽脂', sinew: '条兽筋' };
   const redo = step.redo || {};
   const isRetry = (mc.failedStep === raw);  // 是否在重敲一个崩过的步骤
 
@@ -3774,9 +3921,9 @@ function dispatchManualCraft(playerId, raw) {
   }
 
   // 7. 材料检查与扣减
-  //    - 第一次执行某 step：第一步扣 CRAFT 主材料（pebbleNeed/flintNeed 等），**不扣 redo**
+  //    - 第一次执行某 step：第一步扣 CRAFT 主材料（pebbleNeed/flintNeed/fatNeed/sinewNeed 等），**不扣 redo**
   //    - 重敲崩过的 step（isRetry）：**只扣 redo**（返工额外耗料），不再扣主材料
-  const m = player.materials || (player.materials = { pebble: 0, flint: 0, wood: 0, rope: 0 });
+  const m = player.materials || (player.materials = { pebble: 0, flint: 0, wood: 0, rope: 0, bark: 0, fat: 0, sinew: 0 });
   const miss = [];
   if (isRetry) {
     for (const [k, v] of Object.entries(redo)) {
@@ -3788,12 +3935,29 @@ function dispatchManualCraft(playerId, raw) {
     }
     for (const [k, v] of Object.entries(redo)) m[k] -= v;
   } else {
-    // 首次执行：第一步扣主材料
+    // 首次执行：第一步扣主材料 + inventory 原料 + caveOnly 校验
     if (mc.doneSteps.length === 0) {
-      const NEED_KEYS = ['pebble', 'flint', 'wood', 'rope'];
+      // caveOnly：第一步必须在岩洞
+      if (cfg.caveOnly && !inCave(player.x, player.y)) {
+        return { ok: false, action: 'error',
+          error: `在露天做${cfg.label}不行——风吹日晒，皮会硬、线会松。先找个岩洞。` };
+      }
+      // materials 检查
+      const NEED_KEYS = ['pebble', 'flint', 'wood', 'rope', 'bark', 'fat', 'sinew'];
       for (const k of NEED_KEYS) {
         const need = cfg[k + 'Need'] || 0;
         if (need > 0 && (m[k] || 0) < need) miss.push(`${need} ${NEED_LABEL[k] || k}`);
+      }
+      // inventoryNeed 检查（生皮/鞣皮等）
+      if (cfg.inventoryNeed) {
+        const inv = player.inventory || [];
+        for (const req of cfg.inventoryNeed) {
+          const have = inv.filter(i => i.type === req.type && (!req.kind || i.kind === req.kind)).length;
+          if (have < req.count) {
+            const want = `${req.count} 张${req.kind === 'raw_hide' ? '生兽皮' : req.kind === 'tanned_hide' ? '鞣制软皮' : (req.kind || req.type)}`;
+            miss.push(want);
+          }
+        }
       }
     }
     if (miss.length) {
@@ -3801,10 +3965,25 @@ function dispatchManualCraft(playerId, raw) {
         error: `还差 ${miss.join('、')}。先去采够了再来。` };
     }
     if (mc.doneSteps.length === 0) {
-      const NEED_KEYS = ['pebble', 'flint', 'wood', 'rope'];
+      // materials 扣减
+      const NEED_KEYS = ['pebble', 'flint', 'wood', 'rope', 'bark', 'fat', 'sinew'];
       for (const k of NEED_KEYS) {
         const need = cfg[k + 'Need'] || 0;
         if (need > 0) m[k] -= need;
+      }
+      // inventoryNeed 扣减
+      if (cfg.inventoryNeed) {
+        for (const req of cfg.inventoryNeed) {
+          let want = req.count;
+          const inv = player.inventory || [];
+          for (let i = inv.length - 1; i >= 0 && want > 0; i--) {
+            const it = inv[i];
+            if (it.type !== req.type) continue;
+            if (req.kind && it.kind !== req.kind) continue;
+            inv.splice(i, 1); want--;
+          }
+        }
+        player.inventory = (player.inventory || []).filter(i => (i.portions || 1) > 0);
       }
     }
   }
@@ -3828,7 +4007,7 @@ function dispatchManualCraft(playerId, raw) {
   savePlayer(player);
 
   // 10. 判断是否 finalStage
-  const isFinalStep = step.finalStage || (mc.doneSteps.length >= cfg.manualSteps.length);
+  const isFinalStep = (step.finalStep || step.finalStage) || (mc.doneSteps.length >= cfg.manualSteps.length);
 
   if (fail) {
     const redoInfo = Object.keys(redo).length
@@ -3863,8 +4042,13 @@ function dispatchManualCraft(playerId, raw) {
     } else if (cfg.toBag) {
       addFoodToBag(player, cfg.toBag.kind, cfg.toBag.label, cfg.toBag.portions);
     } else {
+      // 分步打制的最终产物——与 finishCraft 逻辑一致：有 product 字段用之，否则 type=craftType
+      const prod = cfg.product;
+      const item = prod
+        ? { type: prod.type, kind: prod.kind, label: prod.label, craftedAt: Date.now(), quality, edge: cfg.edge[quality] }
+        : { type: craftType, craftedAt: Date.now(), quality, edge: cfg.edge[quality] };
       player.inventory = player.inventory || [];
-      player.inventory.push({ type: craftType, craftedAt: Date.now(), quality, edge: cfg.edge[quality] });
+      player.inventory.push(item);
     }
     player.manualCraft = null;
     savePlayer(player);
@@ -3934,18 +4118,59 @@ function querySceneEnv(playerId) {
 function queryHideStatus(playerId) {
   const player = state.players.get(playerId);
   const inv = player.inventory || [];
-  // 当前还没有 hide 类型物品——先给占位提示，后续接 cloth_craft 时填
-  const hides = inv.filter(i => i.type === 'hide' || i.type === 'raw_hide' || i.type === 'tanned_hide' || i.type === 'fur');
-  if (hides.length === 0) {
-    return { ok: true, action: 'scout', title: '【兽皮状态】',
-      lines: ['你行囊里没有兽皮。先去「屠宰」一头兽，取皮后再来查。'], ...observe(playerId) };
+  const now = Date.now();
+  const isScout = player.role === 'scout';
+  const lines = [];
+
+  // —— 生兽皮 / 鞣制软皮（type='hide'）——
+  const hides = inv.filter(i => i.type === 'hide');
+  if (hides.length > 0) {
+    lines.push(isScout ? '【兽皮观测】' : '你翻了翻身上的皮张：');
+    for (const h of hides) {
+      const kind = h.kind || '?';
+      const label = h.label || kind;
+      if (kind === 'raw_hide') {
+        // 生皮：显示剩余腐败时间
+        const remainMs = h.spoilAt ? Math.max(0, h.spoilAt - now) : 0;
+        const remainH = Math.round(remainMs / 3600000 * 10) / 10;
+        const spoiled = remainMs <= 0;
+        const status = spoiled ? '已经发馊发黑，快丢'
+          : remainH <= 6 ? `快坏了——只剩 ${remainH} 小时，赶紧鞣`
+          : remainH <= 24 ? `还行——剩约 ${remainH} 小时`
+          : `新鲜得很——还剩 ${remainH} 小时（岩洞存的）`;
+        lines.push(isScout
+          ? `· 生皮（${label}）：${status}。${h.size === 'full' ? '整张' : h.size || ''}。`
+          : `· 生皮：${status}。`);
+      } else if (kind === 'tanned_hide') {
+        const edge = h.edge || '';
+        lines.push(isScout
+          ? `· 鞣软皮（${label}）：${edge}`
+          : `· 鞣软皮：${h.quality === 'fine' ? '揉得软而润' : h.quality === 'fair' ? '大部分吃脂了' : '硬邦邦的，小心裂'}。${edge}`);
+      } else {
+        lines.push(`· 皮（${kind}）`);
+      }
+    }
   }
-  const lines = hides.map(h => {
-    const kind = h.kind || '兽';
-    const freshness = h.storedAt ? `${Math.round((Date.now() - h.storedAt) / 3600000)}h 前的` : '刚剥的';
-    return `${kind} 皮（${freshness}，${h.type})`;
-  });
-  return { ok: true, action: 'scout', title: '【兽皮状态】', lines, ...observe(playerId) };
+
+  // —— 衣物（type='gear'）——
+  const gears = inv.filter(i => i.type === 'gear');
+  if (gears.length > 0) {
+    if (lines.length) lines.push('');
+    lines.push(isScout ? '【衣物观测】' : '你摸了摸身上的穿戴：');
+    for (const g of gears) {
+      const kind = g.kind || '?';
+      const label = g.label || kind;
+      const warmth = g.quality === 'fine' ? '严实挡风' : g.quality === 'fair' ? '大体挡得住' : '漏风漏得厉害';
+      lines.push(isScout
+        ? `· ${label}：${warmth}。${g.edge || ''}`
+        : `· ${label}：${warmth}。`);
+    }
+  }
+
+  if (lines.length === 0) {
+    lines.push('你行囊里没有兽皮，也没有缝制的衣物。');
+  }
+  return { ok: true, action: 'scout', title: '【兽皮与衣物】', lines, ...observe(playerId) };
 }
 
 /** 列出当前可用的打制分步指令（帮助玩家按顺序敲） */
@@ -3959,7 +4184,7 @@ function listCraftCommands(playerId) {
     lines.push(`== 当前打制：${cfg.label}（分步模式）==`);
     cfg.manualSteps.forEach((s, i) => {
       const marker = done.indexOf(s.cmd) >= 0 ? '✔' : '·';
-      const extra = s.finalStage ? '  ← 完工' : (s.redo ? `（崩了重敲耗 ${Object.entries(s.redo).map(([k,v])=>`${v}${k}`).join(',')}）` : '');
+      const extra = (s.finalStep || s.finalStage) ? '  ← 完工' : (s.redo ? `（崩了重敲耗 ${Object.entries(s.redo).map(([k,v])=>`${v}${k}`).join(',')}）` : '');
       lines.push(`${marker} ${s.cmd}${extra}`);
     });
   } else {
@@ -4712,6 +4937,132 @@ function butcherCmd(playerId, arg) {
     ? '背上沉甸甸地压着，你直了直腰——这一头象身上的肉，一个人一趟趟地背，背到入冬也背不完。'
     : '这一具算是清空了，只剩骨架。');
   return { ok: true, action: 'scout', title: '【屠宰】', lines, ...observe(playerId) };
+}
+
+// ===== 兽皮副产品：剥皮 / 刮脂 / 剥筋（v0.7.0）=====
+
+/** 工具检查：有没有任何一件石片/石斧/石矛/刮削器可用于剥皮刮脂 */
+function hasFlakeTool(player) {
+  const inv = player.inventory || [];
+  return inv.some(i => {
+    const t = i.type || '';
+    return t === 'stone_flake' || t === 'stone_axe' || t === 'stone_spear'
+        || t === 'stone_ball' || t === 'stone_shard';
+  });
+}
+
+/** 通用"从尸体拿副产品"骨架 */
+function _takeByproduct(playerId, opts) {
+  const player = state.players.get(playerId);
+  if (!hasFlakeTool(player)) {
+    return { ok: false, error: '你没有可用的石片刮削器——先打一片「石片」或「石斧」再来处理尸体。' };
+  }
+  if (player.life.fatigue > 85) return { ok: false, error: '你太累了，蹲下来就站不稳——先歇歇。' };
+  if (player.life.hunger < 20) return { ok: false, error: '饿得眼前发黑，手抖得握不住石片——先吃点东西。' };
+
+  const c = carcass.nearbyAny(player.x, player.y, 50)[0];
+  if (!c) return { ok: false, error: '附近没有能处理的尸体——走到猎物边上再操作。' };
+  if (c.rotten) return { ok: false, error: '这具已经烂透了——皮肉发臭，剥不下来，只能招野狗。' };
+
+  const by = carcass.yieldByproduct(c.kind);
+  if (opts.isTaken(c)) return { ok: false, error: opts.alreadyMsg };
+  if (!by[opts.yieldKey] || by[opts.yieldKey] <= 0) {
+    return { ok: false, error: opts.noYieldMsg };
+  }
+
+  // 执行：标记尸体 + 给玩家加东西 + 扣疲劳
+  opts.markTaken(c);
+  opts.givePlayer(player, by[opts.yieldKey]);
+  player.carveAt = Date.now();
+  life.refresh(player.life, { night: explore.isNight(), inShelter: inCave(player.x, player.y) });
+  life.addFatigue(player.life, opts.fatigueCost);
+  carcass.save();
+  savePlayer(player);
+  const lines = opts.feedback(c, by[opts.yieldKey]);
+  return { ok: true, action: 'scout', title: opts.title, lines, ...observe(playerId) };
+}
+
+/** 剥离兽皮：从尸体取一张生兽皮入 inventory（type='raw_hide'，带腐败倒计时） */
+function flayHideCmd(playerId) {
+  return _takeByproduct(playerId, {
+    title: '【剥离兽皮】',
+    yieldKey: 'hide',
+    isTaken: c => c.flayed,
+    markTaken: c => { c.flayed = true; },
+    alreadyMsg: '这具尸体的皮已经被剥走了——只剩一副露着筋腱的骨架。',
+    noYieldMsg: '这头猎物太小，没什么像样的皮。',
+    fatigueCost: 2,
+    givePlayer(player, n) {
+      const now = Date.now();
+      // 生兽皮有腐败倒计时：露天快，岩洞慢
+      const inCave_ = inCave(player.x, player.y);
+      const spoilHours = inCave_ ? 72 : 24; // 岩洞可存 3 天，露天只 1 天
+      const spoilAt = now + spoilHours * 3600000;
+      player.inventory = player.inventory || [];
+      player.inventory.push({
+        type: 'hide', kind: 'raw_hide',
+        label: c_kindLabel(state.players.get(playerId)), // 简化：用通用名
+        spoilAt, storedAt: now,
+        size: 'full'
+      });
+    },
+    feedback(c) {
+      const inCave_ = inCave(state.players.get(playerId).x, state.players.get(playerId).y);
+      const spoil = inCave_ ? '在岩洞通风处挂着能放三天' : '露天风吹日晒，一天就得坏——快鞣了';
+      return [ `你攥住尸体的皮，石片插进皮肉之间一片一片地刮——一张完整的生兽皮剥下来了。`,
+        `这张皮还带着体温，${spoil}。` ];
+    }
+  });
+}
+
+/** 刮取兽脂：从尸体取兽脂入 materials.fat（鞣制必备） */
+function scrapeFatCmd(playerId) {
+  return _takeByproduct(playerId, {
+    title: '【刮取兽脂】',
+    yieldKey: 'fat',
+    isTaken: c => c.fatScraped,
+    markTaken: c => { c.fatScraped = true; },
+    alreadyMsg: '这具尸体的脂已经被刮干净了——骨头上干干净净，一点油花都没剩。',
+    noYieldMsg: '这头猎物太瘦，没什么脂肪——石片刮过去，只带起几根瘦肉丝。',
+    fatigueCost: 1,
+    givePlayer(player, n) {
+      const m = player.materials || (player.materials = { pebble: 0, flint: 0, wood: 0, rope: 0, bark: 0, fat: 0, sinew: 0 });
+      m.fat = (m.fat || 0) + n;
+    },
+    feedback(c, n) {
+      return [ `你用石片顺着肉缝刮——一片片黄色的软脂剥下来，抹进掌心。`,
+        `这一下刮出了 ${n} 份兽脂。鞣制兽皮必备，别浪费。` ];
+    }
+  });
+}
+
+/** 剥离兽筋：从尸体取兽筋入 materials.sinew（缝斗篷的线材） */
+function stripSinewCmd(playerId) {
+  return _takeByproduct(playerId, {
+    title: '【剥离兽筋】',
+    yieldKey: 'sinew',
+    isTaken: c => c.sinewStripped,
+    markTaken: c => { c.sinewStripped = true; },
+    alreadyMsg: '这具尸体的筋腱已经被剥走了——骨头上只剩些碎肉渣。',
+    noYieldMsg: '这头猎物没什么大筋——石片挑来挑去，尽是些细细的肉丝。',
+    fatigueCost: 1,
+    givePlayer(player, n) {
+      const m = player.materials || (player.materials = { pebble: 0, flint: 0, wood: 0, rope: 0, bark: 0, fat: 0, sinew: 0 });
+      m.sinew = (m.sinew || 0) + n;
+    },
+    feedback(c, n) {
+      return [ `你把尸体翻过来，石片挑开后肢和脊椎附近的筋膜——一条条半透明的长筋被剥离出来。`,
+        `一共 ${n} 条兽筋。浸软了能当线，韧得能捆石片。` ];
+    }
+  });
+}
+
+/** 尸体种类→通用皮张描述（flayHideCmd 里 givePlayer 用） */
+function c_kindLabel(player) {
+  const c = carcass.nearbyAny(player.x, player.y, 50)[0];
+  if (!c) return '生兽皮';
+  const map = { mammoth: '生猛犸皮（巨幅厚皮，能做大斗篷）', deer: '生鹿皮', rabbit: '生兔皮（小块，做裹腿）', badger: '生獾皮' };
+  return map[c.kind] || '生兽皮';
 }
 
 /** 拾荒：现代人的机会主义——找找附近有没有（自然死/陷困/被别的猎食者放倒的）尸体 */
