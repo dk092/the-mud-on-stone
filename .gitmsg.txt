@@ -1,0 +1,23 @@
+refactor: 指令大拆分 — transport/hunt/craft 三组从 world.js 剥离到 commands/
+
+新增 dispatch 模块：
+  commands/transport.js — 拖架全链（造拖架/查看拖架/上架/装架/卸架/松架/拉起）
+  commands/hunt.js      — 狩猎全链（投放滚石/呐喊/分工/队伍/应对象群/查看陷坑/刺杀）+ 尸体处理（查看尸体/屠宰/剥离兽皮/刮脂/剥筋/拾荒）
+  commands/craft.js     — 采集 + 捕鱼 + 搜索 + 武器材料采集 + 搓皮绳 + 过滤清水
+                          + 吃（肉/肉干/野果/进食）+ 一键 craft（石片/石球/木杆/树皮纤维/石斧/石矛/肉干）
+                          + 鞣制/缝制（软皮/斗篷/裹腿）
+  已迁移：commands/smoke.js （上一轮）
+
+架构：
+  - world.js command() 先依次调用 4 个 dispatch（smoke→transport→hunt→craft）
+  - dispatch 返回 null 则继续硬编码分支（侦查/陷阱施工/储藏/状态查询/托管/聊天/移动等尚未迁移）
+  - dispatch 内部用 lazy require('../world') 委托 handler（world.js 已 export 全部 handler）
+  - 分步指令 dispatchManualCraft 留在 command() 里（需要 playerId 做 match 判定）
+
+worldRef 扩展：exports 新增 transport/hunt/craft 三组全部 handler 函数
+
+清理：
+  - 删除 command() 里已被 dispatch 覆盖的 ~50 行硬编码分支
+  - command() 现在只保留：帮助/跳过引导/饮水/停止/侦查组/陷阱施工/落石陷阱/储藏/状态查询/托管/分步指令/聊天/移动/地图标记
+
+验证：23 个 _verify 全部 PASS

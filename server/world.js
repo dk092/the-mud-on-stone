@@ -30,6 +30,9 @@ const { dataRoot } = require('./_dataRoot');
 // 指令拆分模块（commands/ 目录下每个文件导出 dispatch(raw, playerId, worldRef) → result|null）
 // worldRef 暴露 state/observe/savePlayer 等，避免循环依赖
 const commands_smoke = require('./commands/smoke');
+const commands_transport = require('./commands/transport');
+const commands_hunt = require('./commands/hunt');
+const commands_craft = require('./commands/craft');
 
 // ============ 常量 ============
 // 世界尺寸从 map.json 动态读取（loadMap 里覆写），此处给测试/兜底初值
@@ -1288,6 +1291,9 @@ function command(playerId, text) {
   // commands/ 目录下的 dispatch 模块（先尝试，不匹配返回 null 则继续硬编码分支）
   let r = null;
   r = r || commands_smoke(raw, playerId, worldRef);
+  r = r || commands_transport(raw, playerId, worldRef);
+  r = r || commands_hunt(raw, playerId, worldRef);
+  r = r || commands_craft(raw, playerId, worldRef);
   if (r) return r;
 
   if (raw === '观察' || raw === '查看周围' || raw === 'look') {
@@ -1305,11 +1311,14 @@ function command(playerId, text) {
     }
     return { ok: true, action: 'skip_tutorial', text: '你已经跳过或完成过引导了。', ...observe(playerId) };
   }
-  if (raw === '采集') return harvest(playerId);
+
+  // commands/ 组已接管：采集/捕鱼/搜索/工艺/吃/过滤器 (craft.js)
+  // commands/ 组已接管：狩猎全部 + 尸体处理 + 应对象群 + 分工 (hunt.js)
+  // commands/ 组已接管：拖架全部 (transport.js)
+  // commands/ 组已接管：火塘/熏沟/熏房 (smoke.js)
+
   if (raw === '饮水') return drink(playerId);
   if (raw === '记录') return recordNearby(playerId);
-  if (raw === '捕鱼') return fishAt(playerId);
-  if (raw === '搜索' || raw === '搜索灌木') return searchBush(playerId);
   if (raw === '停止' || raw === '取消') return cancelTask(playerId);
 
   // ===== 侦查指令组（狩猎前置）：踏勘 / 兽迹 / 风向 / 潜行 / 瞭望 / 水源 =====
@@ -1342,45 +1351,7 @@ function command(playerId, text) {
     }
   }
 
-  // ===== 投放滚石（驱赶道具）=====
-  if (raw === '投放滚石' || raw === '放滚石' || raw === '拉滚石绳') {
-    return releaseBoulderCmd(playerId);
-  }
-
-  // ===== 呐喊驱赶 =====
-  if (raw === '呐喊' || raw === '吼叫' || raw === '吓兽群' || raw === '大声喊') {
-    return shoutCmd(playerId);
-  }
-
-  // ===== 围猎分工（协作可见性）：自报活计 / 查看谁在干什么 =====
-  if (raw === '分工' || raw.startsWith('分工 ') || raw.startsWith('领活')) {
-    const arg = raw === '分工' ? '' : raw.replace(/^(分工|领活)/, '').trim();
-    return huntRoleCmd(playerId, arg);
-  }
-  if (raw === '队伍' || raw === '分工情况' || raw === '看队伍' || raw === '谁在干什么') {
-    return teamCmd(playerId);
-  }
-
-  // ===== 应对象群（佯攻 / 真冲）：退开 / 站住 / 快跑 =====
-  for (const c of CHARGE_CHOICE) {
-    if (c.keys.indexOf(raw) >= 0) return confrontHerdCmd(playerId, c.choice);
-  }
-
-  // ===== 查看陷坑（被困巨兽）=====
-  if (raw === '查看陷坑' || raw === '看陷坑' || raw === '探坑' || raw === '看坑里') {
-    return checkPitCmd(playerId);
-  }
-
-  // ===== 刺杀（困兽收尾，需石矛）=====
-  if (raw.startsWith('刺') || raw.startsWith('扎') || raw.startsWith('捅')) {
-    // 刺腹 / 扎肌腱 / 捅腋下 / 刺杀
-    let target = null;
-    if (/腹|肚子|肚皮/.test(raw)) target = 'belly';
-    else if (/肌腱|腿筋|后腿|脚筋/.test(raw)) target = 'tendon';
-    else if (/腋下|胳肢|肋|心脏|心口/.test(raw)) target = 'armpit';
-    else if (/刺杀|收尾|结果|了断/.test(raw)) target = 'auto'; // 自动选最优部位
-    if (target) return spearKillCmd(playerId, target);
-  }
+  // commands/hunt.js 已接管：投放滚石/呐喊/分工/队伍/应对象群/查看陷坑/刺杀/尸体处理全链
 
   // ===== 落石陷阱：检查 / 收陷阱（纯转发到 trap_trigger；只追加，不动既有分支）=====
   if (raw === '检查陷阱' || raw === '查看机关') {
@@ -1401,21 +1372,7 @@ function command(playerId, text) {
     return trapTrigger.collectTrap(player, { resources: state.resources, ...observe(playerId) });
   }
 
-  // ===== 尸处理（现代猎手：杀完之后才是重头戏）=====
-  if (raw === '查看尸体' || raw === '看尸体' || raw === '查看尸骸' || raw === '看尸骸') {
-    return inspectCarcassCmd(playerId);
-  }
-  if (raw === '屠宰' || raw === '割肉' || raw === '分割' || raw.startsWith('割肉 ') || raw.startsWith('屠宰 ')) {
-    const arg = raw.replace(/^(割肉|屠宰|分割)\s*/, '').trim();
-    return butcherCmd(playerId, arg);
-  }
-  // ===== 兽皮副产品（v0.7.0：剥离兽皮 / 刮脂 / 剥筋，需石片）=====
-  if (raw === '剥离兽皮' || raw === '剥皮' || raw === '剥兽皮' || raw === '取皮') return flayHideCmd(playerId);
-  if (raw === '刮取兽脂' || raw === '刮兽脂' || raw === '刮脂' || raw === '取脂') return scrapeFatCmd(playerId);
-  if (raw === '剥离兽筋' || raw === '剥兽筋' || raw === '剥筋' || raw === '取筋') return stripSinewCmd(playerId);
-  if (raw === '拾荒' || raw === '寻找尸体' || raw === '找尸体' || raw === '搜寻尸骸') {
-    return scavengeCmd(playerId);
-  }
+  // ===== 尸处理：commands/hunt.js 已接管
 
   // ===== 储藏（公共粮仓 / 冻窖）=====
   if (raw === '存窖' || raw === '存入粮仓' || raw.startsWith('存窖 ') || raw.startsWith('存入粮仓 ')) {
@@ -1430,40 +1387,14 @@ function command(playerId, text) {
     return inspectLarderCmd(playerId);
   }
 
-  // ===== 拖架（印第安雪橇）：把"搬不完"变成"拖得动" =====
-  if (raw === '查看拖架' || raw === '看拖架' || raw === '查看雪橇') {
-    return inspectTravoisCmd(playerId);
-  }
-  if (raw === '上架' || raw === '装货' || raw === '从尸体上架' ||
-      raw.startsWith('上架 ') || raw.startsWith('装货 ')) {
-    const arg = raw.replace(/^(上架|装货|从尸体上架)\s*/, '').trim();
-    return loadTravoisFromCarcassCmd(playerId, arg);
-  }
-  if (raw === '装架' || raw === '码架' || raw === '把肉装架') {
-    return loadTravoisFromBagCmd(playerId);
-  }
-  if (raw === '卸架' || raw === '下货' || raw === '卸货') {
-    return unloadTravoisCmd(playerId);
-  }
-  if (raw === '松架' || raw === '放下拖架' || raw === '解架' || raw === '撂下拖架') {
-    return detachTravoisCmd(playerId);
-  }
-  if (raw === '拉起' || raw === '挂肩索' || raw === '拖架起来' || raw === '拾起拖架') {
-    return attachTravoisCmd(playerId);
-  }
+  // ===== 拖架（印第安雪橇）：commands/transport.js 已接管 =====
 
-  // ===== 武器材料采集 =====
-  if (raw === '捡鹅卵石' || raw === '捡石头' || raw === '河滩捡拾砾石' || raw === '捡砾石') return gatherMaterial(playerId, 'pebble');
-  if (raw === '敲燧石' || raw === '找燧石' || raw === '岩壁敲取石料') return gatherMaterial(playerId, 'flint');
-  if (raw === '削木柄' || raw === '取木柄' || raw === '捡枯枝' || raw === '砍伐长木杆' || raw === '砍长杆' ||
-      raw === '捡拾枯木枝干') return gatherMaterial(playerId, 'wood');
-  if (raw === '搓皮绳' || raw === '搓绳子' || raw === '拧皮绳') return twistRope(playerId);
-  // 采集：野果（文档叫法对齐）
-  if (raw === '采摘野果' || raw === '摘野果' || raw === '采野果') return harvest(playerId, { carry: true });
-  if (raw === '剥离树皮纤维') return gatherMaterial(playerId, 'bark');
+  // ===== 武器材料采集 + 工艺：commands/craft.js 已接管
+
+  // ===== 火塘 / 熏沟 / 熏房：commands/smoke.js 已接管
 
   // ===== 火塘 / 运维指令（荒原一日剧本）=====
-  // 注：'查看火塘'/'添柴'/'加柴' 在上方行 ≈1444/1439 已由 inspectFireCmd/feedFireCmd 捕获（v0.6.0 smoke 系统）
+  // 注：'查看火塘'/'添柴'/'加柴' 已由 smoke dispatch 捕获
   // 这里只保留老系统里独有的入口：添加枯枝（igniteOrFeed 可无现成火堆直接点燃）+ 加固火堆
   if (raw === '添加枯枝' || raw === '添加干柴' || raw === '补柴') {
     return igniteOrFeed(playerId);
@@ -1476,8 +1407,8 @@ function command(playerId, text) {
   if (raw === '标记果林点位' || raw === '标记果林' || raw === '标记野果' || raw === '标记水源') {
     return markResource(playerId, raw);
   }
-  if (raw === '过滤储备清水' || raw === '储备清水' || raw === '过滤清水' || raw === '取水') return filterWater(playerId);
-  // 注：'饮水' 在上方行 ≈1299 已由 drink() 捕获（泉眼旁即时喝）；这里 drinkWater() 只匹配"明确喝储备水"
+  // commands/craft.js 已接管：过滤储备清水
+  // 注：'饮水' 在上方已由 drink() 捕获（泉眼旁即时喝）；这里 drinkWater() 只匹配"明确喝储备水"
   if (raw === '喝一口水' || raw === '喝水') return drinkWater(playerId);
   if (raw === '踏勘地形' || raw === '观察地形') return scoutSurvey(playerId);
 
@@ -1491,32 +1422,11 @@ function command(playerId, text) {
     return startCraftFromHosting(playerId, raw);
   }
 
-  // ===== 简易材料链（新增 CRAFT，一键托管）=====
-  if (raw === '制作石片' || raw === '打石片' || raw === '打制石片') return startCraft(playerId, 'stone_flake');
-  if (raw === '制作石球' || raw === '打磨石球' || raw === '琢石球') return startCraft(playerId, 'stone_ball');
-  if (raw === '制作木杆' || raw === '削长杆') return startCraft(playerId, 'wood_handle');
-  if (raw === '剥树皮取纤维' || raw === '制作树皮纤维') return startCraft(playerId, 'bark_fiber');
+  // ===== 简易材料链（一键 craft）：commands/craft.js + commands/transport.js 已接管 =====
 
-  // ===== 分步打制指令（craft_commands.md §二~三）=====
+  // ===== 分步打制指令（craft_commands.md §二~三）—— 留在 command() 里（需要 playerId 做 match 判定）=====
   const _dm = dispatchManualCraft(playerId, raw);
   if (_dm) return _dm;
-
-  // ===== 打制石器（托管等待，工时 1:1 真实）=====
-  if (raw === '制作石斧' || raw === '打石斧' || raw === '打制石斧') return craftStoneAxe(playerId);
-  if (raw === '制作石矛' || raw === '打石矛' || raw === '打制石矛') return craftStoneSpear(playerId);
-  // 熏制 / 风干：鲜肉 → 肉干（现代人的冬储主粮，见 CRAFTS.dried_meat）
-  if (raw === '熏肉' || raw === '熏肉干' || raw === '做肉干' || raw === '熏制' ||
-      raw === '风干' || raw === '晒肉干' || raw === '风干肉') return craftDriedMeat(playerId);
-  // 拖架（印第安雪橇）：两根长杆 + 皮绳，需石斧削杆；完工落在脚下（世界实体）
-  if (raw === '造拖架' || raw === '做拖架' || raw === '打拖架' ||
-      raw === '打制拖架' || raw === '做雪橇' || raw === '造雪橇') return craftTravois(playerId);
-  // 鞣制 / 缝制：岩洞环境，原料从 inventory + materials 扣
-  if (raw === '鞣制软皮' || raw === '鞣皮' || raw === '做鞣皮' ||
-      raw === '制作鞣制软皮' || raw === '鞣制兽皮') return startCraft(playerId, 'tann_hide');
-  if (raw === '做斗篷' || raw === '缝制斗篷' || raw === '制作斗篷' ||
-      raw === '兽皮斗篷' || raw === '做兽皮斗篷') return startCraft(playerId, 'cloak_hide');
-  if (raw === '做裹腿' || raw === '缝制裹腿' || raw === '制作裹腿' ||
-      raw === '兽皮裹腿' || raw === '做兽皮裹腿') return startCraft(playerId, 'leggings_hide');
 
   // ===== 查询指令（craft_commands.md §四）=====
   if (raw === '查询制作进度' || raw === '查看制作进度' || raw === '当前打制') return queryCraftProgress(playerId);
@@ -5630,10 +5540,19 @@ module.exports = {
   tickHuntRest,
   HUNT_ROLES,
   checkHerdPitCollisions,
-  // 拖架（搬运工具）：世界实体层 + 拖运状态（供 _verify 驱动）
+  // 拖架（搬运工具）：世界实体层 + 拖运状态（供 _verify 驱动）+ commands 模块委托入口
   transport, haulerState, craftTravois,
-  // 火塘 / 熏沟 / 熏房：世界实体层 + 熏制推进（供 _verify 驱动）
+  // 火塘 / 熏沟 / 熏房：世界实体层 + 熏制推进（供 _verify 驱动）+ commands 模块委托入口
   smoke, igniteFireCmd, feedFireCmd, loadSmokeCmd, takeSmokeCmd, kgPerPortionOf,
+  // transport group handlers（供 commands/transport.js lazy require 委托）
+  inspectTravoisCmd, loadTravoisFromCarcassCmd, loadTravoisFromBagCmd, unloadTravoisCmd, detachTravoisCmd, attachTravoisCmd,
+  // hunt group handlers（供 commands/hunt.js lazy require 委托）
+  releaseBoulderCmd, huntRoleCmd, teamCmd, shoutCmd, confrontHerdCmd, checkPitCmd, spearKillCmd,
+  inspectCarcassCmd, butcherCmd, flayHideCmd, scrapeFatCmd, stripSinewCmd, scavengeCmd,
+  // craft group handlers（供 commands/craft.js lazy require 委托）
+  harvest, fishAt, searchBush, twistRope, startCraft, craftStoneAxe, craftStoneSpear, craftDriedMeat,
+  dispatchManualCraft, eatFromBag, startCraftFromHosting,
+  gatherMaterial, filterWater,
   bagMeatKg, meatSpace,
   ambientHere, spoilOpts,
   appendLog, readLogFile,
