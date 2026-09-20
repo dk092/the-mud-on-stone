@@ -1,3 +1,4 @@
+'use strict';
 // _verify_hide_crafting.js
 // 验证「兽皮获取 → 鞣制 → 衣物」全链路（cloth_craft.md §一～四）：
 //   1) 剥皮/刮脂/剥筋三条指令从尸体取料（带副产品产出表）
@@ -9,12 +10,11 @@
 //   7) 生皮腐败 tick：快进时间后 tickTasks → 生皮自动移除
 //   8) 查询兽皮状态指令能正确显示腐败倒计时
 //   9) 旧石器分步打制不受影响（回归）
-'use strict';
+
+// —— 隔离：MUD_DATA_DIR 指向临时沙箱（必须在 require 之前设定），与真实 .data 完全隔离 ——
 const _vdFs = require('fs');
 const _vdOs = require('os');
 const _vdPath = require('path');
-
-// —— 隔离：MUD_DATA_DIR 指向临时沙箱（必须在 require 之前设定），与真实 .data 完全隔离 ——
 const SANDBOX = _vdFs.mkdtempSync(_vdPath.join(_vdOs.tmpdir(), 'mud-verify-'));
 process.env.MUD_DATA_DIR = SANDBOX;
 process.on('exit', () => { try { _vdFs.rmSync(SANDBOX, { recursive: true, force: true }); } catch {} });
