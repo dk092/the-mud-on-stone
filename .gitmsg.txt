@@ -1,6 +1,0 @@
-fix: commands/index.js 统一入口 + CHARGE_CHOICE export + .gitmsg.txt 清理
-
-- commands/index.js 现在真正被 world.js 引用（world.js 用 COMMAND_DISPATCHERS 数组循环调用）
-- CHARGE_CHOICE 从 world.js export，hunt.js 动态引用替代硬编码 choiceMap
-- .gitmsg.txt 从 git 移除并加入 .gitignore
-- .gitignore 新增 .gitmsg.txt 忽略
