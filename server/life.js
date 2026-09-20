@@ -764,7 +764,7 @@ function formatTime(ts) {
  * @param {object} [opts.before]      离线前的状态快照（snapshot），用于对比变化
  * @returns {{status:string, source:string, title:string, offlineDuration:string, timeline:Array, summary:string, suggestion:string}}
  */
-function generateBriefing(life, { offlineMs = 0, isNewMember = false, name = '族人', before = null } = {}) {
+function generateBriefing(life, { offlineMs = 0, isNewMember = false, name = '族人', before = null, advanced = false } = {}) {
   const now = Date.now();
 
   // ===== 已长眠：纪念简报 =====
@@ -853,13 +853,46 @@ function generateBriefing(life, { offlineMs = 0, isNewMember = false, name = '�
     ? `离线 ${duration}，${changes.join('；')}。`
     : `离线 ${duration}，族人状态无明显变化。`;
 
+  // ===== 高级托管：肉食储备解锁的额外事件 =====
+  // （仅当 advanced=true 且 offlineMs ≥ 2h 才出现——离线太短没意义）
+  const hostingLevel = advanced ? 'premium' : (offlineMs >= 3600000 ? 'basic' : 'minimal');
+  if (advanced && offlineMs >= 7200000) {
+    // 随机选 2~3 个高级托管事件插入 timeline
+    const ADVANCED_EVENTS = [
+      { type: 'explore', text: '系统远足侦查：发现西侧河谷新水源一处，标记入私人地图。' },
+      { type: 'explore', text: '系统远足侦查：突破近点果林范围，记录南侧灌木丛两大片资源富集区。' },
+      { type: 'trap',    text: '系统陷阱翻新：原有落石机关全部修缮加固，清除草木遮挡、土层松动。' },
+      { type: 'trap',    text: '系统陷阱翻新：老旧陷坑重新修整坑壁、夯实土层、插桩伪装——状态回满。' },
+      { type: 'hunt',    text: '系统兽迹复盘：每 12 小时刷新一次小型兽类出没时段，标记未来 48 小时狩猎窗口期。' },
+      { type: 'craft',   text: '系统工艺接续：空闲时段持续推进石器精加工 / 兽皮鞣制，无疲劳透支。' },
+      { type: 'gear',    text: '系统战利品整理：历史捕猎兽皮清理残肉杂质，兽脂 / 兽筋分类独立收纳，物料规整度 100%。' }
+    ];
+    // 随机抽 2 个不重复
+    const picks = [];
+    const pool = ADVANCED_EVENTS.slice();
+    for (let i = 0; i < 2 && pool.length; i++) {
+      const idx = Math.floor(Math.random() * pool.length);
+      picks.push(pool.splice(idx, 1)[0]);
+    }
+    for (const ev of picks) {
+      timeline.splice(timeline.length - 1, 0, {
+        time: formatTime(now - Math.random() * offlineMs), // 随机撒在离线期间
+        type: ev.type, text: `【高级托管·肉食增益】${ev.text}`
+      });
+    }
+    changes.push('系统执行了远足侦查、陷阱翻新、战利品整理等进阶托管');
+  }
+
   return {
     status: 'ready',
     source: 'template',
-    title: `「${name}」的生存日志 · 回归简报`,
+    hostingLevel,
+    title: `「${name}」的生存日志 · ${hostingLevel === 'premium' ? '高级托管简报' : hostingLevel === 'basic' ? '回归简报' : '简短回归'}`,
     offlineDuration: duration,
     timeline,
-    summary,
+    summary: hostingLevel === 'premium'
+      ? `${summary} 本次为肉食增益高级托管，额外执行了远足侦查 / 陷阱翻新 / 战利品整理等进阶任务。`
+      : summary,
     suggestion
   };
 }

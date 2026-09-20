@@ -786,8 +786,11 @@ function enterWorld(socket, { playerId, name, role, token } = {}) {
         foodStateChanged = true;
       }
     }
+    // 肉食储备 → 解锁"高级托管"（远足侦查/陷阱翻新/战利品整理）
+    const MEAT_KINDS = ['meat', 'rabbit', 'badger', 'fish', 'dried_meat', 'half_dried'];
+    const meatStocked = (exist.inventory || []).some(i => i.type === 'food' && MEAT_KINDS.includes(i.kind) && (i.portions || 0) > 0);
     const briefing = life.generateBriefing(exist.life, {
-      offlineMs, name: exist.name, before: exist.offlineSnapshot || null
+      offlineMs, name: exist.name, before: exist.offlineSnapshot || null, advanced: meatStocked
     });
     exist.offlineSince = null;
     exist.offlineSnapshot = null;
@@ -940,10 +943,15 @@ function enterWorld(socket, { playerId, name, role, token } = {}) {
   }
 
   const obs = observe(player.id);
+  // 肉食储备 → 解锁高级托管（仅对回归成员有意义）
+  const MEAT_KINDS = ['meat', 'rabbit', 'badger', 'fish', 'dried_meat', 'half_dried'];
+  const inv = player.inventory || saved?.inventory || [];
+  const meatStocked = inv.some(i => i.type === 'food' && MEAT_KINDS.includes(i.kind) && (i.portions || 0) > 0);
   const briefing = life.generateBriefing(player.life, {
     offlineMs: isNew ? 0 : Date.now() - (saved?.lastSeen || Date.now()),
     isNewMember: isNew,
-    name: player.name
+    name: player.name,
+    advanced: meatStocked && !isNew
   });
   return {
     ok: true, isNew, player: publicPlayer(player),
@@ -1403,12 +1411,8 @@ function command(playerId, text) {
   if (raw === '标记果林点位' || raw === '标记果林' || raw === '标记野果' || raw === '标记水源') {
     return markResource(playerId, raw);
   }
-  if (raw === '过滤储备清水' || raw === '储备清水' || raw === '过滤清水' || raw === '取水') return {
-    ok: true, action: 'scout', title: '【净水过滤】',
-    lines: [ '你在浅水处用石片滤掉泥沙，沉淀一刻钟，取得两份洁净的储备清水。',
-      '消耗 15 分钟体力，净水 2 份入皮囊。' ],
-    ...observe(playerId)
-  };
+  if (raw === '过滤储备清水' || raw === '储备清水' || raw === '过滤清水' || raw === '取水') return filterWater(playerId);
+  if (raw === '饮水' || raw === '喝一口水' || raw === '喝水') return drinkWater(playerId);
   if (raw === '踏勘地形' || raw === '观察地形') return scoutSurvey(playerId);
 
   // ===== 托管 / 日志查询 =====
@@ -2266,6 +2270,34 @@ function igniteOrFeed(playerId, n = 1) {
     lines: [ text ], ...observe(playerId) };
 }
 
+/** 过滤储备清水：在河道/水源附近可取水 → push inventory kind='spring' */
+function filterWater(playerId) {
+  const player = state.players.get(playerId);
+  if (player.life.fatigue > 85) return { ok: false, error: '你太累了，连蹲下来舀水都费劲，先歇歇。' };
+  // 附近必须有水源（river/spring 资源点）
+  const near = state.resources.find(r =>
+    (r.subtype === 'river' || r.subtype === 'spring') &&
+    Math.hypot(player.x - r.x, player.y - r.y) < 120);
+  if (!near) return { ok: false, error: '附近没有浅水可滤——走到河道/泉眼边上再滤。' };
+  addFoodToBag(player, 'spring', '洁净储备清水', 2);
+  life.addFatigue(player.life, 1);
+  savePlayer(player);
+  return { ok: true, action: 'scout', title: '【净水过滤】',
+    lines: [ '你在浅水处用石片滤掉泥沙，沉淀一刻钟，取得两份洁净的储备清水入皮囊。' ], ...observe(playerId) };
+}
+
+/** 饮水：从 inventory 取 spring 喝 → 补 thirst */
+function drinkWater(playerId) {
+  const player = state.players.get(playerId);
+  const item = (player.inventory || []).find(i => i.type === 'food' && i.kind === 'spring');
+  if (!item) return { ok: false, error: '皮囊里没净水了——去「过滤储备清水」取两份。' };
+  const eaten = life.applyFood(player.life, 'spring');
+  item.portions -= 1;
+  if (item.portions <= 0) player.inventory.splice(player.inventory.indexOf(item), 1);
+  savePlayer(player);
+  return { ok: true, action: 'message', message: `你拿起皮囊咕嘟灌了一口——清凉。${eaten.text}`, ...observe(playerId) };
+}
+
 /** 查询体力/饥饿/体温/伤势状态（荒原一日剧本里的"查询当前体力饥饿状态"） */
 function viewLifeStatus(playerId) {
   const player = state.players.get(playerId);
@@ -2965,7 +2997,34 @@ function tickCaretaker(dtMs = 5000) {
   for (const p of state.players.values()) {
     if (p.online) continue;
     caretaker.step(p, dtMs, ctx);
+    // ===== 托管专属：火堆自动补燃（每 ~30s 才检查一次，节流）=====
+    tickAutoRefuel(p, dtMs);
   }
+}
+
+/** 托管专属火堆自动补燃。节流：累计到 30s 才检查一次。
+ *  条件：洞中/近火 + 玩家 wood>0 + 附近有火且燃烧余量 < 3min → 自动添 1 根。
+ *  在线玩家不自动补（防躺赢）。 */
+function tickAutoRefuel(player, dtMs) {
+  player._refuelAccum = (player._refuelAccum || 0) + dtMs;
+  if (player._refuelAccum < 30000) return;
+  player._refuelAccum = 0;
+  // 只补离玩家最近的那堆火
+  const fires = smoke.fires();
+  if (!fires.length) return;
+  let near = null, nearD = Infinity;
+  for (const f of fires) {
+    const d = Math.hypot(player.x - f.x, player.y - f.y);
+    if (d < nearD) { nearD = d; near = f; }
+  }
+  if (!near || nearD > 400) return; // 太远，不管
+  const secLeft = (near.burnLeftSec || 0) + (near.wood || 0) * smoke.fireSecPerWood;
+  if (secLeft > 180) return; // 还够烧 3 分钟以上，先不添
+  const materials = player.materials || (player.materials = { pebble: 0, flint: 0, wood: 0, rope: 0, bark: 0 });
+  if ((materials.wood || 0) < 1) return; // 没柴了
+  materials.wood -= 1;
+  smoke.feed(near, 1);
+  savePlayer(player);
 }
 
 /**
