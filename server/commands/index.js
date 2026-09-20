@@ -14,6 +14,7 @@ const state = require('./state');
 const trap = require('./trap');
 const conflict = require('./conflict');
 const medical = require('./medical');
+const repair = require('./repair');
 
-// 顺序：高频常用 → 低频运维 → 医疗 → 冲突（最后匹配，避免覆盖）
-module.exports = [smoke, transport, hunt, craft, scout, larder, hosting, state, trap, medical, conflict];
+// 顺序：高频常用 → 低频运维 → 医疗/维修 → 冲突（最后匹配，避免覆盖）
+module.exports = [smoke, transport, hunt, craft, scout, larder, hosting, state, trap, medical, repair, conflict];

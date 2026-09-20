@@ -1513,6 +1513,94 @@ function applyFatCmd(playerId) {
     lines: [`你挖出一点兽脂，抹在伤口上——${r.text}`], ...observe(playerId) };
 }
 
+// ============ 工具维修指令（mud-commands v0.2 §八）============
+
+// wear 分档叙事（绝不出现数字）
+const WEAR_TIERS = [
+  { max: 25, desc: '完好', detail: { stone_axe: '斧头捆得紧实，柄身光滑顺手。', stone_spear: '矛头扎得深稳，皮条绷得紧紧的。', stone_flake: '薄刃齐整，握在手里正称手。' } },
+  { max: 50, desc: '略有磨损', detail: { stone_axe: '斧刃缺了几个小口，还能用。', stone_spear: '矛尖磨圆了些，捆扎的皮条有点松。', stone_flake: '刃口钝了些，割皮费劲。' } },
+  { max: 75, desc: '明显磨损', detail: { stone_axe: '斧刃崩了大口，一抡就晃——得修了。', stone_spear: '矛头松动，皮条磨得起毛——再刺几下怕是要飞出去。', stone_flake: '刃口全是崩缺，快不成形了。' } },
+  { max: 101, desc: '濒临崩裂', detail: { stone_axe: '斧头在柄上晃荡，随时要飞——再用怕是要出事。', stone_spear: '矛头歪斜，捆扎一碰就散——这矛不能再用。', stone_flake: '石片裂了纹，一使劲就要碎。' } },
+];
+
+/** 找背包里的石器类工具（含 wear 字段） */
+function findTools(player) {
+  const TOOL_TYPES = ['stone_axe', 'stone_spear', 'stone_flake'];
+  return (player.inventory || []).filter(i => i && TOOL_TYPES.includes(i.type));
+}
+
+/** 检视工具：背包里所有石器的磨损状态；高阶玩家识别崩裂风险 */
+function inspectToolCmd(playerId) {
+  const player = state.players.get(playerId);
+  const tools = findTools(player);
+  if (!tools.length) {
+    return { ok: true, action: 'scout', title: '【检视工具】',
+      lines: ['你翻遍了行囊——没有一件像样的石器。斧、矛、石片，一样都没有。'], ...observe(playerId) };
+  }
+  const isScout = isVeteranScout(player);
+  const NAME = { stone_axe: '石斧', stone_spear: '石矛', stone_flake: '石片' };
+  const lines = [];
+  for (const t of tools) {
+    const tier = WEAR_TIERS.find(w => (t.wear || 0) < w.max) || WEAR_TIERS[WEAR_TIERS.length - 1];
+    lines.push(`【${NAME[t.type]}·${tier.desc}】${tier.detail[t.type] || ''}`);
+    // 高阶玩家额外提示崩裂风险 + 维修指引
+    if (isScout && (t.wear || 0) >= 50) {
+      lines.push(NAME[t.type] === '石矛'
+        ? '老猎人的眼力看得出来：这矛头的捆扎撑不了几下——找条兽筋重新捆过（「修补石矛」）。'
+        : '老猎人的眼力看得出来：这刃口再磨下去要崩——找块砾石重新磨过（「重磨刃口」）。');
+    }
+  }
+  return { ok: true, action: 'scout', title: '【检视工具】', lines, ...observe(playerId) };
+}
+
+/** 修补石矛：用兽筋重新捆扎矛头（消耗 1 兽筋） */
+function repairSpearCmd(playerId) {
+  const player = state.players.get(playerId);
+  player.materials = player.materials || { pebble: 0, flint: 0, wood: 0, rope: 0, bark: 0, fat: 0, sinew: 0 };
+  const spear = (player.inventory || []).find(i => i && i.type === 'stone_spear');
+  if (!spear) return { ok: false, error: '你背包里没有石矛要修。' };
+  if ((spear.wear || 0) < 20) {
+    return { ok: false, error: '这矛还结实着呢——捆扎紧实，不用修。（磨损轻微时修补是浪费兽筋）' };
+  }
+  if ((player.materials.sinew || 0) < 1) {
+    return { ok: false, error: '你手里没有兽筋——先从猎物尸体上「剥离兽筋」。' };
+  }
+  player.materials.sinew -= 1;
+  const before = spear.wear || 0;
+  spear.wear = Math.max(5, before - 55);   // 重新捆扎，大幅恢复
+  life.addFatigue(player.life, 2);
+  savePlayer(player);
+  return { ok: true, action: 'scout', title: '【修补石矛】',
+    lines: [`你把兽筋浸软，拆开矛头上起毛的旧皮条——石尖重新对正木杆，兽筋一圈圈缠紧，末梢掖进缝里勒死。`,
+            `掂在手里再试试——矛头纹丝不动，又跟新捆的一样使了。`], ...observe(playerId) };
+}
+
+/** 重磨刃口：用砾石修复石斧/石片刃口（消耗 1 砾石当磨石） */
+function regrindEdgeCmd(playerId) {
+  const player = state.players.get(playerId);
+  player.materials = player.materials || { pebble: 0, flint: 0, wood: 0, rope: 0, bark: 0, fat: 0, sinew: 0 };
+  // 找磨损最重的带刃工具（石斧/石片）
+  const edged = (player.inventory || []).filter(i => i && (i.type === 'stone_axe' || i.type === 'stone_flake'));
+  if (!edged.length) return { ok: false, error: '你背包里没有要磨的带刃石器（石斧/石片）。' };
+  const tool = edged.sort((a, b) => (b.wear || 0) - (a.wear || 0))[0];
+  if ((tool.wear || 0) < 20) {
+    return { ok: false, error: tool.type === 'stone_axe' ? '这斧刃还齐整，不用磨。' : '这石片刃口还行，不用磨。' };
+  }
+  if ((player.materials.pebble || 0) < 1) {
+    return { ok: false, error: '你手里没有砾石当磨石——先去河滩「捡鹅卵石」。' };
+  }
+  player.materials.pebble -= 1;
+  const before = tool.wear || 0;
+  tool.wear = Math.max(5, before - 50);   // 重磨刃口，明显恢复
+  life.addFatigue(player.life, 2);
+  savePlayer(player);
+  const label = tool.type === 'stone_axe' ? '石斧' : '石片';
+  return { ok: true, action: 'scout', title: '【重磨刃口】',
+    lines: [`你蹲在洞口，拣了块粗砺的砂岩砾石当磨石——${label}斜按在石面上，蘸着水一下一下推磨。`,
+            `崩缺的刃口一点点磨齐，石粉混着水浆淌下来。磨完对着光看——刃线又直又亮，趁手多了。（磨石用废，已丢弃）`],
+    ...observe(playerId) };
+}
+
 // ============ 文字指令 ============
 /**
  * 处理文字指令
@@ -3736,8 +3824,19 @@ function startCraft(playerId, craftType) {
     return { ok: false, error: `在露天做${cfg.label}不行——风吹日晒，皮会硬、线会松。先找个岩洞。` };
   }
   // requiresAxe：需背包先有一把石斧才开工（如石矛削柄）
-  if (cfg.requiresAxe && !(player.inventory || []).some(i => i.type === 'stone_axe')) {
-    return { ok: false, error: '你得先有一把称手的石斧，才削得动直木做柄。' };
+  if (cfg.requiresAxe) {
+    const axe = (player.inventory || []).find(i => i.type === 'stone_axe');
+    if (!axe) {
+      return { ok: false, error: '你得先有一把称手的石斧，才削得动直木做柄。' };
+    }
+    // 用斧即磨损；磨损过重的斧头有概率当场崩坏（耐久过低 → 制作失败）
+    axe.wear = Math.min(100, (axe.wear || 0) + 5);
+    if ((axe.wear || 0) >= 75 && Math.random() < 0.3) {
+      const idx = player.inventory.indexOf(axe);
+      player.inventory.splice(idx, 1);
+      savePlayer(player);
+      return { ok: false, error: '你抡起石斧刚劈了两下，"咔"的一声——斧头从木柄上飞了出去，摔成两半。这斧子早该修了。（石斧已毁）' };
+    }
   }
   const needOf = (k) => cfg[k + 'Need'] || 0;
   const needStr = NEED_KEYS.filter(k => needOf(k) > 0).map(k => `${needOf(k)} ${NEED_LABEL[k]}`).join('、');
@@ -3890,8 +3989,8 @@ function finishCraft(player, now, events, result) {
       // 有 product 字段（鞣皮/衣物）→ 用指定 type/kind/label；否则默认 type=craftType（石器）
       const prod = cfg.product;
       const item = prod
-        ? { type: prod.type, kind: prod.kind, label: prod.label, craftedAt: now, quality, edge: cfg.edge[quality] }
-        : { type: c.type, craftedAt: now, quality, edge: cfg.edge[quality] };
+        ? { type: prod.type, kind: prod.kind, label: prod.label, craftedAt: now, quality, edge: cfg.edge[quality], wear: 0 }
+        : { type: c.type, craftedAt: now, quality, edge: cfg.edge[quality], wear: 0 };
       player.inventory = player.inventory || [];
       player.inventory.push(item);
     }
@@ -4866,6 +4965,8 @@ function spearKillCmd(playerId, target) {
   const spearQ = player.huntRole === 'spear'
     ? ({ rough: 'fair', fair: 'fine', fine: 'fine' }[baseQ] || 'fair')
     : baseQ;
+  // 每次刺击都磨损矛头（石尖怼在兽骨上，捆扎的皮条也会松）
+  spear.wear = Math.min(100, (spear.wear || 0) + 10);
 
   // 自动选择：疲惫期先扎肌腱降体力，绝望期直接捅腋下致命
   if (target === 'auto') {
@@ -5716,6 +5817,8 @@ module.exports = {
   throwStoneCmd, intimidateCmd, sabotageTrapCmd,
   // medical group handlers（供 commands/medical.js lazy require 委托）
   examineWoundCmd, bandageWoundCmd, applyFatCmd,
+  // repair group handlers（供 commands/repair.js lazy require 委托）
+  inspectToolCmd, repairSpearCmd, regrindEdgeCmd,
   // trap 模块（供 commands/trap.js 直接调用）
   traps, trapTrigger, construction, tracking,
   bagMeatKg, meatSpace,
