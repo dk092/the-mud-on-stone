@@ -1,4 +1,4 @@
-'use strict';
+﻿'use strict';
 // —— 隔离：MUD_DATA_DIR 指向临时沙箱（必须在 require 之前设定），与真实 .data 完全隔离（AGENTS.md §3.3） ——
 const _vdFs = require('fs');
 const _vdOs = require('os');
@@ -78,8 +78,7 @@ console.log('== 4) 死后同 token 可新建全新角色，无旧 marks ==');
 const r3 = world.enterWorld(sock, { token: tok, name: '丙', role: 'member' });
 ok(r3.ok && r3.isNew && r3.player.id !== pid1, '同 token 新建成功，新角色 id 不同：' + r3.player.id);
 const p3 = world.state.players.get(r3.player.id);
-ok(Array.isArray(p3.marks.confirmed) && p3.marks.confirmed.length <= 1,
-  '新角色不继承旧 marks（confirmed 仅新点亮洞穴=' + p3.marks.confirmed.length + '）');
+ok(Array.isArray(p3.marks.confirmed) && p3.marks.confirmed.length >= 1 && p3.marks.confirmed.some(m => m.type === 'cave'), '新角色有预点亮 marks（含就近完整洞，共 ' + p3.marks.confirmed.length + ' 条）');
 
 console.log('== 5) 死因约束：自然死不受罚，恶意死亡限制重生（config.death） ==');
 const D = CONFIG.config.death;
@@ -175,3 +174,4 @@ ok(repDenied.ok === false && /反复来去/.test(repDenied.error || ''), '新建
 
 console.log(fails === 0 ? '\nDEATH IDENTITY OK' : `\n${fails} FAILED`);
 process.exit(fails === 0 ? 0 : 1);
+

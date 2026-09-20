@@ -99,6 +99,24 @@ app.get('/api/seed', (_req, res) => {
   res.json({ ok: true, playerId: world.SEED_PLAYER_ID, name: '燧' });
 });
 
+// 地图元数据（前端启动时一次拉全：世界尺寸、所有洞、区域、地标）
+app.get('/api/map-meta', (_req, res) => {
+  const regions = world.state.regions.map(r => ({ id: r.id, name: r.name, tag: r.tag, x: r.x, y: r.y, width: r.width, height: r.height, color: r.color }));
+  const shelters = world.state.shelters.map(s => ({
+    id: s.id, name: s.name,
+    x: s.x, y: s.y, width: s.width, height: s.height,
+    isPrimary: !!s.isPrimary, halfBuilt: !!s.halfBuilt,
+    noWind: !!s.env.noWind, hasHearth: !!s.env.hasHearth,
+    desc: s.desc, fragment: s.fragment
+  }));
+  const landmarks = world.state.landmarks.map(l => ({ id: l.id, name: l.name, x: l.x, y: l.y }));
+  res.json({
+    ok: true,
+    world: { width: world.WORLD_W, height: world.WORLD_H },
+    regions, shelters, landmarks
+  });
+});
+
 // ============ Socket：纯文字指令交互 ============
 // socket.data.playerId 绑定角色；一个连接 = 一个玩家角色
 io.on('connection', (socket) => {
@@ -201,7 +219,7 @@ io.on('connection', (socket) => {
     }
 
     if (result.report) socket.emit('world:report', { ...result.report, life: result.life, marks: result.marks, shelter: world.getShelter() });
-    if (result.help) socket.emit('world:help', result.help);
+    if (result.help) socket.emit('world:help', { text: result.help, menu: result.menu || null });
     if (result.message) { socket.emit('world:message', { text: result.message }); world.appendLog(playerId, 'online', result.message); }
     if (result.action === 'scout') {
       socket.emit('world:scout', { title: result.title, lines: result.lines });

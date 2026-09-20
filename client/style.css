@@ -1142,3 +1142,100 @@ select {
 @media (max-width: 640px) {
   .mini-map { width: 150px; right: 8px; bottom: 8px; }
 }
+
+/* === 相机化大地图 === */
+.map-modal {
+  width: min(1200px, 96vw);
+  max-width: 96vw;
+  max-height: 94vh;
+}
+.map-canvas-holder {
+  cursor: grab;
+  user-select: none;
+  overflow: hidden;
+  background: #0a0807;
+  border-radius: 4px;
+  border: 1px solid #5A4F3E;
+}
+.map-canvas-holder:active { cursor: grabbing; }
+.map-canvas-holder canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  background: #15120e;
+  border: none;
+  border-radius: 0;
+}
+
+/* === help 折叠菜单 === */
+.help-menu {
+  font-family: 'Segoe UI', system-ui, sans-serif;
+  font-size: 13px;
+  color: #d4c8b6;
+  margin: 4px 0;
+}
+.help-menu-title {
+  font-weight: 600;
+  font-size: 14px;
+  margin-bottom: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid #3a322a;
+  color: #E8B860;
+}
+.help-group {
+  border: 1px solid #3a322a;
+  border-radius: 4px;
+  margin-bottom: 6px;
+  background: #1e1a16;
+}
+.help-group > summary {
+  cursor: pointer;
+  padding: 8px 12px;
+  font-weight: 600;
+  color: #B89770;
+  user-select: none;
+  font-size: 13px;
+}
+.help-group[open] > summary {
+  border-bottom: 1px solid #3a322a;
+  color: #E8B860;
+  background: rgba(232, 184, 96, 0.06);
+}
+.help-cmd {
+  display: flex;
+  gap: 10px;
+  padding: 5px 12px;
+  border-bottom: 1px solid #2a241e;
+}
+.help-cmd:last-child { border-bottom: none; }
+.help-keys {
+  flex-shrink: 0;
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+.help-cmd kbd {
+  background: #2a241e;
+  border: 1px solid #5A4F3E;
+  border-radius: 3px;
+  padding: 1px 6px;
+  font-family: inherit;
+  font-size: 11px;
+  color: #E8B860;
+  white-space: nowrap;
+}
+.help-desc {
+  color: #a89882;
+  line-height: 1.4;
+}
+
+/* === 地图提示 === */
+.map-tip {
+  position: absolute;
+  bottom: 8px;
+  right: 12px;
+  font-size: 11px;
+  color: #5a4f3e;
+  font-family: sans-serif;
+  pointer-events: none;
+}

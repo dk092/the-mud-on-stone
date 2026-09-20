@@ -313,22 +313,62 @@ function angleToDirection(angle) {
 }
 
 /**
- * 生成随机落地位置（排除岩洞区域）
+ * 生成随机落地位置
+ * @param {number} mapW
+ * @param {number} mapH
+ * @param {Object|null} caveArea - 旧兼容（单洞矩形），传 null 表示无禁入
+ * @param {Object} [opts]
+ * @param {Array} [opts.anchors] - 锚点数组 [{x,y}]，若提供则在锚点中随机选一个作为中心
+ * @param {number} [opts.radius] - 在锚点附近 radius px 范围内随机（默认 200）
+ * @param {Array} [opts.excludeRects] - 禁入矩形列表 [{x,y,width,height}]
  */
-function randomSpawnPosition(mapW, mapH, caveArea) {
+function randomSpawnPosition(mapW, mapH, caveArea, opts) {
+  opts = opts || {};
   let x, y;
-  let attempts = 0;
-  do {
-    x = Math.floor(20 + Math.random() * (mapW - 40));
-    y = Math.floor(20 + Math.random() * (mapH - 40));
-    attempts++;
-  } while (
-    caveArea &&
-    x >= caveArea.x && x <= caveArea.x + caveArea.width &&
-    y >= caveArea.y && y <= caveArea.y + caveArea.height &&
-    attempts < 50
-  );
+  const excludeRects = opts.excludeRects || (caveArea ? [caveArea] : []);
+
+  if (opts.anchors && opts.anchors.length > 0) {
+    // 锚点模式：在锚点附近 radius px 内随机
+    // 安全钳制（防 Math.random=1 之类的确定性注入导致越界）
+    const idx = Math.min(opts.anchors.length - 1, Math.floor(Math.random() * opts.anchors.length));
+    const anchor = opts.anchors[idx] || opts.anchors[0];
+    if (!anchor) {
+      // 极端兜底：anchor 异常 → 退回全局随机
+      let attempts = 0;
+      do {
+        x = Math.floor(20 + Math.random() * (mapW - 40));
+        y = Math.floor(20 + Math.random() * (mapH - 40));
+        attempts++;
+      } while (inAnyRect(x, y, excludeRects) && attempts < 50);
+      return { x, y };
+    }
+    const radius = opts.radius || 200;
+    let attempts = 0;
+    do {
+      const angle = Math.random() * Math.PI * 2;
+      const r = Math.random() * radius;
+      x = Math.floor(anchor.x + Math.cos(angle) * r);
+      y = Math.floor(anchor.y + Math.sin(angle) * r);
+      x = Math.max(20, Math.min(mapW - 20, x));
+      y = Math.max(20, Math.min(mapH - 20, y));
+      attempts++;
+    } while (inAnyRect(x, y, excludeRects) && attempts < 50);
+  } else {
+    let attempts = 0;
+    do {
+      x = Math.floor(20 + Math.random() * (mapW - 40));
+      y = Math.floor(20 + Math.random() * (mapH - 40));
+      attempts++;
+    } while (inAnyRect(x, y, excludeRects) && attempts < 50);
+  }
   return { x, y };
+}
+
+function inAnyRect(x, y, rects) {
+  for (const r of rects || []) {
+    if (x >= r.x && x <= r.x + r.width && y >= r.y && y <= r.y + r.height) return true;
+  }
+  return false;
 }
 
 /**

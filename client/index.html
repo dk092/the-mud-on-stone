@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
@@ -140,7 +140,7 @@
     <span class="roster-count" id="roster-count">同行族人 0</span>
   </div>
   <!-- canvas 藏在隐藏容器中，展开时移入遮罩 -->
-  <div id="canvas-hidden" hidden><canvas id="canvas" width="800" height="500"></canvas></div>
+  <div id="canvas-hidden" hidden><canvas id="canvas"></canvas></canvas></div>
 
   <!-- 展开的大地图遮罩（Esc / 点击空白关闭） -->
   <div class="map-overlay" id="map-overlay" hidden>
@@ -149,7 +149,7 @@
         <h3>岩壁刻痕 · 你的经验地图</h3>
         <span class="hint">唯有你亲手记录的发现，才会留在这里（Esc 关闭）</span>
       </div>
-      <div id="map-canvas-holder" class="map-canvas-holder"></div>
+      <div id="map-canvas-holder" class="map-canvas-holder"></div>`n      <div class="map-tip">🖱 滚轮缩放 · 拖拽平移 · M 定位到我 · F 全图 · Esc 关闭</div>
       <div class="map-legend">
         <span><i class="dot dot-self"></i>你</span>
         <span><i class="dot dot-confirmed"></i>已确认</span>
@@ -174,3 +174,5 @@
   <script src="app.js"></script>
 </body>
 </html>
+
+

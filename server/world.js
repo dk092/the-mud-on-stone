@@ -862,11 +862,62 @@ function enterWorld(socket, { playerId, name, role, token } = {}) {
         return { ok: false, error: rebirthRestrictionText(rs.reason) };
       }
     }
-    // 新角色：独立从其他部落出来探索，随机落在野外
+    // 新角色：在半成品洞（离群者的初始锚点）附近随机出生
+    // 排除所有完整洞的矩形（出生不在完整洞里）
     isNew = true;
-    const spawn = explore.randomSpawnPosition(WORLD_W, WORLD_H, null);
+    const halfBuiltCenters = state.shelters
+      .filter(s => s.halfBuilt)
+      .map(s => ({ x: s.x + s.width / 2, y: s.y + s.height / 2, shelter: s }));
+    const fullShelters = state.shelters.filter(s => !s.halfBuilt);
+    const excludeRects = fullShelters.map(s => ({ x: s.x, y: s.y, width: s.width, height: s.height }));
+    // 若无半成品洞（老地图兼容），则退回在所有完整洞外随机
+    const spawnOpts = halfBuiltCenters.length > 0
+      ? { anchors: halfBuiltCenters, radius: 250, excludeRects }
+      : { excludeRects };
+    const spawn = explore.randomSpawnPosition(WORLD_W, WORLD_H, null, spawnOpts);
     const finalName = globalDedupeName((name || '无名族人').trim().slice(0, 20));
-    const caveRes = state.resources.find(r => r.subtype === 'cave');
+
+    // 预点亮 marks：就近完整洞 + 起点 200px 内的资源 + 300px 内的地标
+    const initialConfirmed = [];
+    const nearShelter = nearestShelter(spawn.x, spawn.y).shelter;
+    if (nearShelter) {
+      initialConfirmed.push({
+        id: nearShelter.id, type: 'cave', x: nearShelter.x, y: nearShelter.y,
+        name: nearShelter.name, foodState: null, recordedAt: Date.now()
+      });
+    }
+    // 再把玩家出生点附近的完整洞也加进去（避免只有一个）
+    for (const sh of fullShelters) {
+      if (sh === nearShelter) continue;
+      if (explore.distancePx(spawn.x, spawn.y, sh.x + sh.width / 2, sh.y + sh.height / 2) < 400) {
+        initialConfirmed.push({
+          id: sh.id, type: 'cave', x: sh.x, y: sh.y,
+          name: sh.name, foodState: null, recordedAt: Date.now()
+        });
+      }
+    }
+    // 起点 200px 内的资源（泉水/浆果/燧石/枯木/鱼汛）→ 自动标记
+    const NEAR_RADIUS = 200;
+    for (const r of state.resources) {
+      if (!['spring', 'berry', 'flint', 'wood', 'fish'].includes(r.subtype)) continue;
+      const d = explore.distancePx(spawn.x, spawn.y, r.x, r.y);
+      if (d < NEAR_RADIUS) {
+        initialConfirmed.push({
+          id: r.id, type: r.subtype, x: r.x, y: r.y,
+          name: r.name, foodState: r.lifeCycle?.state || null, recordedAt: Date.now()
+        });
+      }
+    }
+    // 起点 300px 内的命名地标
+    for (const lm of state.landmarks) {
+      if (explore.distancePx(spawn.x, spawn.y, lm.x, lm.y) < 300) {
+        initialConfirmed.push({
+          id: lm.id, type: 'landmark', x: lm.x, y: lm.y,
+          name: lm.name, foodState: null, recordedAt: Date.now()
+        });
+      }
+    }
+
     player = {
       id: generatePlayerId(),
       name: finalName,
@@ -874,9 +925,9 @@ function enterWorld(socket, { playerId, name, role, token } = {}) {
       x: spawn.x, y: spawn.y,
       life: life.createLifeState({ startAgeMs: randomSpawnAgeMs() }),
       marks: {
-        confirmed: caveRes ? [{ id: caveRes.id, type: 'cave', x: caveRes.x, y: caveRes.y, name: caveRes.name, foodState: null, recordedAt: Date.now() }] : [],
+        confirmed: initialConfirmed,
         suspected: [],
-        path: []
+        path: [{ x: spawn.x, y: spawn.y }]
       },
       pendingConfirm: null,
       task: null,
@@ -1161,7 +1212,16 @@ function command(playerId, text) {
     return { ok: true, action: 'report', ...observe(playerId) };
   }
   if (raw === '帮助' || raw === 'help' || raw === '指令') {
-    return { ok: true, action: 'help', help: HELP_TEXT };
+    return { ok: true, action: 'help', help: HELP_TEXT, menu: HELP_MENU };
+  }
+  if (raw === '跳过引导' || raw === '跳过新手' || raw === '跳过教程') {
+    const p = state.players.get(playerId);
+    if (p && p.tutorial && !p.tutorial.finished) {
+      p.tutorial.finished = true;
+      savePlayer(p);
+      return { ok: true, action: 'skip_tutorial', text: '好，跳过引导。\n荒原不会等你准备好，但你已经站在了它的边缘——自己摸索吧。', ...observe(playerId) };
+    }
+    return { ok: true, action: 'skip_tutorial', text: '你已经跳过或完成过引导了。', ...observe(playerId) };
   }
   if (raw === '采集') return harvest(playerId);
   if (raw === '饮水') return drink(playerId);
@@ -1413,6 +1473,7 @@ function command(playerId, text) {
   return { ok: true, action: 'move', ...observe(playerId) };
 }
 
+// 结构化命令菜单：前端可以渲染成分组折叠面板；也保留纯文本 fallback
 const HELP_TEXT = [
   '【可用指令】',
   '观察 —— 查看周围的地形、水源、食物、足迹（夜间视野收窄，篝火旁变远）',
@@ -1495,6 +1556,124 @@ const HELP_TEXT = [
   '帮助 —— 显示本指南',
   '提示：食物有荣枯周期，兽群会迁徙，入夜后有洞狼；你不记录，世界不会替你记住。'
 ].join('\n');
+
+// 结构化命令菜单（前端渲染成折叠分组）
+const HELP_MENU = [
+  {
+    group: '🧭 探索 · 观察世界',
+    commands: [
+      { keys: ['观察', '查看周围', 'look'], desc: '查看周围的地形、水源、食物、足迹（夜间视野收窄，篝火旁变远）' },
+      { keys: ['记录'], desc: '把附近发现永久刻入你的经验地图' },
+      { keys: ['生命状态', '状态'], desc: '看看自己现在饿不饿、累不累、冷不冷' },
+      { keys: ['踏勘', '勘察'], desc: '查看脚下地形土层（追踪者给原始观测，族人给结论）' },
+      { keys: ['瞭望', '瞭望东'], desc: '登高远望指定方向，夜间效果差' },
+      { keys: ['探查水源'], desc: '按方向探水，追踪者给原始观测' },
+      { keys: ['勘探'], desc: '追出附近哪片缓坡黏地能挖阱、旁边有燧石/枯木/水' }
+    ]
+  },
+  {
+    group: '🐾 狩猎 · 侦查前置',
+    commands: [
+      { keys: ['观察兽迹', '看足迹'], desc: '辨认蹄印的物种、新旧、方向' },
+      { keys: ['勘察兽道'], desc: '连续多昼夜察看象群饮水兽道，确认转弯处' },
+      { keys: ['感知风向'], desc: '查看风向与气味传播，靠近猎物别顺风' },
+      { keys: ['潜行'], desc: '压低身形移动，降低被发现概率（耗体力）' },
+      { keys: ['跟踪象群'], desc: '长时间潜行尾随（数小时，耗饱腹与体力）' },
+      { keys: ['停止跟踪'], desc: '结束尾随' }
+    ]
+  },
+  {
+    group: '🎯 狩猎 · 交锋',
+    commands: [
+      { keys: ['呐喊', '吼叫'], desc: '大声吼叫惊赶兽群（单人弱，多人齐喊强，全族都听得见）' },
+      { keys: ['投放滚石'], desc: '拉绳放石，轰隆隆巨响惊赶兽群' },
+      { keys: ['退开', '后退', '慢慢退'], desc: '象群冲你叫时侧身缓退（最稳当）' },
+      { keys: ['站住', '别动', '迎着它'], desc: '站定大吼赌它只是吓唬（佯攻多半收场）' },
+      { keys: ['快跑', '跑', '逃'], desc: '转身就跑（背对它等于认输，多半会追上来）' },
+      { keys: ['刺腹', '扎肌腱', '捅腋下'], desc: '用石矛刺杀被困巨兽（部位不同风险各异）' },
+      { keys: ['刺杀', '收尾'], desc: '自动选最优部位给困兽最后一击' },
+      { keys: ['查看陷坑'], desc: '靠近陷坑看坑里的巨兽（愤怒期靠太近会被甩伤）' }
+    ]
+  },
+  {
+    group: '🔨 手工 · 采集',
+    commands: [
+      { keys: ['捡鹅卵石'], desc: '到河边浅滩捡锤石（取之不尽）' },
+      { keys: ['敲燧石'], desc: '到岩壁敲燧石，打石刃用（露头有限）' },
+      { keys: ['削木柄', '取木柄', '捡枯枝'], desc: '到枯木丛折一根顺直枝干做矛柄' },
+      { keys: ['搓皮绳'], desc: '消耗背包里一份兽肉，搓成细皮绳（绑石矛用）' },
+      { keys: ['制作石斧'], desc: '2卵石 + 3燧石，打制约半天（托管等待）' },
+      { keys: ['制作石矛'], desc: '2燧石 + 1直木柄 + 1皮绳（需先有石斧），制约四五个时辰' },
+      { keys: ['造拖架'], desc: '两根削直长杆 + 皮绳捆成 A 字框（需石斧，约两个半时辰）' }
+    ]
+  },
+  {
+    group: '⛺ 陷阱 · 大型工序',
+    commands: [
+      { keys: ['踏勘挖坑地'], desc: '在平缓荒地选猎象陷坑的坑址（单人挖极慢，跨日）' },
+      { keys: ['开始挖坑'], desc: '大型陷坑工序链：运土出坑→插尖桩→伪装→验收' },
+      { keys: ['看坡设阱'], desc: '选小型落石陷阱（deadfall）的位置' },
+      { keys: ['搭石台'], desc: '小型落石陷阱工序链：削肘节→绑绊线→压发条→试机关' },
+      { keys: ['察坡备滚石'], desc: '在陡坡上位选猎象滚石的位置' },
+      { keys: ['搬石上坡'], desc: '猎象滚石工序链：搭支台→设触发绳→验收' },
+      { keys: ['托管 建陷阱'], desc: '自动把剩余陷阱工序一道接一道做完' },
+      { keys: ['停建陷阱'], desc: '放下手头没干完的施工' }
+    ]
+  },
+  {
+    group: '🔥 火 · 熏制 · 冬储',
+    commands: [
+      { keys: ['生火', '点火'], desc: '在脚下点一堆火塘（耗一根枯木）' },
+      { keys: ['添柴'], desc: '往最近的火塘/熏房灶膛里添枯木（不加数字就添一根）' },
+      { keys: ['挖熏沟'], desc: '熏沟工序链：定沟址→掘沟→砌石膛→架横杆→验沟（需紧邻火塘）' },
+      { keys: ['建熏房'], desc: '熏房工序链：定房址→立柱→编墙→抹泥封顶→架熏杆→验房（需近岩洞背风）' },
+      { keys: ['熏肉', '风干'], desc: '把鲜肉熏成肉干（约六个时辰，可托管）' },
+      { keys: ['存窖', '存入粮仓'], desc: '把吃食存进近旁储藏点（岩洞公共仓/冻窖）' },
+      { keys: ['取粮', '取窖'], desc: '从近旁储藏点取吃食（先取最早存下的）' },
+      { keys: ['盘点', '查看粮仓'], desc: '看近旁储藏点存着什么、窖口是否结霜' }
+    ]
+  },
+  {
+    group: '🍖 生存 · 吃喝补给',
+    commands: [
+      { keys: ['采集'], desc: '采食附近成熟浆果' },
+      { keys: ['捕鱼'], desc: '在河湾/暖水潭捕鱼（鱼群受惊后会散去）' },
+      { keys: ['搜索', '搜索灌木'], desc: '碰碰雪兔或獾的运气（有概率扑空）' },
+      { keys: ['饮水'], desc: '饮用附近泉眼的水' },
+      { keys: ['吃肉', '吃野果', '进食'], desc: '从背包里取出一份吃了' },
+      { keys: ['背包', '行囊'], desc: '查看腰间别着什么、怀里揣着几份肉和野果' }
+    ]
+  },
+  {
+    group: '🚶 移动 · 赶路',
+    commands: [
+      { keys: ['向东 走 1小时'], desc: '按真实速度自动赶路：方向（东/南/西/北/东南等）+ 时长（分钟/小时/天）' },
+      { keys: ['托管 目的 找水'], desc: '托管加目的：路上顺便找水/找吃/找兽群' },
+      { keys: ['停止', '取消'], desc: '取消正在进行的托管行动' }
+    ]
+  },
+  {
+    group: '👥 协作 · 围猎组织',
+    commands: [
+      { keys: ['说 xxx'], desc: '对所有在线族人说话；你提到的地名，别人只当道听途说' },
+      { keys: ['分工 滚石组'], desc: '自报在围猎里干什么（滚石/警戒/刺击/休息）' },
+      { keys: ['分工 退出'], desc: '从围猎活计里退出来' },
+      { keys: ['队伍', '分工情况'], desc: '看看现场有谁、各自领了什么活' },
+      { keys: ['造拖架'], desc: '两根削直长杆 + 皮绳捆成 A 字框（需石斧）' },
+      { keys: ['上架 5份'], desc: '从近旁尸体上割肉直接码上皮兜' },
+      { keys: ['卸下', '下货'], desc: '把架上的货卸进近旁仓（窖）' },
+      { keys: ['拉起', '挂肩索'], desc: '把脚边撂着的拖架挂上肩拖着走（更慢、更费体力）' },
+      { keys: ['查看拖架'], desc: '看架上载了多少、杆子吃不吃得住' }
+    ]
+  },
+  {
+    group: '⚙️ 其他',
+    commands: [
+      { keys: ['帮助', 'help', '指令'], desc: '显示本指南' },
+      { keys: ['跳过引导'], desc: '如果你不想看新手引导了，直接跳过开始玩' }
+    ]
+  }
+];
 
 function clamp(v, min, max) { return Math.max(min, Math.min(max, v)); }
 
@@ -4504,7 +4683,8 @@ function tickDecay(now = Date.now()) {
 module.exports = {
   init,
   state,
-  WORLD_W, WORLD_H,
+  get WORLD_W() { return WORLD_W; },
+  get WORLD_H() { return WORLD_H; },
   getShelter: () => state.shelter,
   getShelters: () => state.shelters.filter(s => !s.halfBuilt),
   getHalfBuiltShelters: () => state.shelters.filter(s => s.halfBuilt),

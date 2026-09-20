@@ -1,4 +1,4 @@
-// app.js - 石上泥痕 客户端（纯文字 MUD + 经验地图）
+﻿// app.js - 石上泥痕 客户端（纯文字 MUD + 经验地图）
 // 一切交互通过文字指令；Canvas 仅显示玩家自己记录过的地标，未探索皆为黑暗
 
 let socket = null;
@@ -58,6 +58,107 @@ const els = {
   logOffline: $('log-offline')
 };
 const ctx = els.canvas.getContext('2d');
+
+// ============ 世界元数据（启动时从 /api/map-meta 拉取） ============
+const worldMeta = { width: 800, height: 496, regions: [], shelters: [], landmarks: [] };
+
+// ============ 相机系统：大地图可平移/缩放/定位到我 ============
+const camera = {
+  x: 0, y: 0,       // 世界坐标的左上角
+  scale: 1,          // 缩放倍率（0.3x ~ 2x）
+  minScale: 0.3,
+  maxScale: 2.0,
+  dragging: false,
+  dragStartX: 0,
+  dragStartY: 0,
+  dragStartCamX: 0,
+  dragStartCamY: 0,
+  // 把世界坐标转屏幕坐标（相机已应用 translate/scale 时直接就是 ctx 坐标）
+  apply() {
+    ctx.save();
+    ctx.scale(this.scale, this.scale);
+    ctx.translate(-this.x, -this.y);
+  },
+  restore() { ctx.restore(); },
+  // 以 (sx, sy) 屏幕点为中心，放大/缩小到 newScale
+  zoomAt(sx, sy, newScale) {
+    newScale = Math.max(this.minScale, Math.min(this.maxScale, newScale));
+    const wx = this.x + sx / this.scale; // 旧中心对应的世界 x
+    const wy = this.y + sy / this.scale;
+    this.scale = newScale;
+    this.x = wx - sx / newScale;
+    this.y = wy - sy / newScale;
+    this.clamp();
+  },
+  // 确保相机不超出地图边界（缩得够小时才能看到全图，缩得大时边界对齐）
+  clamp() {
+    const holder = els.mapCanvasHolder;
+    if (!holder) return;
+    const vw = holder.clientWidth, vh = holder.clientHeight;
+    const worldW = worldMeta.width, worldH = worldMeta.height;
+    // 缩得够小：全图都能装下时，居中
+    const shownW = vw / this.scale, shownH = vh / this.scale;
+    if (shownW >= worldW) {
+      this.x = (worldW - shownW) / 2;
+    } else {
+      this.x = Math.max(0, Math.min(worldW - shownW, this.x));
+    }
+    if (shownH >= worldH) {
+      this.y = (worldH - shownH) / 2;
+    } else {
+      this.y = Math.max(0, Math.min(worldH - shownH, this.y));
+    }
+  },
+  // 定位到 me（居中且缩放到合适倍率）
+  focusOnMe() {
+    const holder = els.mapCanvasHolder;
+    if (!holder || !me) return;
+    const vw = holder.clientWidth, vh = holder.clientHeight;
+    // 自动选一个让视角覆盖玩家周围 600px 范围的 scale
+    const targetWorldPx = 600;
+    const scaleW = vw / targetWorldPx;
+    const scaleH = vh / targetWorldPx;
+    this.scale = Math.max(this.minScale, Math.min(this.maxScale, Math.min(scaleW, scaleH)));
+    const shownW = vw / this.scale, shownH = vh / this.scale;
+    this.x = me.x - shownW / 2;
+    this.y = me.y - shownH / 2;
+    this.clamp();
+  },
+  // 全图视图
+  focusAll() {
+    const holder = els.mapCanvasHolder;
+    if (!holder) return;
+    const vw = holder.clientWidth, vh = holder.clientHeight;
+    this.scale = Math.max(this.minScale, Math.min(this.maxScale, Math.min(vw / worldMeta.width, vh / worldMeta.height) * 0.9));
+    const shownW = vw / this.scale, shownH = vh / this.scale;
+    this.x = (worldMeta.width - shownW) / 2;
+    this.y = (worldMeta.height - shownH) / 2;
+    this.clamp();
+  }
+};
+
+// ============ 地图元数据加载（启动时一次拉全） ============
+async function loadMapMeta() {
+  try {
+    const res = await fetch('/api/map-meta');
+    const data = await res.json();
+    if (!data.ok) return;
+    worldMeta.width = data.world.width;
+    worldMeta.height = data.world.height;
+    worldMeta.regions = data.regions;
+    worldMeta.shelters = data.shelters;
+    worldMeta.landmarks = data.landmarks;
+    // 设置 canvas 实际像素尺寸 = 世界尺寸（这样所有坐标都是 1:1 的）
+    els.canvas.width = worldMeta.width;
+    els.canvas.height = worldMeta.height;
+    console.log(`[map] 已加载 ${worldMeta.width}×${worldMeta.height} / 洞穴 ${worldMeta.shelters.length} / 地标 ${worldMeta.landmarks.length}`);
+  } catch (e) {
+    console.warn('[map] 地图元数据加载失败，使用默认尺寸', e.message);
+    els.canvas.width = worldMeta.width;
+    els.canvas.height = worldMeta.height;
+  }
+}
+loadMapMeta();
 
 // ============ 工具 ============
 function esc(s) {
@@ -121,38 +222,58 @@ const Faded_STATES = new Set(['eaten', 'rotten', 'depleted', 'scared']); // 采�
 
 function drawMap() {
   if (!ctx) return;
-  // 黑暗底色：未探索的世界不可见（决策 10：不暴露真实地形）
+  // 黑暗底色：全地图尺寸
   ctx.fillStyle = '#15120e';
-  ctx.fillRect(0, 0, 800, 500);
-  // 岩壁纹理（暗纹）
+  ctx.fillRect(0, 0, worldMeta.width, worldMeta.height);
+
+  // 区域底色（四带梯度，很淡的差异）
+  for (const r of worldMeta.regions) {
+    ctx.fillStyle = r.color || '#241f1b';
+    ctx.globalAlpha = 0.5;
+    ctx.fillRect(r.x, r.y, r.width, r.height);
+  }
+  ctx.globalAlpha = 1;
+
+  // 岩壁纹理（暗纹，和地图尺寸成比例）
   ctx.strokeStyle = 'rgba(120, 96, 66, 0.06)';
-  for (let i = 0; i < 12; i++) {
+  const ridgeCount = Math.max(12, Math.floor(worldMeta.height / 45));
+  for (let i = 0; i < ridgeCount; i++) {
     ctx.beginPath();
     ctx.moveTo(0, i * 45 + 10);
-    ctx.bezierCurveTo(200, i * 45 - 8, 500, i * 45 + 14, 800, i * 45 + 4);
+    ctx.bezierCurveTo(worldMeta.width * 0.25, i * 45 - 8, worldMeta.width * 0.65, i * 45 + 14, worldMeta.width, i * 45 + 4);
     ctx.stroke();
   }
 
-  // 洞穴庇护区（家族之家）：默认可见锚点，不依赖探索
-  if (me && me.shelter) {
-    const sh = me.shelter;
-    ctx.fillStyle = 'rgba(200, 118, 62, 0.16)';
+  // ===== 所有岩洞（从服务器拉的 shelters） =====
+  for (const sh of worldMeta.shelters) {
+    const isHalf = sh.halfBuilt;
+    const isPrimary = sh.isPrimary;
+    // 完整洞：橙色；半成品：灰色
+    ctx.fillStyle = isHalf ? 'rgba(120, 100, 80, 0.2)'
+                          : 'rgba(200, 118, 62, 0.16)';
     ctx.fillRect(sh.x, sh.y, sh.width, sh.height);
-    ctx.strokeStyle = 'rgba(200, 118, 62, 0.55)';
-    ctx.setLineDash([6, 4]);
-    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = isHalf ? 'rgba(120, 100, 80, 0.6)'
+                            : (isPrimary ? 'rgba(200, 118, 62, 0.8)' : 'rgba(200, 118, 62, 0.55)');
+    ctx.setLineDash(isHalf ? [3, 3] : [6, 4]);
+    ctx.lineWidth = isPrimary ? 2 : 1.5;
     ctx.strokeRect(sh.x, sh.y, sh.width, sh.height);
     ctx.setLineDash([]);
-    ctx.fillStyle = 'rgba(232, 184, 96, 0.95)';
-    ctx.font = 'bold 11px serif';
+    ctx.fillStyle = isHalf ? 'rgba(160, 140, 110, 0.8)'
+                          : (isPrimary ? 'rgba(232, 184, 96, 0.95)' : 'rgba(232, 184, 96, 0.75)');
+    ctx.font = 'bold 10px serif';
     ctx.textAlign = 'center';
-    ctx.fillText(sh.name + '·族群之家', sh.x + sh.width / 2, sh.y + sh.height / 2);
+    const label = isHalf ? sh.name + '·半成品'
+                        : (isPrimary ? sh.name + '·族群之家' : sh.name);
+    ctx.fillText(label, sh.x + sh.width / 2, sh.y + sh.height / 2);
   }
 
-  if (!me || !me.marks) return;
+  // ===== 玩家自己的 shelter（从 report 来的主洞别名）=====
+  // world:report 里的 shelter 字段只给主洞，已经在 shelters 里了，不用额外画
+
+  if (!me || !me.marks) { camera.restore && camera.restore(); return; }
   const marks = me.marks;
 
-  // 已探索区域：确认过的地标周围一层半透明光晕（决策 10：已探索区域半透明显示）
+  // 已探索区域：确认过的地标周围一层半透明光晕
   for (const m of (marks.confirmed || [])) {
     const x = m.x + 8, y = m.y + 8;
     const grad = ctx.createRadialGradient(x, y, 4, x, y, 34);
@@ -216,7 +337,6 @@ function drawMap() {
     const x = m.x + 8, y = m.y + 8;
     const faded = m.type !== 'landmark' && m.type !== 'cave' && Faded_STATES.has(m.foodState);
     if (m.type === 'landmark') {
-      // 命名地标：三角山形
       ctx.fillStyle = '#B89770';
       ctx.beginPath();
       ctx.moveTo(x, y - 8);
@@ -225,7 +345,6 @@ function drawMap() {
       ctx.closePath();
       ctx.fill();
     } else if (faded) {
-      // 记忆褪色：灰标 + "此处已空"
       ctx.fillStyle = '#5C5448';
       ctx.beginPath();
       ctx.arc(x, y, 6, 0, Math.PI * 2);
@@ -249,7 +368,6 @@ function drawMap() {
       : m.type === 'landmark' ? '▲'
       : '●';
     ctx.fillText(label, x, y + 3);
-    // 名字（亲历才显示全名）
     ctx.fillStyle = faded ? 'rgba(92, 84, 72, 0.8)' : (m.type === 'landmark' ? 'rgba(184, 151, 112, 0.9)' : 'rgba(232, 184, 96, 0.75)');
     ctx.font = '10px serif';
     ctx.fillText(m.name || '', x, y - 12);
@@ -270,6 +388,11 @@ function drawMap() {
   ctx.beginPath();
   ctx.arc(me.x, me.y, 11, 0, Math.PI * 2);
   ctx.stroke();
+  // 方向指示
+  ctx.fillStyle = 'rgba(200, 118, 62, 0.7)';
+  ctx.font = 'bold 10px serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('●你', me.x, me.y - 14);
 }
 
 // ============ 大地图展开 / 关闭 ============
@@ -277,13 +400,16 @@ function drawMap() {
 function openMap() {
   if (els.mapOverlay.hidden === false) return;
   els.mapOverlay.hidden = false;
-  els.mapCanvasHolder.appendChild(els.canvas);   // 从隐藏容器移到大图
-  drawMap();
+  els.mapCanvasHolder.appendChild(els.canvas);
+  // 刚展开时：如果有 me 就定位到我；否则全图视图
+  if (me && me.x) camera.focusOnMe();
+  else camera.focusAll();
+  drawMapWithCamera();
 }
 function closeMap() {
   if (els.mapOverlay.hidden) return;
   els.mapOverlay.hidden = true;
-  els.canvasHidden.appendChild(els.canvas);     // 移回隐藏容器
+  els.canvasHidden.appendChild(els.canvas);
 }
 function toggleMap() {
   if (els.mapOverlay.hidden) openMap(); else closeMap();
@@ -292,12 +418,194 @@ els.mapBtn.addEventListener('click', openMap);
 els.mapOverlay.addEventListener('click', (e) => {
   if (e.target === els.mapOverlay) closeMap();
 });
+
+// ============ 地图相机事件（滚轮缩放 / 拖拽平移 / M 再按定位到我 / F 全图）============
+els.mapCanvasHolder?.addEventListener('wheel', (e) => {
+  if (els.mapOverlay.hidden) return;
+  e.preventDefault();
+  const rect = els.mapCanvasHolder.getBoundingClientRect();
+  const sx = e.clientX - rect.left;
+  const sy = e.clientY - rect.top;
+  const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
+  camera.zoomAt(sx, sy, camera.scale * factor);
+  drawMapWithCamera();
+}, { passive: false });
+
+els.mapCanvasHolder?.addEventListener('mousedown', (e) => {
+  if (els.mapOverlay.hidden) return;
+  camera.dragging = true;
+  camera.dragStartX = e.clientX;
+  camera.dragStartY = e.clientY;
+  camera.dragStartCamX = camera.x;
+  camera.dragStartCamY = camera.y;
+});
+window.addEventListener('mousemove', (e) => {
+  if (!camera.dragging) return;
+  const dx = e.clientX - camera.dragStartX;
+  const dy = e.clientY - camera.dragStartY;
+  camera.x = camera.dragStartCamX - dx / camera.scale;
+  camera.y = camera.dragStartCamY - dy / camera.scale;
+  camera.clamp();
+  drawMapWithCamera();
+});
+window.addEventListener('mouseup', () => { camera.dragging = false; });
+
+// 绘制时应用相机变换（保存/恢复避免影响文字样式等）
+function drawMapWithCamera() {
+  if (els.mapOverlay.hidden) return;
+  const holder = els.mapCanvasHolder;
+  if (!holder) return;
+  // Canvas 像素尺寸保持不变（= world 尺寸）；显示尺寸由 CSS 控制
+  // 应用相机：用 ctx.setTransform 统一处理 translate + scale
+  ctx.save();
+  ctx.setTransform(camera.scale, 0, 0, camera.scale, -camera.x * camera.scale, -camera.y * camera.scale);
+  // 现在 ctx 坐标就是世界坐标
+  const oldFaded = Faded_STATES; // 保留引用
+  // 黑暗底色（整个世界）
+  ctx.fillStyle = '#15120e';
+  ctx.fillRect(0, 0, worldMeta.width, worldMeta.height);
+
+  // 区域底色（四带梯度）
+  for (const r of worldMeta.regions) {
+    ctx.fillStyle = r.color || '#241f1b';
+    ctx.globalAlpha = 0.5;
+    ctx.fillRect(r.x, r.y, r.width, r.height);
+  }
+  ctx.globalAlpha = 1;
+
+  // 岩壁纹理
+  ctx.strokeStyle = 'rgba(120, 96, 66, 0.06)';
+  const ridgeCount = Math.max(12, Math.floor(worldMeta.height / 45));
+  for (let i = 0; i < ridgeCount; i++) {
+    ctx.beginPath();
+    ctx.moveTo(0, i * 45 + 10);
+    ctx.bezierCurveTo(worldMeta.width * 0.25, i * 45 - 8, worldMeta.width * 0.65, i * 45 + 14, worldMeta.width, i * 45 + 4);
+    ctx.stroke();
+  }
+
+  // 所有岩洞
+  for (const sh of worldMeta.shelters) {
+    const isHalf = sh.halfBuilt;
+    const isPrimary = sh.isPrimary;
+    ctx.fillStyle = isHalf ? 'rgba(120, 100, 80, 0.2)'
+                          : 'rgba(200, 118, 62, 0.16)';
+    ctx.fillRect(sh.x, sh.y, sh.width, sh.height);
+    ctx.strokeStyle = isHalf ? 'rgba(120, 100, 80, 0.6)'
+                            : (isPrimary ? 'rgba(200, 118, 62, 0.8)' : 'rgba(200, 118, 62, 0.55)');
+    ctx.setLineDash(isHalf ? [3, 3] : [6, 4]);
+    ctx.lineWidth = isPrimary ? 2 : 1.5;
+    ctx.strokeRect(sh.x, sh.y, sh.width, sh.height);
+    ctx.setLineDash([]);
+    ctx.fillStyle = isHalf ? 'rgba(160, 140, 110, 0.8)'
+                          : (isPrimary ? 'rgba(232, 184, 96, 0.95)' : 'rgba(232, 184, 96, 0.75)');
+    ctx.font = 'bold 11px serif';
+    ctx.textAlign = 'center';
+    const label = isHalf ? sh.name + '·半成品'
+                        : (isPrimary ? sh.name + '·族群之家' : sh.name);
+    ctx.fillText(label, sh.x + sh.width / 2, sh.y + sh.height / 2);
+  }
+
+  // 地标（服务器下发的 landmark 列表，始终可见——作为方向参照）
+  for (const lm of worldMeta.landmarks) {
+    const x = lm.x, y = lm.y;
+    ctx.fillStyle = 'rgba(184, 151, 112, 0.5)';
+    ctx.beginPath();
+    ctx.moveTo(x, y - 6); ctx.lineTo(x + 5, y + 4); ctx.lineTo(x - 5, y + 4); ctx.closePath();
+    ctx.fill();
+  }
+
+  // === 玩家 marks ===
+  if (me && me.marks) {
+    const marks = me.marks;
+    for (const m of (marks.confirmed || [])) {
+      const x = m.x + 8, y = m.y + 8;
+      const grad = ctx.createRadialGradient(x, y, 4, x, y, 34);
+      grad.addColorStop(0, 'rgba(200, 184, 158, 0.10)');
+      grad.addColorStop(1, 'rgba(200, 184, 158, 0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(x, y, 34, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    if (marks.path && marks.path.length > 1) {
+      ctx.strokeStyle = 'rgba(200, 184, 158, 0.25)';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([3, 4]);
+      ctx.beginPath();
+      ctx.moveTo(marks.path[0].x, marks.path[0].y);
+      for (const p of marks.path) ctx.lineTo(p.x, p.y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    // 传说层（灰色虚线圈）
+    for (const m of (marks.suspected || [])) {
+      const x = m.x + 8, y = m.y + 8;
+      ctx.strokeStyle = 'rgba(139, 129, 112, 0.55)';
+      ctx.setLineDash([4, 3]); ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.arc(x, y, 13, 0, Math.PI * 2); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = 'rgba(139, 129, 112, 0.9)';
+      ctx.font = 'bold 14px serif'; ctx.textAlign = 'center';
+      ctx.fillText('?', x, y + 5);
+      ctx.font = '10px serif';
+      ctx.fillStyle = 'rgba(139, 129, 112, 0.75)';
+      ctx.fillText(m.fragment || '听说的地方', x, y - 18);
+    }
+    // 已确认地标
+    for (const m of (marks.confirmed || [])) {
+      const x = m.x + 8, y = m.y + 8;
+      const faded = m.type !== 'landmark' && m.type !== 'cave' && oldFaded.has(m.foodState);
+      if (m.type === 'landmark') {
+        ctx.fillStyle = '#B89770';
+        ctx.beginPath(); ctx.moveTo(x, y - 8); ctx.lineTo(x + 7, y + 6); ctx.lineTo(x - 7, y + 6); ctx.closePath(); ctx.fill();
+      } else if (faded) {
+        ctx.fillStyle = '#5C5448'; ctx.beginPath(); ctx.arc(x, y, 6, 0, Math.PI * 2); ctx.fill();
+      } else {
+        ctx.fillStyle = '#E8B860'; ctx.beginPath(); ctx.arc(x, y, 7, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.fillStyle = faded ? '#5C5448' : '#15120e';
+      ctx.font = '10px serif'; ctx.textAlign = 'center';
+      const label = faded ? '空'
+        : m.type === 'spring' ? '水' : m.type === 'berry' ? '果'
+        : m.type === 'flint' ? '燧' : m.type === 'wood' ? '柴'
+        : m.type === 'cave' ? '洞' : m.type === 'fish' ? '鱼'
+        : m.type === 'landmark' ? '▲' : '●';
+      ctx.fillText(label, x, y + 3);
+      ctx.fillStyle = faded ? 'rgba(92,84,72,0.8)' : 'rgba(232, 184, 96, 0.85)';
+      ctx.font = '11px serif';
+      ctx.fillText(m.name || '', x, y - 12);
+    }
+  }
+
+  // 自己的位置（最后画，最上层）
+  if (me && me.x) {
+    ctx.fillStyle = '#C8763E';
+    ctx.beginPath(); ctx.arc(me.x, me.y, 8, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = 'rgba(200, 118, 62, 0.6)'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(me.x, me.y, 14, 0, Math.PI * 2); ctx.stroke();
+    ctx.fillStyle = '#E8B860';
+    ctx.font = 'bold 12px serif'; ctx.textAlign = 'center';
+    ctx.fillText('●你', me.x, me.y - 18);
+  }
+
+  ctx.restore();
+}
 document.addEventListener('keydown', (e) => {
   const tag = document.activeElement?.tagName;
   const typing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
   if ((e.key === 'm' || e.key === 'M') && !typing) {
     e.preventDefault();
-    toggleMap();
+    if (els.mapOverlay.hidden) {
+      openMap();
+    } else {
+      // 地图已打开 → M 键 = 定位到我
+      camera.focusOnMe();
+      drawMapWithCamera();
+    }
+  } else if ((e.key === 'f' || e.key === 'F') && !typing && !els.mapOverlay.hidden) {
+    // F 键 = 全图视图
+    camera.focusAll();
+    drawMapWithCamera();
   } else if (e.key === 'Escape' && !els.mapOverlay.hidden) {
     closeMap();
   } else if (e.key === 'Escape' && !els.logOverlay.classList.contains('hidden')) {
@@ -368,7 +676,7 @@ function connect() {
     els.btnCommand.disabled = false;
     els.playerBar.hidden = false;
     updateLife(player.life);
-    if (!els.mapOverlay.hidden) drawMap();
+    if (!els.mapOverlay.hidden) drawMapWithCamera();
     termAdd(`<b>${esc(player.name)}</b> 睁开了双眼。（分工：${esc(roleName(player.role))}）`, 'enter');
   });
 
@@ -385,15 +693,36 @@ function connect() {
     if (data.shelter) me.shelter = data.shelter;
     els.logOnline.href = `/api/logs/${me.id}/online.txt`;
     els.logOffline.href = `/api/logs/${me.id}/offline.txt`;
-    if (me && data.marks) { me.marks = data.marks; if (!els.mapOverlay.hidden) drawMap(); }
+    if (me && data.marks) { me.marks = data.marks; if (!els.mapOverlay.hidden) drawMapWithCamera(); }
   });
 
   // 行动结果
   socket.on('world:message', ({ text }) => termAdd(esc(text), 'action'));
 
-  // 帮助
-  socket.on('world:help', (text) => {
-    termAdd(`<pre class="help-text">${esc(text)}</pre>`, 'help');
+  // 帮助（支持结构化 menu 折叠面板 + 纯文本 fallback）
+  socket.on('world:help', (data) => {
+    // 兼容旧格式（纯文本）
+    if (typeof data === 'string') {
+      termAdd(`<pre class="help-text">${esc(data)}</pre>`, 'help');
+      return;
+    }
+    const { text, menu } = data;
+    if (menu && Array.isArray(menu)) {
+      // 结构化折叠菜单
+      let html = `<div class="help-menu">`;
+      html += `<div class="help-menu-title">📜 可用指令（点击分组展开/折叠）</div>`;
+      for (const grp of menu) {
+        html += `<details class="help-group"><summary>${esc(grp.group)} (${grp.commands.length})</summary>`;
+        for (const c of grp.commands) {
+          html += `<div class="help-cmd"><span class="help-keys">${c.keys.map(k => `<kbd>${esc(k)}</kbd>`).join(' / ')}</span><span class="help-desc">${esc(c.desc)}</span></div>`;
+        }
+        html += `</details>`;
+      }
+      html += `</div>`;
+      termAdd(html, 'help');
+    } else if (text) {
+      termAdd(`<pre class="help-text">${esc(text)}</pre>`, 'help');
+    }
   });
 
   // 侦查面板（踏勘/兽迹/风向/潜行/瞭望/水源）：追踪者为多行详细面板，普通角色精简
@@ -700,3 +1029,4 @@ fetch('/api/ecology').then(r => r.json()).then(d => {
 
 // 启动
 connect();
+
