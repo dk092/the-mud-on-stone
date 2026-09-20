@@ -12,7 +12,7 @@ const larder = require('./larder');
 const hosting = require('./hosting');
 const state = require('./state');
 const trap = require('./trap');
+const conflict = require('./conflict');
 
-// 顺序：先跑"高频常用"组，再跑"低频/运维"组
-// construction 循环转发 + 分步指令 + chat/movement 留在 world.js
-module.exports = [smoke, transport, hunt, craft, scout, larder, hosting, state, trap];
+// 顺序：高频常用 → 低频运维 → 冲突（最后匹配，避免覆盖其他组）
+module.exports = [smoke, transport, hunt, craft, scout, larder, hosting, state, trap, conflict];

@@ -32,11 +32,10 @@ const HANDLERS = [
   { test: (raw) => raw === '背包' || raw === '查看携带' || raw === '行囊' || raw === '看背包',
     run: (w, pid) => w.viewInventory(pid) },
 
-  // === 逝者 / 冲突 ===
+  // === 逝者 ===
   { test: (raw) => raw === '逝者名录' || raw === '看看逝者' || raw === '看看死者',
     run: (w, pid) => w.listDeceasedCmd(pid) },
-  { test: (raw) => raw === '动手' || raw === '冲突' || raw === '拼命',
-    run: (w, pid) => w.conflictCmd(pid) },
+  // === 冲突：commands/conflict.js 已接管 ===
 ];
 
 module.exports = function dispatch(raw, playerId, _worldRef) {

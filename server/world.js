@@ -1268,6 +1268,158 @@ function conflictCmd(playerId) {
   return { ok: true, action: 'scout', title: '【动手】', lines: [narrative, res.text], worldNotice, ...observe(playerId) };
 }
 
+/** 投掷石块：远距离干扰/轻伤，消耗 1 块卵石 */
+function throwStoneCmd(playerId, targetName) {
+  const player = state.players.get(playerId);
+  player.materials = player.materials || { pebble: 0, flint: 0, wood: 0, rope: 0 };
+  if ((player.materials.pebble || 0) < 1) {
+    return { ok: false, error: '你手里连块石头都没有——先去河滩「捡鹅卵石」。' };
+  }
+  // 找目标：指定名字 or 最近的活人
+  const RANGE_PX = 60; // 投掷距离 ≈ 12 米
+  let target = null, best = Infinity;
+  for (const other of state.players.values()) {
+    if (other.id === player.id) continue;
+    if (other.life.dead || other.life.wounded) continue;
+    if (targetName && !other.name.includes(targetName)) continue;
+    const d = explore.distancePx(player.x, player.y, other.x, other.y);
+    if (d <= RANGE_PX && d < best) { best = d; target = other; }
+  }
+  if (!target) {
+    return { ok: true, action: 'message', title: '【投掷】',
+      lines: targetName ? [`你朝${targetName}的方向扔了块石头——没打中，也没人接茬。`]
+                        : ['你四下看了看，附近没什么活物值得一砸。'], ...observe(playerId) };
+  }
+  player.materials.pebble -= 1;
+  // 轻伤：severity=light → woundProgress 起步 0.15（≈45 分钟无人管才恶化到 1.0）
+  const res = death.inflictWound(target.life, { cause: 'wound', severity: 'light', sourceName: player.name });
+  life.addFatigue(player.life, 2);
+  savePlayer(player);
+  if (target.socket) {
+    target.socket.emit('world:notice', { type: 'combat',
+      text: `${player.name}朝你扔了块石头！${res.text}` });
+  }
+  savePlayer(target);
+  const worldNotice = {
+    type: 'combat',
+    text: `【投石】${player.name}朝${target.name}扔了块石头——${res.text}`
+  };
+  return { ok: true, action: 'scout', title: '【投掷】',
+    lines: [`你攥起一块卵石，朝着${target.name}的方向抡圆胳膊扔了过去。`, res.text],
+    worldNotice, ...observe(playerId) };
+}
+
+/** 威慑：吼叫示威，不伤人但打断对方当前动作 */
+function intimidateCmd(playerId, targetName) {
+  const player = state.players.get(playerId);
+  const RANGE_PX = 50;
+  let target = null, best = Infinity;
+  for (const other of state.players.values()) {
+    if (other.id === player.id) continue;
+    if (targetName && !other.name.includes(targetName)) continue;
+    const d = explore.distancePx(player.x, player.y, other.x, other.y);
+    if (d <= RANGE_PX && d < best) { best = d; target = other; }
+  }
+  if (!target) {
+    return { ok: true, action: 'message', title: '【威慑】',
+      lines: targetName ? [`你朝${targetName}的方向吼了一嗓子——四下安静，没人应。`]
+                        : ['你扯着嗓子吼了一声——远处有鸟扑棱起来，但没人搭腔。'], ...observe(playerId) };
+  }
+  // 打断对方：清 task + 清 manualCraft（正在分步打制的石片）
+  const interrupted = [];
+  if (target.task && target.task.status !== 'idle') {
+    target.task = null;
+    interrupted.push('正在赶路/劳作的活计');
+  }
+  if (target.manualCraft) {
+    target.manualCraft = null;
+    interrupted.push('手里那半块石片');
+  }
+  life.addFatigue(player.life, 2);
+  savePlayer(player);
+  savePlayer(target);
+  if (target.socket) {
+    target.socket.emit('world:notice', { type: 'combat',
+      text: `${player.name}朝你吼了一嗓子！${interrupted.length ? '你手里的活计一下停住了。' : ''}` });
+  }
+  const worldNotice = {
+    type: 'combat',
+    text: `【威慑】${player.name}朝${target.name}吼了一嗓子！${interrupted.length ? `${target.name}的${interrupted.join('和')}一下停住了。` : `${target.name}愣了一下。`}`
+  };
+  return { ok: true, action: 'scout', title: '【威慑】',
+    lines: [`你弓起身子，朝着${target.name}的方向发出一声原始的吼叫——`,
+            interrupted.length ? `${target.name}手上的${interrupted.join('和')}一下停住了。`
+                               : `${target.name}被你这一吼镇住，愣了片刻。`],
+    worldNotice, ...observe(playerId) };
+}
+
+/** 破坏陷阱：拆除 / 刨开伪装 / 推倒石台
+ *  type: 'destroy'（拆除=彻底毁）| 'reveal'（刨开伪装=暴露但不毁）| 'overturn'（推倒石台=毁落石）
+ */
+function sabotageTrapCmd(playerId, type) {
+  const player = state.players.get(playerId);
+  player.materials = player.materials || { pebble: 0, flint: 0, wood: 0, rope: 0 };
+  if (player.task && player.task.status === 'moving') {
+    return { ok: false, error: '你还在赶路，先停下来再动手。' };
+  }
+  const nearby = traps.nearby(player.x, player.y, 20);
+  if (!nearby.length) {
+    return { ok: false, error: '你脚边没什么能拆的。' };
+  }
+  // 按类型预过滤（overturn 只找 deadfall，其他不限制）
+  const candidates = type === 'overturn' ? nearby.filter(t => t.type === 'deadfall') : nearby;
+  if (!candidates.length) {
+    return { ok: false, error: type === 'overturn' ? '附近没有落石机关——没石台可推。' : '你脚边没什么能拆的。' };
+  }
+  // 找最近的（不随机）
+  let target = candidates[0], bestD = Infinity;
+  for (const t of candidates) {
+    const d = explore.distancePx(player.x, player.y, t.x, t.y);
+    if (d < bestD) { bestD = d; target = t; }
+  }
+  // 自己的陷阱优先
+  const mine = candidates.find(t => t.ownerId === player.id);
+  if (mine) target = mine;
+
+  const lines = [];
+  if (type === 'destroy' || type === 'overturn') {
+    // overturn 只能对 deadfall——上面 candidates 已经过滤过了
+    const name = type === 'overturn' ? '配重石台' : '整座陷阱';
+    traps.removeTrap(target.id);
+    life.addFatigue(player.life, 8);
+    lines.push(type === 'overturn'
+      ? '你扑上去用肩膀顶住滚石的配重，一口气把石台掀了下去——石体砸进土里，机关再也合不上了。'
+      : '你手脚并用地扒开覆土，折断绊线，砸烂标记——这座陷阱算废了。');
+    lines.push(`【${target.ownerName || '没人'}的${target.name}】彻底没了。`);
+  } else { // reveal
+    if (target.trapState === 'misfired') {
+      return { ok: false, error: '这陷阱早就是废的——覆土已经被揭开过了。' };
+    }
+    traps.updateTrapState(target.id, 'misfired');
+    life.addFatigue(player.life, 5);
+    lines.push('你蹲下来，用手指一点点扒开覆土——里面的结构露了出来：绊线、触发石、还有堆在旁边的滚石。');
+    lines.push(`现在谁走到这儿都能看出来——这是${target.ownerName || '谁'}的${target.name}。`);
+  }
+  savePlayer(player);
+
+  // 噪音：附近有其他角色，有概率被察觉（不做数值，只叙事）
+  const witnesses = [];
+  for (const other of state.players.values()) {
+    if (other.id === player.id) continue;
+    if (other.life.dead || other.life.wounded) continue;
+    const d = explore.distancePx(player.x, player.y, other.x, other.y);
+    if (d <= 80) witnesses.push(other);
+  }
+  if (witnesses.length) {
+    const notice = `【动静】${player.name}在附近搞破坏——${type === 'destroy' ? '拆了座陷阱' : type === 'overturn' ? '推倒了石台' : '扒开了个陷阱的覆土'}！`;
+    for (const w of witnesses) {
+      if (w.socket) w.socket.emit('world:notice', { type: 'combat', text: notice });
+    }
+    lines.push(`动静不小——附近有人大概听见了。`);
+  }
+  return { ok: true, action: 'scout', title: '【破坏】', lines, ...observe(playerId) };
+}
+
 // ============ 文字指令 ============
 /**
  * 处理文字指令
@@ -5467,6 +5619,8 @@ module.exports = {
   // state/inventory group handlers（供 commands/state.js lazy require 委托）
   viewLifeStatus, markResource, queryCraftProgress, querySceneEnv, queryHideStatus, listCraftCommands,
   viewInventory, listDeceasedCmd, conflictCmd,
+  // conflict group handlers（供 commands/conflict.js lazy require 委托）
+  throwStoneCmd, intimidateCmd, sabotageTrapCmd,
   // trap 模块（供 commands/trap.js 直接调用）
   traps, trapTrigger, construction, tracking,
   bagMeatKg, meatSpace,
