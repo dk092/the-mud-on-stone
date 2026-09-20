@@ -1,4 +1,4 @@
-﻿// fauna.js - 共享世界兽群（猎物）
+// fauna.js - 共享世界兽群（猎物）
 // 兽群与浆果、泉眼一样，是全局唯一世界地图上的实体：有位置、会游荡迁徙、会被玩家惊扰
 // 所有玩家看到的是同一群兽、同一片蹄印——围猎（下一轮文字化重做）将是多名玩家角色
 // 对同一兽群实体的协作行动；本模块已预留该数据接口（herd 全局唯一 + 情绪/状态字段）
@@ -156,7 +156,10 @@ function loadFromMap() {
         stressedUntil: 0,          // 被猎压力导致的应激截止时间戳
         goneAt: 0,                 // 灭绝时刻（>0 即绝群）
         lastBirthAt: 0,
-        lastDeathAt: 0
+        lastDeathAt: 0,
+        // —— 危险记忆（docs/trap-reuse-and-mammoth-memory.md §三）——
+        // dangers: 亲眼目睹/亲历的危险点（陷阱落坑）；weight≥2 = 同地多次损失 → 永久记险
+        memory: { dangers: [], abandonedWater: null, abandonedWaterAt: 0, holdUntil: 0, lastRefusalAt: 0 }
       };
     });
     // 收集水源（spring）：兽道饮水日程的目标点
@@ -215,10 +218,21 @@ function restore() {
         stressedUntil: s.stressedUntil || 0,
         goneAt: s.goneAt || 0,
         lastBirthAt: s.lastBirthAt || 0,
-        lastDeathAt: s.lastDeathAt || 0
+        lastDeathAt: s.lastDeathAt || 0,
+        // 危险记忆持久化（重启后象群仍记得哪里折过同伴）
+        memory: s.memory ? {
+          dangers: Array.isArray(s.memory.dangers)
+            ? s.memory.dangers.map(d => ({ x: d.x, y: d.y, weight: d.weight || 1, lastSeenAt: d.lastSeenAt || 0, permanent: !!d.permanent }))
+            : [],
+          abandonedWater: s.memory.abandonedWater || null,
+          abandonedWaterAt: s.memory.abandonedWaterAt || 0,
+          holdUntil: 0,          // 瞬态：拒绝前进的驻足截止，重启即清
+          lastRefusalAt: 0       // 瞬态：拒绝广播节流
+        } : h.memory
       });
-      // 兽道按 mapId 确定性重算（与存档位置无关），并清掉瞬态索引
-      if (h.kind === 'mammoth') assignCircuit(h);
+      // 兽道按 mapId 确定性重算（与存档位置无关），并清掉瞬态索引；
+      // 已"永久放弃"的水源（记险点附近）不再入选
+      if (h.kind === 'mammoth') assignCircuit(h, h.memory);
     }
     // 离线补算：长时间停机后兽群已换过若干处草场
     catchUp(Date.now());
@@ -239,14 +253,23 @@ function seasonalOffsetY(now = Date.now()) {
   return 0;                               // 4/10 过渡
 }
 
-function grazeTarget(h) {
-  const ang = Math.random() * Math.PI * 2;
-  const r = Math.sqrt(Math.random()) * KINDS[h.kind].roamRadius;
-  const seasonY = h.kind === 'mammoth' ? seasonalOffsetY() : 0;
-  return {
-    x: clamp(h.homeX + Math.cos(ang) * r, MARGIN, WORLD_W - MARGIN),
-    y: clamp(h.homeY + seasonY + Math.sin(ang) * r, MARGIN, WORLD_H - MARGIN)
-  };
+function grazeTarget(h, now = Date.now()) {
+  const mem = h.memory;
+  let t = null;
+  for (let i = 0; i < 8; i++) {
+    const ang = Math.random() * Math.PI * 2;
+    const r = Math.sqrt(Math.random()) * KINDS[h.kind].roamRadius;
+    const seasonY = h.kind === 'mammoth' ? seasonalOffsetY() : 0;
+    t = {
+      x: clamp(h.homeX + Math.cos(ang) * r, MARGIN, WORLD_W - MARGIN),
+      y: clamp(h.homeY + seasonY + Math.sin(ang) * r, MARGIN, WORLD_H - MARGIN)
+    };
+    // 危险记忆避让：目标点落在记险范围里 → 重掷（找不到干净点就用最后一次的）
+    if (!mem || !mem.dangers || !mem.dangers.length) break;
+    if (!mem.dangers.some(dg => dangerActive(h, dg, now) &&
+      explore.distancePx(t.x, t.y, dg.x, dg.y) < (dg.weight >= 2 ? DANGER_RADIUS_STRONG : DANGER_RADIUS))) break;
+  }
+  return t;
 }
 
 function migrateTarget(h) {
@@ -300,11 +323,13 @@ function computeCircuit(h) {
   };
 }
 
-/** 给兽群挂上兽道（取最近水源）；非猛犸跳过 */
-function assignCircuit(h) {
+/** 给兽群挂上兽道（取最近水源；memory 中永久记险点 30px 内的水源不再入选）；非猛犸跳过 */
+function assignCircuit(h, memory = null) {
   if (h.kind !== 'mammoth') return;
+  const perma = ((memory && memory.dangers) || []).filter(d => (d.weight >= 2 || d.permanent));
   let water = null, bestD = Infinity;
   for (const s of state.springs) {
+    if (perma.some(dg => explore.distancePx(s.x, s.y, dg.x, dg.y) <= 30)) continue; // 记成险地的水源不再走
     const d = Math.hypot(s.x - h.homeX, s.y - h.homeY);
     if (d < bestD) { bestD = d; water = s; }
   }
@@ -312,6 +337,7 @@ function assignCircuit(h) {
   h.circuit = water ? computeCircuit(h) : null;
   h.circuitIdx = 0;
   h.circuitTravel = false;
+  return !!water; // 是否换到了新水源（弃水换道文案分支用）
 }
 
 /**
@@ -326,14 +352,131 @@ function legPoints(c, hr) {
   return { points: [c.water, ...c.wps.slice().reverse(), c.roost], travel: true, anchor: c.roost };
 }
 
-/** 锚点附近游荡（歇脚/饮水腿用） */
-function grazeNear(anchor, rngPx) {
-  const ang = Math.random() * Math.PI * 2;
-  const r = Math.sqrt(Math.random()) * rngPx;
-  return {
-    x: clamp(anchor.x + Math.cos(ang) * r, MARGIN, WORLD_W - MARGIN),
-    y: clamp(anchor.y + Math.sin(ang) * r, MARGIN, WORLD_H - MARGIN)
-  };
+/** 锚点附近游荡（歇脚/饮水腿用）；带危险记忆避让 */
+function grazeNear(h, anchor, rngPx, now = Date.now()) {
+  const mem = h.memory;
+  let t = null;
+  for (let i = 0; i < 8; i++) {
+    const ang = Math.random() * Math.PI * 2;
+    const r = Math.sqrt(Math.random()) * rngPx;
+    t = {
+      x: clamp(anchor.x + Math.cos(ang) * r, MARGIN, WORLD_W - MARGIN),
+      y: clamp(anchor.y + Math.sin(ang) * r, MARGIN, WORLD_H - MARGIN)
+    };
+    if (!mem || !mem.dangers || !mem.dangers.length) break;
+    if (!mem.dangers.some(dg => dangerActive(h, dg, now) &&
+      explore.distancePx(t.x, t.y, dg.x, dg.y) < (dg.weight >= 2 ? DANGER_RADIUS_STRONG : DANGER_RADIUS))) break;
+  }
+  return t;
+}
+
+// ============ 危险记忆（docs/trap-reuse-and-mammoth-memory.md §三）============
+// 只有"亲眼目睹/亲身掉入陷阱"才记录危险（trapFromHerd 落坑即记录——全群目睹）。
+// 猛犸：weight1 两天记险绕行；同地反复损失 weight≥2 → 永久记险 + 放弃该处饮水地（换道）。
+// 鹿群等低记忆动物：七日即忘。老年母象是经验载体——老象死亡丢失最旧一段记忆。
+const DANGER_RADIUS        = 25;  // 记险避让半径（weight1，≈125m）
+const DANGER_RADIUS_STRONG = 40;  // 永久记险避让半径（weight≥2，≈200m）
+const MEMORY_CAP           = 12;  // 每群最多记住的危险点数（超限淘汰最旧）
+const REFUSAL_NOTICE_GAP   = 12 * 3600 * 1000; // "拒绝前进"广播节流
+
+/** 危险记忆是否仍活跃 */
+function dangerActive(h, dg, now = Date.now()) {
+  if (h.kind === 'mammoth') {
+    if (dg.weight >= 2 || dg.permanent) return true;                  // 永久记险
+    return now - dg.lastSeenAt < 2 * 24 * 3600 * 1000;                // 短期：两天
+  }
+  return now - dg.lastSeenAt < 7 * 24 * 3600 * 1000;                  // 鹿群：七日即忘
+}
+
+/** 该点是否踩进活跃记险范围 → 返回命中的危险点或 null（仅高智商猛犸会"拒绝前进"） */
+function dangerRefusal(h, pt, now = Date.now()) {
+  if (h.kind !== 'mammoth') return null;
+  const mem = h.memory;
+  if (!mem || !mem.dangers || !mem.dangers.length) return null;
+  for (const dg of mem.dangers) {
+    if (!dangerActive(h, dg, now)) continue;
+    const r = (dg.weight >= 2 || dg.permanent) ? DANGER_RADIUS_STRONG : DANGER_RADIUS;
+    if (explore.distancePx(pt.x, pt.y, dg.x, dg.y) < r) return dg;
+  }
+  return null;
+}
+
+/** 记录一次"亲眼目睹的危险"（落坑即全群目睹；同点 15px 内合并加重量） */
+function recordDanger(h, x, y, now = Date.now()) {
+  if (!h || h.status === 'gone') return;
+  if (!h.memory) h.memory = { dangers: [], abandonedWater: null, abandonedWaterAt: 0, holdUntil: 0, lastRefusalAt: 0 };
+  const mem = h.memory;
+  mem.dangers = mem.dangers || [];
+  let dg = mem.dangers.find(d => explore.distancePx(x, y, d.x, d.y) <= 15);
+  let firstTime = false;
+  if (dg) {
+    dg.weight = (dg.weight || 1) + 1;
+    dg.lastSeenAt = now;
+  } else {
+    firstTime = true;
+    dg = { x: Math.round(x), y: Math.round(y), weight: 1, lastSeenAt: now, permanent: false };
+    mem.dangers.push(dg);
+    if (mem.dangers.length > MEMORY_CAP) {
+      mem.dangers.sort((a, b) => a.lastSeenAt - b.lastSeenAt);
+      mem.dangers.shift();
+    }
+  }
+  if (h.kind === 'mammoth') {
+    if (dg.weight >= 2 && !dg.permanent) {
+      // 同一区域多次损失同伴 → 永久放弃这片饮水地、改变迁徙路线（换道）
+      dg.permanent = true;
+      abandonWaterFor(h, dg);
+    } else if (firstTime) {
+      state.pendingNotices.push({
+        type: 'herd_memory',
+        text: `【荒原】${h.name}在那片洼地折了同伴——领头的母象掉转头，领着群远远绕开了那处地方。`,
+        ts: now
+      });
+    }
+  }
+  save();
+}
+
+/** 永久记险 → 换兽道：跳过记险点附近的水源，取下一处最近水源 */
+function abandonWaterFor(h, dg) {
+  const mem = h.memory;
+  mem.abandonedWater = { x: Math.round(dg.x), y: Math.round(dg.y) };
+  mem.abandonedWaterAt = Date.now();
+  mem.holdUntil = 0; // 换道即解除驻足
+  const ok = assignCircuit(h, mem);
+  state.pendingNotices.push({
+    type: 'herd_memory',
+    text: ok
+      ? `【荒原】${h.name}又一次在那片洼地失了同伴——领头的母象调转头，再不肯走那条去水的老路。它们换了路线。`
+      : `【荒原】${h.name}又一次在那片洼地失了同伴——四周的水源都被它们记成了险地，这群象徘徊着，不知该往哪里去。`,
+    ts: Date.now()
+  });
+}
+
+/** 老象死亡 → 丢失最旧一段群体记忆（母象是经验载体） */
+function dropOldestDanger(h) {
+  if (!h.memory || !h.memory.dangers || !h.memory.dangers.length) return;
+  h.memory.dangers.sort((a, b) => a.lastSeenAt - b.lastSeenAt);
+  const lost = h.memory.dangers.shift();
+  // 被遗忘的永久险地一并解除"永久"（忘光了就敢再来了）
+  if (lost && lost.permanent) {
+    lost.permanent = false; lost.weight = 1;
+    if (h.memory.abandonedWater && explore.distancePx(lost.x, lost.y, h.memory.abandonedWater.x, h.memory.abandonedWater.y) <= 15) {
+      h.memory.abandonedWater = null; h.memory.abandonedWaterAt = 0;
+    }
+  }
+}
+
+/** "拒绝前进"广播（节流）：领头母象嗅出扰动痕迹，不肯带群走向险地 */
+function maybeRefusalNotice(h, now) {
+  const mem = h.memory;
+  if (!mem || now - (mem.lastRefusalAt || 0) < REFUSAL_NOTICE_GAP) return;
+  mem.lastRefusalAt = now;
+  state.pendingNotices.push({
+    type: 'herd_refusal',
+    text: `【荒原】${h.name}在去饮水的老路上停住了——领头的母象嗅着地面，长鼻悬在半空，就是不肯再往前走。象群在原地站成了一圈。`,
+    ts: now
+  });
 }
 
 /** 每个 tick 调用：在 grazing 且非 rescuing 时接管目标点 */
@@ -344,13 +487,22 @@ function applyCircuit(h, now) {
     h.circuitTravel = true;
     if (h.circuitIdx == null || h.circuitIdx >= lp.points.length) h.circuitIdx = 0;
     const wp = lp.points[h.circuitIdx];
+    // 危险记忆：下一站落在记险范围里 → 拒绝前进，原地驻足（不推进 index，记忆淡了再走）
+    if (dangerRefusal(h, wp, now)) {
+      if (!h.memory) h.memory = { dangers: [], abandonedWater: null, abandonedWaterAt: 0, holdUntil: 0, lastRefusalAt: 0 };
+      h.memory.holdUntil = now + 60 * 60 * 1000;
+      h.targetX = Math.round(h.x); h.targetY = Math.round(h.y);
+      h.nextMoveAt = now + 60 * 60 * 1000;
+      maybeRefusalNotice(h, now);
+      return;
+    }
     h.targetX = wp.x; h.targetY = wp.y;
     h.nextMoveAt = now + 12 * 60 * 1000;   // 行进腿期间不随机换点
   } else {
     h.circuitTravel = false;
     const near = explore.distancePx(h.x, h.y, lp.anchor.x, lp.anchor.y) < 50;
     if (now >= (h.nextMoveAt || 0) || !near) {
-      const t = grazeNear(lp.anchor, 36);
+      const t = grazeNear(h, lp.anchor, 36, now);
       h.targetX = t.x; h.targetY = t.y;
       h.nextMoveAt = now + grazingWait();
     }
@@ -365,7 +517,7 @@ function advanceCircuit(h, now) {
   if (h.circuitIdx >= lp.points.length) {
     h.circuitTravel = false;
     h.circuitIdx = 0;
-    const t = grazeNear(lp.anchor, 36);
+    const t = grazeNear(h, lp.anchor, 36, now);
     h.targetX = t.x; h.targetY = t.y;
     h.nextMoveAt = now + grazingWait();
   } else {
@@ -496,6 +648,8 @@ function evaluateLifecycleStep(h, stepDate) {
     }
   }
   if (deaths > 0) h.lastDeathAt = stepDate;
+  // 老象寿终 → 丢失最旧一段群体记忆（母象是经验载体，docs/trap-reuse-and-mammoth-memory.md §三）
+  if (dd > 0) dropOldestDanger(h);
   // 自然死亡 → 在象群当前位置留一具尸体（现代人的"拾荒"对象；一步最多记一具，避免世界堆满）
   if (deaths > 0) {
     const dc = [
@@ -545,11 +699,14 @@ function onHerdLoss(herdId, n = 1) {
   if (!h || h.kind !== 'mammoth' || h.status === 'gone') return;
   if (!h.ages) h.ages = initAges(h.count);
   let left = n;
+  const elderBefore = h.ages.elder || 0;
   for (const band of HUNT_TAKE_ORDER) {
     if (left <= 0) break;
     const take = Math.min(left, h.ages[band] || 0);
     h.ages[band] -= take; left -= take;
   }
+  // 老象被猎杀 → 丢失最旧一段群体记忆
+  if ((h.ages.elder || 0) < elderBefore) dropOldestDanger(h);
   h.count = agesTotal(h.ages);
   const prev = h.status;
   h.status = deriveStatus(h);
@@ -686,7 +843,12 @@ function tick(now = Date.now(), onlinePlayers = []) {
         } else if (h.mode === 'rescuing') {
           // 抵达坑边 → 停留不动，救援进度由 tickTrapped 推进
         } else if (h.circuitTravel) {
-          advanceCircuit(h, now);   // 行进腿：推进到下一站 / 到终点歇脚
+          // 拒绝前进驻足期内：原地站定，不推进兽道（记忆淡了再走）
+          if (((h.memory && h.memory.holdUntil) || 0) > now) {
+            h.targetX = Math.round(h.x); h.targetY = Math.round(h.y);
+          } else {
+            advanceCircuit(h, now);   // 行进腿：推进到下一站 / 到终点歇脚
+          }
         } else {
           const t = grazeTarget(h);
           h.targetX = t.x; h.targetY = t.y;
@@ -1052,6 +1214,9 @@ function trapFromHerd(herd, pit, impact) {
   const cfg = KINDS[herd.kind];
   const descs = TRAPPED_DESCRIPTIONS[herd.kind] || ['一头巨兽'];
   const desc = descs[Math.floor(Math.random() * descs.length)];
+  // 危险记忆：落坑即全群亲眼目睹 → 记录危险点
+  // （猛犸：两天绕行，同地反复损失→永久弃水换道；鹿群：七日即忘。见 §三）
+  try { recordDanger(herd, pit.x, pit.y); } catch (e) { /* 记忆失败不影响落坑主流程 */ }
 
   const victim = {
     id: `trapped_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -1688,6 +1853,11 @@ module.exports = {
   circuitInfo,
   beastTrailMatch,
   BEASTTRAIL_PX,
+  // —— 危险记忆（docs/trap-reuse-and-mammoth-memory.md §三）——
+  recordDanger,
+  dangerActive,
+  dangerRefusal,
+  dropOldestDanger,
   // —— 象群生命周期（v0.4.8 起；v0.4.9 加年龄结构）——
   tickLifecycle,
   onHerdLoss,
