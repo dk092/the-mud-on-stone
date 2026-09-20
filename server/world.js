@@ -13,6 +13,7 @@ const caretaker = require('./caretaker');
 const tracking = require('./tracking');
 const construction = require('./construction');
 const trapTrigger = require('./trap_trigger');
+const trapRepair = require('./trap_repair'); // 大坑破损→修复→复用状态机（无环依赖）
 const traps = require('./traps'); // 全局共享陷阱物理层（无环依赖）
 const identities = require('./identities'); // 一人一活角色身份层（无环依赖）
 const death = require('./death'); // 非即时死亡：受创入口 + 叙事碑文
@@ -1652,6 +1653,15 @@ function command(playerId, text) {
   if (raw === '停止' || raw === '取消') return cancelTask(playerId);
 
   // ===== 侦查指令组：commands/scout.js 已接管
+  // ===== 陷阱修复（复用工序指令名 修整坑壁/夯实土层/覆土伪装/试机关）：
+  // 只有身边有自己的破损猎象陷坑时才接管；否则返回 null 放行（落石施工同名指令不受影响）
+  {
+    const _rep = trapRepair.repairDispatch(player, raw);
+    if (_rep) {
+      if (!_rep.ok) return { ok: false, error: _rep.error };
+      return { ok: true, action: 'scout', title: _rep.title || '【修坑】', lines: _rep.lines, ...observe(playerId) };
+    }
+  }
   // ===== 陷阱施工（大型猎象陷坑 / 小型落石 / 滚石）：薄转发到 construction 模块 =====
   for (const [cmd, fn] of construction.COMMANDS) {
     if (raw === cmd) {
@@ -4723,12 +4733,17 @@ function checkHerdPitCollisions() {
         timestamp: Date.now()
       };
       events.push(ev);
-      // 触发即报废：从共享物理层移除，并同步删 owner 私有 mark（owner 离线则只删共享层）
-      traps.removeTrap(pit.id);
+      // 触发即破损（可修复复用，docs/trap-reuse-and-mammoth-memory.md §二）：
+      // 坑保留在共享层转 broken；owner 私有 mark 同步破损态（象群记险由 fauna.recordDanger 负责）
+      traps.patchTrap(pit.id, {
+        trapState: 'broken',
+        uses: (pit.uses || 0) + 1,
+        repair: null // 触发打断任何未完的修复：坑又塌回去了
+      });
       const owner = state.players.get(pit.ownerId);
       if (owner && owner.marks && owner.marks.confirmed) {
-        owner.marks.confirmed = owner.marks.confirmed.filter(m => m.id !== pit.id);
-        savePlayer(owner);
+        const mk = owner.marks.confirmed.find(m => m.id === pit.id);
+        if (mk) { mk.trapState = 'broken'; savePlayer(owner); }
       }
     }
   }
@@ -5784,6 +5799,8 @@ module.exports = {
   applyTrackingEvent,
   tickConstruction: (players) => construction.tickConstruction(players),
   applyConstructionEvent: (ev) => construction.applyConstructionEvent(ev),
+  tickTrapRepair: (players) => trapRepair.tickRepairs(players),
+  trapRepair,
   tickDeadfall: (players) => trapTrigger.tickDeadfall(players, state.resources),
   tickTrapped: () => fauna.tickTrapped(),
   tickHuntRest,

@@ -336,6 +336,10 @@ setInterval(() => {
     world.applyConstructionEvent(ev);
     if (ev.player.socket) ev.player.socket.emit('world:scout', { title: ev.title || '', lines: ev.lines || [ev.text] });
   }
+  // 陷坑修复（复用）：破损坑按真实时间推进修复工序，推给坑主本人
+  for (const ev of world.tickTrapRepair([...world.state.players.values()])) {
+    if (ev.player.socket) ev.player.socket.emit('world:scout', { title: ev.title || '', lines: ev.lines || [] });
+  }
   // 落石陷阱被动触发：小兽路过才响，事件只发给建造者本人
   for (const ev of world.tickDeadfall([...world.state.players.values()])) {
     if (ev.player && ev.player.socket) ev.player.socket.emit('world:scout', { title: ev.title || '', lines: ev.lines || [] });

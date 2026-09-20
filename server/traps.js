@@ -12,8 +12,12 @@
 //   name      与 mark.name 一致（fauna.checkPitCollisions 认 name==='猎象陷坑'）
 //   x,y       坑位像素坐标
 //   ownerId / ownerName  归属（私有：普通玩家侦查时不得暴露名字）
-//   trapState armed | prey | misfired | wounded（deadfall 状态机；big_pit 恒 armed）
+//   trapState armed | prey | misfired | wounded（deadfall 状态机）
+//             big_pit：armed（完好待发）| broken（已触发、伪装破损，可修复复用，docs/trap-reuse-and-mammoth-memory.md §二）
 //   createdAt 完工时刻
+//   uses        已触发次数（内部统计，复用价值叙事用，不外显数字）
+//   disturbance 人工扰动痕迹强度（反复建造/修复会加重，高阶动物更易识破——给猛犸象记忆用）
+//   repair      { stage, stageStartedAt } 修复进度（物理事实落共享层，随 traps.json 持久化；null=未在修）
 //
 // 【持久化】内存数组 + 落盘 .data/world/traps.json；world.init() 时 load()。
 // ============================================================================
@@ -70,8 +74,11 @@ function addTrap(info) {
     ownerName: info.ownerName || null,
     trapState: info.trapState || 'armed',
     createdAt: info.createdAt || Date.now(),
-    onTrailBend: !!info.onTrailBend,   // 卡在已确认兽道转弯处 → 落坑概率提升
-    onTrail: !!info.onTrail            // 落在已确认兽道上（非转弯）
+    uses: info.uses || 0,               // 已触发次数
+    disturbance: info.disturbance || 0, // 人工扰动痕迹强度
+    repair: info.repair || null,        // big_pit 修复进度 { stage, stageStartedAt }
+    onTrailBend: !!info.onTrailBend,    // 卡在已确认兽道转弯处 → 落坑概率提升
+    onTrail: !!info.onTrail             // 落在已确认兽道上（非转弯）
   };
   const idx = traps.findIndex(x => x.id === t.id);
   if (idx >= 0) traps[idx] = t;
@@ -98,6 +105,20 @@ function updateTrapState(id, state) {
   return true;
 }
 
+/** 按 id 取单条陷阱（引用，非副本——调用方可直接读 repair/uses 等字段） */
+function getTrap(id) {
+  return traps.find(x => x.id === id) || null;
+}
+
+/** 合并更新任意字段（陷阱触发转破损 / 修复进度推进 / 扰动累加），命中即落盘 */
+function patchTrap(id, patch) {
+  const t = traps.find(x => x.id === id);
+  if (!t) return false;
+  Object.assign(t, patch);
+  save();
+  return true;
+}
+
 /** 全部陷阱（只读副本） */
 function allTraps() {
   return traps.slice();
@@ -113,7 +134,7 @@ function nearby(x, y, px) {
 }
 
 module.exports = {
-  addTrap, removeTrap, updateTrapState,
+  addTrap, removeTrap, updateTrapState, getTrap, patchTrap,
   allTraps, nearby,
   load, save,
   FILE: TRAPS_FILE
