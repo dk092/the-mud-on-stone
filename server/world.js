@@ -1318,77 +1318,24 @@ function command(playerId, text) {
   if (raw === '记录') return recordNearby(playerId);
   if (raw === '停止' || raw === '取消') return cancelTask(playerId);
 
-  // ===== 侦查指令组（狩猎前置）：踏勘 / 兽迹 / 风向 / 潜行 / 瞭望 / 水源 =====
-  if (raw === '踏勘' || raw === '勘察') return scoutSurvey(playerId);
-  if (raw === '观察兽迹' || raw === '看足迹') return scoutTrack(playerId);
-  if (raw === '勘察兽道' || raw === '看兽道' || raw === '探兽道') return scoutTrail(playerId);
-  if (raw === '感知风向' || raw === '风向') return scoutWind(playerId);
-  if (raw === '潜行' || raw.startsWith('潜行 ')) return scoutStealth(playerId, raw.slice(2).trim());
-  if (raw === '瞭望' || raw.startsWith('瞭望 ')) return scoutLook(playerId, raw.slice(2).trim());
-  if (raw === '探查水源' || raw.startsWith('探查水源 ') || raw === '找水') {
-    const arg = raw === '找水' ? '' : raw.replace(/^探查水源/, '').trim();
-    return scoutWater(playerId, arg);
-  }
-  if (raw === '跟踪象群' || raw === '跟踪兽群') {
-    const r = tracking.startTrack(player);
-    if (r.ok) return { ok: true, action: 'scout', title: '【跟踪】', lines: [r.message], ...observe(playerId) };
-    if (r.text) return { ok: true, action: 'scout', title: r.scoutErr ? '【生理预警】' : '【跟踪】', lines: [r.text], ...observe(playerId) };
-    return { ok: false, error: r.error };
-  }
-  if (raw === '停止跟踪') return { ok: true, action: 'message', message: tracking.stopTrack(player), ...observe(playerId) };
-
+  // ===== 侦查指令组：commands/scout.js 已接管
   // ===== 陷阱施工（大型猎象陷坑 / 小型落石 / 滚石）：薄转发到 construction 模块 =====
   for (const [cmd, fn] of construction.COMMANDS) {
     if (raw === cmd) {
-      // ctx 带上所有完整庇护区：construction.nearCave 按"洞内/洞旁"判定（多洞版）
       const r = fn(player, raw, { resources: state.resources, shelter: state.shelter, shelters: state.shelters.filter(s => !s.halfBuilt) });
-      if (r.__notMine) continue;   // 该工序不属于玩家当前的工程（同名工序被多类共用）→ 试下一个
+      if (r.__notMine) continue;
       if (!r.ok) return { ok: false, error: r.error };
       return { ok: true, action: 'scout', title: r.title || '【施工】', lines: r.lines, ...observe(playerId) };
     }
   }
 
-  // commands/hunt.js 已接管：投放滚石/呐喊/分工/队伍/应对象群/查看陷坑/刺杀/尸体处理全链
+  // ===== 落石陷阱：commands/trap.js 已接管
 
-  // ===== 落石陷阱：检查 / 收陷阱（纯转发到 trap_trigger；只追加，不动既有分支）=====
-  if (raw === '检查陷阱' || raw === '查看机关') {
-    // 非 owner 在别人落石机关附近：不报错也不暴露机关内部状态
-    const nearAny = traps.nearby(player.x, player.y, 20); // 与 trap_trigger CHECK_NEAR_PX 一致
-    const nearOwn = nearAny.find(t => t.type === 'deadfall' && t.ownerId === player.id);
-    if (!nearOwn) {
-      const nearOther = nearAny.find(t => t.type === 'deadfall' && t.ownerId && t.ownerId !== player.id);
-      if (nearOther) {
-        return { ok: true, action: 'scout', title: '【这坑有主】',
-          lines: ['这坑有主——石体与绊线都被人收拾过，你看不出深浅，也不好贸然去动它。'],
-          ...observe(playerId) };
-      }
-    }
-    return trapTrigger.checkTrap(player, { resources: state.resources, ...observe(playerId) });
-  }
-  if (raw === '收陷阱' || raw === '回收机关') {
-    return trapTrigger.collectTrap(player, { resources: state.resources, ...observe(playerId) });
-  }
-
-  // ===== 尸处理：commands/hunt.js 已接管
-
-  // ===== 储藏（公共粮仓 / 冻窖）=====
-  if (raw === '存窖' || raw === '存入粮仓' || raw.startsWith('存窖 ') || raw.startsWith('存入粮仓 ')) {
-    const arg = raw.replace(/^(存窖|存入粮仓)\s*/, '').trim();
-    return storeToLarderCmd(playerId, arg);
-  }
-  if (raw === '取窖' || raw === '取粮' || raw === '取食物' || raw.startsWith('取窖 ') || raw.startsWith('取粮 ')) {
-    const arg = raw.replace(/^(取窖|取粮|取食物)\s*/, '').trim();
-    return takeFromLarderCmd(playerId, arg);
-  }
-  if (raw === '查看粮仓' || raw === '看粮仓' || raw === '盘点' || raw === '查看仓廪') {
-    return inspectLarderCmd(playerId);
-  }
-
-  // ===== 拖架（印第安雪橇）：commands/transport.js 已接管 =====
-
-  // ===== 武器材料采集 + 工艺：commands/craft.js 已接管
-
-  // ===== 火塘 / 熏沟 / 熏房：commands/smoke.js 已接管
+  // ===== 储藏：commands/larder.js 已接管
+  // ===== 拖架：commands/transport.js 已接管
+  // ===== 武器材料 + 工艺：commands/craft.js 已接管
+  // ===== 火塘/熏沟/熏房：commands/smoke.js 已接管
+  // ===== 火塘运维遗留：addBranchDry / igniteOrFeed
 
   // ===== 火塘 / 运维指令（荒原一日剧本）=====
   // 注：'查看火塘'/'添柴'/'加柴' 已由 smoke dispatch 捕获
@@ -1398,63 +1345,22 @@ function command(playerId, text) {
   }
   if (raw === '加固火堆' || raw === '彻夜稳燃' || raw === '彻夜燃火') return igniteOrFeed(playerId, 3);
 
-  // ===== 角色状态 / 运维查询 =====
-  if (raw === '查询当前体力饥饿状态' || raw === '查看体力' || raw === '查看饥饿' ||
-      raw === '查看状态' || raw === '当前状态' || raw === '查看我的状态') return viewLifeStatus(playerId);
-  if (raw === '标记果林点位' || raw === '标记果林' || raw === '标记野果' || raw === '标记水源') {
-    return markResource(playerId, raw);
-  }
-  // commands/craft.js 已接管：过滤储备清水
-  // 注：'饮水' 在上方已由 drink() 捕获（泉眼旁即时喝）；这里 drinkWater() 只匹配"明确喝储备水"
-  if (raw === '喝一口水' || raw === '喝水') return drinkWater(playerId);
-  if (raw === '踏勘地形' || raw === '观察地形') return scoutSurvey(playerId);
+  // ===== 角色状态 / 运维查询：commands/state.js 已接管
+  // ===== 托管：commands/hosting.js 已接管
 
-  // ===== 托管 / 日志查询 =====
-  if (raw === '查看托管任务列表' || raw === '托管任务' || raw === '当前托管') return listHostingTasks(playerId);
-  if (raw === '查询当日劳作日志' || raw === '当日日志' || raw === '查看日志') return todayLog(playerId);
-  if (raw === '停止当前劳作' || raw === '暂停当前劳作' || raw === '暂停托管' || raw === '取消托管') {
-    return stopCurrentWork(playerId);
-  }
-  if (raw === '托管 继续修整石器' || raw === '托管 晾晒兽皮' || raw.startsWith('托管 ')) {
-    return startCraftFromHosting(playerId, raw);
-  }
-
-  // ===== 简易材料链（一键 craft）：commands/craft.js + commands/transport.js 已接管 =====
-
-  // ===== 分步打制指令（craft_commands.md §二~三）—— 留在 command() 里（需要 playerId 做 match 判定）=====
+  // ===== 分步打制指令（craft_commands.md §二~三）—— 留在 command() 里 =====
   const _dm = dispatchManualCraft(playerId, raw);
   if (_dm) return _dm;
 
-  // ===== 查询指令（craft_commands.md §四）=====
-  if (raw === '查询制作进度' || raw === '查看制作进度' || raw === '当前打制') return queryCraftProgress(playerId);
-  if (raw === '查询场景环境' || raw === '查看环境' || raw === '当前环境') return querySceneEnv(playerId);
-  if (raw === '查看兽皮状态' || raw === '查询兽皮' || raw === '兽皮状态') return queryHideStatus(playerId);
-  if (raw === '查询可用指令' || raw === '制作指令') return listCraftCommands(playerId);
-
-  // ===== 行囊：查看 / 进食 =====
-  if (raw === '背包' || raw === '查看携带' || raw === '行囊' || raw === '看背包') return viewInventory(playerId);
-  if (raw === '吃肉' || raw === '吃烤肉' || raw === '吃兽肉') return eatFromBag(playerId, 'meat');
-  if (raw === '吃肉干' || raw === '嚼肉干') return eatFromBag(playerId, 'dried_meat');
-  if (raw === '吃野果' || raw === '吃浆果' || raw === '吃果子') return eatFromBag(playerId, 'berry');
-  if (raw === '进食' || raw === '吃东西' || raw === '吃一口') return eatFromBag(playerId, 'any');
-
-  // 采集/捕鱼/搜灌木的"先收进背包"变体：带 收着/带着/存一份 等字眼就存，否则照当场吃
+  // ===== 查询指令 + 行囊 + 逝者 + 冲突：commands/state.js 已接管
+  // ===== 采集变体（先收着 vs 当场吃）：craft.js 已覆盖（带"收着"走 carry=true）=====
   const wantCarry = /收着|收起来|带着|带上|存一份|存着|留着|收进/.test(raw);
   if (/^(采集|采野果|摘果|摘野果)/.test(raw)) return harvest(playerId, { carry: wantCarry });
   if (/^(捕鱼|抓鱼|捞鱼|烤鱼)/.test(raw)) return fishAt(playerId, { carry: wantCarry });
   if (/^(搜索|搜灌木)/.test(raw)) return searchBush(playerId, { carry: wantCarry });
 
-  // ===== 身份：逝者名录 / 近身冲突（最小分支）=====
-  if (raw === '逝者名录' || raw === '看看逝者' || raw === '看看死者') return listDeceasedCmd(playerId);
-  if (raw === '动手' || raw === '冲突' || raw === '拼命') return conflictCmd(playerId);
-
-  // ===== 高阶勘探：哪片缓坡黏地能挖阱、旁边有什么料（双档）=====
-  if (raw === '勘探' || raw === '勘探地势' || raw === '查地势' || raw === '找挖陷阱' || raw === '找挖阱') return scoutEcology(playerId);
-
-  // 聊天：「说 xxx」——族群口耳相传的唯一渠道（游戏机制不自动同步知识）
-  if (raw.startsWith('说') && raw.length > 1) {
-    return chat(playerId, raw.slice(1).trim());
-  }
+  // ===== 高阶勘探：commands/scout.js 已接管
+  // ===== 聊天 + 移动（核心路由，不迁移）=====
 
   // 移动指令
   const cmd = explore.parseCommand(raw);
@@ -5551,6 +5457,18 @@ module.exports = {
   harvest, fishAt, searchBush, twistRope, startCraft, craftStoneAxe, craftStoneSpear, craftDriedMeat,
   dispatchManualCraft, eatFromBag, startCraftFromHosting,
   gatherMaterial, filterWater,
+  // scout group handlers（供 commands/scout.js lazy require 委托）
+  scoutSurvey, scoutTrack, scoutTrail, scoutWind, scoutStealth, scoutLook, scoutWater, scoutEcology,
+  recordNearby, drink, drinkWater,
+  // larder group handlers（供 commands/larder.js lazy require 委托）
+  storeToLarderCmd, takeFromLarderCmd, inspectLarderCmd,
+  // hosting group handlers（供 commands/hosting.js lazy require 委托）
+  listHostingTasks, todayLog, stopCurrentWork,
+  // state/inventory group handlers（供 commands/state.js lazy require 委托）
+  viewLifeStatus, markResource, queryCraftProgress, querySceneEnv, queryHideStatus, listCraftCommands,
+  viewInventory, listDeceasedCmd, conflictCmd,
+  // trap 模块（供 commands/trap.js 直接调用）
+  traps, trapTrigger, construction, tracking,
   bagMeatKg, meatSpace,
   ambientHere, spoilOpts,
   appendLog, readLogFile,

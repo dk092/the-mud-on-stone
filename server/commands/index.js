@@ -7,5 +7,12 @@ const smoke = require('./smoke');
 const transport = require('./transport');
 const hunt = require('./hunt');
 const craft = require('./craft');
+const scout = require('./scout');
+const larder = require('./larder');
+const hosting = require('./hosting');
+const state = require('./state');
+const trap = require('./trap');
 
-module.exports = [smoke, transport, hunt, craft];
+// 顺序：先跑"高频常用"组，再跑"低频/运维"组
+// construction 循环转发 + 分步指令 + chat/movement 留在 world.js
+module.exports = [smoke, transport, hunt, craft, scout, larder, hosting, state, trap];
