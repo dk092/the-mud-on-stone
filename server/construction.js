@@ -354,12 +354,131 @@ const BOULDER = {
   ]
 };
 
+// ---------------------------------------------------------------------------
+// 冻窖 cache_pit（v0.5.0 新增）——现代猎手把"一次猎获"变成"一冬的粮"的关键设施
+// 原理：背阴冻土坑 + 铺衬隔潮 + 覆土盖严 → 严冬天然冷冻，肉可存到春前。
+// 考古/生存依据：背阴冻土坑、积雪地窖是旧石器与后世高纬民族的通行肉储法。
+// 注意：它不是陷阱——完工后登记为"储藏点"（larder），不进 traps 层。
+// 工序名一律取新词（挖窖/铺衬夯实/覆土盖严/查窖），避免与既有"验收"等指令名冲突。
+// ---------------------------------------------------------------------------
+function cacheJudge(player) {
+  const slope = Math.round(6 + detRand(player.x * 0.31 + player.y * 0.17) * 22);
+  const shade = detRand(player.x * 0.07 + player.y * 0.29);   // 越大越背阴
+  const ok = slope <= 22;
+  const soil = slope <= 14 ? '砂壤夹碎石，排水好，冻得深' : '土层较厚，含水偏高';
+  return {
+    ok,
+    member: ok
+      ? (shade > 0.5
+        ? '这片地背阴，日头一天到晚照不到几眼，土层也厚——在这儿挖个窖存肉，冻得透、放得住。'
+        : '这里土够厚，挖得下去；只是向阳了些，天暖时存不住，全看入冬后够不够冷。')
+      : '这片坡太急，挖下去坑壁存不住土，也难冻透，换片平缓背阴的荒地。',
+    scout: ok
+      ? ['【窖址观测】',
+         `坡面倾角：约 ${slope} 度，坑壁可近垂直下挖；`,
+         `土层：${soil}；`,
+         `背阴度：${shade > 0.5 ? '整日少见日照，冻土层浅，宜为冻窖' : '部分时段向阳，需待严冬方能冻透'}；`,
+         '> 据土层与背阴度：可挖一处冻窖。']
+      : ['【窖址观测】', `坡面倾角：约 ${slope} 度，坑壁存土不住，不宜下挖。`, '> 不宜。移出此地另择平缓背阴处。']
+  };
+}
+
+const CACHE_PIT = {
+  type: 'cache_pit',
+  label: '冻窖',
+  surveyCmd: '察地备窖',
+  survey: { judge: cacheJudge },
+  stages: [
+    // 0：定窖址（选址指令自动完成）
+    {
+      id: 'locate', name: '定窖址', instant: true, durationMs: 0, needs: {},
+      startMember: '', doneMember: '窖口的位置定了——就在这块背阴的厚土上。接下来往下挖。',
+      startScout: [], doneScout: ['【定窖址】窖口轮廓已划出，取背阴最深处下挖；标记在脚边。']
+    },
+    // 1：挖窖（重体力，需挖到冻土层以下才能"冻得住"）
+    {
+      id: 'dig', name: '挖窖', instant: false, durationMs: 10 * 3600 * 1000,
+      needs: { fatigueMax: 85 },
+      startMember: '你照着划好的圈一锹接一锹往下挖。窖要挖得比人深，越往下土越硬、越凉——手贴上去，能感到那股子冻气。',
+      startScout: [
+        '【挖窖开工】',
+        '法：取背阴厚土处垂直下挖，目标深过冻土层；',
+        '要点：坑壁近垂直、坑底平整，避免积水存潮；',
+        '> 单人下挖，工时跨日。'
+      ],
+      milestones: [
+        {
+          at: 0.4,
+          member: '挖到齐腰深了，底下的土凉得扎手，你知道快够着了。',
+          scout: ['【挖窖·半深】坑已齐腰，下层土温明显低于表层，接近冻土层。']
+        },
+        {
+          at: 0.75,
+          member: '坑已过一人深，四壁整齐，坑底结着一层细霜——这地方挖对了。',
+          scout: ['【挖窖·近底】坑深近一人；坑底见薄霜，土层已入常冻带，宜为冻窖。']
+        }
+      ],
+      doneMember: '窖挖好了，一人多深，四壁整齐，坑底那层霜始终没化——是个存东西的好窖。',
+      doneScout: ['【挖窖完成】窖深过一人、壁近垂直、底见常霜；具备天然冷冻条件。']
+    },
+    // 2：铺衬夯实（枯枝 + 皮/草隔潮，防肉贴土吸水）
+    {
+      id: 'line', name: '铺衬夯实', instant: false, durationMs: 2 * 3600 * 1000,
+      needs: { nearResource: 'wood', nearPx: DEFAULT_NEAR_PX, needsAxe: true, fatigueMax: 85 },
+      startMember: '你用石斧砍了些枯枝，密密铺在窖底和四壁，又垫上两层干草——肉不能贴着土，贴土就吸潮、就烂。',
+      startScout: [
+        '【铺衬开工】',
+        '法：窖底与四壁铺枯枝成层，再垫干草隔潮；',
+        '要：衬层均匀无漏，避免肉直接接触土层吸湿；',
+        '> 约两三个时辰。'
+      ],
+      doneMember: '窖底窖壁都衬好了，隔着一层干草，肉搁进去不沾土。',
+      doneScout: ['【铺衬完成】窖底/窖壁衬层连续无漏；隔潮层（干草）铺妥。']
+    },
+    // 3：覆土盖严（留出取用口，压石防风防兽）
+    {
+      id: 'cover', name: '覆土盖严', instant: false, durationMs: 1.5 * 3600 * 1000,
+      needs: {},
+      startMember: '你把挖出来的土回填压实，只留一个一臂见方的取用口，口上压块石头——风灌不进去，野兽也刨不开。',
+      startScout: [
+        '【覆土开工】',
+        '法：回填压实，仅留取用口；口上压石，防风防兽；',
+        '> 约一个多时辰。'
+      ],
+      doneMember: '窖盖好了，只留一个取用口，石板压着。天再冷些，这窖就能冻得梆硬。',
+      doneScout: ['【覆土完成】窖体回填压实、取用口单一并加盖压石；防风防兽条件达成。']
+    },
+    // 4：查窖（验收，instant）
+    {
+      id: 'inspect', name: '验窖', instant: true, durationMs: 0, needs: {},
+      startMember: '你揭开石板，探身往里看——',
+      startScout: ['【验窖】复检窖体深度、衬层、取用口密闭与坑底结霜情况。'],
+      doneMember: '窖里凉气扑脸，四壁齐整，这处冻窖能用了。（窖位已记进你的经验里，仅你可见。）',
+      doneScout: [
+        '【冻窖验收】',
+        '深过一人、壁近垂直、底见常霜；衬层完整、取用口密闭；',
+        '> 此冻窖已记入你的经验之地（仅你可见）。'
+      ]
+    }
+  ],
+  finishMember: '冻窖成了。往后打来的肉，不急着吃完的，都能存在这儿——天越冷，它越存得住。',
+  finishScout: [
+    '【冻窖记录】',
+    '背阴厚土下挖一人余深、衬枝垫草隔潮、覆土留口压石；',
+    '冬季可借地温冻结，肉存至春前不坏；',
+    '> 冻窖位已刻入你的经验之地（仅你可见）。'
+  ]
+};
+
 // 注册全部工序表
 const TYPES = {
   big_pit: BIG_PIT,
   [DEADFALL.type]: DEADFALL,
-  [BOULDER.type]: BOULDER
+  [BOULDER.type]: BOULDER,
+  [CACHE_PIT.type]: CACHE_PIT
 };
+// 完工 mark 名称（陷阱与设施分开命名）
+const MARK_NAME = { big_pit: '猎象陷坑', boulder: '猎象滚石', deadfall: '落石陷阱', cache_pit: '冻窖' };
 
 // 资源中心点（width/height 缺省 16）；与 world/observe 取点口径一致
 function resCenter(r) {
@@ -458,17 +577,27 @@ function advance(player, T, ctx, lines) {
 function finishBuilding(player, T, lines) {
   lines.push(...linesFor(player, T.finishMember, T.finishScout));
   const mark = {
-    id: `trap_${player.id}_${Date.now()}`,
+    id: `${T.type === 'cache_pit' ? 'cache' : 'trap'}_${player.id}_${Date.now()}`,
     type: 'landmark',
     x: Math.round(player.x),
     y: Math.round(player.y),
-    name: T.type === 'big_pit' ? '猎象陷坑' : (T.type === 'boulder' ? '猎象滚石' : '落石陷阱')
+    name: MARK_NAME[T.type] || T.label || '设施'
   };
   // 落石陷阱（deadfall）完工即进入 armed（已布设待触发），后续由 trap_trigger.js 维护
   // trapState 状态机；大型猎象陷坑/滚石不走本状态机，mark 字段保持原样。
   if (T.type === 'deadfall') mark.trapState = 'armed';
   if (player.marks && player.marks.confirmed && !player.marks.confirmed.some(m => m.id === mark.id)) {
     player.marks.confirmed.push(mark);
+  }
+  // 冻窖不是陷阱：登记为"储藏点"（共享物理设施），不进 traps 层。
+  if (T.type === 'cache_pit') {
+    try {
+      const larder = require('./larder');
+      larder.registerCache(mark.id, mark.x, mark.y, '冻窖');
+    } catch (e) { console.error('[construction] 登记冻窖失败：', e.message); }
+    player.building = null;
+    player.__pendingMark = mark;
+    return;
   }
   // 共享物理层：坑位世界共享（用途私有）；owner 归属保留，普通玩家侦查不得暴露
   const tp = traps.addTrap({
@@ -531,7 +660,8 @@ function makeSurveyHandler(type) {
     };
     const st0 = T.stages[0];
     lines.push(...linesFor(player, st0.doneMember, st0.doneScout));
-    return { ok: true, title: type === 'big_pit' ? '【挖坑选址】' : '【择坡】', lines };
+    const surveyTitle = type === 'big_pit' ? '【挖坑选址】' : (type === 'cache_pit' ? '【察地备窖】' : '【择坡】');
+    return { ok: true, title: surveyTitle, lines };
   };
 }
 
@@ -542,6 +672,11 @@ function makeStageHandler(type, idx) {
   return (player, raw, ctx) => {
     const b = player.building;
     if (!b || b.type !== type) {
+      if (b && b.type !== type) {
+        // 手上在建的是别的设施（如工序名"验收"被多类共用）→ 标记 __notMine，
+        // 让 world 主循环继续找匹配的处理器，避免"抢答"报错。
+        return { ok: false, __notMine: true, error: '眼下的活不是这一样——先把手上的做完，或「停建陷阱」。' };
+      }
       return { ok: false, error: `你还没在这儿开工——先「${T.surveyCmd}」选址。` };
     }
     if (b.stageIndex !== idx) {

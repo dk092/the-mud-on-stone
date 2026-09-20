@@ -1,0 +1,308 @@
+// carcass.js - 尸体实体（现代猎手"杀完之后"的整条链的起点）
+// ============================================================================
+// 【为什么需要它】
+//   现代人杀了巨兽，得到的是"一具躺在坑里的尸体"，不是凭空出现的几份肉。
+//   出肉量按真实体重折算（成年猛犸 ≈2.7t 可食 ≈ 数千份），一次拿不走——
+//   必须有人就地分割、分次搬运、或就地储藏（冻窖）。这正是"过冬"的物理起点。
+//
+// 【铁律】
+//   - 无数值化：面向玩家**不出现公斤/概率**；份数仅在"割了多少份"这类既有口径内出现
+//     （与 world 刺杀结算、行囊清点一致），但绝不出现"剩余百分比/腐坏概率"。
+//   - 1:1 真实时间：变质按真实毫秒 + 环境气温推进，离线补算。
+//   - 双档：scout 给原始观测（切口/血/蝇/霜），member 给结论（"肉还多着呢"）。
+//   - 知识私有：尸体位置不共享；靠"说"同步。
+//   - 不 require world/fauna（避免循环依赖），只 require life/_dataRoot。
+//
+// 【state.carcasses[] 结构】
+//   {
+//     id, kind,               // 'mammoth' | 'deer'
+//     x, y,                   // 世界坐标（像素）
+//     totalPortions,          // 这具尸体的总肉量（份）
+//     remaining,              // 尚可取走的肉量（份）
+//     killedAt,               // 倒毙时刻
+//     lastDecayAt,            // 上次变质结算时刻（离线补算用）
+//     desc,                   // '一头壮实的青年公象'
+//     herdId, byName,         // 出自哪个兽群 / 谁放倒的（叙事用）
+//     rotten,                 // 肉已烂尽（只剩骨架）
+//     bonesLeft               // 骨架是否还在（可供取髓/取料，后续批次）
+//   }
+// ============================================================================
+
+const fs = require('fs');
+const path = require('path');
+const life = require('./life');
+const CONFIG = require('./config');
+const { dataRoot } = require('./_dataRoot');
+
+const WORLD_DIR = path.join(dataRoot(), 'world');
+const CARCASS_FILE = path.join(WORLD_DIR, 'carcass.json');
+
+// —— 出肉量（现实基线折算）——
+// 1 份 ≈ 0.375 kg 肉（≈ 一顿正餐的肉量）。成年猛犸 6t、可食 45–50% → ≈2.7t → ≈7200 份。
+// 鹿按 ~55kg 可食折算。数值只用于服务端结算，不直接给玩家看。
+const EDIBLE_PORTIONS = { mammoth: 7200, deer: 140 };
+const PER_PORTION_KG = 0.375;
+
+// —— 变质：食腐动物啄食速率（每分钟占残余比例），随气温变化 ——
+function scavLossPerMin(tempC) {
+  if (tempC <= -10) return 0.0000002;  // 深冻：食腐兽也很少来（≈0.03%/天）
+  if (tempC <= 0) return 0.000002;     // 初冻：很少（≈0.29%/天）
+  if (tempC <= 10) return 0.00002;     // ≈2.9%/天
+  if (tempC <= 25) return 0.00005;     // ≈7.2%/天
+  return 0.00008;                      // ≈11.5%/天
+}
+
+const state = { carcasses: [], notices: [] };
+
+function clamp(v, min, max) { return Math.max(min, Math.min(max, v)); }
+const isScout = (p) => !!(p && p.role === 'scout');
+
+function ensureDir() { fs.mkdirSync(WORLD_DIR, { recursive: true }); }
+
+function save() {
+  try {
+    ensureDir();
+    fs.writeFileSync(CARCASS_FILE, JSON.stringify({ savedAt: Date.now(), carcasses: state.carcasses }, null, 2));
+  } catch (e) {
+    console.error('[carcass] 保存失败：', e.message);
+  }
+}
+
+function restore() {
+  if (!fs.existsSync(CARCASS_FILE)) { save(); return; }
+  try {
+    const data = JSON.parse(fs.readFileSync(CARCASS_FILE, 'utf8'));
+    state.carcasses = Array.isArray(data.carcasses) ? data.carcasses : [];
+    // 离线补算：补上停机期间尸体与气温造成的变质
+    decay(Date.now(), true);
+    console.log(`[carcass] 尸体已恢复（${state.carcasses.filter(c => c.remaining > 0).length} 具有肉）`);
+  } catch (e) {
+    console.error('[carcass] 恢复失败：', e.message);
+  }
+}
+
+/** 一具尸体能出多少份肉（按体重，服务端结算用） */
+function yieldFor(kind) { return EDIBLE_PORTIONS[kind] || 40; }
+
+// ============ 落尸 ============
+/**
+ * 在某处留下一具尸体（杀死 / 自然死 / 被别的猎食者放倒，都走这里）。
+ * @param {object} o { kind, x, y, desc, herdId, byName, portions? }
+ * @returns {object} 尸体实体
+ */
+function spawn(o = {}) {
+  const kind = o.kind || 'deer';
+  const total = typeof o.portions === 'number' ? o.portions : yieldFor(kind);
+  const now = Date.now();
+  const c = {
+    id: `carcass_${now}_${Math.random().toString(36).slice(2, 6)}`,
+    kind,
+    x: Math.round(o.x || 0),
+    y: Math.round(o.y || 0),
+    totalPortions: total,
+    remaining: total,
+    killedAt: now,
+    lastDecayAt: now,
+    desc: o.desc || (kind === 'mammoth' ? '一头倒毙的巨象' : '一具兽尸'),
+    herdId: o.herdId || null,
+    byName: o.byName || null,
+    rotten: false,
+    bonesLeft: true,
+    // —— 冷冻与"石器切不动"（v0.5.1）——
+    // 刚冻上还切得动；气温持续 ≤0 超过宽限期就**冻透**，石刀再也砍不进去，
+    // 剩下的肉只能整块烂在原地——这就是"处理不及时 = 资源被浪费"的机制化。
+    frozenSince: 0,     // 低于冰点的起算时刻（回零上则清零）
+    frozenHard: false   // 已冻透：不可再分割
+  };
+  state.carcasses.push(c);
+  save();
+  return c;
+}
+
+/** 由"被困个体"落尸（刺杀成功后调用） */
+function spawnFromVictim(victim, extra = {}) {
+  return spawn({
+    kind: victim.kind || 'deer',
+    x: victim.x, y: victim.y,
+    desc: victim.description || null,
+    herdId: victim.herdId || null,
+    ...extra
+  });
+}
+
+function list() { return state.carcasses; }
+
+/** 找某个坐标附近还能取肉的尸体（默认 20px ≈ 100m） */
+function nearbyWithMeat(x, y, rangePx = 20) {
+  return state.carcasses.filter(c => c.remaining > 0 && Math.hypot(c.x - x, c.y - y) <= rangePx);
+}
+/** 附近任何尸体（含只剩骨架的——供拾荒/查看） */
+function nearbyAny(x, y, rangePx = 20) {
+  return state.carcasses.filter(c => Math.hypot(c.x - x, c.y - y) <= rangePx);
+}
+function get(id) { return state.carcasses.find(c => c.id === id) || null; }
+
+// ============ 分割取肉 ============
+/**
+ * 从尸体上割肉。
+ * @param {string} id      尸体 id
+ * @param {number} want    想取多少份（会被 remaining 与"能拿多少"截断，由调用方决定上限）
+ * @returns {{ok:boolean, portions?:number, remaining?:number, rotten?:boolean, error?:string}}
+ */
+/**
+ * 现在还能从这具尸体上割肉吗？
+ * @returns {{ok:boolean, frozenHard?:boolean, empty?:boolean, reason?:string}}
+ */
+function canCarve(c, now = Date.now()) {
+  if (!c) return { ok: false, empty: true, reason: '这里没有你说的那具尸体。' };
+  if (c.frozenHard) {
+    return { ok: false, frozenHard: true, reason: '整具肉冻得铁硬，石刀砍上去只崩口——切不动了。' };
+  }
+  if (c.remaining <= 0) {
+    return { ok: false, empty: true, reason: '这具尸体已经没什么可割的了，只剩一副骨架。' };
+  }
+  return { ok: true };
+}
+
+function carve(id, want) {
+  const c = get(id);
+  if (!c) return { ok: false, error: '这里没有你说的那具尸体。' };
+  const chk = canCarve(c);
+  if (!chk.ok) return { ok: false, error: chk.reason, frozenHard: !!chk.frozenHard, rotten: !!chk.empty };
+  const n = Math.max(1, Math.min(c.remaining, Math.floor(want || 1)));
+  c.remaining -= n;
+  c.bonesLeft = true;
+  save();
+  return { ok: true, portions: n, remaining: c.remaining };
+}
+
+// ============ 变质（1:1 真实时间 + 气温） ============
+/**
+ * 推进所有尸体的变质。离线补算时传 silent=true（不产出公告）。
+ * @param {number} [now]
+ * @param {boolean} [silent]
+ * @returns {Array} 事件（腐坏/被食腐兽光顾）——供世界广播
+ */
+function decay(now = Date.now(), silent = false) {
+  const events = [];
+  const butcherCfg = CONFIG.config.butcher;
+  for (const c of state.carcasses) {
+    if (c.remaining <= 0 && (c.rotten || c.frozenHard)) continue;
+    const since = c.lastDecayAt || c.killedAt;
+    const dtMin = (now - since) / 60000;
+    if (dtMin <= 0) continue;
+    const temp = life.ambientTempC(now, c.y);
+    const spoilFor = life.spoilDurationMs('meat', temp);
+    const age = now - c.killedAt;
+
+    // —— 冷冻计时（与腐坏并行，不互斥）——
+    if (temp <= 0) {
+      if (!c.frozenSince) c.frozenSince = since;   // 用上次结算点起算，离线补算更准
+    } else if (c.frozenSince) {
+      c.frozenSince = 0;                           // 回到零上：解冻，又能下刀了
+    }
+
+    // —— 冻透 → 石器切不动，剩下的肉只能整块浪费掉 ——
+    // 这是"处理不及时 = 资源被浪费"的机制化，也是防止它发生的唯一理由：
+    // 想在冻透前分割搬运完，就得有足够的人手——少数人围猎必然浪费，故提前掐掉成功率。
+    if (butcherCfg.frozenBlocks && !c.frozenHard && c.frozenSince &&
+        (now - c.frozenSince) >= butcherCfg.freezeGraceMs && c.remaining > 0) {
+      c.frozenHard = true;
+      const lost = Math.floor(c.remaining);
+      c.remaining = 0;
+      if (!silent) events.push({ type: 'frozen_waste', id: c.id, desc: c.desc, x: c.x, y: c.y, lost });
+    }
+
+    if (!c.frozenHard && age >= spoilFor) {
+      // 肉已过保质窗口 → 烂尽，只剩骨架
+      if (!c.rotten) {
+        c.rotten = true;
+        c.remaining = 0;
+        if (!silent) events.push({ type: 'rot', id: c.id, desc: c.desc, x: c.x, y: c.y });
+      }
+    } else if (c.remaining > 0) {
+      // 食腐动物啄食（冻透时近乎为零）
+      const loss = c.remaining * scavLossPerMin(temp) * dtMin;
+      const before = c.remaining;
+      c.remaining = Math.max(0, c.remaining - loss);
+      // 损失显著时才提示（避免刷屏）
+      if (!silent && before - c.remaining >= 1) {
+        events.push({ type: 'scavenge', id: c.id, desc: c.desc, x: c.x, y: c.y, lost: Math.floor(before - c.remaining) });
+      }
+    }
+    c.lastDecayAt = now;
+  }
+  if (events.length) save();
+  else save();
+  return events;
+}
+
+// ============ 双档叙事 ============
+/** 尸体的双档描述 */
+function describe(c, player) {
+  const scout = isScout(player);
+  const temp = life.ambientTempC(Date.now(), c.y);
+  const frozen = temp <= 0;
+  // 冻透：石刀再也切不动，剩下的肉成了废物
+  if (c.frozenHard) {
+    return scout
+      ? ['【尸骸观测】整具皮肉冻成一整块，表层结满厚霜，敲上去发闷；',
+         '石刀试过——刃口崩卷，只在冰壳上留下几道白痕。再分割不能，所余尽废。']
+      : ['那具尸体冻得铁硬，石刀砍不进去——剩下的肉全废了，只能撂在那儿。'];
+  }
+  if (c.remaining <= 0) {
+    return scout
+      ? ['【尸骸观测】皮肉已被啃噬、腐烂殆尽，只剩一副骨架和零星的筋腱；', '骨上留有细小齿痕，食腐兽来过不止一回。']
+      : ['那具尸体已经烂光了，只剩一副骨架撂在那儿。'];
+  }
+  const ageH = (Date.now() - c.killedAt) / 3600000;
+  if (scout) {
+    const lines = ['【尸体观测】'];
+    lines.push(`倒毙已约 ${ageH < 1 ? '一个时辰' : Math.round(ageH) + ' 小时'}，创口处的血已凝成暗色。`);
+    if (frozen) {
+      const frozenH = c.frozenSince ? (Date.now() - c.frozenSince) / 3600000 : 0;
+      lines.push(`表层已结霜，冻了约 ${Math.round(frozenH)} 个时辰——眼下还下得去刀，冻透了就再切不动了，得分秒必争。`);
+    } else {
+      lines.push('皮肉下已有热气散出的异味，附近泥土上落着苍蝇，远处似有食腐的飞鸟盘旋——得赶紧处理。');
+    }
+    lines.push('肉在皮囊里、腿里、背上，厚薄不一；割开来，出肉有多少，一眼还估不准。');
+    return lines;
+  }
+  const lines = [`${c.desc}还撂在地上。`];
+  if (frozen) lines.push('天寒地冻，尸体冻得硬邦邦的——肉能放住，可石刀也快切不动了，得赶紧分割。');
+  else lines.push('天不冷，肉搁不住，腐味一天重过一天，得尽快分割。');
+  lines.push('肉还多着呢，凭一个人一次是搬不完的。');
+  return lines;
+}
+
+/** 取走一批肉之后的一句反馈（双档） */
+function carveFeedback(c, n, player) {
+  const scout = isScout(player);
+  const left = c.remaining;
+  if (scout) {
+    return [
+      `你沿着肌理下刀，割下 ${n} 份沉甸甸的肉。`,
+      left > n * 3 ? '皮下的肉还厚得很，这一刀不过开了个头。' : left > 0 ? '剩下些边角与筋膜。' : '尸体只剩骨架了。'
+    ];
+  }
+  return [
+    `你割下 ${n} 份肉塞进皮囊。`,
+    left > 0 ? '那具尸体还躺在原地，剩的肉比拿走的多得多。' : '这具尸体算是清空了，只剩骨架。'
+  ];
+}
+
+/** 供世界广播的公告队列 */
+function drainNotices() {
+  const out = state.notices.slice();
+  state.notices.length = 0;
+  return out;
+}
+
+module.exports = {
+  state, save, restore,
+  yieldFor, spawn, spawnFromVictim, list, get,
+  nearbyWithMeat, nearbyAny, carve, canCarve, decay,
+  describe, carveFeedback,
+  drainNotices,
+  EDIBLE_PORTIONS, PER_PORTION_KG, scavLossPerMin
+};

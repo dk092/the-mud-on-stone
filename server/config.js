@@ -1,0 +1,165 @@
+'use strict';
+// config.js —— 运营调控的**单一入口**
+// ============================================================================
+// 【为什么要有这个文件】
+//   这个世界的平衡会随"在线玩家数"漂移：3 个人玩和 30 个人玩，围猎难度不该一样。
+//   如果把这类参数散在 world/fauna/carcass 里，每次调平衡都要改代码、重跑全套 _verify——
+//   那是运维灾难。所以：**所有可调平衡量收进这里**，改一个数字即可生效，不重写代码。
+//
+// 【三档托管策略】
+//   'protect'  旧行为：离线绝不致死（保命基线；测试服 / 新手期用）
+//   'sustain'  新默认：离线照常消耗；**会自动就近取用公共粮仓的存粮**；
+//              粮仓空了就开始真挨饿 → 濒死窗口 → 真死。（"下线逃避"不再免费）
+//   'harsh'    离线与在线完全同权：不吃不喝就死。
+//
+// 【铁律仍适用】本文件只放**服务端结算参数**，绝不把概率/公斤/百分比呈现给玩家。
+//   玩家看到的始终是叙事（"象群根本不惧这几个人""肉冻硬了，刀子砍不进去"）。
+// ============================================================================
+
+// —— 单位口径（与 carcass.PER_PORTION_KG 同源：1 份肉 ≈ 一顿正餐的肉量）——
+const KG_PER_PORTION = 0.375;
+
+const config = {
+  // ============ 一、托管策略：离线角色怎么活 ============
+  hosting: {
+    policy: 'sustain',
+    // sustain：离线自动取食的触发线（饥饿低于此值就从粮仓取一份吃的）
+    autoEatBelow: 55,
+    // sustain：是否允许自动取用公共粮仓 / 冻窖的存粮
+    autoEatFromLarder: true,
+    // sustain：离线自动饮水的触发线（渴低于此值且近水，才喝）
+    autoDrinkBelow: 55,
+    // "近水"判定半径（px）：洞中必有渗水/存水；否则看这个半径内有没有泉/河
+    drinkRadiusPx: 60,
+    // 离线时是否视为"回洞歇着"（体温恒定 + 有渗水可饮）。
+    //   true（默认）→ 离线的唯一死因是**没吃的**（正合"粮尽则被动减员"的设计意图）
+    //   false       → 沿用最后一刻的坐标，可能在荒野失温 / 渴死
+    shelterWhileOffline: true
+  },
+
+  // ============ 二、大型狩猎：围猎人数 → 成事概率 ============
+  // 现实依据：猛犸是高风险大型猎物，越少人越赶不动、越围不住。
+  // 机制落点：fauna.checkPitCollisions 的有效概率会乘上 partyFactor(参与人数)。
+  hunt: {
+    minParty: 4,        // 少于此人数：象群不惧这几个人，驱赶近乎无效
+    fullParty: 12,      // 达到此人数：满效（"大型狩猎"成为唯一可靠路径）
+    minFactor: 0.06,    // 1 人独猎时的系数（≈6%）
+    curve: 'smooth',    // 'linear'（线性）| 'smooth'（低人更难、满编陡增）
+    fullBoost: 1.0,     // 满编时对基础概率的整体放大
+    driveRadiusPx: 40   // "在场参与"的判定半径（40px ≈ 200m）
+  },
+
+  // ============ 三、携带与分割：处理能力的硬上限 ============
+  // 【现实锚点】"背运"和"拖运"是两件事，量级差三倍：
+  //   背（皮囊/背架扛在肩上）：负重行军能长时间撑住的量级约 45–50 kg；
+  //   拖（印第安雪橇 travois，肩索牵引在地面滑行）：极地人力拖曳实测常态 90–160 kg。
+  //   ⇒ 所以背运上限 50 kg，拖动交给 transport（150 kg）。
+  //     v0.5.1 曾把背运写成 100 kg——那是拖曳的量级，误放在了肩上，本版校准。
+  carry: {
+    maxKg: 50,          // 一个人一次**背**得动的上限（kg）
+    // 换算成"份"供既有皮囊结算用（≈133 份）
+    portions() { return Math.floor(config.carry.maxKg / KG_PER_PORTION); }
+  },
+
+  // ============ 三之二、拖架（印第安雪橇 / travois）============
+  // 【为什么要有它】一个人背不完一头象，但**拖着**能多搬三倍；而且拖架是世界实体，
+  //   可以留在猎场、别人也能用 —— 于是"少数人备好工具也收得完"成为可能。
+  // 【一键调控】要整体放宽/收紧"搬运能力"，只改这一块；要关掉拖架，把 enabled 置 false。
+  transport: {
+    enabled: true,        // 关掉 = 造不出拖架（回到只靠背运的旧世界）
+    maxKg: 150,           // 拖架载重上限（kg）——落在极地人力拖曳的 90–160 kg 常态区间
+    speedMul: 0.6,        // 拖行速度倍率（0.6 × 4km/h = 2.4km/h，对应现实 16–24km/日）
+    fatigueMul: 1.6,      // 拖行时的疲劳倍率（拖比走累）
+    loadDirectFromCarcass: true,  // 允许从尸体**直接上架**，省掉"先塞满背包再倒出来"
+    minPartyToHaul: 1,    // 至少几人才能拖动（预留给"重货需两人抬"的将来）
+    breakChancePerTrip: 0  // 预留：每趟往返的磨损概率（本版不触发）
+  },
+  butcher: {
+    secPerPortion: 4,   // 割 1 份肉所需真实秒数（单人 ≈15 份/分钟；多人并行各算各的）
+    maxBankSec: 3600,   // 一次最多"攒"多少秒的割肉额度（防离线攒成天文数字）
+    frozenBlocks: true, // 冻结后石器切不动
+    // 刚冻上还切得动；**冻透**才切不动。这段宽限期 = 你那"一夜"的时间窗。
+    freezeGraceMs: 12 * 3600 * 1000
+  }
+};
+
+// ============ 纯函数：围猎人数系数 ============
+/**
+ * 参与围猎的人数 → 落坑概率系数（0~1）
+ * 少于 minParty 时贴着 minFactor；到 fullParty 满效。
+ * @param {number} n 在场参与围猎的在线人数
+ * @returns {number}
+ */
+function partyFactor(n) {
+  const h = config.hunt;
+  const k = Math.max(1, Number(n) || 0);
+  if (k >= h.fullParty) return h.fullBoost;
+  if (k <= 1) return h.minFactor;
+  const t = (k - 1) / (h.fullParty - 1);          // 0..1
+  const shaped = h.curve === 'linear' ? t : t * t * (3 - 2 * t);  // smoothstep
+  return h.minFactor + (h.fullBoost - h.minFactor) * shaped;
+}
+
+/** 参与围猎的人数是否"够格"（够格才有像样的机会） */
+function partyEnough(n) { return (Number(n) || 0) >= config.hunt.minParty; }
+
+/** 携带上限（份）——背运 */
+function carryPortions() { return config.carry.portions(); }
+
+/** 拖架是否启用 */
+function transportEnabled() { return !!config.transport.enabled; }
+
+/** 拖架载重上限（kg） */
+function travoisKg() { return config.transport.maxKg; }
+
+/** 拖架载重上限（份） */
+function travoisPortions() { return Math.floor(config.transport.maxKg / KG_PER_PORTION); }
+
+/** 一个人带拖架一次能挪走多少 kg（背 50 + 拖 150 = 200） */
+function kgPerHaulerTrip() { return config.carry.maxKg + (transportEnabled() ? travoisKg() : 0); }
+
+/** 拖行速度倍率（无拖架时恒为 1） */
+function haulSpeedMul(hasTravois, loaded) {
+  if (!hasTravois) return 1;
+  // 空架几乎不减速（现实里空拖架很轻），载重后才吃满减速
+  return loaded ? config.transport.speedMul : Math.min(1, config.transport.speedMul + 0.25);
+}
+
+/** 单人割肉额度：经过 elapsedMs 能割多少份（被 maxBankSec 截断） */
+function carveBudget(elapsedMs) {
+  const sec = Math.min((Number(elapsedMs) || 0) / 1000, config.butcher.maxBankSec);
+  return Math.floor(sec / config.butcher.secPerPortion);
+}
+
+// ============ 调控自述（给运维/文档看，不给玩家看）============
+function describe() {
+  const h = config.hunt;
+  const rows = [];
+  for (const n of [1, 2, 3, h.minParty, 6, 8, h.fullParty, 16]) {
+    rows.push(`  ${String(n).padStart(2)} 人 → 成功率系数 ${partyFactor(n).toFixed(3)}`);
+  }
+  return [
+    `托管策略 hosting.policy = ${config.hosting.policy}`,
+    `围猎曲线 hunt.curve = ${h.curve}（minParty=${h.minParty} / fullParty=${h.fullParty} / minFactor=${h.minFactor}）`,
+    ...rows,
+    `携带上限 carry.maxKg = ${config.carry.maxKg} kg ≈ ${carryPortions()} 份（背运）`,
+    `拖架 transport.maxKg = ${travoisKg()} kg ≈ ${travoisPortions()} 份；拖行 ${config.transport.speedMul}× 步速，疲劳 ${config.transport.fatigueMul}×（${transportEnabled() ? '启用' : '已关闭'}）`,
+    `一人一趟可挪走 ${kgPerHaulerTrip()} kg（背 ${config.carry.maxKg} + ${transportEnabled() ? '拖 ' + travoisKg() : '无拖架'}）`,
+    `分割 butcher.secPerPortion = ${config.butcher.secPerPortion}s/份；冻结禁割 = ${config.butcher.frozenBlocks}（冻透宽限 ${config.butcher.freezeGraceMs / 3600000}h）`
+  ].join('\n');
+}
+
+module.exports = {
+  config,
+  KG_PER_PORTION,
+  partyFactor,
+  partyEnough,
+  carryPortions,
+  transportEnabled,
+  travoisKg,
+  travoisPortions,
+  kgPerHaulerTrip,
+  haulSpeedMul,
+  carveBudget,
+  describe
+};

@@ -356,6 +356,24 @@ setInterval(() => {
     }
   } catch (e) {}
   fauna.tick(Date.now(), [...world.state.players.values()].filter(p => p.online));
+  // 兽群世界事件（如象群灭绝）→ 全服广播（社会后果：不点名，靠共享命运约束）
+  try { for (const nt of fauna.drainNotices()) io.emit('world:notice', nt); } catch (e) {}
+  // 尸体与粮仓按真实时间+气温衰败（自然死落尸也在这一步）；变质事件全服广播
+  try {
+    for (const ev of world.tickDecay(Date.now())) {
+      if (ev.type === 'rot') {
+        io.emit('world:notice', { type: 'carcass_rot', ts: Date.now(),
+          text: `【荒原】${ev.desc || '一具尸体'}在原地烂尽了，只剩一副骨架——迟来的分割，什么也留不下。` });
+      } else if (ev.type === 'larder_rot') {
+        io.emit('world:notice', { type: 'larder_rot', ts: Date.now(),
+          text: `【仓廪】${ev.name}里存的吃食坏掉了——这样的天，光靠洞里的阴凉是存不住的。` });
+      } else if (ev.type === 'frozen_waste') {
+        // 处理不及时 = 资源纯浪费（全服可见的社会后果：不点名，但人人知道某处糟蹋了一头巨兽）
+        io.emit('world:notice', { type: 'carcass_frozen_waste', ts: Date.now(),
+          text: `【荒原】彻骨的冷把${ev.desc || '一具尸体'}整具冻成了铁块——石刀砍不进去，剩下的肉再没能割下来，白白废在了原地。` });
+      }
+    }
+  } catch (e) {}
   // 洞狼夜间警戒事件（文字事件，需玩家决断）
   for (const hit of world.nightPatrol()) {
     const sock = world.state.players.get(hit.playerId)?.socket;

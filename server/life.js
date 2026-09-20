@@ -99,6 +99,8 @@ const FOODS = {
   meat:         { label: '兽肉', edible: true,  poisonous: false, hunger: 45, thirst: 0,  satiety: 2.2 },
   rabbit:       { label: '雪兔', edible: true,  poisonous: false, hunger: 30, thirst: 0,  satiety: 2.0 },
   badger:       { label: '肥獾', edible: true,  poisonous: false, hunger: 42, thirst: 0,  satiety: 2.3 },
+  // 肉干（熏制/风干所得）：脱水浓缩，同样体积顶饿得多，且极耐放——冬储与远行的主粮
+  dried_meat:   { label: '肉干', edible: true,  poisonous: false, hunger: 68, thirst: -4, satiety: 3.0 },
   spring:       { label: '泉水', edible: true,  poisonous: false, hunger: 0,  thirst: 50, satiety: 1.0 }
 };
 // 当前版本：地图浆果默认可食；每丛浆果偶发有毒（未来可把 poisonous 挂到地图资源上）
@@ -113,20 +115,75 @@ const FOOD_SPOIL_MS = {
   fish:    6 * 3600 * 1000,   // 烤鱼：仍最易腐，约 6 小时（腥气先上来）
   meat:   24 * 3600 * 1000,   // 兽肉（烤）：耐放，约 24 小时
   rabbit: 24 * 3600 * 1000,   // 烤兔肉
-  badger: 24 * 3600 * 1000    // 烤獾肉
+  badger: 24 * 3600 * 1000,   // 烤獾肉
+  // 肉干：脱水熏制，基准气温下可放一两个月——这正是"秋季猎获吃到开春"的抓手
+  dried_meat: 60 * 24 * 3600 * 1000
 };
+
+// ============ 季节与气温（现代人懂"低温抑菌" → 冬季天然冷冻） ============
+// 现实基线并入：10 万年前坝上—松辽，冬可至 −25℃、夏约 +15℃；南境河谷偏暖。
+// 玩家永不看到温度数字，只有叙事（"哈气成霜""肉冻得梆硬"）。
+// 季节口径与 fauna.seasonOf 一致：春 3–5 / 夏 6–8 / 秋 9–10 / 冬 11–2。
+const SEASON_TEMP_C = { spring: 5, summer: 14, autumn: 2, winter: -16 };   // 中部基准
+// 大陆性气候：越往北**冬天越酷寒**，而夏天南北差别不大 → 地理偏移按季节加权（冬季权重最大）。
+// 有了这个权重，北境春天才会真正回到零上（"开春解冻"），冻窖才会失效——否则北境终年冰封。
+const SEASON_GEO_WEIGHT = { winter: 1.0, spring: 0.5, autumn: 0.5, summer: 0.25 };
+function seasonOf(date) {
+  const m = new Date(typeof date === 'number' ? date : Date.now()).getMonth() + 1;
+  if (m >= 3 && m <= 5) return 'spring';
+  if (m >= 6 && m <= 8) return 'summer';
+  if (m >= 9 && m <= 10) return 'autumn';
+  return 'winter';
+}
+/** 南北地理偏移（℃）：北境(y<165) 更冷、南境河谷(y>330) 更暖，中部为 0 */
+function geoOffsetC(y) {
+  if (typeof y !== 'number') return 0;
+  if (y < 165) return -8;
+  if (y > 330) return 6;
+  return 0;
+}
+/**
+ * 环境气温（摄氏）：季节基准 + 按季节加权的地理偏移。
+ * 标定结果（北境 y<165）：冬 ≈ −24℃（可至 −25℃）、春 ≈ +1℃（解冻）、夏 ≈ +12℃、秋 ≈ −2℃（入夜结冰）。
+ * 不面向玩家出数字——玩家只从叙事"哈气成霜 / 肉冻得梆硬 / 开春化了"感知。
+ */
+function ambientTempC(date, y) {
+  const season = seasonOf(date);
+  const base = SEASON_TEMP_C[season] != null ? SEASON_TEMP_C[season] : 8;
+  const w = SEASON_GEO_WEIGHT[season] != null ? SEASON_GEO_WEIGHT[season] : 0.5;
+  return Math.round((base + geoOffsetC(y) * w) * 10) / 10;
+}
+// 腐坏基准时长按"基准气温"标定（旧数值原样保留，向后兼容）
+const SPOIL_REF_TEMP_C = 10;
+// 零下 = 天然冷冻（微生物活动几乎停止）——真实世界里这就是"冻窖能存一冬"的物理开关。
+const FROZEN_FACTOR = 60;
+// 保鲜上限：即便冻着，也不让它变成"永久保存"（≈8 个月，够过一冬，但不是许愿池）
+const MAX_SPOIL_MS = 240 * 24 * 3600 * 1000;
+/** 由气温求"腐坏时长倍率"：零下走天然冷冻；零上按 Q10≈4（每降 10℃ 腐坏速率约降到 1/4）。 */
+function spoilFactorByTemp(tempC) {
+  if (tempC <= 0) return FROZEN_FACTOR;
+  return Math.pow(4, (SPOIL_REF_TEMP_C - tempC) / 10);
+}
+/** 某类食物在给定气温下的实际腐坏时长（毫秒）。tempC 缺省按基准气温。 */
+function spoilDurationMs(kind, tempC) {
+  const base = FOOD_SPOIL_MS[kind];
+  if (!base) return Infinity;
+  const t = typeof tempC === 'number' ? tempC : SPOIL_REF_TEMP_C;
+  return Math.min(base * spoilFactorByTemp(t), MAX_SPOIL_MS);
+}
 
 /**
  * 判定一份背包食物是否已腐坏（发馊）。
  * @param {string} kind    食物类别（对应 FOOD_SPOIL_MS / FOODS 的键）
  * @param {number} storedAt 收储时刻（Date.now() 戳）
  * @param {number} [now]   当前时刻（不传用 Date.now()，便于测试注入假时钟）
+ * @param {object} [opts]  { tempC?:number } 给定气温时按气温缩放腐坏时长；不给走基准（向后兼容）
  * @returns {boolean} true=已发馊
  */
-function isFoodSpoiled(kind, storedAt, now) {
-  const ms = FOOD_SPOIL_MS[kind];
-  if (!ms || typeof storedAt !== 'number') return false;
+function isFoodSpoiled(kind, storedAt, now, opts) {
+  if (!FOOD_SPOIL_MS[kind] || typeof storedAt !== 'number') return false;
   const t = typeof now === 'number' ? now : Date.now();
+  const ms = (opts && typeof opts.tempC === 'number') ? spoilDurationMs(kind, opts.tempC) : FOOD_SPOIL_MS[kind];
   return (t - storedAt) > ms;
 }
 
@@ -274,22 +331,35 @@ function snapshot(life) {
  * 按真实时间流逝更新生存状态（含 24h 仿真生命体系）
  * @param {object} life 生存状态对象
  * @param {number} [deltaMs] 距上次 tick 的毫秒数；不传则用 life.lastTick 计算
- * @param {object} [opts] { night?:boolean, inShelter?:boolean, hosted?:boolean }
+ * @param {object} [opts] { night?:boolean, inShelter?:boolean, hosted?:boolean, policy?:string }
  *   - night: 是否夜间（影响露宿恢复）
- *   - hosted: 离线托管中（保命最低托管）→ 不致死、维持有吃有喝有眠
+ *   - hosted: 离线托管中
+ *   - policy: 托管策略（决定 hosted 的含义）
+ *       'protect'（缺省，向后兼容）：离线=免疫——不致死、维持有吃有喝有眠（测试服 / 新手期）
+ *       'sustain'：离线=照常消耗（进食由 world 侧就近取用公共粮仓代劳）→ 粮尽则真会饿死
+ *       'harsh'  ：离线与在线完全同权
  * @returns {{hungerDropped:boolean, thirstDropped:boolean, fatigueRecovered:boolean, died:boolean}}
  */
 function tickLife(life, deltaMs, opts = {}) {
   if (!life) return {};
   if (life.dead) return { died: false };
   const now = Date.now();
-  // 托管中处于濒死：冻结伤口（不恶化 / 不痊愈 / 不致死），等本人回来亲手救
-  if (life.wounded && opts.hosted) { life.lastTick = now; return { died: false, wounded: true }; }
+  // 缺省 'protect' 是**刻意的向后兼容**：既有调用/测试不传 policy 时，行为与改造前完全一致。
+  const policy = opts.policy || 'protect';
+  const immune = !!opts.hosted && policy === 'protect';   // 只有 protect 才"离线免疫"
+  // 托管中处于濒死：仅 protect 冻结伤口（保命）；sustain/harsh 下离线照样恶化 → 会真死
+  if (life.wounded && immune) { life.lastTick = now; return { died: false, wounded: true }; }
   const dt = typeof deltaMs === 'number' ? deltaMs : (now - (life.lastTick || now));
   if (dt <= 0) return {};
   const minutes = dt / 60000;
-  const hosted = !!opts.hosted;        // 离线托管：保命，不致死
+  const hosted = immune;               // 下文所有 hosted 分支 = "离线免疫"分支
   const night = !!opts.night;
+  // opts.inShelter 优先，并写回字段：
+  //   历史上本参数**一直被静默忽略**（只有 life.inShelter 字段生效），于是主循环/离线补算
+  //   按坐标算出的"此刻在庇护区内"传进来完全不起作用 → 洞内的离线者睡眠照常衰减，
+  //   最终被判"力竭"而死（sustain 策略下实测死于第 76 小时）。这里让参数真正生效，
+  //   并写回字段以保证 observe/snapshot 看到的是同一个真相（移动时 world 会按坐标覆盖它）。
+  if (typeof opts.inShelter === 'boolean') life.inShelter = opts.inShelter;
   const shelterMul = life.inShelter ? 0.5 : 1;
   const fatigueRecoverMul = life.inShelter ? 3 : 1;
 
@@ -834,6 +904,17 @@ module.exports = {
   // 食物腐坏（供 world 行囊/进食与测试）
   FOOD_SPOIL_MS,
   isFoodSpoiled,
+  // 季节与气温（现代猎手冬储的基础；carcass/larder 依赖）
+  seasonOf,
+  ambientTempC,
+  geoOffsetC,
+  spoilDurationMs,
+  spoilFactorByTemp,
+  SPOIL_REF_TEMP_C,
+  SEASON_TEMP_C,
+  SEASON_GEO_WEIGHT,
+  FROZEN_FACTOR,
+  MAX_SPOIL_MS,
   // 濒死窗口常量（供测试）
   WOUND_WORSEN_PER_MIN,
   WOUND_HEAL_PER_MIN,

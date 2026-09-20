@@ -40,15 +40,18 @@ function inflictWound(victimLife, { cause = 'wound', severity = 'grave', sourceN
 /**
  * 为已故角色写一行叙事碑文（压入身份 deceased.epitaph）。
  * @param {string} name
- * @param {object} life 已死角色的 life（含 deathCause / woundSource）
+ * @param {object} lifeState 已死角色的 life 对象（含 deathCause / woundSource）
  * @returns {string}
  */
-function woundEpitaph(name, life = {}) {
-  const cause = life.deathCause;
-  if (cause === 'wound' && life.woundSource) {
-    return `${name}死在${life.woundSource}手里——血浸透了草叶，再没能回到火堆旁。`;
+function woundEpitaph(name, lifeState = {}) {
+  // 注意：形参**不可**再叫 life——那会遮蔽模块级的 `const life = require('./life')`，
+  // 于是 `life.deathText` 取到的是"角色对象的 deathText"（undefined）→ 自然死必抛 TypeError。
+  // 这个坑会让主循环 tickLife → finalizeDeath 在**任何饥荒/寿终**时崩溃，已修（v0.5.1）。
+  const cause = lifeState.deathCause;
+  if (cause === 'wound' && lifeState.woundSource) {
+    return `${name}死在${lifeState.woundSource}手里——血浸透了草叶，再没能回到火堆旁。`;
   }
-  // 自然死因：复用 life 的叙事
+  // 自然死因：复用 life 模块的叙事
   return `${name}——` + life.deathText(cause);
 }
 

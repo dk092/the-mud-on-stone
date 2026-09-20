@@ -97,11 +97,18 @@ function parseCommand(text) {
 
 /**
  * 计算移动终点坐标
+ * @param {number} startX
+ * @param {number} startY
+ * @param {string} direction 方向名（DIRECTIONS 的键）
+ * @param {number} durationMs 走了多久
+ * @param {number} [speedMul] 速度倍率（默认 1）。拖着重物时 <1：同样时长走得更短。
+ *   现实依据：拖曳行军 16–24km/日 ≈ 2–3km/h，约为空身 4km/h 的 0.6 倍。
  */
-function computeEndPoint(startX, startY, direction, durationMs) {
+function computeEndPoint(startX, startY, direction, durationMs, speedMul) {
   const dir = DIRECTIONS[direction];
+  const mul = (typeof speedMul === 'number' && speedMul > 0) ? speedMul : 1;
   const seconds = durationMs / 1000;
-  const distanceMeters = WALK_SPEED_MPS * seconds;
+  const distanceMeters = WALK_SPEED_MPS * mul * seconds;
   const distancePx = distanceMeters / PX_PER_METER;
   // 斜方向归一化
   const len = Math.sqrt(dir.dx * dir.dx + dir.dy * dir.dy);

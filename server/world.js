@@ -17,6 +17,10 @@ const traps = require('./traps'); // 全局共享陷阱物理层（无环依赖�
 const identities = require('./identities'); // 一人一活角色身份层（无环依赖）
 const death = require('./death'); // 非即时死亡：受创入口 + 叙事碑文
 const ecology = require('./ecology');
+const carcass = require('./carcass');   // 尸体实体（杀完之后：分割/变质/拾荒/冻透）
+const larder = require('./larder');     // 公共粮仓 / 冻窖（冬储）
+const transport = require('./transport'); // 拖架 / 印第安雪橇（搬运工具：背 50kg → 拖 200kg）
+const CONFIG = require('./config');     // 运营调控单一入口（托管策略 / 围猎曲线 / 携带上限 / 分割速率 / 拖架）
 const tutorial = require('./tutorial');
 const { SEED_PLAYER } = require('./seed');
 const { dataRoot } = require('./_dataRoot');
@@ -202,6 +206,141 @@ const CRAFTS = {
       '削直木柄': '你抄起腰间的石斧，把那根枯木的侧枝毛刺一层层削掉，削出一根趁手的直柄。',
       '皮绳绑固': '把石片嵌进柄头的浅槽，皮绳来回交叉缠紧，勒得指节发白——松开手，石片纹丝不动。',
       '火烤硬化': '你拢起一小堆火，把尖端斜架在火上慢慢烘，水汽滋滋地冒，木色一点点转深。'
+    }
+  },
+
+  // —— 熏制 / 风干：把鲜肉脱水成肉干（现代人的冬储与远行主粮）——
+  // 不吃石器材料，改从皮囊里取鲜肉当料；工时走真实时间（托管也在走），可离线完工。
+  // 为什么关键：鲜肉过零下能冻住、开春就烂；肉干耐放又能随身带——这才是"秋天这一头象
+  // 撑到开春"的抓手（现实里旧石器人也正是靠风干+熏制把肉扛过解冻期）。
+  // ---- 拖架（印第安雪橇）：把"搬不完"变成"拖得动"的现代人答案 ----
+  // 现实结构：两根削直长杆 + 横档撑持 + 皮兜托货，肩索牵引在地面滑行；
+  // 空架轻（拖起来不费力），载重可达背运的三倍。所以要木杆、皮绳，还要石斧削杆。
+  travois: {
+    label: '拖架',
+    woodNeed: 2,       // 两根削直的长杆（拖架的主干）
+    ropeNeed: 2,       // 一条捆 A 字头、一条系肩索（另需一条缠横档，由工序消耗）
+    requiresAxe: true, // 削直长杆、削出榫口，非石斧不可
+    spawns: 'travois', // 完工产出的**不是背包物品，而是世界实体**——它就落在你脚下
+    craftMs: 2.5 * 3600 * 1000,  // 约两个半时辰
+    failChance: 0.18,
+    startFatigue: 8,
+    finalStageLabel: '系上肩索',
+    stages: [
+      { at: 0.30, name: '削直长杆', redo: { wood: 1 } },
+      { at: 0.65, name: '捆扎框架', redo: { rope: 1 } }
+    ],
+    fail: {
+      '削直长杆': {
+        title: '【杆子劈了】',
+        member: '你下斧太狠，一根长杆顺着纹裂劈出个斜岔——这么一劈，杆子受了暗伤，负重必断，使不得。你另折一根，这回顺着纹理一层层修。',
+        scout: '【废品记录】削杆：落斧角度过陡，木理劈出斜岔并伤及纤维，抗弯截面已破——受力必折，弃用。另取一根（又耗一木杆）。'
+      },
+      '捆扎框架': {
+        title: '【散了架】',
+        member: '皮绳刚勒紧，你一松手，"哗"地一声整个架子散了——绳结没吃住力。你把杆子重新归拢，这回先用湿皮绳勒紧，等它干缩了才咬得住。',
+        scout: '【废品记录】捆扎：绳结在斜向剪力下打滑，A 字头解体。改湿皮绳捆扎，借干燥收缩咬死（又耗一皮绳）。'
+      }
+    },
+    edge: {
+      fine:  '两根长杆削得笔直匀称，A 字头捆得极紧，三根横档间距齐整，皮兜绷得平而不塌；杆尾磨得又圆又光，拖起来几乎不打绊',
+      fair:  '长杆大体顺直，有一根略弯；框架勒得够紧，横档稍偏；皮兜垂度还算匀',
+      rough: '杆子弯直不一，绳结有松有紧，皮兜一边耷拉着——能拖，但走快了怕要散'
+    },
+    finish: {
+      scout: {
+        fine:  '【成品观测】精制。长杆通直、纤维顺纹无伤；A 字头以湿皮绳双道缠扎，干缩后咬合牢固；横档三根等距，皮兜张紧无垂囊。杆尾经磨削减阻，可投入拖曳。',
+        fair:  '【成品观测】尚可。一杆略弯，横档稍偏，绳结咬合尚可；拖曳可行，重载时须留意偏载。',
+        rough: '【成品观测】粗制。杆体弯直不一，捆扎松懈，皮兜偏垂；重载或快行有解体风险，宜轻载短用。'
+      },
+      member: {
+        fine:  '拖架做得了。两根杆子笔直，捆得死紧，你把肩索往肩上一搭，往后退两步——整架顺着地面滑出去，"沙"地一声轻响，一点都不费劲。往后扛不动的东西，拖着走就是。',
+        fair:  '拖架做得了。杆子有一根略弯，拖起来会往一边偏，你上路时用手扶一把也就是了。',
+        rough: '拖架做得了，就是捆得糙。空拖还行，装重了怕散——你打算先轻载试试，回来再勒紧一遍。'
+      }
+    },
+    stageScout: {
+      '削直长杆': '【工序】削杆。取两根顺直枯杆，以石斧削去侧枝与毛刺，修出通直杆体；杆尾倒角磨圆，以减地面摩擦。',
+      '捆扎框架': '【工序】捆扎。两杆前端交叉成人字，以湿皮绳双道缠死；中段等距加横档三根，防杆体受力打弯。'
+    },
+    stageMember: {
+      '削直长杆': '你挑了两根顺直的枯杆，抄起石斧把侧枝毛刺一层层削掉，削到杆身光滑笔直，又把杆尾磨圆——磨圆了才拖得动，不然一路剐土。',
+      '捆扎框架': '你把两根杆子前头交叉成个人字，用皮绳死死缠住，又在中间横着绑上三根短杆撑开——撑住了，杆子才不会一负重就弯。'
+    },
+    startMember: [
+      '你蹲在地上比划了半天：两根长杆前头捆成人字，横档一撑，中间垂一块皮兜——这东西不用扛，往地上一放，拖着走就行。',
+      '肩上勒一副皮索，力从肩背顺着长杆传到杆尾，靠的是"滑"不是"抬"。你想着那坑边的巨象：光靠背，一个人得跑断腿；有了它，一趟顶三趟。',
+      '说干就干。你先把两根枯杆削直磨圆——这是整个架子的骨头。'
+    ],
+    startScout: [
+      '【器械制作记录·拖架】',
+      '用途：以拖曳替代负运。背负受限于脊柱与肩带，拖曳则借地面承载，长杆作杠杆传力、横档抗弯、杆尾减阻。',
+      '用料：顺直枯杆二（主杆）、皮绳二（一则缠人字头、一则制肩索；横档缠扎由工序另行消耗）。',
+      '关键控制点：杆体不得有斜岔暗伤（受力必折）；捆扎须用湿皮绳，借干缩咬死，否则斜向剪力下打滑解体。——开工。'
+    ]
+  },
+
+  dried_meat: {
+    label: '肉干',
+    fromBag: { kind: 'meat', portions: 6 },                     // 皮囊里先有 6 份鲜肉
+    toBag:   { kind: 'dried_meat', label: '肉干', portions: 2 }, // 脱水约三份出一份
+    craftMs: 6 * 3600 * 1000,   // 约六个时辰：分割成条 → 架火熏制 → 晾到干透
+    failChance: 0.10,
+    startFatigue: 8,
+    finalStageLabel: '晾晒收干',
+    stages: [
+      { at: 0.30, name: '分割成条', redo: {} },
+      { at: 0.70, name: '架火熏制', redo: {} }
+    ],
+    fail: {
+      '分割成条': {
+        title: '【切糟了】',
+        member: '你下刀太急，一条肉被斜着豁开，厚薄不匀——这样的条子熏不透，里头容易捂坏。你把这块挑出来先吃掉，另取一块重切。',
+        scout: '【废品记录】分割：下刀角度偏斜，肉条厚薄悬殊，最厚处远超熏透所需——弃之（就地取食），另取一块重切。'
+      },
+      '架火熏制': {
+        title: '【熏糊了】',
+        member: '火太旺了，肉条外头熏得焦黑发苦，里头却还潮着——这样的存不住。你把糊掉的挑出去，把火压小，重新挂上。',
+        scout: '【废品记录】熏制：火势过旺，表层炭化、内里未脱水，贮之必腐——弃之，压火重熏。'
+      }
+    },
+    // 成品三档：脱水彻不彻底 / 颜色 / 烟熏成色（纯文字，无数值）
+    edge: {
+      fine:  '条子切得匀、熏得透，捏起来干硬起沙，掰开断面不见一丝潮气，带着松脂的冷香',
+      fair:  '条子还算齐整，熏得也够，就是有两条略厚、芯里稍软，再挂两天就妥',
+      rough: '条子厚薄不一，外头熏得发黑，里头还带着点湿软——搁不久，得先紧着吃'
+    },
+    finish: {
+      scout: {
+        fine:  '【成品观测】精制。肉条厚薄均匀，脱水彻底，断面色泽深褐一致，表面结有干燥硬壳，无潮心、无霉点——室温下可存数月。',
+        fair:  '【成品观测】尚可。多数脱水到位，个别厚条中心略软，需延长晾挂；色泽大体一致，无霉变。',
+        rough: '【成品观测】粗制。脱水不均、部分条芯未干，表面熏色过深；耐贮性下降，宜尽快消耗。'
+      },
+      member: {
+        fine:  '肉干做得了。捏在手里硬邦邦，掰开是深褐色的干芯，一点潮气都没有——收起这一包，天塌下来也够嚼上一阵子。',
+        fair:  '肉干做得了。大部分干透，有几条厚些的还软着，你又把它们挂回火堆上多熏了半日。',
+        rough: '肉干做得了，就是熏得急了些，外黑里软——先挑厚的吃掉，剩下这些趁天冷收进窖里。'
+      }
+    },
+    startMember: [
+      '你把那几份鲜肉摊在石板上，顺肌理割成一条条手指粗的长条——要顺着纹理下刀，横切就散了。',
+      '拢起一小堆半干的柴，让烟多火少，把肉条一条条挂到架子上，离火远远地熏。',
+      '熏肉的诀窍全在"慢"：烟要冷，火要隐，慢慢把水汽逼出去；急火只会把外头烤糊、里头还潮。'
+    ],
+    startScout: [
+      '【加工工艺记录·肉干】',
+      '原料：鲜兽肉若干，就地取食部分边角先于工序中消耗。',
+      '工序：顺肌理分割成条 → 冷烟慢熏脱水 → 晾至干硬。要点在低温长熏、务必脱去全部含水，',
+      '否则芯部残留水分会致贮存期霉败。成品干硬、色深褐、无潮心即为合格，可耐长贮。',
+      '工时约六个时辰。——开工。'
+    ],
+    stageScout: {
+      '分割成条': '【工序】分割。沿肌理走向下刀，切成宽度均匀的长条；横断肌理则成条易碎，且脱水不均。',
+      '架火熏制': '【工序】熏制。柴上覆青枝压出冷烟，肉条悬于烟流上缘，以手背试温——不甚烫手为度，求脱水而不炙熟。'
+    },
+    stageMember: {
+      '分割成条': '你顺着肉纹，一刀一刀把肉割成均匀的长条，指头上沾满了化开的油脂。',
+      '架火熏制': '青枝往火上一盖，浓烟腾起。肉条挂在烟里，颜色一点点由红转深，水汽顺着条子往下滴。'
     }
   }
 };
@@ -430,6 +569,8 @@ function savePlayer(player) {
     task: player.task || null,
     building: player.building || null,
     craft: player.craft || null,
+    // 割肉时刻（v0.5.1）：分割按真实时间限速，故须跨重启保留
+    carveAt: player.carveAt || 0,
     tutorial: player.tutorial || null,
     online: !!player.online,
     offlineSince: player.offlineSince || null,
@@ -629,9 +770,9 @@ function enterWorld(socket, { playerId, name, role, token } = {}) {
   const notices = [];
 
   if (saved) {
-    // 兜底回归：按存档重建并一次性补算离线代谢（托管保命，不致死）
+    // 兜底回归：按存档重建并补算离线代谢（策略感知，与 loadAllPlayers 同一条路径）
     const offlineMs = Date.now() - (saved.lastSeen || Date.now());
-    life.tickLife(saved.life, offlineMs, { hosted: true });
+    settleOfflineLife(saved, offlineMs);
     freezeWorkDuringOffline(saved, offlineMs); // 施工/打制进度冻结停机时长
     player = {
       ...saved,
@@ -644,6 +785,7 @@ function enterWorld(socket, { playerId, name, role, token } = {}) {
       inventory: saved.inventory || [],
       building: saved.building || null,
       craft: saved.craft || null,
+      carveAt: saved.carveAt || 0,   // 割肉限速的起点（1:1 真实时间；离线期间照样在攒额度）
       tutorial: saved.tutorial || null,
       caretaker: null,
       offlineSince: null,
@@ -965,6 +1107,7 @@ function command(playerId, text) {
   for (const [cmd, fn] of construction.COMMANDS) {
     if (raw === cmd) {
       const r = fn(player, raw, { resources: state.resources });
+      if (r.__notMine) continue;   // 该工序不属于玩家当前的工程（同名工序被多类共用）→ 试下一个
       if (!r.ok) return { ok: false, error: r.error };
       return { ok: true, action: 'scout', title: r.title || '【施工】', lines: r.lines, ...observe(playerId) };
     }
@@ -1029,6 +1172,53 @@ function command(playerId, text) {
     return trapTrigger.collectTrap(player, { resources: state.resources, ...observe(playerId) });
   }
 
+  // ===== 尸处理（现代猎手：杀完之后才是重头戏）=====
+  if (raw === '查看尸体' || raw === '看尸体' || raw === '查看尸骸' || raw === '看尸骸') {
+    return inspectCarcassCmd(playerId);
+  }
+  if (raw === '屠宰' || raw === '割肉' || raw === '分割' || raw.startsWith('割肉 ') || raw.startsWith('屠宰 ')) {
+    const arg = raw.replace(/^(割肉|屠宰|分割)\s*/, '').trim();
+    return butcherCmd(playerId, arg);
+  }
+  if (raw === '拾荒' || raw === '寻找尸体' || raw === '找尸体' || raw === '搜寻尸骸') {
+    return scavengeCmd(playerId);
+  }
+
+  // ===== 储藏（公共粮仓 / 冻窖）=====
+  if (raw === '存窖' || raw === '存入粮仓' || raw.startsWith('存窖 ') || raw.startsWith('存入粮仓 ')) {
+    const arg = raw.replace(/^(存窖|存入粮仓)\s*/, '').trim();
+    return storeToLarderCmd(playerId, arg);
+  }
+  if (raw === '取窖' || raw === '取粮' || raw === '取食物' || raw.startsWith('取窖 ') || raw.startsWith('取粮 ')) {
+    const arg = raw.replace(/^(取窖|取粮|取食物)\s*/, '').trim();
+    return takeFromLarderCmd(playerId, arg);
+  }
+  if (raw === '查看粮仓' || raw === '看粮仓' || raw === '盘点' || raw === '查看仓廪') {
+    return inspectLarderCmd(playerId);
+  }
+
+  // ===== 拖架（印第安雪橇）：把"搬不完"变成"拖得动" =====
+  if (raw === '查看拖架' || raw === '看拖架' || raw === '查看雪橇') {
+    return inspectTravoisCmd(playerId);
+  }
+  if (raw === '上架' || raw === '装货' || raw === '从尸体上架' ||
+      raw.startsWith('上架 ') || raw.startsWith('装货 ')) {
+    const arg = raw.replace(/^(上架|装货|从尸体上架)\s*/, '').trim();
+    return loadTravoisFromCarcassCmd(playerId, arg);
+  }
+  if (raw === '装架' || raw === '码架' || raw === '把肉装架') {
+    return loadTravoisFromBagCmd(playerId);
+  }
+  if (raw === '卸架' || raw === '下货' || raw === '卸货') {
+    return unloadTravoisCmd(playerId);
+  }
+  if (raw === '松架' || raw === '放下拖架' || raw === '解架' || raw === '撂下拖架') {
+    return detachTravoisCmd(playerId);
+  }
+  if (raw === '拉起' || raw === '挂肩索' || raw === '拖架起来' || raw === '拾起拖架') {
+    return attachTravoisCmd(playerId);
+  }
+
   // ===== 武器材料采集 =====
   if (raw === '捡鹅卵石' || raw === '捡石头') return gatherMaterial(playerId, 'pebble');
   if (raw === '敲燧石' || raw === '找燧石') return gatherMaterial(playerId, 'flint');
@@ -1038,10 +1228,17 @@ function command(playerId, text) {
   // ===== 打制石器（托管等待，工时 1:1 真实）=====
   if (raw === '制作石斧' || raw === '打石斧' || raw === '打制石斧') return craftStoneAxe(playerId);
   if (raw === '制作石矛' || raw === '打石矛' || raw === '打制石矛') return craftStoneSpear(playerId);
+  // 熏制 / 风干：鲜肉 → 肉干（现代人的冬储主粮，见 CRAFTS.dried_meat）
+  if (raw === '熏肉' || raw === '熏肉干' || raw === '做肉干' || raw === '熏制' ||
+      raw === '风干' || raw === '晒肉干' || raw === '风干肉') return craftDriedMeat(playerId);
+  // 拖架（印第安雪橇）：两根长杆 + 皮绳，需石斧削杆；完工落在脚下（世界实体）
+  if (raw === '造拖架' || raw === '做拖架' || raw === '打拖架' ||
+      raw === '打制拖架' || raw === '做雪橇' || raw === '造雪橇') return craftTravois(playerId);
 
   // ===== 行囊：查看 / 进食 =====
   if (raw === '背包' || raw === '查看携带' || raw === '行囊' || raw === '看背包') return viewInventory(playerId);
-  if (raw === '吃肉' || raw === '吃烤肉' || raw === '吃兽肉' || raw === '吃肉干') return eatFromBag(playerId, 'meat');
+  if (raw === '吃肉' || raw === '吃烤肉' || raw === '吃兽肉') return eatFromBag(playerId, 'meat');
+  if (raw === '吃肉干' || raw === '嚼肉干') return eatFromBag(playerId, 'dried_meat');
   if (raw === '吃野果' || raw === '吃浆果' || raw === '吃果子') return eatFromBag(playerId, 'berry');
   if (raw === '进食' || raw === '吃东西' || raw === '吃一口') return eatFromBag(playerId, 'any');
 
@@ -1070,13 +1267,16 @@ function command(playerId, text) {
   if (cmd.is托管 && cmd.durationMs > 0) {
     // 托管移动
     if (player.task) player.task = null;
-    const end = explore.computeEndPoint(player.x, player.y, cmd.direction, cmd.durationMs);
+    // 拖着装货的拖架 → 同样时长走得更短（现实：拖曳 2–3km/h vs 空身 4km/h）
+    const haul = haulerState(player);
+    const end = explore.computeEndPoint(player.x, player.y, cmd.direction, cmd.durationMs, haul.speedMul);
     player.task = {
       direction: cmd.direction, purpose: cmd.purpose,
       durationMs: cmd.durationMs / TIME_SCALE,
       startX: player.x, startY: player.y,
       endX: clamp(end.x, 0, CANVAS_W), endY: clamp(end.y, 0, CANVAS_H),
       distanceMeters: end.distanceMeters,
+      dragging: !!haul.t, loaded: haul.loaded,
       startedAt: Date.now(), lastLogKey: -1,
       foundIds: [], status: 'moving'
     };
@@ -1086,13 +1286,16 @@ function command(playerId, text) {
   }
 
   // 即时移动：向东（走 5 分钟）
-  const end = explore.computeEndPoint(player.x, player.y, cmd.direction, 5 * 60 * 1000);
+  const haulNow = haulerState(player);
+  const end = explore.computeEndPoint(player.x, player.y, cmd.direction, 5 * 60 * 1000, haulNow.speedMul);
   player.x = clamp(end.x, 0, CANVAS_W);
   player.y = clamp(end.y, 0, CANVAS_H);
+  // 拖着装货的拖架 → 跟上主人，并且更费体力
+  if (haulNow.t) transport.syncPos(player);
   // 动作即刷新：移动前先把生命状态对齐到"现在"（原始人无计时设备，靠"做事"驱动刷新）
   life.refresh(player.life, { night: explore.isNight() });
   // 即时移动 = 走 5 分钟，按 caretaker 速率约 0.6 疲劳/分钟，约 +3.0（addFatigue 单位为疲劳量 0~100，不可传毫秒数）
-  life.addFatigue(player.life, 3.0);
+  life.addFatigue(player.life, 3.0 * haulNow.fatigueMul);
   player.life.inShelter = false;
   appendPathMark(player);
   savePlayer(player);
@@ -1152,6 +1355,23 @@ const HELP_TEXT = [
   '收陷阱 —— 有货取下猎物，误响或跑空就把木料收回另择坡重设',
   '托管 建陷阱 —— 选好址、起了头后，自动把剩余工序一道接一道做完',
   '停建陷阱 —— 放下手头没干完的施工',
+  '【猎获之后 · 现代人的冬储】',
+  '查看尸体 / 看尸骸 —— 看近旁那具倒毙的野兽（追踪者给切口/血/霜的原始观察）',
+  '屠宰 / 割肉 [份数] —— 从近旁尸体上割肉收进皮囊（一头巨兽成百上千份，一次装不下，得多跑几趟）',
+  '拾荒 / 找尸体 —— 四处找找有没有自然死、陷困或被别的猎食者放倒的野兽（机会主义吃食）',
+  '熏肉 / 风干 —— 把皮囊里的鲜肉熏成肉干：脱水耐放、能随身带，是扛过开春解冻期的主粮（约六个时辰，可托管）',
+  '存窖 / 存入粮仓 —— 把身上的吃食存进近旁的储藏点（岩洞公共仓 / 冻窖）',
+  '取窖 / 取粮 [种类] —— 从近旁储藏点取吃食（先取最早存下的，免得老粮烂在底下）',
+  '查看粮仓 / 盘点 —— 看近旁储藏点存着什么、窖口是否结霜（冬天冻得梆硬，放一冬不碍事）',
+  '吃肉干 / 嚼肉干 —— 取一份肉干充饥（越嚼越渴，记得带水）',
+  '【搬运 · 拖架（印第安雪橇）】',
+  '造拖架 / 做拖架 —— 两根削直长杆 + 皮绳捆成 A 字框，肩索牵引在地面拖行（需石斧；约两个半时辰，可托管）',
+  '上架 [份数] —— 从近旁尸体上割肉**直接码上皮兜**，不必先压在自己背上',
+  '装架 —— 把背上（皮囊里）的肉倒到架上，腾出背来接着割',
+  '卸架 / 下货 —— 把架上的货卸进近旁仓（窖）；仓装不下的转背上；还装不下的留在架上',
+  '松架 / 放下拖架 —— 解下肩索，把拖架撂在原地（谁都能再拖走）',
+  '拉起 / 挂肩索 —— 把脚边撂着的拖架挂上肩，拖着走（拖行更慢、更费体力）',
+  '查看拖架 / 看拖架 —— 看架上载了多少、杆子吃不吃得住',
   '帮助 —— 显示本指南',
   '提示：食物有荣枯周期，兽群会迁徙，入夜后有洞狼；你不记录，世界不会替你记住。'
 ].join('\n');
@@ -1407,27 +1627,114 @@ function regionName(y) { return y < 165 ? '北境冻土高原' : y < 330 ? '中�
 
 // ============ 行囊（背包）系统 ============
 // 叙事化小量：一把斧别在腰上，怀里揣几份肉/果。不写重量数字，只给叙事。
-const BAG_FOOD_CAP = 8;                 // 皮囊最多揣 8 份食物（叙事容量）
+const BAG_FOOD_CAP = 8;                 // 皮囊：果/蛋这类小食最多揣 8 份（叙事容量）
 const MEAT_FOOD = new Set(['meat', 'rabbit', 'badger', 'fish']);
-const FOOD_LABEL = { meat: '兽肉', rabbit: '烤兔肉', badger: '烤獾肉', fish: '烤鱼', berry: '野果' };
+const FOOD_LABEL = { meat: '兽肉', rabbit: '烤兔肉', badger: '烤獾肉', fish: '烤鱼', berry: '野果', dried_meat: '肉干' };
+
+// ============ 背肉上限（v0.5.2 校准）：一个人一次**背**得动 50 kg ============
+// 与"皮囊揣果子"分开：果子按份揣，肉按斤背。一头猛犸 2.7 t，光靠背，一个人一趟走不掉 2%——
+// 于是"分割要时间、搬运要往返"就是大型狩猎真正的门槛（不是能不能杀，是能不能搬完）。
+// v0.5.1 曾把背运写成 100 kg，那是**拖曳**的量级（极地人力拖曳常态 90–160 kg），误放在了肩上；
+// 本版把 100 kg 归位给拖架（transport，150 kg），肩上只留现实的 50 kg。
+const MEAT_KG_PER_PORTION = CONFIG.KG_PER_PORTION;          // 鲜肉：0.375 kg/份
+const DRY_KG_PER_PORTION = CONFIG.KG_PER_PORTION / 3;       // 肉干脱水后约 1/3 重
+/** 身上背着的肉（含肉干）合计多少公斤 */
+function bagMeatKg(player) {
+  return (player.inventory || []).filter(i => i.type === 'food').reduce((s, i) => {
+    if (i.kind === 'dried_meat') return s + (i.portions || 0) * DRY_KG_PER_PORTION;
+    if (MEAT_FOOD.has(i.kind)) return s + (i.portions || 0) * MEAT_KG_PER_PORTION;
+    return s;
+  }, 0);
+}
+/** 还能再背多少"份鲜肉"（受背运上限约束：默认 50 kg ≈ 133 份） */
+function meatSpace(player) {
+  return Math.max(0, Math.floor((CONFIG.config.carry.maxKg - bagMeatKg(player)) / MEAT_KG_PER_PORTION));
+}
+
+/**
+ * 携带物所处的**环境气温**（皮囊与拖架都不保温，随环境冻融）。
+ * 修的是一个真漏洞：v0.5.0 加了温度相关腐坏，却只用在尸体(carcass)与粮仓(larder)上，
+ *   world.js 里 7 处 isFoodSpoiled 全没传 tempC —— 于是"地上零下 24℃ 的肉能放 60 天，
+ *   揣进同一片雪地里的皮囊 24 小时就馊了"，冬季储运整条链被人为掐断。
+ * 注意一个反直觉但真实的细节：**岩洞里比外头暖**（洞内恒温 ≈2℃）——
+ *   所以严冬里肉搁在外面冻着反而存得住，搬进洞里倒容易坏。
+ * @param {object} target 有 x/y 的角色或坐标（拖架同理）
+ */
+function ambientHere(target, now = Date.now()) {
+  const x = target && typeof target.x === 'number' ? target.x : null;
+  const y = target && typeof target.y === 'number' ? target.y : 220;
+  if (x !== null && inCave(x, y)) return larder.CAVE_TEMP_C;
+  return life.ambientTempC(now, y);
+}
+/** 便捷：给 isFoodSpoiled 用的 opts */
+function spoilOpts(target, now = Date.now()) {
+  return { tempC: ambientHere(target, now) };
+}
+
+// ============ 拖架联动（v0.5.2）============
+/**
+ * 当前"拖运状态"：拖着什么、装了多少、走多快。
+ * 拖架让一个人一趟从"背 50 kg"变成"背 50 + 拖 150 = 200 kg"——但走得更慢、更费体力。
+ * @returns {{t:object|null, loaded:boolean, speedMul:number, fatigueMul:number}}
+ */
+function haulerState(player) {
+  const t = transport.attachedOf(player.id);
+  if (!t) return { t: null, loaded: false, speedMul: 1, fatigueMul: 1 };
+  const loaded = !!(t.load && t.load.length);
+  return {
+    t, loaded,
+    speedMul: CONFIG.haulSpeedMul(true, loaded),
+    fatigueMul: loaded ? CONFIG.config.transport.fatigueMul : 1
+  };
+}
+/**
+ * 割肉节奏（1:1 真实时间）：每人自己按时间攒"可割额度"。
+ * 多人同时分割 → 各算各的额度，所以人越多越快——这正是"大型狩猎要人手"的机制来源。
+ * @returns {number} 本次最多可割多少份
+ */
+function carveAllowance(player, now = Date.now()) {
+  const since = player.carveAt || now;
+  return CONFIG.carveBudget(now - since);
+}
+
+/** 把围猎参与人数算出来：在场并**在线**、且离兽群/坑位够近的人，才算"在赶象" */
+function huntPartyCount(herd, pit) {
+  const R = CONFIG.config.hunt.driveRadiusPx;
+  let n = 0;
+  for (const p of state.players.values()) {
+    if (!p.online) continue;
+    const dHerd = Math.hypot(p.x - herd.x, p.y - herd.y);
+    const dPit = pit ? Math.hypot(p.x - pit.x, p.y - pit.y) : Infinity;
+    if (Math.min(dHerd, dPit) <= R) n++;
+  }
+  return n;
+}
 
 function bagFoodPortions(player) {
   return (player.inventory || []).filter(i => i.type === 'food').reduce((s, i) => s + (i.portions || 0), 0);
 }
 
 /** 把一份食物收进背包：同类合并计数（但已馊的旧批次不并入新采食物，避免新食物继承旧 storedAt 被误判馊） */
-function addFoodToBag(player, kind, label, n = 1) {
+/**
+ * 把一份食物收进背包：同类合并计数（但已馊的旧批次不并入新采食物，避免新食物继承旧 storedAt 被误判馊）
+ * @param {number} [storedAt] 收储时刻。**转移**既有食物时必须传原批次的时间戳——
+ *   否则"从冻窖取出来"会把年龄重置成"刚到手的"，等于给储粮洗白、无限保鲜。
+ */
+function addFoodToBag(player, kind, label, n = 1, storedAt) {
   player.inventory = player.inventory || [];
+  const stamp = (typeof storedAt === 'number' && storedAt > 0) ? storedAt : Date.now();
   // 连坐修复（v0.4.2 起）+ 合并次序修复（v0.4.8）：
   // 优先并入「仍新鲜」的同种类批次——避免已馊批次排在前面时，新采新鲜食物被 find 误判、
   // 另起一份造成背包碎片；已馊批次视为独立旧货，不继承其 storedAt。
   const fresh = player.inventory.find(i =>
-    i.type === 'food' && i.kind === kind && !life.isFoodSpoiled(i.kind, i.storedAt, Date.now()));
+    i.type === 'food' && i.kind === kind && !life.isFoodSpoiled(i.kind, i.storedAt, Date.now(), spoilOpts(player)));
   if (fresh) {
     fresh.portions += n;
+    // 合并时取**更早**的时间戳：就低不就高，绝不因为合并而变新鲜
+    if (stamp < (fresh.storedAt || stamp)) fresh.storedAt = stamp;
     return fresh;
   }
-  const item = { type: 'food', kind, label: label || FOOD_LABEL[kind] || '食物', portions: n, storedAt: Date.now() };
+  const item = { type: 'food', kind, label: label || FOOD_LABEL[kind] || '食物', portions: n, storedAt: stamp };
   player.inventory.push(item);
   return item;
 }
@@ -1491,17 +1798,23 @@ function viewInventory(playerId) {
     const nowFood = Date.now();
     if (isScout) {
       const foodDesc = foods.map(f => {
-        const sp = life.isFoodSpoiled(f.kind, f.storedAt, nowFood);
+        const sp = life.isFoodSpoiled(f.kind, f.storedAt, nowFood, spoilOpts(player));
         return `${f.label}×${f.portions}${sp ? '（发馊）' : ''}`;
       }).join('，');
       lines.push('食储：' + foodDesc + '。肉一份顶饿耐放，果一份止渴易烂，放久了都要坏。');
     } else {
       const meatP = foods.filter(f => MEAT_FOOD.has(f.kind)).reduce((s, f) => s + f.portions, 0);
+      const dryP = foods.filter(f => f.kind === 'dried_meat').reduce((s, f) => s + f.portions, 0);
       const berryP = foods.filter(f => f.kind === 'berry').reduce((s, f) => s + f.portions, 0);
+      // 兜底：将来新增的吃食种类也不至于"揣着却看不见"
+      const otherP = foods.filter(f => !MEAT_FOOD.has(f.kind) && f.kind !== 'dried_meat' && f.kind !== 'berry')
+        .reduce((s, f) => s + f.portions, 0);
       const parts = [];
       if (meatP) parts.push(`烤好的肉 ${meatP} 份`);
+      if (dryP) parts.push(`肉干 ${dryP} 份`);
       if (berryP) parts.push(`野果 ${berryP} 份`);
-      const spoiled = foods.filter(f => life.isFoodSpoiled(f.kind, f.storedAt, nowFood));
+      if (otherP) parts.push(`其余吃食 ${otherP} 份`);
+      const spoiled = foods.filter(f => life.isFoodSpoiled(f.kind, f.storedAt, nowFood, spoilOpts(player)));
       const spoilNote = spoiled.length
         ? `（其中${spoiled.map(f => `${f.label}×${f.portions}`).join('、')}已经发馊变味，别吃）`
         : '';
@@ -1519,10 +1832,11 @@ function eatFromBag(playerId, want) {
   player.inventory = player.inventory || [];
   const now = Date.now();
   // 选食：指定类别直接取该类；'any' 优先取"未腐坏"的，实在没有才退而求其次吃腐坏的
-  const fresh = (i) => !life.isFoodSpoiled(i.kind, i.storedAt, now);
+  const fresh = (i) => !life.isFoodSpoiled(i.kind, i.storedAt, now, spoilOpts(player));
   let item = null;
   if (want === 'berry') item = player.inventory.find(i => i.type === 'food' && i.kind === 'berry');
   else if (want === 'meat') item = player.inventory.find(i => i.type === 'food' && MEAT_FOOD.has(i.kind));
+  else if (want && want !== 'any') item = player.inventory.find(i => i.type === 'food' && i.kind === want);
   else {
     item = player.inventory.find(i => i.type === 'food' && MEAT_FOOD.has(i.kind) && fresh(i))
         || player.inventory.find(i => i.type === 'food' && i.kind === 'berry' && fresh(i))
@@ -1532,11 +1846,14 @@ function eatFromBag(playerId, want) {
         || player.inventory.find(i => i.type === 'food');
   }
   if (!item) {
-    const hint = want === 'berry' ? '你腰间没有野果。' : want === 'meat' ? '你腰间没有肉。' : '你腰间空空，没什么可吃的。';
+    const hint = want === 'berry' ? '你腰间没有野果。'
+      : want === 'meat' ? '你腰间没有肉。'
+      : FOOD_LABEL[want] ? `你腰间没有${FOOD_LABEL[want]}。`
+      : '你腰间空空，没什么可吃的。';
     return { ok: false, error: hint };
   }
   // —— 腐败食物：吃了要生病（扣健康 + 染病），且不补饥 ——
-  if (life.isFoodSpoiled(item.kind, item.storedAt, now)) {
+  if (life.isFoodSpoiled(item.kind, item.storedAt, now, spoilOpts(player))) {
     item.portions -= 1;
     if (item.portions <= 0) player.inventory.splice(player.inventory.indexOf(item), 1);
     player.life.illness = true;
@@ -2022,8 +2339,11 @@ function tickTasks() {
     player.x = clamp(task.startX + (dir.dx / len) * total * progress, 0, CANVAS_W);
     player.y = clamp(task.startY + (dir.dy / len) * total * progress, 0, CANVAS_H);
     // 每 5 秒 tick 累积少量疲劳（修复：此前误加 5000 导致一步耗尽）
-    life.addFatigue(player.life, 0.05);
+    // 拖着装货的拖架 → 疲劳按倍率放大（拖比走累）
+    const dragMul = task.dragging ? (task.loaded ? CONFIG.config.transport.fatigueMul : 1) : 1;
+    life.addFatigue(player.life, 0.05 * dragMul);
     player.life.inShelter = false;
+    if (task.dragging) transport.syncPos(player);   // 拖架跟着主人走
 
     // 路径发现（夜间视野收窄：20m；白天 50m）
     const found = explore.checkPathEvents(task.startX, task.startY, player.x, player.y, state.resources, task.foundIds, explore.visibleRangeM());
@@ -2084,6 +2404,7 @@ function tickTasks() {
     if (progress >= 1) {
       player.task = null;
       appendPathMark(player);
+      if (task.dragging) { transport.syncPos(player); transport.save(); }  // 抵达：拖架落在身边并落盘
       if (offline) {
         // 留下的托管任务执行完毕 → 归洞
         caretaker.onTaskDone(player);
@@ -2264,24 +2585,100 @@ function randomSpawnAgeMs() {
 
 // ============ 生命 tick（每 60 秒由 index.js 调用） ============
 // 对全体角色推进 24h 仿真生命体系。
-// 离线角色视为托管中（hosted=true）→ 保命最低托管：维持饥/渴≥50、睡眠/健康回满，绝不致死。
-// 只有在线且被玩家 neglect 的角色，才会因饥渴/暴露/病痛而真死。
+// **托管策略由 config.hosting.policy 决定**（v0.5.1：默认 sustain——"下线逃避"不再免费）：
+//   protect  旧行为：离线=免疫，维持饥/渴≥50、健康回满、绝不致死（测试服 / 新手期）
+//   sustain  新默认：离线照常消耗；但族人会替其**就近取用公共粮仓/冻窖**的存粮
+//                    → 仓里还有吃的就饿不死；**仓空了就开始真挨饿 → 濒死 → 真死**
+//   harsh    离线与在线完全同权，无人代劳，粮仓也不自动取用
 // @returns {Array<object>} 本 tick 内新死亡的角色（含 .life.deathCause）
 // 采用"补算"语义：每个角色按 now - lastTick 推进。配合动作即时刷新（life.refresh 会把 lastTick 推到 now），
 // 无论 1 小时周期还是动作触发，都不会重复计时。
 function tickLife() {
   const night = explore.isNight();
   const now = Date.now();
+  const policy = CONFIG.config.hosting.policy;
   const newlyDead = [];
   for (const p of state.players.values()) {
     if (p.life.dead) continue;
-    const hosted = !p.online;                 // 离线 = 托管中 = 保命兜底
-    const inShelter = !!p.life.inShelter || inCave(p.x, p.y);
-    life.tickLife(p.life, now - (p.life.lastTick || now), { night, inShelter, hosted });
+    const offline = !p.online;
+    const inShelter = !!p.life.inShelter || inCave(p.x, p.y)
+      || (offline && CONFIG.config.hosting.shelterWhileOffline);   // 下线≈回洞歇着
+    // 先把状态推进到"现在"，再决定要不要代食——否则拿的是上一次 tick 的陈旧饥饿值，会误判
+    life.tickLife(p.life, now - (p.life.lastTick || now), { night, inShelter, hosted: offline, policy });
+    // 离线代食/代饮（sustain）：仓里还有吃的就替其取用、近水就替其取水；
+    // 取不到就什么都不做，让饥渴照常吃掉他——这就是"粮尽则被动减员"。
+    if (offline && !p.life.dead) { autoFeedOffline(p, now); autoDrinkOffline(p, now); }
     if (p.life.dead) newlyDead.push(p);
   }
   for (const p of newlyDead) finalizeDeath(p);
   return newlyDead;
+}
+
+/**
+ * 离线角色的自动进食（sustain 策略专属）。
+ * 只做一件事：饥饿低于阈值时，从最近的公共粮仓取一份吃的喂进去。
+ * **取不到就返回 false——不兜底、不保命**：这正是"下线不再免费"的关键。
+ * @returns {boolean} 是否吃到了东西
+ */
+function autoFeedOffline(p, now = Date.now()) {
+  const h = CONFIG.config.hosting;
+  if (h.policy !== 'sustain' || !h.autoEatFromLarder) return false;
+  if ((p.life.hunger || 0) >= h.autoEatBelow) return false;
+  const got = larder.takeForNearest(p.x, p.y, now);
+  if (!got.ok) return false;
+  life.applyFood(p.life, got.kind, { night: explore.isNight(), inShelter: true });
+  p.life.lastFedByKinAt = now;      // 叙事用：族人替他张罗过吃食
+  return true;
+}
+
+/** 离线位置附近有没有可饮的水（洞中必有渗水/存水；否则看半径内有无泉/河） */
+function hasWaterNear(x, y) {
+  if (CONFIG.config.hosting.shelterWhileOffline) return true;   // 视为回洞歇着
+  if (inCave(x, y)) return true;
+  const R = CONFIG.config.hosting.drinkRadiusPx;
+  return state.resources.some(r =>
+    r.type === 'terrain' && /泉|水|河/.test(r.name || '') && Math.hypot(r.x - x, r.y - y) <= R);
+}
+
+/**
+ * 离线角色的自动饮水（sustain 策略专属）。
+ * 没有它，"sustain + 粮仓满"也活不过一天——人会先渴死，粮仓再满也没用。
+ * @returns {boolean} 是否喝到了水
+ */
+function autoDrinkOffline(p, now = Date.now()) {
+  const h = CONFIG.config.hosting;
+  if (h.policy !== 'sustain') return false;
+  if ((p.life.thirst || 0) >= h.autoDrinkBelow) return false;
+  if (!hasWaterNear(p.x, p.y)) return false;
+  life.applyFood(p.life, 'spring', { night: explore.isNight(), inShelter: true });
+  p.life.lastDrankByKinAt = now;
+  return true;
+}
+
+/**
+ * 离线补算（策略感知），供**重启/载入**时一次性补齐离线期间的代谢。
+ * 为什么必须分段：如果把 3 天离线当作**一次** tick，饥饿会被一路扣到 0 才轮到"取食"，
+ * 结果是"仓里明明有粮、人却饿死了"——与在线时每小时结算的行为不一致。
+ * 分段推进（每 30 分钟一结 + 途中代食）才与在线同构。
+ * @param {object} p 玩家（存档对象即可，只需 x/y/life）
+ * @param {number} offlineMs
+ */
+function settleOfflineLife(p, offlineMs) {
+  const h = CONFIG.config.hosting;
+  const policy = h.policy;
+  const CHUNK = 30 * 60 * 1000;
+  const inShelter = policy === 'protect'
+    ? true
+    : (!!p.life.inShelter || inCave(p.x, p.y) || h.shelterWhileOffline);
+  let left = Math.max(0, offlineMs);
+  while (left > 0) {
+    const step = Math.min(CHUNK, left);
+    life.tickLife(p.life, step, { night: explore.isNight(), inShelter, hosted: true, policy });
+    left -= step;
+    if (p.life.dead) break;
+    // 途中代食/代饮：protect 免疫不需吃；harsh 无人代劳；sustain 由族人从仓里取、近水则取水
+    if (policy === 'sustain') { autoFeedOffline(p, Date.now()); autoDrinkOffline(p, Date.now()); }
+  }
 }
 
 /**
@@ -2304,6 +2701,7 @@ function finalizeDeath(p) {
   }
   p.online = false;
   p.socket = null;
+  transport.detach(p);      // 人死了，拖架撂在原地（否则 attachedTo 会永远挂着个死人，谁也拖不走）
   savePlayer(p);            // 存档标 dead=true，loadAllPlayers 不再加载
   state.players.delete(p.id); // 从世界摘除
   return true;
@@ -2319,6 +2717,19 @@ function init() {
   ensureSeedPlayer();
   traps.load(); // 恢复世界共享的陷阱物理层（离线造坑者的坑仍在）
   identities.load(); // 恢复一人一活身份索引
+  carcass.restore(); // 恢复尸体层（离线期间按其位置气温补算变质）
+  transport.restore(); // 恢复拖架层（谁拖着、架上还剩什么货，都要跨重启认人）
+  larder.init();     // 恢复公共粮仓 / 冻窖
+  initCaveLarder();  // 岩洞公共仓（按岩洞坐标登记一次）
+}
+
+/** 岩洞公共仓：全族共享的洞内储粮点（无面板，靠"说"约定，物理共享） */
+function initCaveLarder() {
+  const cave = (state.resources || []).find(r => r.subtype === 'cave');
+  if (!cave) return;
+  const cx = cave.x + (cave.width || 16) / 2;
+  const cy = cave.y + (cave.height || 16) / 2;
+  larder.ensureCaveStore(cx, cy);
 }
 
 /** 种子角色：.data 无存档时从 seed.js 创建，保证测试到正式版 ID 不变 */
@@ -2372,8 +2783,8 @@ function loadAllPlayers() {
     // 离线时长（自上次存档算）：用于补算代谢 + 冻结施工/打制进度
     const offlineMs = Date.now() - (saved.lastSeen || Date.now());
     if (!online) {
-      // 离线补算代谢（托管保命：hosted=true 不致死）
-      life.tickLife(saved.life, offlineMs, { hosted: true });
+      // 离线补算代谢（策略感知：protect 免疫 / sustain 粮尽真死 / harsh 同在线）
+      settleOfflineLife(saved, offlineMs);
       saved.online = false;
       saved.socket = null;
       saved.pendingConfirm = null;
@@ -2491,8 +2902,32 @@ function startCraft(playerId, craftType) {
     if (need > 0 && (m[k] || 0) < need) miss.push(`还差 ${need - (m[k] || 0)} ${NEED_LABEL[k]}——${NEED_HINT[k]}。`);
   }
   if (miss.length) return { ok: false, error: `打${cfg.label}要 ${needStr}。` + miss.join('') };
+  // 从皮囊取料的加工（如熏肉干）：原料不是石器材料，而是身上的吃食——必须先备足新鲜货
+  if (cfg.fromBag) {
+    const src = cfg.fromBag;
+    const freshOf = () => (player.inventory || []).filter(i =>
+      i.type === 'food' && i.kind === src.kind && (i.portions || 0) > 0 &&
+      !life.isFoodSpoiled(i.kind, i.storedAt, Date.now(), spoilOpts(player)));
+    const have = freshOf().reduce((s, i) => s + i.portions, 0);
+    if (have < src.portions) {
+      const label = FOOD_LABEL[src.kind] || src.kind;
+      return { ok: false, error: `熏${cfg.label}得先有 ${src.portions} 份新鲜${label}——你身上只凑得出 ${have} 份。先「割肉」拿些回来。` };
+    }
+  }
   // 开工：先扣所用材料，再扣体力
   for (const k of NEED_KEYS) { const need = needOf(k); if (need > 0) m[k] -= need; }
+  // 扣皮囊原料（此刻肉条已割下上架，即便后头熏糊了也回不来——已扣不退）
+  if (cfg.fromBag) {
+    let want = cfg.fromBag.portions;
+    for (const it of (player.inventory || [])) {
+      if (want <= 0) break;
+      if (it.type !== 'food' || it.kind !== cfg.fromBag.kind) continue;
+      if (life.isFoodSpoiled(it.kind, it.storedAt, Date.now(), spoilOpts(player))) continue;
+      const take = Math.min(want, it.portions || 0);
+      it.portions -= take; want -= take;
+    }
+    player.inventory = (player.inventory || []).filter(i => (i.portions || 0) > 0);
+  }
   life.refresh(player.life, { night: explore.isNight(), inShelter: inCave(player.x, player.y) });
   life.addFatigue(player.life, cfg.startFatigue);
   player.craft = {
@@ -2511,6 +2946,7 @@ function startCraft(playerId, craftType) {
 
 function craftStoneAxe(playerId)   { return startCraft(playerId, 'stone_axe'); }
 function craftStoneSpear(playerId) { return startCraft(playerId, 'stone_spear'); }
+function craftDriedMeat(playerId)  { return startCraft(playerId, 'dried_meat'); }
 
 /** tick 推进打制：跨工序节点（可能崩裂废品），到点完工 */
 function advanceCraft(player, now, events) {
@@ -2554,9 +2990,17 @@ function finishCraft(player, now, events, result) {
   let quality = null;
   if (result.ok) {
     quality = c.failures === 0 ? 'fine' : (c.failures === 1 ? 'fair' : 'rough');
-    const item = { type: c.type, craftedAt: now, quality, edge: cfg.edge[quality] };
-    player.inventory = player.inventory || [];
-    player.inventory.push(item);
+    if (cfg.toBag) {
+      // 产出口粮（如肉干）：进皮囊的"食物"层，而不是随身装备层
+      addFoodToBag(player, cfg.toBag.kind, cfg.toBag.label, cfg.toBag.portions);
+    } else if (cfg.spawns === 'travois') {
+      // 产出**世界实体**（拖架）：落在脚下，且立刻挂上肩索——不用再"捡起来"
+      transport.craft(player, now, quality);
+    } else {
+      const item = { type: c.type, craftedAt: now, quality, edge: cfg.edge[quality] };
+      player.inventory = player.inventory || [];
+      player.inventory.push(item);
+    }
   }
   const finishInfo = craftFinishLines(player, result, quality);
   player.craft = null;
@@ -2908,12 +3352,16 @@ function checkHerdPitCollisions() {
     .map(t => ({ ...t }));
   if (!allPits.length) return events;
 
-  // 检查每个兽群
+  // 检查每个兽群（每坑单独算"在场人数"——围着哪一处赶，就算哪一处的人）
   const herds = fauna.state.herds;
   for (const h of herds) {
-    const collisions = fauna.checkPitCollisions(h, allPits);
+    const collisions = [];
+    for (const pit of allPits) {
+      const partyN = huntPartyCount(h, pit);
+      collisions.push(...fauna.checkPitCollisions(h, [pit], partyN));
+    }
     for (const c of collisions) {
-      // roll 落坑概率
+      // roll 落坑概率（已含围猎人数缩放：人少则象群不惧，机会被大幅压低）
       if (Math.random() > c.chance) continue;
       // 落坑！生成被困个体
       const pit = c.pit;
@@ -2928,6 +3376,7 @@ function checkHerdPitCollisions() {
         pitOwnerName: pit.ownerName,
         x: pit.x, y: pit.y,
         impact: c.impact,
+        partyFactor: c.partyFactor,
         victimId: victim.id,
         victimDescription: victim.description,
         timestamp: Date.now()
@@ -3241,21 +3690,27 @@ function spearKillCmd(playerId, target) {
     lines.push('它浑身一僵，长鼻猛地向上一扬，发出一声沉闷的低吼，然后重重塌进坑里，尘土飞扬。');
     lines.push('不动了。');
 
-    // 肉料结算
-    const meatPortions = fauna.estimateMeat(victim, target);
+    // 落尸：整头巨兽留在原地（按体重出肉，一次拿不走）——杀完之后才是重头戏
     const meatLabel = victim.kind === 'mammoth' ? '猛犸肉' : '兽肉';
-    const beforeMeat = bagFoodPortions(player);
-    const canCarry = Math.max(0, BAG_FOOD_CAP - beforeMeat);
-    const actualMeat = Math.min(meatPortions, canCarry);
-    if (actualMeat > 0) {
-      addFoodToBag(player, 'meat', meatLabel, actualMeat);
-      lines.push(`你割了 ${actualMeat} 份${meatLabel}收进皮囊。`);
-      if (actualMeat < meatPortions) {
-        lines.push(`皮袋装不下了，还剩 ${meatPortions - actualMeat} 份扔在坑边——回头叫族人来搬。`);
+    const c = carcass.spawnFromVictim(victim, { byName: player.name });
+    // 当场能割走的，受"背得动多少"+"这段时间割得多快"双重限制
+    const carveNow = Date.now();
+    if (!player.carveAt) player.carveAt = carveNow - CONFIG.config.butcher.secPerPortion * 1000;
+    const canCarry = Math.min(meatSpace(player), Math.max(1, carveAllowance(player, carveNow)));
+    let actualMeat = 0;
+    if (canCarry > 0) {
+      const r = carcass.carve(c.id, canCarry);
+      if (r.ok) {
+        actualMeat = r.portions;
+        player.carveAt = carveNow;
+        addFoodToBag(player, 'meat', meatLabel, r.portions);
+        lines.push(`你就地割下 ${r.portions} 份${meatLabel}，塞进皮囊。`);
       }
     } else {
-      lines.push('你皮囊已经塞满了，一块肉也带不走——先回去叫人。');
+      lines.push('你皮囊已经塞满了，一块也割不走——先腾出手来。');
     }
+    lines.push('巨兽就撂在坑里，皮下的肉厚得很，你一次背不走——得叫族人带上家伙来分割、搬运，');
+    lines.push('天冷就趁早埋进冻土，天暖就得赶在发臭前处理完。');
 
     // 生态：狩猎成功 +1 压力
     try { ecology.onHuntSuccess(); } catch (e) {}
@@ -3290,6 +3745,380 @@ function spearKillCmd(playerId, target) {
   };
 }
 
+// ============ 尸处理与储藏（现代猎手：杀完之后才是重头戏）============
+
+/** 查看脚下（近旁）的尸体：双档观测 */
+function inspectCarcassCmd(playerId) {
+  const player = state.players.get(playerId);
+  const near = carcass.nearbyAny(player.x, player.y, 20);
+  if (!near.length) {
+    return { ok: false, error: '你眼前没有尸体——四处找找（可以「拾荒」碰碰运气），或先放倒一头。' };
+  }
+  const lines = [];
+  for (const c of near) lines.push(...carcass.describe(c, player));
+  return { ok: true, action: 'scout', title: '【尸骸】', lines, ...observe(playerId) };
+}
+
+/** 屠宰 / 割肉：从近旁尸体上割走一批肉（受皮囊容量限制，可加份数：割肉 3） */
+function butcherCmd(playerId, arg) {
+  const player = state.players.get(playerId);
+  if (player.task && player.task.status === 'moving') {
+    return { ok: false, error: '你还在赶路，先停下再动刀。' };
+  }
+  const near = carcass.nearbyWithMeat(player.x, player.y, 20);
+  if (!near.length) {
+    return { ok: false, error: '你脚边没有还能割的肉——先走到尸体旁。' };
+  }
+  const c = near[0];
+  // 冻透了就再也切不动（石器砍不进冻肉）——先给一句明白话，别让人白使劲
+  const chk = carcass.canCarve(c);
+  if (!chk.ok) return { ok: false, error: chk.reason };
+
+  const now = Date.now();
+  const space = meatSpace(player);
+  if (space <= 0) {
+    return { ok: false, error: '你背上压得腰都弯了，再装一步也挪不动——先「存窖」卸下，或吃几口腾出空来。' };
+  }
+  // 分割要时间：按真实时间攒"可割额度"。多人同时分割各攒各的 → 人越多越快。
+  if (!player.carveAt) player.carveAt = now - CONFIG.config.butcher.secPerPortion * 1000;  // 开局先给一刀的额度
+  const allow = carveAllowance(player, now);
+  if (allow <= 0) {
+    return { ok: false, error: '刀钝了，气力也尽了——肉还连着骨。匀口气再来，才割得下一份。' };
+  }
+  let want = Math.min(space, allow);
+  const m = /(\d+)/.exec(arg || '');
+  if (m) want = Math.max(1, Math.min(want, parseInt(m[1], 10)));
+  const r = carcass.carve(c.id, want);
+  if (!r.ok) return { ok: false, error: r.error };
+  player.carveAt = now;   // 额度用掉，重新起算
+  life.refresh(player.life, { night: explore.isNight(), inShelter: inCave(player.x, player.y) });
+  life.addFatigue(player.life, 1 + r.portions * 0.05);
+  addFoodToBag(player, 'meat', c.kind === 'mammoth' ? '猛犸肉' : '兽肉', r.portions);
+  savePlayer(player);
+  const lines = carcass.carveFeedback(c, r.portions, player);
+  // 把"还剩多少、背得动多少"讲清楚（只讲处境，不讲数字）
+  const left = c.remaining;
+  lines.push(left > 0
+    ? '背上沉甸甸地压着，你直了直腰——这一头象身上的肉，一个人一趟趟地背，背到入冬也背不完。'
+    : '这一具算是清空了，只剩骨架。');
+  return { ok: true, action: 'scout', title: '【屠宰】', lines, ...observe(playerId) };
+}
+
+/** 拾荒：现代人的机会主义——找找附近有没有（自然死/陷困/被别的猎食者放倒的）尸体 */
+function scavengeCmd(playerId) {
+  const player = state.players.get(playerId);
+  if (player.task && player.task.status === 'moving') {
+    return { ok: false, error: '你还在赶路，先停下再找。' };
+  }
+  const isScout = player.role === 'scout';
+  const near = carcass.list().filter(c => c.remaining > 0);
+  // 视线/气味可及范围（远处只给方位感）
+  const RANGE = 70;   // 70px ≈ 350m
+  const hits = near
+    .map(c => ({ c, d: explore.distancePx(player.x, player.y, c.x, c.y) }))
+    .filter(x => x.d <= RANGE)
+    .sort((a, b) => a.d - b.d);
+  if (!hits.length) {
+    return { ok: true, action: 'scout', title: '【拾荒】',
+      lines: [isScout ? '【搜寻观测】方圆里没有腐肉的气味，也不见盘旋的食腐鸟——这一带干净。'
+                      : '你四下张望了一圈，这一带没什么可捡的。'],
+      ...observe(playerId) };
+  }
+  const { c, d } = hits[0];
+  const dx = c.x - player.x, dy = c.y - player.y;
+  const dirName = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? '东' : '西') : (dy > 0 ? '南' : '北');
+  const lines = isScout
+    ? ['【搜寻观测】',
+       `约 ${Math.round(d * explore.PX_PER_METER)}m 外的${dirName}侧，有食腐鸟盘旋、气味不对；`,
+       c.rotten ? '看情形已烂了多日。' : '像是新倒下的大家伙。',
+       d <= 20 ? '> 就在近前，可上前处置。' : '> 得走过去看看。']
+    : [`你循着气味找过去——${dirName}边约 ${Math.round(d * explore.PX_PER_METER)}m 处，撂着${c.desc}。`];
+  return { ok: true, action: 'scout', title: '【拾荒】', lines, found: { x: c.x, y: c.y }, ...observe(playerId) };
+}
+
+/** 存窖 / 存入粮仓：把身上带的吃食存进近旁的储藏点 */
+function storeToLarderCmd(playerId, arg) {
+  const player = state.players.get(playerId);
+  const stores = larder.nearby(player.x, player.y, 20);
+  if (!stores.length) return { ok: false, error: '你不在仓（窖）边上——得先把东西搬到仓口。' };
+  const store = stores[0];
+  const foods = (player.inventory || []).filter(i => i.type === 'food' && i.portions > 0);
+  if (!foods.length) return { ok: false, error: '你身上没带着吃食，存什么？' };
+  const isScout = player.role === 'scout';
+  const bits = [];
+  let full = false;
+  for (const it of foods.slice()) {
+    const r = larder.deposit(store.id, it.kind, it.portions);
+    if (!r.ok) { if (r.full) { full = true; break; } continue; }
+    bits.push(`${it.label} ${r.stored} 份`);
+    if (r.stored >= it.portions) {
+      const idx = player.inventory.indexOf(it);
+      if (idx >= 0) player.inventory.splice(idx, 1);
+    } else {
+      it.portions -= r.stored;
+      full = true; break;
+    }
+  }
+  savePlayer(player);
+  const lines = [];
+  if (bits.length) {
+    lines.push(isScout ? `【入仓观测】你逐样码进去：${bits.join('、')}；仓内阴凉干燥，隔着一层衬草落定。`
+                       : `你把${bits.join('、')}码进了${store.name}。`);
+  }
+  lines.push(full ? '仓快满了，剩下的只能自己背着。' : '存妥了。往后取用，记着先取早先存的，别让老肉烂在底下。');
+  return { ok: true, action: 'scout', title: '【入仓】', lines, ...observe(playerId) };
+}
+
+/** 取窖 / 取粮：从近旁储藏点取吃食（先进先出） */
+function takeFromLarderCmd(playerId, arg) {
+  const player = state.players.get(playerId);
+  const stores = larder.nearby(player.x, player.y, 20);
+  if (!stores.length) return { ok: false, error: '你不在仓（窖）边上。' };
+  const store = stores[0];
+  const space = Math.max(0, BAG_FOOD_CAP - bagFoodPortions(player));
+  if (space <= 0) return { ok: false, error: '你皮囊装不下了——先吃几口再取。' };
+  const kind = /肉/.test(arg || '') ? 'meat' : /果/.test(arg || '') ? 'berry' : (/鱼/.test(arg || '') ? 'fish' : null);
+  let want = space;
+  const m = /(\d+)/.exec(arg || '');
+  if (m) want = Math.max(1, Math.min(space, parseInt(m[1], 10)));
+  const r = larder.withdraw(store.id, kind, want);
+  if (!r.ok) return { ok: false, error: r.error };
+  const label = larder.KIND_LABEL[r.kind] || FOOD_LABEL[r.kind] || '食物';
+  const anySpoiled = (r.batches || []).some(b => b.spoiled);
+  if (anySpoiled) {
+    // 保留"已馊"事实：单列一批过期时间戳，避免被并入新鲜批次洗白
+    player.inventory.push({ type: 'food', kind: r.kind, label, portions: r.portions,
+      storedAt: Date.now() - (life.FOOD_SPOIL_MS[r.kind] || 0) * 2 });
+  } else {
+    // 保留原批次的收储时刻：出仓不等于换新，否则反复存取就能无限保鲜
+    const oldest = (r.batches || []).reduce((m, b) => ((b.storedAt && b.storedAt < m) ? b.storedAt : m), Date.now());
+    addFoodToBag(player, r.kind, label, r.portions, oldest);
+  }
+  savePlayer(player);
+  const isScout = player.role === 'scout';
+  const lines = [];
+  lines.push(isScout ? `【出仓观测】你从最靠里（最早存下）的那批里取出 ${r.portions} 份${label}。`
+                     : `你从${store.name}里取出 ${r.portions} 份${label}。`);
+  if (anySpoiled) lines.push('有几份已经发馊变味——这样的别入口，吃了要闹肚子。');
+  return { ok: true, action: 'scout', title: '【出仓】', lines, ...observe(playerId) };
+}
+
+/** 查看粮仓 / 盘点：近旁储藏点的双档描述 */
+function inspectLarderCmd(playerId) {
+  const player = state.players.get(playerId);
+  const stores = larder.nearby(player.x, player.y, 20);
+  if (!stores.length) return { ok: false, error: '你不在仓（窖）边上——走到仓口再看。' };
+  const lines = [];
+  for (const s of stores) lines.push(...larder.describe(s, player));
+  return { ok: true, action: 'scout', title: '【仓廪】', lines, ...observe(playerId) };
+}
+
+// ============ 拖架（印第安雪橇）：把"搬不完"变成"拖得动" ============
+// 现代人的思路：先做省力的工具，再干活。拖架一趟带走的量是纯背运的四倍（背 50 + 拖 150）。
+// 它同时是**世界实体**：能撂在原地、别人也能拖——所以"谁做的"不重要，"谁在用"才重要。
+// 注意：面向玩家的文案只说"沉/拽不动/要散架"，绝不出现公斤数。
+
+/** 造拖架（走 startCraft 的托管工序；完工时落在脚下并自动挂上肩索） */
+function craftTravois(playerId) { return startCraft(playerId, 'travois'); }
+
+/** 查看拖架：优先看自己拖着的，其次看脚边没人拖的 */
+function inspectTravoisCmd(playerId) {
+  const player = state.players.get(playerId);
+  const mine = transport.attachedOf(playerId);
+  if (mine) {
+    return { ok: true, action: 'scout', title: '【拖架】',
+      lines: transport.describe(mine, player, { attached: true }), ...observe(playerId) };
+  }
+  const idle = transport.nearbyIdle(player.x, player.y, 20);
+  return { ok: true, action: 'scout', title: '【拖架】',
+    lines: transport.describe(idle, player, { attached: false }), ...observe(playerId) };
+}
+
+/** 从尸体**直接割肉上架**：省掉"先塞满背包、到了仓口再倒出来"这一趟 */
+function loadTravoisFromCarcassCmd(playerId, arg) {
+  const player = state.players.get(playerId);
+  if (player.task && player.task.status === 'moving') {
+    return { ok: false, error: '你还在赶路，先停下再装货。' };
+  }
+  const t = transport.attachedOf(playerId);
+  if (!t) {
+    return { ok: false, error: '你肩上没拖着架子——先「造拖架」，或走到撂下的拖架旁「拉起」。' };
+  }
+  if (!CONFIG.config.transport.loadDirectFromCarcass) {
+    return { ok: false, error: '这副架子装不了生的——先割进皮囊，再「装架」。' };
+  }
+  const near = carcass.nearbyWithMeat(player.x, player.y, 20);
+  if (!near.length) {
+    return { ok: false, error: '你脚边没有还能割的肉——先走到尸体旁。' };
+  }
+  const c = near[0];
+  const chk = carcass.canCarve(c);
+  if (!chk.ok) return { ok: false, error: chk.reason };
+
+  const room = transport.freePortions(t, MEAT_KG_PER_PORTION);
+  if (room <= 0) {
+    return { ok: true, action: 'scout', title: '【上架】',
+      lines: ['皮兜坠得几乎蹭地，杆子吱吱地响——再装，这副架子就要散了。',
+              '要么「卸架」把货送到仓里，要么再打一架来分装。'], ...observe(playerId) };
+  }
+  const now = Date.now();
+  if (!player.carveAt) player.carveAt = now - CONFIG.config.butcher.secPerPortion * 1000;
+  const allow = carveAllowance(player, now);
+  if (allow <= 0) {
+    return { ok: false, error: '刀钝了，气力也尽了——肉还连着骨。匀口气再来，才割得下一份。' };
+  }
+  let want = Math.min(room, allow);
+  const m = /(\d+)/.exec(arg || '');
+  if (m) want = Math.max(1, Math.min(want, parseInt(m[1], 10)));
+  const r = carcass.carve(c.id, want);
+  if (!r.ok) return { ok: false, error: r.error };
+  player.carveAt = now;
+  const put = transport.addLoad(t, 'meat', c.kind === 'mammoth' ? '猛犸肉' : '兽肉',
+                               r.portions, MEAT_KG_PER_PORTION);
+  life.refresh(player.life, { night: explore.isNight(), inShelter: inCave(player.x, player.y) });
+  life.addFatigue(player.life, 1 + r.portions * 0.04);
+  savePlayer(player);
+
+  const lines = [`你顺着肌理下刀，把 ${put.loaded} 份肉直接码上皮兜——不必先往自己背上压。`];
+  if (put.full) lines.push('杆子沉甸甸地压下去，皮兜快蹭着地——再放，这副架子怕是要散。');
+  else lines.push('杆子只是微微弯着。拖着走，比压在自己肩上省力得多。');
+  lines.push(c.remaining > 0
+    ? '尸首还撂在那儿，肉远没取完。有这架子，一趟顶过去三趟。'
+    : '这一具算是清空了，只剩一副骨架。');
+  return { ok: true, action: 'scout', title: '【上架】', lines, ...observe(playerId) };
+}
+
+/** 装架：把皮囊里（背上）的肉倒到架上，腾出背来接着割 */
+function loadTravoisFromBagCmd(playerId) {
+  const player = state.players.get(playerId);
+  const t = transport.attachedOf(playerId);
+  if (!t) {
+    return { ok: false, error: '你肩上没拖着架子——先「造拖架」，或走到撂下的拖架旁「拉起」。' };
+  }
+  const movable = (player.inventory || []).filter(i =>
+    i.type === 'food' && i.portions > 0 && (MEAT_FOOD.has(i.kind) || i.kind === 'dried_meat'));
+  if (!movable.length) {
+    return { ok: false, error: '你身上没有可倒腾的肉——皮囊里的果子就不必挪了。' };
+  }
+  let moved = 0;
+  const bits = [];
+  let full = false;
+  for (const it of movable.slice()) {
+    const kpp = it.kind === 'dried_meat' ? DRY_KG_PER_PORTION : MEAT_KG_PER_PORTION;
+    const put = transport.addLoad(t, it.kind, it.label, it.portions, kpp, it.storedAt);
+    if (put.loaded > 0) {
+      moved += put.loaded;
+      bits.push(`${it.label} ${put.loaded} 份`);
+      if (put.loaded >= it.portions) {
+        const idx = player.inventory.indexOf(it);
+        if (idx >= 0) player.inventory.splice(idx, 1);
+      } else {
+        it.portions -= put.loaded;
+      }
+    }
+    if (put.full) { full = true; break; }
+  }
+  if (!moved) {
+    return { ok: true, action: 'scout', title: '【装架】',
+      lines: ['皮兜已经塞得满满当当，你背上的肉也放不下了——先「卸架」清一清。'], ...observe(playerId) };
+  }
+  savePlayer(player);
+  const lines = [`你把背上的${bits.join('、')}挪上皮兜，肩头一下轻了。`];
+  lines.push(full ? '杆子被压得吱吱作响——这架到顶了。' : '腾出的背，还能再割一趟。');
+  return { ok: true, action: 'scout', title: '【装架】', lines, ...observe(playerId) };
+}
+
+/** 卸架：把架上的货卸进近旁仓（窖）；仓装不下的转背在身上；还装不下的留在架上 */
+function unloadTravoisCmd(playerId) {
+  const player = state.players.get(playerId);
+  const t = transport.attachedOf(playerId) || transport.nearbyIdle(player.x, player.y, 20);
+  if (!t) return { ok: false, error: '你身边没有拖架。' };
+  if (!t.load || !t.load.length) return { ok: false, error: '架上是空的，卸什么？' };
+
+  const store = larder.nearby(player.x, player.y, 20)[0] || null;
+  const batches = transport.takeAll(t);   // 先全取下，再按去处分配
+  let toStore = 0, toBag = 0, back = 0;
+  const bits = [];
+  for (const b of batches) {
+    let rest = b.portions;
+    if (store) {
+      const r = larder.deposit(store.id, b.kind, rest);
+      if (r.ok) { toStore += r.stored; rest -= r.stored; }
+    }
+    if (rest > 0) {
+      const bagRoomKg = Math.max(0, CONFIG.config.carry.maxKg - bagMeatKg(player));
+      const room = Math.floor(bagRoomKg / (b.kgPerPortion || MEAT_KG_PER_PORTION));
+      const can = Math.max(0, Math.min(rest, room));
+      if (can > 0) { addFoodToBag(player, b.kind, b.label, can, b.storedAt); toBag += can; rest -= can; }
+    }
+    if (rest > 0) {
+      transport.addLoad(t, b.kind, b.label, rest, b.kgPerPortion, b.storedAt);
+      back += rest;
+    }
+    if (b.portions > rest) bits.push(`${b.label} ${b.portions - rest} 份`);
+  }
+  savePlayer(player);
+  transport.save();
+
+  const lines = [];
+  if (toStore > 0) {
+    lines.push(player.role === 'scout'
+      ? `【卸货观测】你逐批把${bits.join('、')}码进${store.name}，皮兜一点点松开，长杆回弹、绷紧的皮绳松了劲。`
+      : `你把架上的${bits.join('、')}一趟趟搬进${store.name}，皮兜慢慢松下来，杆子也不再叫了。`);
+  } else {
+    lines.push('你身边没有仓（窖）——只能把架上的货转到背上。');
+  }
+  if (toBag > 0) lines.push('仓里装不下的，你转手背在了自己肩上。');
+  if (back > 0) lines.push('还有一批实在没处放，仍留在架上——沉甸甸地压着杆子。');
+  if (!back && toStore > 0) lines.push('皮兜空了，架子轻得几乎不费力，拉着就走。');
+  return { ok: true, action: 'scout', title: '【卸货】', lines, ...observe(playerId) };
+}
+
+/** 松架：解下肩索，把拖架撂在原地（谁都能再拖走） */
+function detachTravoisCmd(playerId) {
+  const player = state.players.get(playerId);
+  const t = transport.detach(player);
+  if (!t) return { ok: false, error: '你身上没拖着架子。' };
+  savePlayer(player);
+  const loaded = t.load && t.load.length;
+  const lines = ['你把肩索从肩头褪下来，把拖架就地撂下——长杆斜斜搭在地上，皮兜还兜着' +
+                 (loaded ? '那批货。' : '一片空。')];
+  lines.push(loaded ? '货留在架上，谁路过都能拖走，也随时能回来接着拖。'
+                    : '空架撂在这儿，回头再来拉。');
+  return { ok: true, action: 'scout', title: '【松架】', lines, ...observe(playerId) };
+}
+
+/** 拉起：把脚边没人拖的拖架挂上肩索 */
+function attachTravoisCmd(playerId) {
+  const player = state.players.get(playerId);
+  if (transport.attachedOf(playerId)) {
+    return { ok: false, error: '你肩上已经拖着一架了——先「松架」。' };
+  }
+  const idle = transport.nearbyIdle(player.x, player.y, 20);
+  if (!idle) return { ok: false, error: '你脚边没有撂着的拖架。' };
+  transport.attach(player, idle);
+  savePlayer(player);
+  const owner = idle.ownerName && idle.ownerName !== player.name ? `（是${idle.ownerName}打的那一架）` : '';
+  const lines = [`你弯腰把肩索套上肩，往后退了半步——长杆"沙"地一声离了地${owner}。`];
+  lines.push(idle.load && idle.load.length ? '架上还压着货，分量顺着肩索传上来，你脚下沉了沉。'
+                                           : '空架很轻，拖着走几乎不费劲。');
+  return { ok: true, action: 'scout', title: '【拉起】', lines, ...observe(playerId) };
+}
+
+/** 主循环：自然死亡落尸 + 尸体与粮仓按真实时间 + 气温衰败；返回可广播的事件 */
+function tickDecay(now = Date.now()) {
+  const events = [];
+  // 自然死亡（老象寿终）→ 落成尸体，供"拾荒"
+  try {
+    for (const d of fauna.drainNaturalDeaths()) {
+      carcass.spawn({ kind: d.kind, x: d.x, y: d.y, desc: d.desc, herdId: d.herdId });
+    }
+  } catch (e) {}
+  try { for (const e of carcass.decay(now)) events.push(e); } catch (e) {}
+  try { for (const e of larder.decay(now)) events.push(e); } catch (e) {}
+  return events;
+}
+
 module.exports = {
   init,
   state,
@@ -3297,7 +4126,10 @@ module.exports = {
   getShelter: () => state.shelter,
   enterWorld, leaveWorld, observe,
   command, confirmEvent, cancelTask,
+  tickDecay,
   tickTasks, tickCaretaker, tickLife, finalizeDeath, nightPatrol, advanceResources, flushOnlinePlayers,
+  // 托管策略（config.hosting.policy）的两条离线路径：主循环逐 tick / 重启分段补算
+  autoFeedOffline, autoDrinkOffline, settleOfflineLife,
   tickTracking: (players) => tracking.tickTracking(players),
   applyTrackingEvent,
   tickConstruction: (players) => construction.tickConstruction(players),
@@ -3307,6 +4139,9 @@ module.exports = {
   tickHuntRest,
   HUNT_ROLES,
   checkHerdPitCollisions,
+  // 拖架（搬运工具）：世界实体层 + 拖运状态（供 _verify 驱动）
+  transport, haulerState, craftTravois,
+  ambientHere, spoilOpts,
   appendLog, readLogFile,
   describeFoodState, addFoodToBag,
   saveResources, savePlayer,

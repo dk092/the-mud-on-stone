@@ -13,8 +13,8 @@ for (const f of files) {
   const line = (r.stdout.split('\n').pop() || '').trim() || (r.stderr.split('\n').pop() || '').trim();
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${f}  ::  ${line}`);
 }
-const playersDir = path.join(__dirname, '..', '..', '.data', 'world', 'players');
+const playersDir = path.join(require('../_dataRoot').dataRoot(), 'world', 'players');
 const pc = fs.existsSync(playersDir) ? fs.readdirSync(playersDir).filter(f => fs.statSync(path.join(playersDir, f)).isFile()).length : 0;
-console.log(`\nreal .data/world/players files = ${pc}`);
+console.log(`\nreal ${playersDir} = ${pc}`);
 console.log(fail ? `\nSUITE: ${fail} FAILED ❌` : '\nSUITE: ALL PASS ✅');
 process.exit(fail ? 1 : 0);

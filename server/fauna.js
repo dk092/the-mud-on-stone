@@ -14,6 +14,7 @@ const fs = require('fs');
 const path = require('path');
 const ecology = require('./ecology');
 const explore = require('./explore');
+const CONFIG = require('./config');   // 运营调控（围猎人数曲线等）
 const { dataRoot } = require('./_dataRoot');
 
 // ============ 常量 ============
@@ -35,10 +36,21 @@ const BEASTTRAIL_PX = { bend: 18, trail: 30 };  // ≈90m / ≈150m
 // 内部用整数 count 建模；玩家文案绝不出现数字，status 仅驱动叙事
 const LIFECYCLE_STEP_MS = 30 * 24 * 3600 * 1000;   // 评估节奏：每 1 个游戏月推演一次
 const HERD_DEFAULT_COUNT = { mammoth: 12, deer: 8 };
-const HERD_BIRTH_RATE = { calm: 0.12, stressed: 0.04 };   // 春季每头母象产仔比例
-const HERD_DEATH_RATE = { calm: 0.05, stressed: 0.11 };   // 冬季每头老象亡故比例
+// 承载量 K：地图 800×496px（1px=5m）≈ 9.9 km²；无天敌的猛犸荒原承载 ≈1.2 头/km² → K≈12
+const HERD_CAPACITY = { mammoth: 12, deer: 8 };
+const HERD_BIRTH_RATE = { calm: 0.12, stressed: 0.04 };   // 春季每头可育个体产仔基准比例
 const HERD_THRIVING = 16, HERD_STABLE = 9, HERD_STRESSED = 4;  // status 阈值（count）
 const CALF_WINDOW_MS = 90 * 24 * 3600 * 1000;   // 幼崽依赖期（约一个季节）：此窗口内叙事显示"有新生崽"
+const ELDER_MORT = { calm: 1 / 300, stressed: 1 / 120 };  // 老象月死亡率（无天敌 → 主要死于寿终）
+
+// —— 年龄结构（无天敌、处于承载力 K 时的稳定分布）——
+const AGE_BANDS = ['calf', 'juvenile', 'adolescent', 'adult', 'elder'];  // 幼/少/青/成/老
+const AGE_BAND_MONTHS = { calf: 24, juvenile: 96, adolescent: 120, adult: 240 }; // 升档所需月数（越老越慢）
+const AGE_WEIGHTS = { adult: 4, calf: 2, juvenile: 2, adolescent: 2, elder: 2 };  // 稳定分布权重（合 12）
+const AGE_LABEL = { calf: '幼象', juvenile: '少年象', adolescent: '青年象', adult: '成年象', elder: '老象' };
+const BREEDER_BANDS = ['adolescent', 'adult'];            // 性成熟、可繁殖
+// 猎杀取用顺序：先取肉多的壮年与青年（抽走繁殖核心），老象/幼崽最后——故重猎后"只剩老与小"
+const HUNT_TAKE_ORDER = ['adult', 'adolescent', 'elder', 'juvenile', 'calf'];
 
 // 各物种参数（距离均为像素，1px = 5m）
 // sight 目击距离 / sound 闻声距离 / sign 见踪迹距离
@@ -80,8 +92,26 @@ const MAMMOTH_MOOD_HINT = {
 // ============ 状态 ============
 const state = {
   herds: [],  // 全局共享兽群
-  springs: [] // 地图水源（spring），兽道饮水日程用
+  springs: [], // 地图水源（spring），兽道饮水日程用
+  pendingNotices: [], // 待广播的世界事件（如象群灭绝）；由 index.js 每轮 drainNotices 取走
+  naturalDeaths: []   // 自然死亡个体（老象寿终）——待落成尸体（供"拾荒"），由 index/world 取走
 };
+
+/** 取走并清空待广播事件（index.js 每轮调用 → 转 world:notice） */
+function drainNotices() {
+  if (!state.pendingNotices.length) return [];
+  const out = state.pendingNotices;
+  state.pendingNotices = [];
+  return out;
+}
+
+/** 取走并清空"自然死亡"队列（index.js 每轮调用 → 落成尸体） */
+function drainNaturalDeaths() {
+  if (!state.naturalDeaths.length) return [];
+  const out = state.naturalDeaths;
+  state.naturalDeaths = [];
+  return out;
+}
 
 // ============ 地图加载 ============
 function loadFromMap() {
@@ -111,9 +141,12 @@ function loadFromMap() {
         targetX: cx, targetY: cy,
         nextMoveAt: Date.now() + Math.floor(Math.random() * 3600 * 1000),
         updatedAt: Date.now(),
-        // —— 生命周期（v0.4.8）——
+        // —— 生命周期（v0.4.8 起；v0.4.9 加年龄结构）——
         count: Number(p.count) || HERD_DEFAULT_COUNT[kind] || 8,
-        young: 0,                  // 仍依赖母象的幼崽数（叙事用）
+        capacity: HERD_CAPACITY[kind] || 8,   // 承载量 K（无天敌时种群规模上限）
+        ages: initAges(Number(p.count) || HERD_DEFAULT_COUNT[kind] || 8),  // 各年龄段头数（稳定分布）
+        accum: {},                 // 老化/出生/死亡的小数累加器（保证小种群也能确定性推进）
+        young: 0,                  // 累计幼崽（风味）
         status: 'stable',          // thriving / stable / stressed / dwindling / gone
         lifeCheckedAt: Date.now(),
         stressedUntil: 0,          // 被猎压力导致的应激截止时间戳
@@ -167,8 +200,11 @@ function restore() {
         targetX: s.targetX ?? h.targetX, targetY: s.targetY ?? h.targetY,
         nextMoveAt: s.nextMoveAt || Date.now(),
         updatedAt: s.updatedAt || Date.now(),
-        // 生命周期字段持久化（绝群/种群数重启后保持）
+        // 生命周期字段持久化（绝群/种群数/年龄结构重启后保持）
         count: s.count ?? h.count,
+        capacity: s.capacity ?? h.capacity,
+        ages: s.ages ? { ...s.ages } : h.ages,
+        accum: s.accum ? { ...s.accum } : h.accum,
         young: s.young ?? 0,
         status: s.status || 'stable',
         lifeCheckedAt: s.lifeCheckedAt || Date.now(),
@@ -376,8 +412,28 @@ function isHerdStressed(h, stepDate) {
   return mood === 'fleeing' || mood === 'resisting';
 }
 
+function agesTotal(ages) { return AGE_BANDS.reduce((s, b) => s + (ages[b] || 0), 0); }
+function breedersOf(h) { const a = h.ages || {}; return BREEDER_BANDS.reduce((s, b) => s + (a[b] || 0), 0); }
+// 年龄断层：还有头数、但已无可繁殖个体 → 这一群续不下去（只剩老弱与幼崽）
+function structureBroken(h) { return h.count > 0 && breedersOf(h) === 0; }
+
+/** 按稳定比例把 count 摊到各年龄段（保证总和精确） */
+function initAges(count) {
+  const ages = { calf: 0, juvenile: 0, adolescent: 0, adult: 0, elder: 0 };
+  let left = Math.max(0, count | 0);
+  const total = 12;
+  for (const b of ['adult', 'calf', 'juvenile', 'adolescent', 'elder']) {
+    const want = Math.round((count | 0) * AGE_WEIGHTS[b] / total);
+    const take = Math.min(left, want);
+    ages[b] = take; left -= take;
+  }
+  if (left > 0) ages.adult += left;   // 余数并入成年
+  return ages;
+}
+
 function deriveStatus(h) {
   if (h.count <= 0) return 'gone';
+  if (structureBroken(h)) return 'dwindling';   // 断层：即便还有头数也算续不下去
   if (h.count >= HERD_THRIVING) return 'thriving';
   if (h.count >= HERD_STABLE) return 'stable';
   if (h.count >= HERD_STRESSED) return 'stressed';
@@ -386,24 +442,74 @@ function deriveStatus(h) {
 
 function recordExtinction(h) {
   console.log(`[fauna] 象群「${h.name}」已灭绝（最后见于 ${new Date(h.goneAt).toISOString()}）`);
+  // 社会后果：全服广播（把"象群被猎尽"变成公开的世界事件，不点名——无组队面板、靠社会约束）
+  state.pendingNotices.push({
+    type: 'herd_extinct',
+    text: `【荒原】${h.name}的蹄印再没有更新——这一群象，从草场上消失了。`,
+    ts: Date.now()
+  });
 }
 
-/** 推演一个"月步"：按该步所在月份决定出生/死亡，并更新 young 与 status */
+/** 推演一个"月步"：老化升档 + 老象寿终 + 春季繁殖（仅可育个体，受承载力约束） */
 function evaluateLifecycleStep(h, stepDate) {
   const season = seasonOf(stepDate);
   const stressed = isHerdStressed(h, stepDate);
-  const vari = 0.7 + Math.random() * 0.6;   // 单步随机浮动 ±，避免每年完全一样
+  const vari = 0.7 + Math.random() * 0.6;   // 单步随机浮动 ±
+  if (!h.ages) h.ages = initAges(h.count);
+  if (!h.accum) h.accum = {};
+
+  // 1) 自然老化：各年龄段按 1/带宽 逐月升档（幼→少→青→成→老）
+  for (let i = 0; i < AGE_BANDS.length - 1; i++) {
+    const b = AGE_BANDS[i], next = AGE_BANDS[i + 1];
+    const n = h.ages[b] || 0;
+    if (n <= 0) continue;
+    h.accum[b] = (h.accum[b] || 0) + n / AGE_BAND_MONTHS[b];
+    const mv = Math.floor(h.accum[b]);
+    if (mv > 0) { h.accum[b] -= mv; h.ages[b] -= mv; h.ages[next] += mv; }
+  }
+
+  // 2) 自然死亡：老象寿终（无天敌 → 主要死因）；失去成象时幼崽失哺饿毙
+  let deaths = 0;
+  const elderMort = stressed ? ELDER_MORT.stressed : ELDER_MORT.calm;
+  h.accum.death = (h.accum.death || 0) + (h.ages.elder || 0) * elderMort;
+  const dd = Math.floor(h.accum.death);
+  if (dd > 0) { h.accum.death -= dd; h.ages.elder = Math.max(0, h.ages.elder - dd); deaths += dd; }
+  if ((h.ages.adult || 0) === 0 && (h.ages.calf || 0) > 0) {
+    const lost = Math.max(1, Math.round(h.ages.calf * 0.25));   // 失去母象哺育 → 幼崽饿毙
+    h.ages.calf = Math.max(0, h.ages.calf - lost); deaths += lost;
+  }
+
+  // 3) 春季繁殖：仅性成熟个体（青年+成年）可育；越接近承载力出生越少，低密度回升
   if (season === 'spring') {
-    const n = Math.round(h.count * (stressed ? HERD_BIRTH_RATE.stressed : HERD_BIRTH_RATE.calm) * vari);
-    if (n > 0) { h.count += n; h.young += n; h.lastBirthAt = stepDate; }
-  } else if (season === 'winter') {
-    const n = Math.round(h.count * (stressed ? HERD_DEATH_RATE.stressed : HERD_DEATH_RATE.calm) * vari);
-    if (n > 0) {
-      h.count = Math.max(0, h.count - n);
-      h.young = Math.max(0, h.young - Math.round(n * 0.15));
-      h.lastDeathAt = stepDate;
+    const breeders = breedersOf(h);
+    if (breeders > 0) {
+      const K = h.capacity || HERD_CAPACITY.mammoth;
+      const density = Math.max(0, Math.min(1, 1 - h.count / K));
+      const rate = (stressed ? HERD_BIRTH_RATE.stressed : HERD_BIRTH_RATE.calm) * 2 * density;
+      h.accum.birth = (h.accum.birth || 0) + breeders * rate * vari;
+      const bb = Math.floor(h.accum.birth);
+      if (bb > 0) { h.accum.birth -= bb; h.ages.calf += bb; h.lastBirthAt = stepDate; }
     }
   }
+  if (deaths > 0) h.lastDeathAt = stepDate;
+  // 自然死亡 → 在象群当前位置留一具尸体（现代人的"拾荒"对象；一步最多记一具，避免世界堆满）
+  if (deaths > 0) {
+    const dc = [
+      '一头老象倒在草场上，牙口磨尽，是寿终的样子',
+      '一头年迈的母象再没能跟上队伍，倒在半道'
+    ];
+    state.naturalDeaths.push({
+      kind: 'mammoth',
+      x: Math.round(h.x + (Math.random() - 0.5) * 30),
+      y: Math.round(h.y + (Math.random() - 0.5) * 30),
+      desc: dc[Math.floor(Math.random() * dc.length)],
+      herdId: h.id,
+      at: stepDate
+    });
+    if (state.naturalDeaths.length > 20) state.naturalDeaths.shift();
+  }
+
+  h.count = agesTotal(h.ages);
   const prev = h.status;
   h.status = deriveStatus(h);
   if (h.status === 'gone' && prev !== 'gone') { h.goneAt = stepDate; recordExtinction(h); }
@@ -429,12 +535,18 @@ function tickLifecycle(h, now) {
   if (guard >= TICK_GUARD) h.lifeCheckedAt = now; // 极端离线时长后只补算有限步，避免持续重算
 }
 
-/** 猎杀一头落坑巨兽 → 种群减员（真实个体死亡，可能推进至 dwindling/灭绝） */
+/** 猎杀 → 按"取用顺序"从年龄结构里抽走个体（先壮年青年，后老幼）——重猎会抽空繁殖核心 */
 function onHerdLoss(herdId, n = 1) {
   const h = state.herds.find(x => x.id === herdId);
   if (!h || h.kind !== 'mammoth' || h.status === 'gone') return;
-  h.count = Math.max(0, (h.count || 0) - n);
-  h.young = Math.max(0, (h.young || 0) - Math.min(n, h.young || 0));
+  if (!h.ages) h.ages = initAges(h.count);
+  let left = n;
+  for (const band of HUNT_TAKE_ORDER) {
+    if (left <= 0) break;
+    const take = Math.min(left, h.ages[band] || 0);
+    h.ages[band] -= take; left -= take;
+  }
+  h.count = agesTotal(h.ages);
   const prev = h.status;
   h.status = deriveStatus(h);
   if (h.status === 'gone' && prev !== 'gone') { h.goneAt = Date.now(); recordExtinction(h); }
@@ -638,6 +750,8 @@ function describeNearby(x, y) {
       if (d <= cfg.sight) {
         tactical.push(`方位${dir}，约 ${meters}m：${h.name}（${h.sizeText}）。${MAMMOTH_MOOD_SIGHT[mood]}`);
         if (herdHasCalves(h, Date.now())) tactical.push(`几头小象在母象腿间跌跌撞撞，用长鼻子拱着妈妈的肚子，还不大会走。`);
+        if (h.ages && h.ages.elder > 0) tactical.push(`队尾拖着几头步履迟缓的老象，象牙磨得发钝。`);
+        if (structureBroken(h)) tactical.push(`细看之下，群里竟没有一头壮年的成象——只剩老象与幼崽，这一群怕是续不下去了。`);
         if (mood === 'calm') survival.push('围猎巨兽需多名族人协作配合，单人近群无异于送死。');
         if (mood === 'alert') survival.push('象群警觉时惊扰更难奏效，贸然动手代价惨重。');
         if (mood === 'resisting') survival.push('公牙正在示威——退开，活下来才有下一次围猎。');
@@ -650,6 +764,7 @@ function describeNearby(x, y) {
         tactical.push(`方位${dir}：一道宽阔的兽道，碗大的蹄印与象粪通向${dir}方。`);
         if (herdHasCalves(h, Date.now())) tactical.push(`兽道旁还有一圈圈小巧的蹄印，比成象的小一半——是今年新生的崽跟着走的。`);
         if (h.status === 'dwindling' || h.status === 'stressed') tactical.push(`草场上新踩出的蹄印比从前稀了，粪也少了——这群象怕是一年不如一年。`);
+        if (structureBroken(h)) tactical.push(`蹄印里再没有壮年象那碗口大的深坑，尽是小的与浅的——能领头、能生育的，都不在了。`);
         survival.push('新鲜象粪尚有余温说明群走得不远；沿兽道追踪需要耐心。');
       }
     }
@@ -824,14 +939,24 @@ function cleanStampede(now) {
 // ============ 陷阱碰撞检测（落坑）============
 /**
  * 检查兽群移动路径上是否有已武装的猎象陷坑
+ *
+ * v0.5.1：新增 partyN —— **围猎人数系数**。
+ *   现实依据：猛犸是高风险大型猎物，三五个人根本赶不动、围不住一头象。
+ *   落点：有效概率 × partyFactor(参与人数)。人数不足时象群压根不惧，驱赶近乎无效。
+ *   这样做的**运营理由**：少数人就算侥幸得手，也来不及在冻透前分割搬完，
+ *   剩下的肉只能整块烂掉——那是**世界资源的纯浪费**（等同于运营作弊）。
+ *   把成功率提前掐掉，就不会产出"注定被浪费的猎物"。
+ *
  * @param {Object} herd - 兽群对象
  * @param {Array} pits - 陷坑标记数组 [{x, y, name, id}]
- * @returns {Array} 触发的陷坑 [{ pit, herd, impact: 'direct'|'glancing' }]
+ * @param {number} [partyN] - 在场参与围猎的**在线**人数；**省略则不做人数缩放**（旧行为，供测试与直接调用）
+ * @returns {Array} 触发的陷坑 [{ pit, herd, impact, chance, partyFactor }]
  */
-function checkPitCollisions(herd, pits) {
+function checkPitCollisions(herd, pits, partyN) {
   const triggered = [];
   const herdRadius = herd.kind === 'mammoth' ? 8 : 5; // 兽群体型半径（像素）
   const pitRadius = 6; // 陷坑口径（像素 ≈ 30m）
+  const pf = (typeof partyN === 'number') ? CONFIG.partyFactor(partyN) : 1;
 
   for (const pit of pits) {
     if (pit.name !== '猎象陷坑') continue;
@@ -848,7 +973,9 @@ function checkPitCollisions(herd, pits) {
     let chance = base;
     if (pit.onTrailBend) chance = impact === 'direct' ? 0.92 : 0.6;
     else if (pit.onTrail) chance = impact === 'direct' ? 0.88 : 0.4;
-    triggered.push({ pit, herd, impact, chance });
+    // 围猎人数缩放：人手不足时象群不惧，落坑机会被大幅压低（概率只在服务端结算）
+    const eff = chance * pf;
+    triggered.push({ pit, herd, impact, chance: eff, baseChance: chance, partyFactor: pf });
   }
   return triggered;
 }
@@ -1236,8 +1363,10 @@ function attemptSpear(victim, target, spearQuality) {
  */
 function estimateMeat(victim, target) {
   const t = SPEAR_TARGETS[target] || { meatMultiplier: 1 };
-  // 猛犸：基础 12 份肉（多人共享）
-  const base = victim.kind === 'mammoth' ? 12 : 4;
+  // 按真实体重折算（1 份 ≈ 0.375 kg 肉）：
+  //   成年猛犸 6t、可食 45–50% → ≈2.7t → ≈7200 份；鹿 ≈140 份。
+  // 部位加成：腋下/腹取到的好肉多些，肌腱（多为筋腱）少些。
+  const base = victim.kind === 'mammoth' ? 7200 : 140;
   return Math.round(base * t.meatMultiplier);
 }
 
@@ -1555,11 +1684,22 @@ module.exports = {
   circuitInfo,
   beastTrailMatch,
   BEASTTRAIL_PX,
-  // —— 象群生命周期（v0.4.8）——
+  // —— 象群生命周期（v0.4.8 起；v0.4.9 加年龄结构）——
   tickLifecycle,
   onHerdLoss,
   herdHasCalves,
   seasonOf,
+  drainNotices,
+  drainNaturalDeaths,
+  initAges,
+  agesTotal,
+  breedersOf,
+  structureBroken,
+  AGE_BANDS,
+  AGE_LABEL,
+  HUNT_TAKE_ORDER,
+  HERD_CAPACITY,
+  HERD_DEFAULT_COUNT,
   HERD_THRIVING,
   HERD_STABLE,
   HERD_STRESSED
