@@ -86,6 +86,19 @@ assert(freshBatch && freshBatch.portions === 2, '连坐修复：新批次为 2 �
 const spoiledBatch = batches.find(b => life.isFoodSpoiled(b.kind, b.storedAt, FAKE));
 assert(spoiledBatch && spoiledBatch.portions === 1, '连坐修复：旧已馊批次保持 1 份、仍判馊');
 
+// ===== 7) 合并次序修复：已馊批次排在前面时，新采新鲜食物仍并入已有的新鲜批次（不另起碎片） =====
+p.inventory = [
+  { type: 'food', kind: 'berry', label: '野果', portions: 1, storedAt: FAKE - 30 * H }, // 已馊批次在前
+  { type: 'food', kind: 'berry', label: '野果', portions: 3, storedAt: FAKE - 1 * H }   // 新鲜批次在后
+];
+world.addFoodToBag(p, 'berry', '野果', 2); // 再新采 2 份新鲜野果
+const ordered = p.inventory.filter(i => i.type === 'food' && i.kind === 'berry');
+assert(ordered.length === 2, '合并次序修复：已馊批次在前时，新采野果并入已有新鲜批次（仍 2 条，不碎片）');
+const freshMerged = ordered.find(b => !life.isFoodSpoiled(b.kind, b.storedAt, FAKE));
+assert(freshMerged && freshMerged.portions === 5, '合并次序修复：新鲜批次由 3 份合并为 5 份（未另起一份）');
+const stillSpoiled = ordered.find(b => life.isFoodSpoiled(b.kind, b.storedAt, FAKE));
+assert(stillSpoiled && stillSpoiled.portions === 1, '合并次序修复：已馊批次保持 1 份、未被动到');
+
 Date.now = REAL_NOW;
 if (process.exitCode) { console.log('\nFOOD SPOIL VERIFY: FAIL ❌'); process.exit(process.exitCode); }
 else console.log('\nFOOD SPOIL VERIFY: ALL OK ✅');

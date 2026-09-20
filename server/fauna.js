@@ -31,6 +31,15 @@ const TICK_GUARD = 30;             // 离线补算最大跃迁次数
 // 这两个半径只用于"物理判定加成"，玩家文案里不出现数字
 const BEASTTRAIL_PX = { bend: 18, trail: 30 };  // ≈90m / ≈150m
 
+// 象群生命周期（v0.4.8 起步）：种群随季节生灭，受狩猎压力（生态情绪）抑制
+// 内部用整数 count 建模；玩家文案绝不出现数字，status 仅驱动叙事
+const LIFECYCLE_STEP_MS = 30 * 24 * 3600 * 1000;   // 评估节奏：每 1 个游戏月推演一次
+const HERD_DEFAULT_COUNT = { mammoth: 12, deer: 8 };
+const HERD_BIRTH_RATE = { calm: 0.12, stressed: 0.04 };   // 春季每头母象产仔比例
+const HERD_DEATH_RATE = { calm: 0.05, stressed: 0.11 };   // 冬季每头老象亡故比例
+const HERD_THRIVING = 16, HERD_STABLE = 9, HERD_STRESSED = 4;  // status 阈值（count）
+const CALF_WINDOW_MS = 90 * 24 * 3600 * 1000;   // 幼崽依赖期（约一个季节）：此窗口内叙事显示"有新生崽"
+
 // 各物种参数（距离均为像素，1px = 5m）
 // sight 目击距离 / sound 闻声距离 / sign 见踪迹距离
 // speed* 为每分钟移动像素数（1:1 真实时间）
@@ -101,7 +110,16 @@ function loadFromMap() {
         mode: 'grazing',          // grazing 吃草游荡 / fleeing 惊逃 / migrating 迁徙
         targetX: cx, targetY: cy,
         nextMoveAt: Date.now() + Math.floor(Math.random() * 3600 * 1000),
-        updatedAt: Date.now()
+        updatedAt: Date.now(),
+        // —— 生命周期（v0.4.8）——
+        count: Number(p.count) || HERD_DEFAULT_COUNT[kind] || 8,
+        young: 0,                  // 仍依赖母象的幼崽数（叙事用）
+        status: 'stable',          // thriving / stable / stressed / dwindling / gone
+        lifeCheckedAt: Date.now(),
+        stressedUntil: 0,          // 被猎压力导致的应激截止时间戳
+        goneAt: 0,                 // 灭绝时刻（>0 即绝群）
+        lastBirthAt: 0,
+        lastDeathAt: 0
       };
     });
     // 收集水源（spring）：兽道饮水日程的目标点
@@ -148,7 +166,16 @@ function restore() {
         mode: s.mode || 'grazing',
         targetX: s.targetX ?? h.targetX, targetY: s.targetY ?? h.targetY,
         nextMoveAt: s.nextMoveAt || Date.now(),
-        updatedAt: s.updatedAt || Date.now()
+        updatedAt: s.updatedAt || Date.now(),
+        // 生命周期字段持久化（绝群/种群数重启后保持）
+        count: s.count ?? h.count,
+        young: s.young ?? 0,
+        status: s.status || 'stable',
+        lifeCheckedAt: s.lifeCheckedAt || Date.now(),
+        stressedUntil: s.stressedUntil || 0,
+        goneAt: s.goneAt || 0,
+        lastBirthAt: s.lastBirthAt || 0,
+        lastDeathAt: s.lastDeathAt || 0
       });
       // 兽道按 mapId 确定性重算（与存档位置无关），并清掉瞬态索引
       if (h.kind === 'mammoth') assignCircuit(h);
@@ -331,6 +358,89 @@ function beastTrailMatch(bends, trail, x, y) {
   return { onTrailBend, onTrail };
 }
 
+// ============ 象群生命周期（种群随季节生灭）============
+// 起步版：猛犸象群有真实人口 count，按季节推演（春生冬死），
+// 被狩猎压力（生态情绪 fleeing/resisting，或刚猎杀后的应激期）抑制出生、抬升死亡；
+// count 跌破阈值逐级进入 stressed→dwindling→gone（灭绝）。玩家永不看到数字，只有叙事。
+function seasonOf(now) {
+  const m = new Date(now).getMonth() + 1;
+  if (m >= 3 && m <= 5) return 'spring';
+  if (m >= 6 && m <= 8) return 'summer';
+  if (m >= 9 && m <= 10) return 'autumn';
+  return 'winter';
+}
+
+function isHerdStressed(h, stepDate) {
+  if ((h.stressedUntil || 0) > stepDate) return true;
+  const mood = ecology.getMood();
+  return mood === 'fleeing' || mood === 'resisting';
+}
+
+function deriveStatus(h) {
+  if (h.count <= 0) return 'gone';
+  if (h.count >= HERD_THRIVING) return 'thriving';
+  if (h.count >= HERD_STABLE) return 'stable';
+  if (h.count >= HERD_STRESSED) return 'stressed';
+  return 'dwindling';
+}
+
+function recordExtinction(h) {
+  console.log(`[fauna] 象群「${h.name}」已灭绝（最后见于 ${new Date(h.goneAt).toISOString()}）`);
+}
+
+/** 推演一个"月步"：按该步所在月份决定出生/死亡，并更新 young 与 status */
+function evaluateLifecycleStep(h, stepDate) {
+  const season = seasonOf(stepDate);
+  const stressed = isHerdStressed(h, stepDate);
+  const vari = 0.7 + Math.random() * 0.6;   // 单步随机浮动 ±，避免每年完全一样
+  if (season === 'spring') {
+    const n = Math.round(h.count * (stressed ? HERD_BIRTH_RATE.stressed : HERD_BIRTH_RATE.calm) * vari);
+    if (n > 0) { h.count += n; h.young += n; h.lastBirthAt = stepDate; }
+  } else if (season === 'winter') {
+    const n = Math.round(h.count * (stressed ? HERD_DEATH_RATE.stressed : HERD_DEATH_RATE.calm) * vari);
+    if (n > 0) {
+      h.count = Math.max(0, h.count - n);
+      h.young = Math.max(0, h.young - Math.round(n * 0.15));
+      h.lastDeathAt = stepDate;
+    }
+  }
+  const prev = h.status;
+  h.status = deriveStatus(h);
+  if (h.status === 'gone' && prev !== 'gone') { h.goneAt = stepDate; recordExtinction(h); }
+}
+
+/** 依赖期窗口内（lastBirthAt 距今 < CALF_WINDOW_MS）视为"群里有新生崽"，驱动叙事 */
+function herdHasCalves(h, now) {
+  return !!(h.lastBirthAt && now - h.lastBirthAt < CALF_WINDOW_MS);
+}
+
+/** 每 tick 调用：按真实流逝时间推进若干"月步"（离线补算自然发生，最多 TICK_GUARD 步） */
+function tickLifecycle(h, now) {
+  if (h.kind !== 'mammoth') return;
+  if (h.status === 'gone') return;
+  if (h.goneAt) { h.status = 'gone'; return; }
+  if (h.lifeCheckedAt == null) h.lifeCheckedAt = now;
+  let guard = 0;
+  while (now - h.lifeCheckedAt >= LIFECYCLE_STEP_MS && guard++ < TICK_GUARD) {
+    h.lifeCheckedAt += LIFECYCLE_STEP_MS;
+    evaluateLifecycleStep(h, h.lifeCheckedAt);
+    if (h.status === 'gone') break;
+  }
+  if (guard >= TICK_GUARD) h.lifeCheckedAt = now; // 极端离线时长后只补算有限步，避免持续重算
+}
+
+/** 猎杀一头落坑巨兽 → 种群减员（真实个体死亡，可能推进至 dwindling/灭绝） */
+function onHerdLoss(herdId, n = 1) {
+  const h = state.herds.find(x => x.id === herdId);
+  if (!h || h.kind !== 'mammoth' || h.status === 'gone') return;
+  h.count = Math.max(0, (h.count || 0) - n);
+  h.young = Math.max(0, (h.young || 0) - Math.min(n, h.young || 0));
+  const prev = h.status;
+  h.status = deriveStatus(h);
+  if (h.status === 'gone' && prev !== 'gone') { h.goneAt = Date.now(); recordExtinction(h); }
+  save();
+}
+
 function stepToward(h, speedPxMin, dtMin) {
   const dx = h.targetX - h.x;
   const dy = h.targetY - h.y;
@@ -395,6 +505,8 @@ function tick(now = Date.now(), onlinePlayers = []) {
     }
 
     if (h.kind === 'mammoth') {
+      tickLifecycle(h, now);                 // 种群随季节生灭（离线补算在内）
+      if (h.status === 'gone') continue;     // 绝群：不再游荡/惊逃/姿态
       const mood = ecology.getMood();
 
       // 生态情绪 → 迁徙（最高优先，覆盖兽道日程）
@@ -517,18 +629,27 @@ function describeNearby(x, y) {
     const { d, meters, dir } = dirAndMeters(x, y, h.x, h.y);
 
     if (h.kind === 'mammoth') {
+      // 绝群：兽道还在，象群不见了——只剩踪迹叙事
+      if (h.status === 'gone') {
+        if (d <= cfg.sign) tactical.push(`方位${dir}：那条宽宽的兽道还压在冻土上，蹄印却都是旧年的——象群不见了，只剩空荡的草场与风。`);
+        continue;
+      }
       const mood = ecology.getMood();
       if (d <= cfg.sight) {
         tactical.push(`方位${dir}，约 ${meters}m：${h.name}（${h.sizeText}）。${MAMMOTH_MOOD_SIGHT[mood]}`);
+        if (herdHasCalves(h, Date.now())) tactical.push(`几头小象在母象腿间跌跌撞撞，用长鼻子拱着妈妈的肚子，还不大会走。`);
         if (mood === 'calm') survival.push('围猎巨兽需多名族人协作配合，单人近群无异于送死。');
         if (mood === 'alert') survival.push('象群警觉时惊扰更难奏效，贸然动手代价惨重。');
         if (mood === 'resisting') survival.push('公牙正在示威——退开，活下来才有下一次围猎。');
         if (mood === 'fleeing') survival.push('象群正在迁徙，尾随也许能找到它们的新草场。');
       } else if (d <= cfg.sound) {
         tactical.push(`方位${dir}：顺风传来低沉的象鸣与胃部隆隆声，间或有树枝折断的脆响。`);
+        if (herdHasCalves(h, Date.now())) tactical.push(`象鸣里夹着小象尖细的吱吱声——群里有今年春天落地的崽。`);
         survival.push('巨兽在附近活动，逆风接近才不易被嗅出。');
       } else if (d <= cfg.sign) {
         tactical.push(`方位${dir}：一道宽阔的兽道，碗大的蹄印与象粪通向${dir}方。`);
+        if (herdHasCalves(h, Date.now())) tactical.push(`兽道旁还有一圈圈小巧的蹄印，比成象的小一半——是今年新生的崽跟着走的。`);
+        if (h.status === 'dwindling' || h.status === 'stressed') tactical.push(`草场上新踩出的蹄印比从前稀了，粪也少了——这群象怕是一年不如一年。`);
         survival.push('新鲜象粪尚有余温说明群走得不远；沿兽道追踪需要耐心。');
       }
     }
@@ -866,6 +987,7 @@ function tickTrapped(now = Date.now()) {
         t.dead = true;
         t.diedAt = now;
         changed = true;
+        try { onHerdLoss(t.herdId, 1); } catch (e) {}   // 困死坑中 → 种群减员
       }
     }
 
@@ -1083,6 +1205,7 @@ function attemptSpear(victim, target, spearQuality) {
     victim.dead = true;
     victim.diedAt = Date.now();
     victim.killedBy = 'spear_' + target;
+    try { onHerdLoss(victim.herdId, 1); } catch (e) {}   // 真实个体死亡 → 种群减员
   }
 
   // 命中后反扑（未死才反扑；越愤怒反扑越猛）
@@ -1237,6 +1360,7 @@ function updateAwareness(now = Date.now(), players = []) {
   let changed = false;
   for (const h of state.herds) {
     if (h.kind !== 'mammoth') continue;              // 鹿群沿用既有的惊逃逻辑
+    if (h.status === 'gone') continue;                // 绝群不再评估姿态
     let nearest = null, dist = Infinity;
     for (const p of humans) {
       const d = explore.distancePx(h.x, h.y, p.x, p.y);
@@ -1430,5 +1554,13 @@ module.exports = {
   // —— 兽道与饮水规律 ——
   circuitInfo,
   beastTrailMatch,
-  BEASTTRAIL_PX
+  BEASTTRAIL_PX,
+  // —— 象群生命周期（v0.4.8）——
+  tickLifecycle,
+  onHerdLoss,
+  herdHasCalves,
+  seasonOf,
+  HERD_THRIVING,
+  HERD_STABLE,
+  HERD_STRESSED
 };

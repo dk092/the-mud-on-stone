@@ -1418,11 +1418,14 @@ function bagFoodPortions(player) {
 /** 把一份食物收进背包：同类合并计数（但已馊的旧批次不并入新采食物，避免新食物继承旧 storedAt 被误判馊） */
 function addFoodToBag(player, kind, label, n = 1) {
   player.inventory = player.inventory || [];
-  const existing = player.inventory.find(i => i.type === 'food' && i.kind === kind);
-  // 连坐修复：仅当同种类且仍新鲜时才合并计数（保留各自新鲜度）；已馊批次视为独立旧货，新采食物另起一批。
-  if (existing && !life.isFoodSpoiled(existing.kind, existing.storedAt, Date.now())) {
-    existing.portions += n;
-    return existing;
+  // 连坐修复（v0.4.2 起）+ 合并次序修复（v0.4.8）：
+  // 优先并入「仍新鲜」的同种类批次——避免已馊批次排在前面时，新采新鲜食物被 find 误判、
+  // 另起一份造成背包碎片；已馊批次视为独立旧货，不继承其 storedAt。
+  const fresh = player.inventory.find(i =>
+    i.type === 'food' && i.kind === kind && !life.isFoodSpoiled(i.kind, i.storedAt, Date.now()));
+  if (fresh) {
+    fresh.portions += n;
+    return fresh;
   }
   const item = { type: 'food', kind, label: label || FOOD_LABEL[kind] || '食物', portions: n, storedAt: Date.now() };
   player.inventory.push(item);
