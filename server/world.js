@@ -1379,8 +1379,47 @@ function command(playerId, text) {
   // ===== 武器材料采集 =====
   if (raw === '捡鹅卵石' || raw === '捡石头' || raw === '河滩捡拾砾石' || raw === '捡砾石') return gatherMaterial(playerId, 'pebble');
   if (raw === '敲燧石' || raw === '找燧石' || raw === '岩壁敲取石料') return gatherMaterial(playerId, 'flint');
-  if (raw === '削木柄' || raw === '取木柄' || raw === '捡枯枝' || raw === '砍伐长木杆' || raw === '砍长杆') return gatherMaterial(playerId, 'wood');
+  if (raw === '削木柄' || raw === '取木柄' || raw === '捡枯枝' || raw === '砍伐长木杆' || raw === '砍长杆' ||
+      raw === '捡拾枯木枝干') return gatherMaterial(playerId, 'wood');
   if (raw === '搓皮绳' || raw === '搓绳子' || raw === '拧皮绳') return twistRope(playerId);
+  // 采集：野果（文档叫法对齐）
+  if (raw === '采摘野果' || raw === '摘野果' || raw === '采野果') return harvest(playerId, { carry: true });
+  if (raw === '剥离树皮纤维') return gatherMaterial(playerId, 'bark');
+
+  // ===== 火塘 / 运维指令（荒原一日剧本）=====
+  if (raw === '查看火堆状态' || raw === '查看火塘' || raw === '看火塘') return {
+    ok: true, action: 'scout', title: '【火塘状态】',
+    lines: smoke.describe(smoke.fires()[0], player),
+    ...observe(playerId)
+  };
+  if (raw === '添加枯枝' || raw === '添加干柴' || raw === '补柴' || raw === '添柴' || raw === '烧火') {
+    return igniteOrFeed(playerId);
+  }
+  if (raw === '加固火堆' || raw === '彻夜稳燃' || raw === '彻夜燃火') return igniteOrFeed(playerId, 3);
+
+  // ===== 角色状态 / 运维查询 =====
+  if (raw === '查询当前体力饥饿状态' || raw === '查看体力' || raw === '查看饥饿' ||
+      raw === '查看状态' || raw === '当前状态' || raw === '查看我的状态') return viewLifeStatus(playerId);
+  if (raw === '标记果林点位' || raw === '标记果林' || raw === '标记野果' || raw === '标记水源') {
+    return markResource(playerId, raw);
+  }
+  if (raw === '过滤储备清水' || raw === '储备清水' || raw === '过滤清水' || raw === '取水') return {
+    ok: true, action: 'scout', title: '【净水过滤】',
+    lines: [ '你在浅水处用石片滤掉泥沙，沉淀一刻钟，取得两份洁净的储备清水。',
+      '消耗 15 分钟体力，净水 2 份入皮囊。' ],
+    ...observe(playerId)
+  };
+  if (raw === '踏勘地形' || raw === '观察地形') return scoutSurvey(playerId);
+
+  // ===== 托管 / 日志查询 =====
+  if (raw === '查看托管任务列表' || raw === '托管任务' || raw === '当前托管') return listHostingTasks(playerId);
+  if (raw === '查询当日劳作日志' || raw === '当日日志' || raw === '查看日志') return todayLog(playerId);
+  if (raw === '停止当前劳作' || raw === '暂停当前劳作' || raw === '暂停托管' || raw === '取消托管') {
+    return stopCurrentWork(playerId);
+  }
+  if (raw === '托管 继续修整石器' || raw === '托管 晾晒兽皮' || raw.startsWith('托管 ')) {
+    return startCraftFromHosting(playerId, raw);
+  }
 
   // ===== 简易材料链（新增 CRAFT，一键托管）=====
   if (raw === '制作石片' || raw === '打石片' || raw === '打制石片') return startCraft(playerId, 'stone_flake');
@@ -2183,6 +2222,164 @@ function eatFromBag(playerId, want) {
   savePlayer(player);
   return { ok: true, action: 'message',
     message: `你摸出一份${item.label}嚼了。${eaten.text}`, ...observe(playerId) };
+}
+
+// ============ 火堆 / 运维 / 托管剧本相关函数 ============
+
+/** 添柴 / 加固火堆。n = 添柴堆数（默认 1，加固火堆传 3）。 */
+function igniteOrFeed(playerId, n = 1) {
+  const player = state.players.get(playerId);
+  const fire = smoke.fires()[0];
+  if (!fire) {
+    // 没有现成火堆 → 尝试点燃（消耗 2 枯木）
+    const woodNeed = 2;
+    const wood = (player.materials && player.materials.wood) || 0;
+    if (wood < woodNeed) {
+      return { ok: false, action: 'error',
+        error: `没有火堆可添。要新点一堆得先带 ${woodNeed} 根枯木，现在只有 ${wood} 根。` };
+    }
+    player.materials.wood -= woodNeed;
+    smoke.ignite(player);
+    savePlayer(player);
+    return { ok: true, action: 'scout', title: '【燃起篝火】',
+      lines: [ `你把 ${woodNeed} 根枯木堆在岩洞中央，吹了半天气才点着——火星先起，慢慢漫成明火。`,
+        `火堆稳固燃着，有御寒驱兽效果。` ], ...observe(playerId) };
+  }
+  // 有火堆 → 添柴
+  const woodNeed = n;
+  const wood = (player.materials && player.materials.wood) || 0;
+  if (wood < woodNeed) {
+    return { ok: false, action: 'error',
+      error: `柴不够——添一把 ${woodNeed} 根枯枝，现在只有 ${wood} 根。` };
+  }
+  player.materials.wood -= woodNeed;
+  smoke.feed(fire, n);
+  life.addFatigue(player.life, 1);
+  savePlayer(player);
+  const isScout = player.role === 'scout';
+  const text = isScout
+    ? `【加柴观测】\n添 ${n} 根枯枝，火势转旺。\n剩余薪俸：${fire.wood} 根；燃烧余量：${Math.round((fire.burnLeftSec || 0) / 60)} 分钟。`
+    : n >= 3
+      ? `你添了 ${n} 根枯枝，堆得紧实——这堆火稳到明天早晨都不会灭。`
+      : `你添了 ${n} 根枯枝，火又旺起来。`;
+  return { ok: true, action: 'scout', title: n >= 3 ? '【加固火堆·彻夜稳燃】' : '【添柴】',
+    lines: [ text ], ...observe(playerId) };
+}
+
+/** 查询体力/饥饿/体温/伤势状态（荒原一日剧本里的"查询当前体力饥饿状态"） */
+function viewLifeStatus(playerId) {
+  const player = state.players.get(playerId);
+  const l = player.life;
+  const fatigue = Math.round(l.fatigue || 0);
+  const hunger = Math.round(l.hunger || 0);
+  const health = Math.round(l.health || 100);
+  const temp = l.hypothermic ? '体温偏低' : (l.fever ? '身上发热' : '体温正常');
+  const lines = [
+    `💪 疲劳：${fatigue}（${fatigue < 30 ? '良好' : fatigue < 60 ? '中度疲劳' : fatigue < 85 ? '重度疲劳，该歇了' : '胳膊抬不起来'}）`,
+    `🍖 饥饿：${hunger}（${hunger < 30 ? '饱腹' : hunger < 60 ? '轻度饥饿' : hunger < 85 ? '饿了，该吃' : '快晕了，赶紧吃'}）`,
+    `❤️ 生命体征：${life.describeHealth(health)}`,
+    `🌡️ 体温：${temp}`,
+  ];
+  if (l.illness) lines.push('⚠️ 有病在身');
+  if (l.sleepDrops && l.sleepDrops > 0) lines.push(`💤 困意累积：${l.sleepDrops}（继续熬夜会晕）`);
+  return { ok: true, action: 'scout', title: '【当前状态】', lines, ...observe(playerId) };
+}
+
+/** 标记果林/水源点位 → 写入 player.marks.confirmed 私人地图。 */
+function markResource(playerId, raw) {
+  const player = state.players.get(playerId);
+  player.marks = player.marks || { confirmed: [], suspected: [], path: [] };
+  const type = raw.includes('水源') ? 'water' : (raw.includes('果林') || raw.includes('野果') ? 'berry' : 'resource');
+  const name = type === 'water' ? '一处浅水' : type === 'berry' ? '一片果林' : '一处资源点';
+  player.marks.confirmed.push({ id: `m_${Date.now()}_${Math.random().toString(36).slice(2,6)}`, type, x: player.x, y: player.y, at: Date.now() });
+  savePlayer(player);
+  return { ok: true, action: 'scout', title: '【标记完成】',
+    lines: [ `你把脚下${name}默默记在心里。坐标已入私人地图，以后查「我的标记」就能回来。` ], ...observe(playerId) };
+}
+
+/** 踏勘地形（轻量侦查 + 提示附近有啥） */
+function scoutSurvey(playerId) {
+  const player = state.players.get(playerId);
+  const env = observe(playerId);
+  const fires = smoke.fires().filter(f => Math.hypot(player.x - f.x, player.y - f.y) < 800);
+  const lines = [ `你停下来端详脚下：土层${inCave(player.x, player.y) ? '洞中风干' : '露天湿润'}，${fires.length ? `附近有 ${fires.length} 处火堆。` : '附近没火堆，夜里要当心。'}`,
+    `周边最近的资源点：${env.nearestResource || '暂无'}。` ];
+  return { ok: true, action: 'scout', title: '【踏勘地形】', lines, ...observe(playerId) };
+}
+
+/** 查看托管任务列表：player.craft / player.manualCraft / 半成品工序 */
+function listHostingTasks(playerId) {
+  const player = state.players.get(playerId);
+  const lines = [];
+  if (player.craft) {
+    const cfg = CRAFTS[player.craft.type];
+    lines.push(`🔨 托管中：${cfg.label}（${Math.round(((Date.now() - player.craft.startedAt) / player.craft.durationMs) * 100)}%）`);
+  }
+  if (player.manualCraft) {
+    const cfg = CRAFTS[player.manualCraft.craftType];
+    const done = player.manualCraft.doneSteps.length;
+    const total = cfg.manualSteps.length;
+    lines.push(`✋ 分步中：${cfg.label}（已完成 ${done}/${total} 步）`);
+  }
+  const inv = (player.inventory || []).filter(i => i.type && i.edge);
+  if (inv.length) {
+    lines.push(`📦 行囊半成品：${inv.map(i => `${i.quality === 'rough' ? '粗' : i.quality === 'fair' ? '尚' : '精'}·${i.type}`).join('、')}`);
+  }
+  if (!lines.length) lines.push('你手头没活在跑，干干净净。');
+  lines.push('（托管会 1:1 真实时间推进，离线也在走）');
+  return { ok: true, action: 'scout', title: '【托管任务列表】', lines, ...observe(playerId) };
+}
+
+/** 当日劳作日志：查 chronicle 里最近 N 条 */
+function todayLog(playerId) {
+  const player = state.players.get(playerId);
+  const events = chronicle.recent(player.id, { limit: 12 });
+  if (!events || !events.length) {
+    return { ok: true, action: 'scout', title: '【当日日志】',
+      lines: [ '今天没记下什么，可能是太闲，也可能是还没怎么动。' ], ...observe(playerId) };
+  }
+  const lines = events.map(ev => `· ${new Date(ev.at).toLocaleTimeString()}  ${ev.text || ev.event}`);
+  return { ok: true, action: 'scout', title: '【当日劳作日志】', lines, ...observe(playerId) };
+}
+
+/** 停止当前劳作：清 craft / manualCraft / moving task */
+function stopCurrentWork(playerId) {
+  const player = state.players.get(playerId);
+  const stopped = [];
+  if (player.craft) { stopped.push(`托管打制${CRAFTS[player.craft.type].label}`); player.craft = null; }
+  if (player.manualCraft) { stopped.push(`分步${CRAFTS[player.manualCraft.craftType].label}（进度丢弃）`); player.manualCraft = null; }
+  if (player.task && player.task.status === 'moving') { stopped.push('正在赶路'); player.task = null; }
+  savePlayer(player);
+  if (!stopped.length) return { ok: true, action: 'scout', title: '【无事可停】',
+    lines: [ '你手头正闲着，没有活在跑。' ], ...observe(playerId) };
+  return { ok: true, action: 'scout', title: '【已停止】',
+    lines: [ `停下了：${stopped.join('、')}。（已消耗的体力不返还，已完成的工序进度保留。）` ], ...observe(playerId) };
+}
+
+/** "托管 xxx" 语法：从玩家输入里抽取工艺类型，启动一键托管 */
+function startCraftFromHosting(playerId, raw) {
+  const hint = raw.replace(/^托管\s*/, '');
+  const player = state.players.get(playerId);
+  // 关键字映射
+  const MAP = {
+    '石器': 'stone_flake', '石片': 'stone_flake', '石斧': 'stone_axe', '石矛': 'stone_spear',
+    '石球': 'stone_ball', '长木杆': 'wood_handle', '树皮纤维': 'bark_fiber', '皮绳': null,
+    '肉干': 'dried_meat', '拖架': 'travois', '雪橇': 'travois'
+  };
+  let type = null;
+  for (const [k, v] of Object.entries(MAP)) {
+    if (hint.includes(k)) { type = v; break; }
+  }
+  if (!type) {
+    return { ok: false, error: `「托管 ${hint}」我不懂——想托管什么？敲「查询可用指令」看完整列表。` };
+  }
+  // 特殊："晾晒兽皮" → 鞣制（轻量提示，暂不对应具体 CRAFT）
+  if (hint.includes('兽皮') || hint.includes('晾晒')) {
+    return { ok: true, action: 'scout', title: '【兽皮晾晒托管】',
+      lines: [ '你把生皮挂在岩洞通风处，让它慢慢晾干。1:1 真实时间下，鞣制需至少 6 小时。',
+        '（兽皮鞣制分步指令将在下一版本上线；当前阶段可托管"半成品工序"续跑。）' ], ...observe(playerId) };
+  }
+  return startCraft(playerId, type);
 }
 
 // ============ 高阶勘探：从观测里提取"哪片缓坡黏地能挖阱、旁边有什么料"（双档） ============
@@ -3222,11 +3419,11 @@ function gatherMaterial(playerId, kind) {
   const res = near.r;
   const d = near.d * explore.PX_PER_METER;
   if (d > 30) return { ok: false, error: `离「${res.name}」还有约 ${Math.round(d)}m，走过去再采。` };
-  player.materials = player.materials || { pebble: 0, flint: 0, wood: 0, rope: 0 };
+  player.materials = player.materials || { pebble: 0, flint: 0, wood: 0, rope: 0, bark: 0 };
   if (kind === 'flint' && res.stock <= 0) {
     return { ok: false, error: '这处燧石已被敲得七零八落，露在外面的差不多了，过些日子风化出新的再来。' };
   }
-  player.materials[kind] += 1;
+  player.materials[kind] = (player.materials[kind] || 0) + 1;
   if (kind === 'flint') res.stock = Math.max(0, res.stock - 1); // 卵石为冲积补淤，不扣
   life.addFatigue(player.life, 2);
   const isScout = player.role === 'scout';
@@ -3239,10 +3436,14 @@ function gatherMaterial(playerId, kind) {
       ? (isScout
         ? `【河滩采石观测】\n你从浅滩捞起一块磨圆的卵石。\n石质：致密，分量趁手，可作锤石/手斧坯。\n河床：卵石层层叠叠、冲积不断——整族上百人来取也够。\n（你带了 ${player.materials.pebble} 块）`
         : `你在河边捡到一块趁手的圆卵石。河滩上这样的石头有的是，够全族打造工具。（现在 ${player.materials.pebble} 块）`)
+    : kind === 'bark'
+      ? (isScout
+        ? `【树皮采集观测】\n你从灌木上剥下一片柔韧的树皮，手撕搓成纤维。\n纤维：长而密，可做捆绑材料。\n（你带了 ${player.materials.bark} 捆）`
+        : `你从灌木上剥下一片树皮，撕成纤维——捆得动东西。（现在 ${player.materials.bark} 捆）`)
       : (isScout
         ? `【燧石开采观测】\n你在岩壁上敲下一块燧石。\n石质：贝壳状断口，可打出锋利石刃。\n露头：本处有限，采一点少一点，靠风化缓慢补充。\n（你带了 ${player.materials.flint} 块）`
         : `你从岩壁上敲下一块燧石，能打出锋利的石刃。（现在 ${player.materials.flint} 块）`);
-  const title = kind === 'pebble' ? '【采石】' : kind === 'wood' ? '【取木柄】' : '【取燧石】';
+  const title = kind === 'pebble' ? '【采石】' : kind === 'wood' ? '【取木柄】' : kind === 'bark' ? '【剥树皮】' : '【取燧石】';
   return { ok: true, action: 'scout', title, lines: [text], ...observe(playerId) };
 }
 
