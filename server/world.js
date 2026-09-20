@@ -87,7 +87,90 @@ const WOLF_EVENT_RATE = 0.08;
 
 // 打制石器配置表（1:1 真实时间；测试可用 WORLD_TIME_SCALE 加速）
 // 新增石器只需在此追加一项，craftStoneXxx 函数与 advanceCraft 自动适配。
+// manualSteps：为每个成品定义分步手动指令（可单独敲），保留一键托管（startCraft）
 const CRAFTS = {
+
+  // ============ 材料链：简易工具与原料 ============
+
+  stone_flake: {
+    label: '简易石片（刮削器）',
+    pebbleNeed: 1,
+    craftMs: 30 * 60 * 1000,  // 15~40 分钟 → 取中值
+    failChance: 0.25,
+    startFatigue: 4,
+    stages: [ { at: 0.50, name: '打出台面' } ],
+    edge: { fine: '刃口平直，可用来削木、剥皮', fair: '能用，刃口略有崩', rough: '凑合能用，刃口参差' },
+    startMember: [ '你捡起一块趁手的卵石，蹲在河边准备打一片能用的刮削石。', '先挑块圆些的握在左手当砧，另一块攥在右手里——第一下敲下去，得打出一块能用的石片。' ],
+    startScout: [ '【石片打制记录】', '原料：圆卵石一枚。工艺：硬锤直接砸台面，剥下石片毛坯；边缘轻敲修刃。工时约 15~40 分钟。——开工。' ],
+    stageScout: { '打出台面': '【工序】锤击剥片。沿脊线下打，剥下一片可用石片——厚薄适中，断口成贝壳状。' },
+    stageMember: { '打出台面': '一锤下去，卵石裂成两半——你剥下一块薄而锋利的石片毛坯。' },
+    // 分步手动指令（craft_commands.md §二）
+    manualSteps: [
+      { cmd: '挑选砾石', prereq: null, hint: '检视手上那块卵石，挑块圆些、致密些的', done: '你挑定一块圆卵石，掂了掂——够沉，够圆，适合当坯。' },
+      { cmd: '硬锤打击剥片', prereq: '挑选砾石', hint: '左手握坯，右手握锤石，沿脊线下打', done: '一锤下去，石片剥下来了——厚薄凑合，断口成贝壳状，能用。' },
+      { cmd: '边缘轻敲修刃', prereq: '硬锤打击剥片', hint: '把刃口轻敲细琢，磨出能用的刃', done: '几处轻敲下去，刃口削出了几道锋利的小棱。你翻来覆去看了看——能用了。', finalStage: true }
+    ]
+  },
+
+  stone_ball: {
+    label: '石球（投掷/滚石）',
+    pebbleNeed: 1,
+    craftMs: 60 * 60 * 1000,  // 30 分钟 ~ 1.5h → 取中间
+    failChance: 0.18,
+    startFatigue: 5,
+    stages: [ { at: 0.55, name: '琢圆' } ],
+    edge: { fine: '圆润规整，滚起来不歪', fair: '基本圆，略有棱角', rough: '圆得勉强，滚起来会拐' },
+    startMember: [ '你挑了一块圆些的卵石，反复琢它，要磨成个能用的石球——扔出去驱赶象群，或是滚石陷阱的配重。' ],
+    startScout: [ '【石球打制记录】', '原料：圆形卵石。工序：反复琢击修圆，把棱角敲掉。工时约 1 小时。——开工。' ],
+    stageScout: { '琢圆': '【工序】琢击修圆。反复锤击，把棱角打掉，石球趋近规整球形。' },
+    stageMember: { '琢圆': '你一手握石、一手挥锤，反复琢击——棱角一个个被敲掉，石头越来越圆。' },
+    manualSteps: [
+      { cmd: '挑选圆形砾石', prereq: null, hint: '挑块圆些的卵石', done: '你挑定一块磨圆了的卵石——圆得刚好，琢几下就能成球。' },
+      { cmd: '反复琢击修圆石球', prereq: '挑选圆形砾石', hint: '把棱角敲掉', done: '反复琢击之下，石头越来越圆，最后握在手里沉甸甸的——能用了。', finalStage: true }
+    ]
+  },
+
+  wood_handle: {
+    label: '长木杆（石矛柄）',
+    woodNeed: 1,      // 用一根直木枝
+    craftMs: 30 * 60 * 1000,  // 砍伐+削削修修
+    failChance: 0.10,  // 低：砍直枝不是难活
+    startFatigue: 4,
+    stages: [ { at: 0.50, name: '削修' } ],
+    // 产入口径：不是成品武器，而是 material.wood 加成（默认加 1，本工艺把 1 变 1 根好杆）
+    // 但按现有 startCraft 结构，产出口径走 stone_axe → inventory 自动入袋。
+    // 我们用一个轻量标记：type='wood_handle'，可在 craftStoneSpear 时 check 用。
+    edge: { fine: '顺直无弯，纹理密', fair: '基本直，略有弯', rough: '弯，凑合用' },
+    requiresAxe: true,
+    startMember: [ '你拎着石斧，在枯木丛里找了根顺直的长枝。' ],
+    startScout: [ '【削柄记录】', '原料：枯木顺枝一根。工序：用石斧削去侧枝、修直木纹。' ],
+    stageScout: { '削修': '【工序】削修侧枝、木纹顺直化。' },
+    stageMember: { '削修': '你把侧枝削掉，顺直木纹修整——握在手里趁手。' },
+    manualSteps: [
+      { cmd: '砍伐长木杆', prereq: null, hint: '需要石斧；在枯木丛/灌木林附近', done: '你一斧下去，那根顺直的长枝应声而倒——够做一根矛柄。' },
+      { cmd: '削去侧枝，修直木纹', prereq: '砍伐长木杆', hint: '把侧枝削掉，木纹顺直化', done: '你把侧枝削光，顺直木纹修整——握在手里沉甸甸的，像根好杆。', finalStage: true }
+    ]
+  },
+
+  bark_fiber: {
+    label: '树皮纤维（捆扎）',
+    craftMs: 10 * 60 * 1000,
+    failChance: 0.08,
+    startFatigue: 2,
+    stages: [ { at: 0.50, name: '剥取' } ],
+    edge: { fine: '纤维长，扎得紧', fair: '够用', rough: '纤维短，易滑' },
+    // 产出口径：type='rope' 轻量标记，作为 wood_handle 的配对
+    startMember: [ '你走到灌木林边，挑了些树皮好剥的枝条。' ],
+    startScout: [ '【剥纤维记录】', '工艺：挑树皮柔韧的枝条，手撕搓紧。' ],
+    stageScout: { '剥取': '【工序】剥树皮，手撕搓成纤维。' },
+    stageMember: { '剥取': '你把树皮一条条剥下来，手撕搓紧——成了一小捆能捆东西的纤维。' },
+    manualSteps: [
+      { cmd: '剥离树皮取纤维', prereq: null, hint: '林地/灌木区', done: '你把树皮一条条剥下来，手撕搓紧——能捆东西了。', finalStage: true }
+    ]
+  },
+
+  // ============ 核心工具（沿用现有一键托管 + 新增 manualSteps） ============
+
   stone_axe: {
     label: '石斧',
     pebbleNeed: 2,     // 一块做锤石、一块做斧坯
@@ -95,19 +178,12 @@ const CRAFTS = {
     craftMs: 3 * 3600 * 1000,   // 约 3 个真实小时
     failChance: 0.32,            // 每工序节点崩裂概率
     startFatigue: 10,            // 开工一次性耗疲劳
-    // 工序节点（按进度 0~1 触发）；最后到 1.0 装柄完工
     stages: [
       { at: 0.25, name: '剥毛坯' },
       { at: 0.50, name: '修形' },
       { at: 0.80, name: '打刃' }
     ],
-    // 成品刃口描述（随打制水平；纯文字，无数值）
-    edge: {
-      fine:  '月弧光洁，几无崩缺',
-      fair:  '平直，带几处小崩缺',
-      rough: '参差，崩口较多'
-    },
-    // 双档文案：scout 给原始工艺观测，member 给直白叙事
+    edge: { fine: '月弧光洁，几无崩缺', fair: '平直，带几处小崩缺', rough: '参差，崩口较多' },
     startMember: [
       '你在背风的石壁下坐定，把一块圆卵石垫在膝头当砧，另一块握在手里做锤。',
       '面前摊开三块燧石——打刃口用。你深吸一口气，第一锤落下去。',
@@ -128,7 +204,14 @@ const CRAFTS = {
       '剥毛坯': '几下重锤下去，卵石的圆肚子剥出了一个粗坯的轮廓。',
       '修形':   '你换成轻敲，把坯子两面修出对称的弧度，越看越像个样子。',
       '打刃':   '最后对着刃口轻敲细琢，石片层层剥落，露出一道锋利的边。'
-    }
+    },
+    // 分步指令（craft_commands.md §三）—— redo 只在步骤崩裂后玩家重敲时扣
+    manualSteps: [
+      { cmd: '检视砾石，选定打击台面', prereq: null, hint: '挑块圆卵石当坯，另一块当锤', done: '你挑定两块卵石——一块致密当坯，一块趁手当锤。膝头垫上软皮。' },
+      { cmd: '硬锤剥片，剥离砾石外皮', prereq: '检视砾石，选定打击台面', hint: '重锤沿脊线打', done: '几下重锤，卵石的圆肚子剥出一个粗坯轮廓。', redo: { pebble: 1 } },
+      { cmd: '两面交替锤击，打出斧形毛坯', prereq: '硬锤剥片，剥离砾石外皮', hint: '翻面轻敲，求对称', done: '你翻面轻敲，两面修出对称弧度——像个斧坯了。' },
+      { cmd: '连续轻锤修刃，修整斧刃边缘', prereq: '两面交替锤击，打出斧形毛坯', hint: '沿刃口细敲细琢', done: '刃口轻敲细琢，石片层层剥落——一道锋利的边露了出来。', redo: { flint: 1 }, finalStage: true }
+    ]
   },
 
   stone_spear: {
@@ -136,57 +219,38 @@ const CRAFTS = {
     flintNeed: 2,      // 燧石片：一片打矛尖，一片备崩
     woodNeed: 1,       // 直木柄一根（需先有石斧才削得动）
     ropeNeed: 1,       // 皮绳一条（绑石片用）
-    requiresAxe: true, // 背包无 stone_axe 则拒绝开工
-    craftMs: 4.5 * 3600 * 1000,  // 约 4~5 个真实小时（火烤慢，比斧长）
-    failChance: 0.30,            // 每工序节点出岔概率
-    startFatigue: 12,            // 开工一次性耗疲劳
-    finalStageLabel: '拢火慢烤', // 托管状态行末尾那一步的叫法
+    requiresAxe: true,
+    craftMs: 4.5 * 3600 * 1000,
+    failChance: 0.30,
+    startFatigue: 12,
+    finalStageLabel: '拢火慢烤',
     stages: [
       { at: 0.25, name: '剥燧石片', redo: { flint: 1 } },
       { at: 0.50, name: '削直木柄',  redo: { wood: 1 } },
       { at: 0.75, name: '皮绳绑固',  redo: { rope: 1 } },
       { at: 0.92, name: '火烤硬化', redo: { flint: 1 } }
     ],
-    // 各工序失败风味（member 直白 / scout 工艺观测）；缺省回落到通用"崩了"
     fail: {
-      '剥燧石片': {
-        title: '【崩了】',
-        member: '咔——一锤落点重了，石片顺着纹裂整片崩脱，这一薄片刻废了。你叹口气，另剥一片重来。',
-        scout: '【废品记录】剥片：锤角走陡，一石片整片沿断口崩脱，厚薄不合用，弃用。另剥一片（又耗一燧石）。'
-      },
-      '削直木柄': {
-        title: '【削歪了】',
-        member: '你削得太急，一斧子走偏，把直木劈出一道斜岔——这柄弯了，使不得。你重新换一根直木，慢慢削。',
-        scout: '【废品记录】削柄：斧刃沿木纹走偏，枯杆劈出斜岔，木理打弯，不能成柄。另取一根（又耗一木）。'
-      },
-      '皮绳绑固': {
-        title: '【绑松了】',
-        member: '绑松了——皮绳吃不住力，你一抬手，石片就从柄头上滑了出来。你松了口气，解开重缠，这回勒得更死。',
-        scout: '【废品记录】绑固：皮绳打滑、未咬住柄槽，受力即松脱，石片离体。重新绑（又耗一皮绳）。'
-      },
-      '火烤硬化': {
-        title: '【烤焦了】',
-        member: '烤焦了——你一时走神离火太近，尖端烤得发乌发脆，指甲一掐就掉屑。这枚头废了。你拢新火，换片石尖再烤。',
-        scout: '【废品记录】火烤：受热过久，尖端碳化发乌、质脆崩屑，失去韧劲。重烤（又耗一燧石片）。'
-      }
+      '剥燧石片': { title: '【崩了】', member: '咔——一锤落点重了，石片顺着纹裂整片崩脱。另剥一片重来。', scout: '【废品记录】剥片：锤角走陡，一石片整片崩脱。另剥一片。' },
+      '削直木柄': { title: '【削歪了】', member: '你削得太急，一斧子走偏，把直木劈出一道斜岔——换一根直木。', scout: '【废品记录】削柄：斧刃沿木纹走偏，木理打弯。另取一根。' },
+      '皮绳绑固': { title: '【绑松了】', member: '绑松了——一抬手石片就滑了出来。你解开重缠，这回勒得更死。', scout: '【废品记录】绑固：皮绳打滑，重绑。' },
+      '火烤硬化': { title: '【烤焦了】', member: '烤焦了——尖端烤得发乌发脆。拢新火，换片石尖再烤。', scout: '【废品记录】火烤：受热过久碳化发脆。重烤。' }
     },
-    // 成品三档：矛尖直不直 / 捆绑紧不紧 / 火烤成色 / 木柄直不直（纯文字，无数值）
     edge: {
       fine:  '矛尖笔直如锥，皮绳缠得紧实不滑，木柄顺直无弯，尖端烤得乌黑发亮',
       fair:  '矛尖还算直，皮绳缠得够用，木柄略有弯，尖端烤得成色一般',
       rough: '矛尖歪了，皮绳松松垮垮，木柄打弯，尖端烤得发乌发脆'
     },
-    // 完工双档（scout 看工艺观测，member 看结果叙事）
     finish: {
       scout: {
-        fine:  '【成品观测】精打。刃口角度控制均匀，皮绳交叉咬槽不滑，木理顺直，尖端慢烤干透——矛尖笔直如锥，皮绳缠得紧实不滑，木柄顺直无弯，尖端烤得乌黑发亮。',
-        fair:  '【成品观测】修打。刃口角度较稳，缠绑吃紧尚可，木理略弯，火烤偏浅——矛尖还算直，皮绳缠得够用，木柄略有弯，尖端烤得成色一般。',
-        rough: '【成品观测】粗打。刃口角度参差，缠绑打滑，木理打弯，火烤过头发脆——矛尖歪了，皮绳松松垮垮，木柄打弯，尖端烤得发乌发脆。'
+        fine:  '【成品观测】精打。刃口均匀，缠绑吃紧，木理顺直，火烤干透。',
+        fair:  '【成品观测】修打。刃口较稳，缠绑尚可，木理略弯，火烤偏浅。',
+        rough: '【成品观测】粗打。刃口参差，缠绑打滑，木理打弯，火烤过头发脆。'
       },
       member: {
-        fine:  '矛成了，尖端烧得乌黑发亮，皮绳缠得死紧，木柄顺直趁手——这是件拿得出手的家伙。你把它斜背在身后。',
-        fair:  '矛成了，尖端烤得尚可，皮绳缠得够用，木柄略有点弯——拿在手里趁手。你把它斜背在身后。',
-        rough: '矛成了，就是尖端烤得有点发乌，皮绳也松——是支能使、但不算体面的家伙。你把它斜背在身后。'
+        fine:  '矛成了，尖端烧得乌黑发亮，皮绳缠得死紧——拿得出手的家伙。',
+        fair:  '矛成了，尖端烤得尚可，皮绳缠得够用——趁手。',
+        rough: '矛成了，就是尖端烤得有点发乌，皮绳也松——能使、但不算体面。'
       }
     },
     startMember: [
@@ -196,159 +260,79 @@ const CRAFTS = {
     ],
     startScout: [
       '【打制工艺记录·石矛】',
-      '用料：燧石片两枚（取断口平直者），直木柄一根（以石斧削成），皮绳一条。',
-      '工序：剥片 → 削柄 → 缠绑 → 火烤硬化尖端。刃口角度求三四十度，缠绑要吃紧，火烤求干求透而不焦。',
-      '工时约四五个时辰。——开工。'
+      '用料：燧石片两枚，直木柄一根（以石斧削成），皮绳一条。',
+      '工序：剥片 → 削柄 → 缠绑 → 火烤硬化。——开工。'
     ],
     stageScout: {
-      '剥燧石片': '【工序】剥燧石片。沿脊线交替下打，剥下两片薄而平直的石片，断口连结成贝壳状——一片做矛尖，一片备崩。',
-      '削直木柄': '【工序】削直木柄。石斧沿木纹剥侧枝、削毛刺，把枯杆修出直顺的握柄；截面见年轮，木理尚直。',
-      '皮绳绑固': '【工序】皮绳绑固。石片卡进柄端刻出的浅槽，皮绳两向交叉缠紧，每绕一圈都咬住——松手不晃为度。',
-      '火烤硬化': '【工序】火烤硬化。把缠着的尖端斜置小火上方慢烘，水汽渐出、木色转深，求干透变硬；距火近一分则焦。'
+      '剥燧石片': '【工序】剥燧石片。沿脊线交替下打，剥下两片薄而平直的石片。',
+      '削直木柄': '【工序】削柄。以石斧削去侧枝，修直木纹——顺直、趁手。',
+      '皮绳绑固': '【工序】缠绑。皮绳交叉咬住柄槽，缠绑松紧适当，受力不滑。',
+      '火烤硬化': '【工序】火烤硬化。拢小火，矛尖尖端慢慢烤透——火急则焦。'
     },
     stageMember: {
-      '剥燧石片': '几下重锤，膝头剥下两片薄燧石——一片挑来做矛尖，另一片搁着备用。',
-      '削直木柄': '你抄起腰间的石斧，把那根枯木的侧枝毛刺一层层削掉，削出一根趁手的直柄。',
-      '皮绳绑固': '把石片嵌进柄头的浅槽，皮绳来回交叉缠紧，勒得指节发白——松开手，石片纹丝不动。',
-      '火烤硬化': '你拢起一小堆火，把尖端斜架在火上慢慢烘，水汽滋滋地冒，木色一点点转深。'
-    }
-  },
-
-  // —— 熏制 / 风干：把鲜肉脱水成肉干（现代人的冬储与远行主粮）——
-  // 不吃石器材料，改从皮囊里取鲜肉当料；工时走真实时间（托管也在走），可离线完工。
-  // 为什么关键：鲜肉过零下能冻住、开春就烂；肉干耐放又能随身带——这才是"秋天这一头象
-  // 撑到开春"的抓手（现实里旧石器人也正是靠风干+熏制把肉扛过解冻期）。
-  // ---- 拖架（印第安雪橇）：把"搬不完"变成"拖得动"的现代人答案 ----
-  // 现实结构：两根削直长杆 + 横档撑持 + 皮兜托货，肩索牵引在地面滑行；
-  // 空架轻（拖起来不费力），载重可达背运的三倍。所以要木杆、皮绳，还要石斧削杆。
-  travois: {
-    label: '拖架',
-    woodNeed: 2,       // 两根削直的长杆（拖架的主干）
-    ropeNeed: 2,       // 一条捆 A 字头、一条系肩索（另需一条缠横档，由工序消耗）
-    requiresAxe: true, // 削直长杆、削出榫口，非石斧不可
-    spawns: 'travois', // 完工产出的**不是背包物品，而是世界实体**——它就落在你脚下
-    craftMs: 2.5 * 3600 * 1000,  // 约两个半时辰
-    failChance: 0.18,
-    startFatigue: 8,
-    finalStageLabel: '系上肩索',
-    stages: [
-      { at: 0.30, name: '削直长杆', redo: { wood: 1 } },
-      { at: 0.65, name: '捆扎框架', redo: { rope: 1 } }
-    ],
-    fail: {
-      '削直长杆': {
-        title: '【杆子劈了】',
-        member: '你下斧太狠，一根长杆顺着纹裂劈出个斜岔——这么一劈，杆子受了暗伤，负重必断，使不得。你另折一根，这回顺着纹理一层层修。',
-        scout: '【废品记录】削杆：落斧角度过陡，木理劈出斜岔并伤及纤维，抗弯截面已破——受力必折，弃用。另取一根（又耗一木杆）。'
-      },
-      '捆扎框架': {
-        title: '【散了架】',
-        member: '皮绳刚勒紧，你一松手，"哗"地一声整个架子散了——绳结没吃住力。你把杆子重新归拢，这回先用湿皮绳勒紧，等它干缩了才咬得住。',
-        scout: '【废品记录】捆扎：绳结在斜向剪力下打滑，A 字头解体。改湿皮绳捆扎，借干燥收缩咬死（又耗一皮绳）。'
-      }
+      '剥燧石片': '几下重锤，剥下两片薄而平直的石片毛坯——一片打矛尖，一片备崩。',
+      '削直木柄': '你拎起石斧，把枯木削去侧枝、修直木纹——握在手里趁手。',
+      '皮绳绑固': '你把石片插在柄头，皮绳交叉缠绑，勒得死死的——扯两下，不动。',
+      '火烤硬化': '你拢起一小堆火，把矛尖慢慢凑近——火急了就焦，慢烤半天会乌亮。'
     },
-    edge: {
-      fine:  '两根长杆削得笔直匀称，A 字头捆得极紧，三根横档间距齐整，皮兜绷得平而不塌；杆尾磨得又圆又光，拖起来几乎不打绊',
-      fair:  '长杆大体顺直，有一根略弯；框架勒得够紧，横档稍偏；皮兜垂度还算匀',
-      rough: '杆子弯直不一，绳结有松有紧，皮兜一边耷拉着——能拖，但走快了怕要散'
-    },
-    finish: {
-      scout: {
-        fine:  '【成品观测】精制。长杆通直、纤维顺纹无伤；A 字头以湿皮绳双道缠扎，干缩后咬合牢固；横档三根等距，皮兜张紧无垂囊。杆尾经磨削减阻，可投入拖曳。',
-        fair:  '【成品观测】尚可。一杆略弯，横档稍偏，绳结咬合尚可；拖曳可行，重载时须留意偏载。',
-        rough: '【成品观测】粗制。杆体弯直不一，捆扎松懈，皮兜偏垂；重载或快行有解体风险，宜轻载短用。'
-      },
-      member: {
-        fine:  '拖架做得了。两根杆子笔直，捆得死紧，你把肩索往肩上一搭，往后退两步——整架顺着地面滑出去，"沙"地一声轻响，一点都不费劲。往后扛不动的东西，拖着走就是。',
-        fair:  '拖架做得了。杆子有一根略弯，拖起来会往一边偏，你上路时用手扶一把也就是了。',
-        rough: '拖架做得了，就是捆得糙。空拖还行，装重了怕散——你打算先轻载试试，回来再勒紧一遍。'
-      }
-    },
-    stageScout: {
-      '削直长杆': '【工序】削杆。取两根顺直枯杆，以石斧削去侧枝与毛刺，修出通直杆体；杆尾倒角磨圆，以减地面摩擦。',
-      '捆扎框架': '【工序】捆扎。两杆前端交叉成人字，以湿皮绳双道缠死；中段等距加横档三根，防杆体受力打弯。'
-    },
-    stageMember: {
-      '削直长杆': '你挑了两根顺直的枯杆，抄起石斧把侧枝毛刺一层层削掉，削到杆身光滑笔直，又把杆尾磨圆——磨圆了才拖得动，不然一路剐土。',
-      '捆扎框架': '你把两根杆子前头交叉成个人字，用皮绳死死缠住，又在中间横着绑上三根短杆撑开——撑住了，杆子才不会一负重就弯。'
-    },
-    startMember: [
-      '你蹲在地上比划了半天：两根长杆前头捆成人字，横档一撑，中间垂一块皮兜——这东西不用扛，往地上一放，拖着走就行。',
-      '肩上勒一副皮索，力从肩背顺着长杆传到杆尾，靠的是"滑"不是"抬"。你想着那坑边的巨象：光靠背，一个人得跑断腿；有了它，一趟顶三趟。',
-      '说干就干。你先把两根枯杆削直磨圆——这是整个架子的骨头。'
-    ],
-    startScout: [
-      '【器械制作记录·拖架】',
-      '用途：以拖曳替代负运。背负受限于脊柱与肩带，拖曳则借地面承载，长杆作杠杆传力、横档抗弯、杆尾减阻。',
-      '用料：顺直枯杆二（主杆）、皮绳二（一则缠人字头、一则制肩索；横档缠扎由工序另行消耗）。',
-      '关键控制点：杆体不得有斜岔暗伤（受力必折）；捆扎须用湿皮绳，借干缩咬死，否则斜向剪力下打滑解体。——开工。'
+    manualSteps: [
+      { cmd: '挑选砾石，制作矛尖毛坯', prereq: null, hint: '剥下两片薄燧石片，一片打矛尖一片备崩', done: '几下重锤，剥下两片薄燧石片毛坯——一片留着当矛尖。', redo: { flint: 1 } },
+      { cmd: '修形，修整矛尖两侧刃缘', prereq: '挑选砾石，制作矛尖毛坯', hint: '修整刃缘角度三四十度', done: '你沿两侧刃缘轻敲细琢，角度正好三四十度——刃口锋利。' },
+      { cmd: '削木杆头部，开出嵌槽', prereq: '修形，修整矛尖两侧刃缘', hint: '需要石斧削根直木', done: '你拎起石斧，把直木柄削去侧枝、头部开出一个嵌槽。', redo: { wood: 1 } },
+      { cmd: '嵌入石矛尖，使用树皮纤维捆扎固定', prereq: '削木杆头部，开出嵌槽', hint: '皮绳交叉咬槽，勒得死死的', done: '你把石矛尖嵌进槽，纤维交叉缠绑勒得死死的——扯两下不动。', redo: { rope: 1 } },
+      { cmd: '拢火慢烤矛尖硬化', prereq: '嵌入石矛尖，使用树皮纤维捆扎固定', hint: '火要慢，急了就焦', done: '你拢起一小堆火，把矛尖慢慢凑近烤透——烤了好一会儿，矛尖乌黑发亮。', redo: { flint: 1 }, finalStage: true }
     ]
   },
 
+  // ============ 狩获后加工：熏肉干 / 拖架（沿用） ============
+
   dried_meat: {
     label: '肉干',
-    fromBag: { kind: 'meat', portions: 6 },                     // 皮囊里先有 6 份鲜肉
-    toBag:   { kind: 'dried_meat', label: '肉干', portions: 2 }, // 脱水约三份出一份
-    craftMs: 6 * 3600 * 1000,   // 约六个时辰：分割成条 → 架火熏制 → 晾到干透
-    failChance: 0.10,
+    craftMs: 6 * 3600 * 1000,
+    failChance: 0.08,
     startFatigue: 8,
-    finalStageLabel: '晾晒收干',
+    fromBag: { kind: 'meat', portions: 6 }, // 从皮囊取 6 份鲜肉（脱水约 3:1）
+    toBag:   { kind: 'dried_meat', label: '肉干', portions: 2 },
     stages: [
-      { at: 0.30, name: '分割成条', redo: {} },
-      { at: 0.70, name: '架火熏制', redo: {} }
+      { at: 0.30, name: '挂架' },
+      { at: 0.80, name: '翻晾' }
     ],
-    fail: {
-      '分割成条': {
-        title: '【切糟了】',
-        member: '你下刀太急，一条肉被斜着豁开，厚薄不匀——这样的条子熏不透，里头容易捂坏。你把这块挑出来先吃掉，另取一块重切。',
-        scout: '【废品记录】分割：下刀角度偏斜，肉条厚薄悬殊，最厚处远超熏透所需——弃之（就地取食），另取一块重切。'
-      },
-      '架火熏制': {
-        title: '【熏糊了】',
-        member: '火太旺了，肉条外头熏得焦黑发苦，里头却还潮着——这样的存不住。你把糊掉的挑出去，把火压小，重新挂上。',
-        scout: '【废品记录】熏制：火势过旺，表层炭化、内里未脱水，贮之必腐——弃之，压火重熏。'
-      }
-    },
-    // 成品三档：脱水彻不彻底 / 颜色 / 烟熏成色（纯文字，无数值）
+    // toBag 产出口径，edge 用于兜底 finish 文案（若 cfg.finish 未定义）
     edge: {
-      fine:  '条子切得匀、熏得透，捏起来干硬起沙，掰开断面不见一丝潮气，带着松脂的冷香',
-      fair:  '条子还算齐整，熏得也够，就是有两条略厚、芯里稍软，再挂两天就妥',
-      rough: '条子厚薄不一，外头熏得发黑，里头还带着点湿软——搁不久，得先紧着吃'
+      fine:  '条子切得匀、熏得透，干硬起沙',
+      fair:  '条子还算齐整，多数干透',
+      rough: '条子厚薄不一，外黑里软——得先紧着吃'
     },
-    finish: {
-      scout: {
-        fine:  '【成品观测】精制。肉条厚薄均匀，脱水彻底，断面色泽深褐一致，表面结有干燥硬壳，无潮心、无霉点——室温下可存数月。',
-        fair:  '【成品观测】尚可。多数脱水到位，个别厚条中心略软，需延长晾挂；色泽大体一致，无霉变。',
-        rough: '【成品观测】粗制。脱水不均、部分条芯未干，表面熏色过深；耐贮性下降，宜尽快消耗。'
-      },
-      member: {
-        fine:  '肉干做得了。捏在手里硬邦邦，掰开是深褐色的干芯，一点潮气都没有——收起这一包，天塌下来也够嚼上一阵子。',
-        fair:  '肉干做得了。大部分干透，有几条厚些的还软着，你又把它们挂回火堆上多熏了半日。',
-        rough: '肉干做得了，就是熏得急了些，外黑里软——先挑厚的吃掉，剩下这些趁天冷收进窖里。'
-      }
+    startMember: [ '你在火塘边坐定，把皮囊里的鲜肉取出，一片片切开，准备挂在烟熏架上。' ],
+    startScout:  [ '【熏肉记录】原料：鲜肉六份。工序：切条→挂熏架→翻晾→干透。' ],
+    stageScout:  { '挂架': '【工序】切条挂熏架。肉片薄厚均匀，间距一指。', '翻晾': '【工序】翻晾。每片翻面，保证均匀熏透。' },
+    stageMember: { '挂架': '你把肉片切开，一条条挂在烟熏架上。', '翻晾': '你把每片肉翻了个面，保证都熏得匀。' }
+  },
+
+  travois: {
+    label: '拖架',
+    craftMs: 2.5 * 3600 * 1000,
+    failChance: 0.15,
+    startFatigue: 8,
+    woodNeed: 2,    // 两根削直长杆（主杆）
+    ropeNeed: 2,    // 两条皮绳（捆 A 字头 + 系肩索）
+    requiresAxe: true,
+    spawns: 'travois',
+    stages: [ { at: 0.60, name: '捆绑' } ],
+    // spawns 产世界实体，edge 仅用于 finishCraft 的兜底文案
+    edge: {
+      fine:  '两根长杆笔直，捆得死紧，拖起来几乎不打绊',
+      fair:  '长杆大体顺直，有一根略弯，拖起来还行',
+      rough: '杆子弯直不一，绳结有松有紧——能拖，但走快了怕散'
     },
-    startMember: [
-      '你把那几份鲜肉摊在石板上，顺肌理割成一条条手指粗的长条——要顺着纹理下刀，横切就散了。',
-      '拢起一小堆半干的柴，让烟多火少，把肉条一条条挂到架子上，离火远远地熏。',
-      '熏肉的诀窍全在"慢"：烟要冷，火要隐，慢慢把水汽逼出去；急火只会把外头烤糊、里头还潮。'
-    ],
-    startScout: [
-      '【加工工艺记录·肉干】',
-      '原料：鲜兽肉若干，就地取食部分边角先于工序中消耗。',
-      '工序：顺肌理分割成条 → 冷烟慢熏脱水 → 晾至干硬。要点在低温长熏、务必脱去全部含水，',
-      '否则芯部残留水分会致贮存期霉败。成品干硬、色深褐、无潮心即为合格，可耐长贮。',
-      '工时约六个时辰。——开工。'
-    ],
-    stageScout: {
-      '分割成条': '【工序】分割。沿肌理走向下刀，切成宽度均匀的长条；横断肌理则成条易碎，且脱水不均。',
-      '架火熏制': '【工序】熏制。柴上覆青枝压出冷烟，肉条悬于烟流上缘，以手背试温——不甚烫手为度，求脱水而不炙熟。'
-    },
-    stageMember: {
-      '分割成条': '你顺着肉纹，一刀一刀把肉割成均匀的长条，指头上沾满了化开的油脂。',
-      '架火熏制': '青枝往火上一盖，浓烟腾起。肉条挂在烟里，颜色一点点由红转深，水汽顺着条子往下滴。'
-    }
+    startMember: [ '你把两根长杆并排握好，皮绳绕三圈打一活扣。' ],
+    startScout:  [ '【拖架制作记录】原料：直木杆二，皮绳二。工序：A 字框架 + 横档 + 皮兜。' ],
+    stageScout:  { '捆绑': '【工序】捆绑。A 字框架成形，横档皮兜固定好。' },
+    stageMember: { '捆绑': '你把两根杆捆成 A 字框，横档固定好——架子晃了晃，稳了。' }
   }
 };
+// 简易工具（无 stage、仅一次性原料 + 简单叙事）
+CRAFTS.stone_whistle = null; // 预留：骨哨/石哨（以后做声学信号）
 
 // 资源中文名
 const RESOURCE_NAMES = {
@@ -599,6 +583,7 @@ function savePlayer(player) {
     task: player.task || null,
     building: player.building || null,
     craft: player.craft || null,
+    manualCraft: player.manualCraft || null,
     // 割肉时刻（v0.5.1）：分割按真实时间限速，故须跨重启保留
     carveAt: player.carveAt || 0,
     tutorial: player.tutorial || null,
@@ -837,6 +822,7 @@ function enterWorld(socket, { playerId, name, role, token } = {}) {
       inventory: saved.inventory || [],
       building: saved.building || null,
       craft: saved.craft || null,
+      manualCraft: saved.manualCraft || null,
       carveAt: saved.carveAt || 0,   // 割肉限速的起点（1:1 真实时间；离线期间照样在攒额度）
       tutorial: saved.tutorial || null,
       caretaker: null,
@@ -1391,10 +1377,20 @@ function command(playerId, text) {
   }
 
   // ===== 武器材料采集 =====
-  if (raw === '捡鹅卵石' || raw === '捡石头') return gatherMaterial(playerId, 'pebble');
-  if (raw === '敲燧石' || raw === '找燧石') return gatherMaterial(playerId, 'flint');
-  if (raw === '削木柄' || raw === '取木柄' || raw === '捡枯枝') return gatherMaterial(playerId, 'wood');
+  if (raw === '捡鹅卵石' || raw === '捡石头' || raw === '河滩捡拾砾石' || raw === '捡砾石') return gatherMaterial(playerId, 'pebble');
+  if (raw === '敲燧石' || raw === '找燧石' || raw === '岩壁敲取石料') return gatherMaterial(playerId, 'flint');
+  if (raw === '削木柄' || raw === '取木柄' || raw === '捡枯枝' || raw === '砍伐长木杆' || raw === '砍长杆') return gatherMaterial(playerId, 'wood');
   if (raw === '搓皮绳' || raw === '搓绳子' || raw === '拧皮绳') return twistRope(playerId);
+
+  // ===== 简易材料链（新增 CRAFT，一键托管）=====
+  if (raw === '制作石片' || raw === '打石片' || raw === '打制石片') return startCraft(playerId, 'stone_flake');
+  if (raw === '制作石球' || raw === '打磨石球' || raw === '琢石球') return startCraft(playerId, 'stone_ball');
+  if (raw === '制作木杆' || raw === '削长杆') return startCraft(playerId, 'wood_handle');
+  if (raw === '剥树皮取纤维' || raw === '制作树皮纤维') return startCraft(playerId, 'bark_fiber');
+
+  // ===== 分步打制指令（craft_commands.md §二~三）=====
+  const _dm = dispatchManualCraft(playerId, raw);
+  if (_dm) return _dm;
 
   // ===== 打制石器（托管等待，工时 1:1 真实）=====
   if (raw === '制作石斧' || raw === '打石斧' || raw === '打制石斧') return craftStoneAxe(playerId);
@@ -1405,6 +1401,12 @@ function command(playerId, text) {
   // 拖架（印第安雪橇）：两根长杆 + 皮绳，需石斧削杆；完工落在脚下（世界实体）
   if (raw === '造拖架' || raw === '做拖架' || raw === '打拖架' ||
       raw === '打制拖架' || raw === '做雪橇' || raw === '造雪橇') return craftTravois(playerId);
+
+  // ===== 查询指令（craft_commands.md §四）=====
+  if (raw === '查询制作进度' || raw === '查看制作进度' || raw === '当前打制') return queryCraftProgress(playerId);
+  if (raw === '查询场景环境' || raw === '查看环境' || raw === '当前环境') return querySceneEnv(playerId);
+  if (raw === '查看兽皮状态' || raw === '查询兽皮' || raw === '兽皮状态') return queryHideStatus(playerId);
+  if (raw === '查询可用指令' || raw === '制作指令') return listCraftCommands(playerId);
 
   // ===== 行囊：查看 / 进食 =====
   if (raw === '背包' || raw === '查看携带' || raw === '行囊' || raw === '看背包') return viewInventory(playerId);
@@ -3444,10 +3446,274 @@ function craftFinishLines(player, result, quality) {
   return { title: `【${cfg.label}成了】`, lines: [byQ[quality]] };
 }
 
+// ============ 分步打制 / 查询指令（craft_commands.md）============
+
 /**
- * 处理跟踪事件：完成时把夜栖地写进该角色私有地图，并把当日有用信息落独立文件。
- * （发邮箱/微信需 SMTP 与玩家联系方式，当前未接入；文件已落盘，后续可挂定时发送。）
+ * 分步打制指令分发。
+ * 遍历 CRAFTS 的 manualSteps，匹配玩家敲的指令 → 推进对应手工艺品一步。
+ * 返回值：true = 已经处理（不管成功还是拒绝）；false = 不是分步指令，交给 command 下一个分支。
  */
+function dispatchManualCraft(playerId, raw) {
+  // 1. 找包含该指令的 CRAFT 及对应 step
+  let hit = null;
+  for (const [craftType, cfg] of Object.entries(CRAFTS)) {
+    if (!cfg || !cfg.manualSteps) continue;
+    const step = cfg.manualSteps.find(s => s.cmd === raw);
+    if (step) { hit = { craftType, cfg, step }; break; }
+  }
+  if (!hit) return false;
+
+  const { craftType, cfg, step } = hit;
+  const player = state.players.get(playerId);
+
+  // 2. 状态检查：不允许托管+分步同时进行
+  if (player.task && player.task.status === 'moving') {
+    return { ok: false, action: 'error', error: '你还在赶路，先停下来再动手。' };
+  }
+  if (player.craft) {
+    return { ok: false, action: 'error', error: `你正在托管打制${CRAFTS[player.craft.type].label}，先让它跑完，或用「停止」取消再分步。` };
+  }
+
+  // 3. 初始化 / 校验 manualCraft 状态
+  if (!player.manualCraft) {
+    player.manualCraft = { craftType, doneSteps: [], failures: 0, failedStep: null };
+  } else if (player.manualCraft.craftType !== craftType) {
+    return { ok: false, action: 'error',
+      error: `你手头正做到一半的是「${CRAFTS[player.manualCraft.craftType].label}」，不能突然改打${cfg.label}。想换活？用「停止」清掉再说。` };
+  }
+
+  const mc = player.manualCraft;
+  const NEED_LABEL = { pebble: '块卵石', flint: '块燧石', wood: '根直木柄', rope: '条皮绳' };
+  const redo = step.redo || {};
+  const isRetry = (mc.failedStep === raw);  // 是否在重敲一个崩过的步骤
+
+  // 4. prereq 校验（重敲崩过的步骤例外：prereq 已经过了）
+  const lastDone = mc.doneSteps[mc.doneSteps.length - 1] || null;
+  if (!isRetry) {
+    if (step.prereq === null && mc.doneSteps.length > 0) {
+      return { ok: false, action: 'error',
+        error: `这是「${cfg.label}」的第一步，你手头已经做到「${lastDone}」了，不能跳回去。该敲下一步才对。` };
+    }
+    if (step.prereq !== null && mc.doneSteps.indexOf(step.prereq) < 0) {
+      return { ok: false, action: 'error',
+        error: `「${step.prereq}」还没做呢，先做完上一步再说。（敲「查询可用指令」看完整工序）` };
+    }
+    if (mc.doneSteps.indexOf(raw) >= 0) {
+      return { ok: false, action: 'error', error: '这一步你已经做过了，不能再敲一次。' };
+    }
+  }
+
+  // 5. fatigue / 饥饿门槛
+  if (player.life.fatigue > 85) {
+    return { ok: false, action: 'error', error: '你胳膊酸得抬不起来，先歇会儿。' };
+  }
+
+  // 6. requiresAxe 校验（如果 CRAFT 声明了 requiresAxe）
+  if (cfg.requiresAxe && !(player.inventory || []).some(i => i.type === 'stone_axe')) {
+    return { ok: false, action: 'error', error: `打${cfg.label}要先有石斧——你腰间没有。` };
+  }
+
+  // 7. 材料检查与扣减
+  //    - 第一次执行某 step：第一步扣 CRAFT 主材料（pebbleNeed/flintNeed 等），**不扣 redo**
+  //    - 重敲崩过的 step（isRetry）：**只扣 redo**（返工额外耗料），不再扣主材料
+  const m = player.materials || (player.materials = { pebble: 0, flint: 0, wood: 0, rope: 0 });
+  const miss = [];
+  if (isRetry) {
+    for (const [k, v] of Object.entries(redo)) {
+      if ((m[k] || 0) < v) miss.push(`${v} ${NEED_LABEL[k] || k}`);
+    }
+    if (miss.length) {
+      return { ok: false, action: 'error',
+        error: `崩了需要补料，还差 ${miss.join('、')}。先去采够了再来。` };
+    }
+    for (const [k, v] of Object.entries(redo)) m[k] -= v;
+  } else {
+    // 首次执行：第一步扣主材料
+    if (mc.doneSteps.length === 0) {
+      const NEED_KEYS = ['pebble', 'flint', 'wood', 'rope'];
+      for (const k of NEED_KEYS) {
+        const need = cfg[k + 'Need'] || 0;
+        if (need > 0 && (m[k] || 0) < need) miss.push(`${need} ${NEED_LABEL[k] || k}`);
+      }
+    }
+    if (miss.length) {
+      return { ok: false, action: 'error',
+        error: `还差 ${miss.join('、')}。先去采够了再来。` };
+    }
+    if (mc.doneSteps.length === 0) {
+      const NEED_KEYS = ['pebble', 'flint', 'wood', 'rope'];
+      for (const k of NEED_KEYS) {
+        const need = cfg[k + 'Need'] || 0;
+        if (need > 0) m[k] -= need;
+      }
+    }
+  }
+
+  // 8. 扣疲劳（每小步微积）
+  life.addFatigue(player.life, 2 + Math.random() * 3);
+  life.refresh(player.life, { night: explore.isNight(), inShelter: inCave(player.x, player.y) });
+
+  // 9. 检查是否崩裂（failChance）——只对有 redo 声明的"实质性打制步骤"生效
+  let fail = false;
+  const hasRedo = Object.keys(redo).length > 0;
+  if (hasRedo && Math.random() < cfg.failChance) {
+    fail = true;
+    mc.failures += 1;
+    mc.failedStep = raw;
+  } else {
+    // 成功：如果是重敲成功，清掉 failedStep；否则正常推进
+    mc.failedStep = null;
+    mc.doneSteps.push(raw);
+  }
+  savePlayer(player);
+
+  // 10. 判断是否 finalStage
+  const isFinalStep = step.finalStage || (mc.doneSteps.length >= cfg.manualSteps.length);
+
+  if (fail) {
+    const redoInfo = Object.keys(redo).length
+      ? `（又耗 ${Object.entries(redo).map(([k,v])=>`${v} ${NEED_LABEL[k]||k}`).join('、')}）`
+      : '';
+    const text = player.role === 'scout'
+      ? `【废品记录】${raw}：崩裂。重新来过${redoInfo}。`
+      : `咔——失手了，崩了一块。重来${redoInfo}。`;
+    return { ok: true, action: 'scout', title: '【出岔子了】', lines: [text, `——再敲一遍「${raw}」重来。`], ...observe(playerId) };
+  }
+
+  if (isFinalStep) {
+    const quality = mc.failures === 0 ? 'fine' : (mc.failures === 1 ? 'fair' : 'rough');
+    let finishInfo;
+    if (cfg.finish && cfg.finish[player.role === 'scout' ? 'scout' : 'member']) {
+      const set = cfg.finish[player.role === 'scout' ? 'scout' : 'member'];
+      finishInfo = { title: `【${cfg.label}成了】`, lines: [set[quality]] };
+    } else {
+      const byQ = player.role === 'scout' ? {
+        fine:  `【成品观测】精打。${cfg.edge.fine}。`,
+        fair:  `【成品观测】修打。${cfg.edge.fair}。`,
+        rough: `【成品观测】粗打。${cfg.edge.rough}。`
+      } : {
+        fine:  `${cfg.label}打成了。${cfg.edge.fine}——拿得出手。`,
+        fair:  `${cfg.label}打成了。${cfg.edge.fair}。趁手。`,
+        rough: `${cfg.label}打成了。${cfg.edge.rough}——能使。`
+      };
+      finishInfo = { title: `【${cfg.label}成了】`, lines: [byQ[quality]] };
+    }
+    if (cfg.spawns === 'travois') {
+      transport.craft(player, Date.now(), quality);
+    } else if (cfg.toBag) {
+      addFoodToBag(player, cfg.toBag.kind, cfg.toBag.label, cfg.toBag.portions);
+    } else {
+      player.inventory = player.inventory || [];
+      player.inventory.push({ type: craftType, craftedAt: Date.now(), quality, edge: cfg.edge[quality] });
+    }
+    player.manualCraft = null;
+    savePlayer(player);
+    return { ok: true, action: 'scout', ...finishInfo, ...observe(playerId) };
+  }
+
+  // 中间步骤：返回叙事 + 提示下一步
+  const doneText = player.role === 'scout' ? `【工序】${raw}。${step.done}` : step.done;
+  const nextIdx = cfg.manualSteps.findIndex(s => s.cmd === raw) + 1;
+  const nextHint = nextIdx < cfg.manualSteps.length
+    ? `下一步：「${cfg.manualSteps[nextIdx].cmd}」——${cfg.manualSteps[nextIdx].hint || ''}`
+    : '最后一步了！';
+  const failLine = mc.failures > 0 ? `（已崩 ${mc.failures} 次）` : '';
+  return { ok: true, action: 'scout', title: `【打${cfg.label}】`,
+    lines: [doneText, nextHint + failLine], ...observe(playerId) };
+}
+
+/** 查询当前正在制作的进度（可查托管 craft 或分步 manualCraft） */
+function queryCraftProgress(playerId) {
+  const player = state.players.get(playerId);
+  const lines = [];
+  if (player.craft) {
+    const cfg = CRAFTS[player.craft.type];
+    const progress = Math.min(1, (Date.now() - player.craft.startedAt) / player.craft.durationMs);
+    const pct = Math.round(progress * 100);
+    const stageIdx = Math.min(player.craft.stage, cfg.stages.length);
+    const stageName = (cfg.stages.slice(0, stageIdx).map(s=>s.name).join(' → ') || '刚开始') + (stageIdx < cfg.stages.length ? ` → ${cfg.stages[stageIdx].name}（进行中）` : ' → 即将完工');
+    lines.push(`托管打制${cfg.label}，已走 ${pct}%`);
+    lines.push(`当前工序：${stageName}`);
+    lines.push(`崩过 ${player.craft.failures} 次。`);
+    const remainMs = Math.max(0, player.craft.durationMs - (Date.now() - player.craft.startedAt));
+    const remainH = Math.round(remainMs / 3600000 * 10) / 10;
+    lines.push(`预计还需约 ${remainH} 小时（1:1 真实，离线也在走）。`);
+  } else if (player.manualCraft) {
+    const cfg = CRAFTS[player.manualCraft.craftType];
+    const mc = player.manualCraft;
+    const done = mc.doneSteps;
+    const stepNames = cfg.manualSteps.map(s => done.indexOf(s.cmd) >= 0 ? `✔${s.cmd}` : `·${s.cmd}`);
+    lines.push(`分步打制${cfg.label}，已完成 ${done.length}/${cfg.manualSteps.length} 步。`);
+    lines.push(stepNames.join(' → '));
+    if (mc.failures) lines.push(`崩过 ${mc.failures} 次（影响成色）。`);
+  } else {
+    lines.push('你手头正闲着，没在打什么东西。');
+  }
+  return { ok: true, action: 'scout', title: '【打制进度】', lines, ...observe(playerId) };
+}
+
+/** 查询当前场景环境：是否在洞中 / 露天 / 背风 / 近火 —— 影响打制失败率 */
+function querySceneEnv(playerId) {
+  const player = state.players.get(playerId);
+  const inCave_ = inCave(player.x, player.y);
+  const nearFire = smoke.nearbyAll(player.x, player.y, 50, ['fire']).some(f => f.lit);
+  const night = explore.isNight();
+  const fatigue = player.life.fatigue;
+  const hunger = player.life.hunger;
+  const env = [];
+  env.push(inCave_ ? '✅ 在洞中风干处（打制失败率正常）' : (night ? '⚠️ 夜间露天（夜风易吹落石片，失败率略升）' : '🌿 露天（天气好，失败率正常）'));
+  if (nearFire) env.push('🔥 附近有火塘（指尖暖和，不容易冻僵）');
+  else env.push('❄️ 离火塘远（露天或远处洞角，手指容易发麻）');
+  if (fatigue > 70) env.push(`💪 疲劳 ${Math.round(fatigue)}（>70 打制容易失手，建议先歇）`);
+  else env.push(`💪 疲劳 ${Math.round(fatigue)}（状态还行）`);
+  if (hunger > 70) env.push(`🍖 饥饿 ${Math.round(hunger)}（饿了打不动，建议先吃）`);
+  return { ok: true, action: 'scout', title: '【打制环境】', lines: env, ...observe(playerId) };
+}
+
+/** 查询兽皮状态（为后续鞣制/穿兽皮预留的轻量查询） */
+function queryHideStatus(playerId) {
+  const player = state.players.get(playerId);
+  const inv = player.inventory || [];
+  // 当前还没有 hide 类型物品——先给占位提示，后续接 cloth_craft 时填
+  const hides = inv.filter(i => i.type === 'hide' || i.type === 'raw_hide' || i.type === 'tanned_hide' || i.type === 'fur');
+  if (hides.length === 0) {
+    return { ok: true, action: 'scout', title: '【兽皮状态】',
+      lines: ['你行囊里没有兽皮。先去「屠宰」一头兽，取皮后再来查。'], ...observe(playerId) };
+  }
+  const lines = hides.map(h => {
+    const kind = h.kind || '兽';
+    const freshness = h.storedAt ? `${Math.round((Date.now() - h.storedAt) / 3600000)}h 前的` : '刚剥的';
+    return `${kind} 皮（${freshness}，${h.type})`;
+  });
+  return { ok: true, action: 'scout', title: '【兽皮状态】', lines, ...observe(playerId) };
+}
+
+/** 列出当前可用的打制分步指令（帮助玩家按顺序敲） */
+function listCraftCommands(playerId) {
+  const player = state.players.get(playerId);
+  const mc = player.manualCraft;
+  const lines = [];
+  if (mc) {
+    const cfg = CRAFTS[mc.craftType];
+    const done = mc.doneSteps;
+    lines.push(`== 当前打制：${cfg.label}（分步模式）==`);
+    cfg.manualSteps.forEach((s, i) => {
+      const marker = done.indexOf(s.cmd) >= 0 ? '✔' : '·';
+      const extra = s.finalStage ? '  ← 完工' : (s.redo ? `（崩了重敲耗 ${Object.entries(s.redo).map(([k,v])=>`${v}${k}`).join(',')}）` : '');
+      lines.push(`${marker} ${s.cmd}${extra}`);
+    });
+  } else {
+    lines.push('== 可用分步打制指令 ==');
+    lines.push('（挑一个想做的，先敲第一步；或用「制作XX」一键托管）');
+    for (const [ct, cfg] of Object.entries(CRAFTS)) {
+      if (!cfg || !cfg.manualSteps) continue;
+      if (ct === 'stone_whistle') continue;
+      lines.push(`· ${cfg.label}：${cfg.manualSteps.map(s=>s.cmd).join(' → ')}`);
+    }
+  }
+  return { ok: true, action: 'scout', title: '【打制指令】', lines, ...observe(playerId) };
+}
+
 function applyTrackingEvent(ev) {
   const p = ev.player;
   if (ev.mark && !p.marks.confirmed.some(m => m.id === ev.mark.id)) {
