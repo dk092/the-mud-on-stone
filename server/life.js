@@ -474,11 +474,40 @@ function tickLife(life, deltaMs, opts = {}) {
   const oldFatigue = life.fatigue;
   life.fatigue = Math.max(0, life.fatigue - FATIGUE_RECOVER_PER_MIN * minutes * fatigueRecoverMul);
 
-  // —— 体温：洞内恒定，否则跟随区域 ——
-  if (life.inShelter) {
-    life.temperature = 55;
-  } else if (hosted) {
-    life.temperature = 55; // 托管中视为在洞内休整
+  // —— 体温：牛顿冷却定律（P1 R1 物理模型）——
+  // dT/dt = -k(T - T_equilibrium)，解析解 T(t+dt) = Teq + (T - Teq) × e^(-k×dt)
+  // T 在 [0..100] 尺度：30=危险低温, 55=正常, 80=温暖舒适
+  // Teq（平衡点）来自环境温度 + 火塘 + 洞内挡风
+  // k_base=0.000109/s（裸奔，-16℃冬天 → 2h 体温从 55 降到 30）
+  // insulationFactor: 衣物 fine=0.3, fair=0.5, rough=0.8；洞内再×0.3；有火再×0.5
+  {
+    const T_old = life.temperature ?? 55;
+    const envTempC = (typeof opts.envTempC === 'number') ? opts.envTempC : temperatureByY(opts.yCoord ?? 240) - 30;  // 用 y 坐标推断
+    const clothesWarmth = (typeof opts.clothesWarmth === 'number') ? opts.clothesWarmth : 0;  // 默认裸奔
+    const fireNear = !!opts.fireNear;
+
+    // 摄氏度 → life 体温尺度 [0..100]
+    const T_env = Math.max(0, Math.min(100, 25 + envTempC * 2));
+
+    // 平衡点：洞内挡风 +5，有火 +15（局部温暖）
+    let T_eq = T_env + (life.inShelter ? 5 : 0) + (fireNear ? 15 : 0);
+    T_eq = Math.max(0, Math.min(100, T_eq));
+
+    // 冷却系数 k（秒⁻¹）：裸奔 0.000109/s，穿 fine 毛皮 ≈ 0.000033/s
+    const k_base = 0.000109;
+    const clothesFactor = 1 - (clothesWarmth / 100) * 0.7;  // fine(100) → 0.3, fair(70) → 0.51, rough(30) → 0.79
+    const shelterFactor = life.inShelter ? 0.3 : 1.0;
+    const fireFactor = fireNear ? 0.5 : 1.0;
+    const k = k_base * clothesFactor * shelterFactor * fireFactor;
+
+    const dtSec = dt / 1000;
+    const T_new = T_eq + (T_old - T_eq) * Math.exp(-k * dtSec);
+    life.temperature = Math.max(0, Math.min(100, Math.round(T_new)));
+
+    // 托管保护：protect 下体温不会掉出安全区（30-80）
+    if (hosted) {
+      life.temperature = Math.max(40, Math.min(85, life.temperature));
+    }
   }
 
   // —— 睡眠 ——

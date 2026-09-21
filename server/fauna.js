@@ -823,6 +823,19 @@ function evaluateLifecycleStep(h, stepDate) {
       if (popDensity < 0.2) rateMultiplier = Math.max(0.01, popDensity / 0.2 * 0.1);  // 繁殖趋近 0
       else if (popDensity < 0.3) rateMultiplier = 0.3;
 
+      // —— R2: Lotka-Volterra 捕食者-猎物耦合（人类=捕食者，猛犸=猎物）——
+      // 核心方程：dP/dt = r·P - α·P·H  → 繁殖率乘 (1 - α·humanImpact)
+      // humanImpact = pressure.human / 200（经验上限，归一化到 [0,1]）
+      // alpha = 0.4：人类压力满值时繁殖率再降 40%
+      // 设计逻辑：人类狩猎造成的种群密度下降 + K-选择曲线的结构破坏 = 双重打击
+      //   → 人类压力小时：rateMultiplier 主要受 K-选择控制（结构破坏）
+      //   → 人类压力大时：繁殖率被额外压（Lotka-Volterra 捕食项）
+      const humanPressure = (state.global?.pressure?.human || 0);
+      const humanImpact = Math.min(1, humanPressure / 200);
+      const LV_ALPHA = 0.4;
+      const lvMul = 1 - LV_ALPHA * humanImpact;  // 压力 0 → 1.0（无影响）；压力满 → 0.6（降 40%）
+      rateMultiplier *= Math.max(0, lvMul);       // 夹到 >= 0
+
       const baseRate = (stressed ? HERD_BIRTH_RATE.stressed : HERD_BIRTH_RATE.calm) * 2 * density;
       const rate = baseRate * rateMultiplier * vari;
       h.accum.birth = (h.accum.birth || 0) + breeders * rate;
