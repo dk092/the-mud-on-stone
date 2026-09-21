@@ -12,7 +12,7 @@
 const fs = require('fs');
 const path = require('path');
 const { dataRoot } = require('../_dataRoot');
-const { NeuronGraph, makeFireGuardNeuron, makeWaterSeekerNeuron, makeFoodGatherNeuron, makePlayerSleepNeuron, makePlayerWarmthNeuron, makePlayerHealthNeuron, makeCampDefenseNeuron, makeHunterPressureNeuron, makeTrapSetterNeuron, makeMeatProcessNeuron, makeShelterRepairNeuron, makeMedicalTreatNeuron } = require('./core');
+const { NeuronGraph, makeFireGuardNeuron, makeWaterSeekerNeuron, makeFoodGatherNeuron, makePlayerSleepNeuron, makePlayerWarmthNeuron, makePlayerHealthNeuron, makeCampDefenseNeuron, makeHunterPressureNeuron, makeTrapSetterNeuron, makeMeatProcessNeuron, makeShelterRepairNeuron, makeMedicalTreatNeuron, makeSeedCuriousNeuron } = require('./core');
 const { DENDRITES, normalize } = require('./dendrites');
 const constraints = require('./constraints');
 
@@ -88,6 +88,10 @@ function ensurePlayerCareNeurons(playerId) {
   }
   if (!graph.get(`meat_proc_${playerId}`)) {
     graph.add(makeMeatProcessNeuron(`meat_proc_${playerId}`, playerId));
+  }
+  // L1/L2 完备化：seed_curious（农耕起源的好奇心；没有芽时永不 firing）
+  if (!graph.get(`seed_curi_${playerId}`)) {
+    graph.add(makeSeedCuriousNeuron(`seed_curi_${playerId}`, playerId));
   }
 }
 

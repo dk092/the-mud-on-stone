@@ -106,7 +106,7 @@
 | **物理模型：牛顿冷却体温 + Lotka-Volterra 捕食耦合** | ⚠️ 已实现（**含缺陷，见 §十七**） | `life.tickLife` 体温改解析解 `T(t)=Teq+(T0-Teq)·e^(-k·dt)`（衣物 / 洞内 / 火塘分别改 k 与 Teq）；`fauna.evaluateLifecycleStep` 繁殖率再乘 `(1-α·humanImpact)`（α=0.4）。**审评实证：量纲错乱——中部 −16℃ 严冬露天 24h，体温反而升到 75（南境升到 100），季节与庇护所双双失效**。2026-09-22 已由架构师修复（改用 `ambientTempC()` 摄氏口径 + 洞穴恒温兜底），详见 §十七。commit `4434a0b` |
 | **P1+ N1-N4 新神经元 + tick() 信号填充通用化** | ✅ 已实现（v0.7.0 · 2026-09-21） | `neuron/schemes.js` 新增 N1-N4 四条 neuron；`neuron/core.js`、`neuron/index.js` 的 `tick()` 信号填充通用化。commit `1b08ecf` |
 | G1 需求仲裁层 TRIBE_ORDER_BIAS 接口 | ⏳ 预留（等 L3 社会层） | `arbiter.js` 的 `priorityBias(kind, signals)` 加 `tribeOrder` 加权；L3 部落决策引擎未来推 `tribeOrder = { player_hunt: 0.3 }` → 自动影响 neuron firing 顺序。当前先留接口 |
-| L1/L2 完备化：新增 dendrite + 种群压力 neuron | ⏳ 待开发 | dendrite：`FIRST_SEED_TRY`（berry 偶然发芽 → 农耕起源触发点）/ `POPULATION_PRESSURE`（全局狩猎强度）/ `SEASONAL_SHIFT`（季节突变）；neuron：`seed_curious`（有 sprout 时 firing → 部落有人开始"试试能不能种"） |
+| **L1/L2 完备化：新增 dendrite + 种群压力 neuron** | ✅ 已实现（v0.7.0 · 2026-09-22） | 新增 3 个 dendrite：`POPULATION_PRESSURE`（**当前**狩猎强度，吃衰减量 `recentHuman`）/ `SEASONAL_SHIFT`（换季突变）/ `FIRST_SEED_TRY`（近旁的芽）；新增 neuron **`seed_curious`**（L1 侧先在 `ecology.js` 造出"籽与芽"：摘野果会留下籽 → 3-7 天后可能发芽 → 无人照料 10 天枯死）。**没有芽的世界里它永不 firing**（农耕起源不会被凭空造出来）。验证 `_verify_neuron_l1l2.js`（35 断言） |
 | L3 社会层：部落级决策引擎 | ⏳ 暂缓（等 L2 补满、玩家跑 3-6 月真实数据） | 部落集体行为决策（不是 neuron、不是 LLM）；线下组织→线上协同的技术载体；`TRIBE_ORDER_BIAS` 的生产者 |
 | L4 抽象层：历法祭司 + 百家齐放 | ⏳ 暂缓（等 L3 成熟） | 玩家集体涌现（不是服务器内置）；伏羲结绳→农历、周文王演易→政治理论；L4 信号必须经 L2 转导才能落 L1 |
 | 线下运营模块：`exportForOffline` + 活动素材接口 | ✅ Level C 同步落地 | `fauna.exportForOffline(opts)` 只读导出（summary / herds 不含 ages / extinction / naturalDeathsCount），给线下运营直播/种群简报/灭绝周年活动提供素材。见 `docs/00-服务器史诗/线下运营与社会历史意义-2026-09-21.md` §七 |
@@ -623,6 +623,13 @@ LLM 要求输出严格 JSON `{zh, en}`；调用失败自动降级为基于真实
   - 复核澄清：`hosted` 实际是 `immune`（`hosted && policy==='protect'`）的别名，托管体温夹取本就只在 protect 档生效 —— 初版审评的"未读 hosting.policy"是误报。
   - 新增两份"不变量型"验证：`_verify_temperature_cave.js`（22 断言）、`_verify_lv_pressure.js`（21 断言）。全量 **44/44 全绿**。
 
+| **L1/L2 完备化 + 灭绝时间戳可注入（架构师 · 2026-09-22）**：
+  - **3 个新 dendrite**：`POPULATION_PRESSURE`（**当前**狩猎强度——吃昨天修好的衰减量 `recentHuman`，不是只增不减的累计量）/ `SEASONAL_SHIFT`（换季突变：未来 30 天气温变化 ÷ 季节摆幅，换季时冲顶、季中归零）/ `FIRST_SEED_TRY`（近旁有从没见过的芽，距离越近值越大）。
+  - **L1 侧先造物**：`ecology.js` 新增"籽与芽"——摘野果有几率在脚边留下籽（`config.seed.dropChance`），3-7 天后可能发芽（`sproutChance`），无人照料 10 天枯死，照料一次延 7 天。**只做"世界里有芽"这个事实，不做种植玩法**（那是 L4 的事）。
+  - **新 neuron `seed_curious`**（玩家级）：农耕起源的好奇心。**权重刻意只留 `FIRST_SEED_TRY` 一个正驱动**——因为本引擎 decay 极小 ⇒ "是否 firing"几乎等价于"drive 是否 > 0"，多一个正权重就会让没芽时也 firing。季节与果丛改成在 dendrite 归一化里做调制。
+  - **灭绝时间戳可注入**：`h.goneAt` / `state.global.extinctAt` 改吃 `opts.now`（原先裸 `Date.now()` 落持久层，离线补算会把灭绝写成"现在"）。
+  - 新增 `_verify_neuron_l1l2.js`（35 断言）；`_verify_fauna_extinction.js` 补 §7（灭绝时间戳 = 注入值）。全量 **45/45 全绿**。
+
 - **P1+ N1-N4 新神经元（架构师 · `1b08ecf`）**：`neuron/schemes.js` 新增 N1-N4 四条 neuron；`core.js` / `index.js` 的 `tick()` 信号填充通用化。
 
 - **新手引导 v2（架构师 · `a8d39e0`）**：`tutorial.js` 改为**神经元驱动的 6 步教程**（按 neuron firing 推进，非固定脚本），前端气泡样式进 `client/style.css`；验证 `_verify_tutorial_neuron.js`。
@@ -913,7 +920,7 @@ TheMudOnStone/
 │   ├── ai.js           # LLM 史记（可配置/模板降级）+ 文生图/SVG 占位
 │   ├── seed.js         # 固定测试角色「燧」
 │   ├── map.json        # 全局地图 2400×1488（Tiled 兼容；含 shelter 环境参数）
-│   ├── _verify/        # 可复现验证脚本 44 个（cd server && node _verify/_run_all.js）
+│   ├── _verify/        # 可复现验证脚本 45 个（cd server && node _verify/_run_all.js）
 │   └── package.json    # 依赖声明（version 0.7.0）
 ├── client/
 │   ├── index.html      # 文字终端主界面：角色建立 + 荒原记事 + 状态栏

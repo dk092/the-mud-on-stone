@@ -242,6 +242,35 @@ const config = {
       trench: { in: 1, out: 1 },
       house:  { in: 6, out: 2 }
     }
+  },
+
+  // ============ 五之二、气候信号（给 L2 dendrite 用，不面向玩家）============
+  climate: {
+    // SEASONAL_SHIFT 的标定：未来 N 天的气温变化达到多少 ℃ 算"正在换季"（满档）。
+    //   中部实测 30 天窗口：秋→冬约 16-18℃（2 → -16），季中几乎为 0。
+    seasonalLookaheadDays: 30,
+    seasonalSwingSaturationC: 18
+  },
+
+  // ============ 五、籽与芽（L1：农耕起源的触发点）============
+  // 【为什么要有这一块】史诗路线图里"猛犸灭绝 = 被迫农耕倒逼"是 2-3 年史诗的核心转折。
+  //   而转折点需要一个**世界侧的物**：嚼剩的浆果籽掉在土里，过些天真出了芽——
+  //   那是从没人见过的东西。L2 的 `seed_curious` neuron 就靠它 firing（"有人想试试能不能种"）。
+  // 【设计红线】这里**只做"世界里有芽"这个事实**，不做种植玩法、不做产量、不弹任何数字。
+  //   芽是**提示**，不是系统；能不能种出来，是玩家社群自己的事（L4 抽象层）。
+  seed: {
+    enabled: true,
+    dropChance: 0.25,          // 每摘一份野果，有多大可能在脚边留下籽（不告诉玩家）
+    // 掉落 → 发芽：真实天数区间（随机取）
+    sproutDelayMinDays: 3,
+    sproutDelayMaxDays: 7,
+    sproutChance: 0.35,        // 到期后真发出芽的概率（多数籽活不下来）
+    witherDays: 10,            // 出芽后无人理会，多少天后枯死
+    tendExtendDays: 7,         // 照料一次（浇水/培土）延长多少天
+    maxSprouts: 12,            // 全图同时存在的芽上限（防世界堆满）
+    maxDrops: 40,              // 未发芽的籽上限
+    // 叙事可见半径（px）：站这么近才"看得见有芽"
+    noticeRadiusPx: 120
   }
 };
 
@@ -400,6 +429,8 @@ function describe() {
     `体温标定 body：${config.body.tempRefC}℃ → 体感 ${config.body.tempRefLife}（每 ℃ ${config.body.tempPerC} 点）；`
       + ` 中部严冬露天 ${tempCToLife(-16).toFixed(0)} / 北境严冬露天 ${tempCToLife(-24).toFixed(0)} / 南境严冬露天 ${tempCToLife(-10).toFixed(0)}`
       + `；洞内兜底 ${config.body.shelterFloorLife}，火塘 +${config.body.fireBonus}`,
+    `籽与芽 seed：${config.seed.enabled ? '启用' : '已关闭'}（${config.seed.sproutDelayMinDays}-${config.seed.sproutDelayMaxDays} 天发芽 / 概率 ${config.seed.sproutChance} / ${config.seed.witherDays} 天枯死 / 上限 ${config.seed.maxSprouts} 株）`
+      + ` —— 只做"世界里有芽"这个事实，**不做种植玩法**（L4 的事）`,
     `Lotka-Volterra 捕食项 lv：alpha=${config.extinction.lv.alpha} / 饱和 ${config.extinction.lv.saturation} / 半衰期 ${config.extinction.lv.halfLifeDays} 天`
       + `（用**衰减的** recentHuman，不是只增不减的 pressure.human）`,
     `死因约束 death：自然死冷却 ${(config.death.naturalCooldownMs / 3600000).toFixed(1)}h / 恶意死限制 ${(config.death.maliciousCooldownMs / 3600000).toFixed(1)}h`

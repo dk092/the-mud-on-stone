@@ -712,20 +712,25 @@ function addHuntingPressure(amount, asOf) {
   return p.recentHuman;
 }
 
-function recordExtinction(h) {
-  console.log(`[fauna] 象群「${h.name}」已灭绝（最后见于 ${new Date(h.goneAt).toISOString()}）`);
+/** 记录一次象群灭绝。
+ *  @param {object} h 象群
+ *  @param {number} [now] 灭绝时刻（**必须可注入**——离线补算走模拟时钟，
+ *        裸 Date.now() 会把灭绝时间写成"现在"，编年史与归因的时间线就错了） */
+function recordExtinction(h, now) {
+  const at = (typeof now === 'number') ? now : Date.now();
+  console.log(`[fauna] 象群「${h.name}」已灭绝（最后见于 ${new Date(h.goneAt || at).toISOString()}）`);
   // 社会后果：全服广播（把"象群被猎尽"变成公开的世界事件，不点名——无组队面板、靠社会约束）
   state.pendingNotices.push({
     type: 'herd_extinct',
     text: `【荒原】${h.name}的蹄印再没有更新——这一群象，从草场上消失了。`,
-    ts: Date.now()
+    ts: at
   });
 
   // —— P1 Level C：灭绝归因 ——
   // 只有**全部猛犸群都 gone** 时才生成（鹿群/deer 不算，它们不是这个物种灭绝事件的一部分）
   const anyAlive = state.herds.some(x => x.kind === 'mammoth' && x.status !== 'gone');
   if (!anyAlive) {
-    state.global.extinctAt = h.goneAt || Date.now();
+    state.global.extinctAt = h.goneAt || at;
     const human = state.global.pressure.human || 0;
     const climate = state.global.pressure.climate || 0;
     const total = human + climate;
@@ -905,7 +910,7 @@ function evaluateLifecycleStep(h, stepDate) {
   h.count = agesTotal(h.ages);
   const prev = h.status;
   h.status = deriveStatus(h);
-  if (h.status === 'gone' && prev !== 'gone') { h.goneAt = stepDate; recordExtinction(h); }
+  if (h.status === 'gone' && prev !== 'gone') { h.goneAt = stepDate; recordExtinction(h, stepDate); }
 
   // —— P1 Level C：累加全局气候压力 ——
   // 气候对种群的压力 = (1 - 当前栖息地收缩度) × (1 - 种群密度) × 月数权重
@@ -1011,10 +1016,13 @@ function onHerdLoss(herdId, n = 1, opts = {}) {
     if (elderNow < elderBefore) dropOldestDanger(h);
   }
 
+  // 灭绝时刻**必须走注入的时钟**（opts.now）——落持久层的裸 Date.now() 会让离线补算把
+  // 灭绝时间写成"现在"，编年史的时间线就散了（既有约定见 .workbuddy/memory/MEMORY.md）。
+  const extinctAtMs = (typeof opts.now === 'number') ? opts.now : Date.now();
   h.count = agesTotal(h.ages);
   const prev = h.status;
   h.status = deriveStatus(h);
-  if (h.status === 'gone' && prev !== 'gone') { h.goneAt = Date.now(); recordExtinction(h); }
+  if (h.status === 'gone' && prev !== 'gone') { h.goneAt = extinctAtMs; recordExtinction(h, extinctAtMs); }
 
   // —— P1 Level C + D-3：累加全局人类狩猎压力（乘部落政策系数）——
   // mode 权重：target=1.5（正面猎成年雄象，杀得最狠）/ primitive=1.2（托管原始人好猎小象，破坏繁殖层）/ trap=1.0（默认）

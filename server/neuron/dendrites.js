@@ -46,6 +46,10 @@ const DENDRITES = {
   HUMAN_IMPACT:     'human_impact',       // 玩家狩猎累计压力 (0=没杀过, 100=杀尽)
   CLIMATE_IMPACT:   'climate_impact',     // 栖息地收缩度 (0=原始, 100=草原近乎消失)
   IRRECOVERABLE:    'irrecoverable',      // 象群是否已不可恢复 (0/100)
+  // —— L1/L2 完备化（2026-09-22，架构师）——
+  POPULATION_PRESSURE: 'population_pressure', // **当前**狩猎强度（衰减量，不是累计量）(0=无人猎, 100=饱和)
+  SEASONAL_SHIFT:     'seasonal_shift',       // 换季突变强度 (0=季中平稳, 100=正在换季)
+  FIRST_SEED_TRY:     'first_seed_try',       // 近旁有从没见过的芽 (0=没有, 100=就在脚边)
 };
 
 // ======================================================================
@@ -149,6 +153,38 @@ function normalize(key, raw, ctx = {}) {
     }
     case DENDRITES.IRRECOVERABLE: {
       return raw ? 100 : 0;
+    }
+
+    // ---- L1/L2 完备化（2026-09-22，架构师）----
+    case DENDRITES.POPULATION_PRESSURE: {
+      // 【与 HUMAN_IMPACT 的区别】HUMAN_IMPACT 吃的是**累计量**（只增不减，编年史用）；
+      // 这一条吃的是**衰减的近期强度**（fauna.recentHuntingPressure / lv.saturation）。
+      // ⇒ 停猎会回落，符合 D1（灭绝速度由**当前**强度决定）/ D2（停猎可恢复）。
+      // raw 已由调用方归一化到 [0,1]（world.js 除 saturation），这里只夹一次。
+      const ratio = raw ?? 0;
+      return clamp0100(ratio * 100);
+    }
+    case DENDRITES.SEASONAL_SHIFT: {
+      // 换季突变强度：raw 已由调用方归一化到 [0,1]
+      // （world.js 用"未来 30 天的气温变化 / 最大季节摆幅"算，换季时大、季中平稳）
+      const ratio = raw ?? 0;
+      return clamp0100(ratio * 100);
+    }
+    case DENDRITES.FIRST_SEED_TRY: {
+      // 近旁有芽 → 值得去看看。raw = { nearestDist, count, berryNear?, seasonalShift? }
+      // 【为什么把季节/果丛放在这里而不是 weights】本引擎 decay 极小 ⇒ 除主驱动外不能有
+      //   第二个正权重（否则"没芽"时也可能被别的正项推过阈值）。所以它们做成**调制**：
+      //   只在**已有芽**的前提下把值往上抬，没有芽时恒为 0。
+      if (!raw || typeof raw !== 'object') return 0;
+      const count = raw.count || 0;
+      if (count <= 0) return 0;
+      const dist = Math.max(0, raw.nearestDist ?? 0);
+      const near = clamp0100(100 - dist / 3);              // 300px 外≈0，脚边=100
+      const many = Math.min(100, 40 + count * 20);          // 株数越多越惹眼
+      let v = Math.max(near, many) * 0.6 + near * 0.4;
+      if (raw.seasonalShift) v += raw.seasonalShift * 0.15; // 正在换季 → 更想试试
+      if (raw.berryNear) v += 15;                           // 附近有野果丛 → 知道这地能长东西
+      return clamp0100(v);
     }
     default:
       return clamp0100(raw ?? 0);

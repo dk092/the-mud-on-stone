@@ -1176,6 +1176,23 @@ function confirmSuspected(player, id) {
 /**
  * 观察当前位置可视范围（双层报告 + 食物周期 + 其他玩家踪迹）
  */
+// ============ L1/L2 完备化：换季突变强度（SEASONAL_SHIFT 的数据源）============
+/**
+ * 换季突变强度 [0,1]：看"未来 N 天气温会变多少"。
+ * 季中几乎为 0（气温平稳），换季前后冲到满档——这正是"该换做法了"的世界信号。
+ * 【口径】走 life.ambientTempC（摄氏）；饱和值读 config.climate，不许写死。
+ * @param {number} y 地图 y 坐标（南北不同）
+ * @param {number} nowMs
+ */
+function seasonalShiftAt(y, nowMs) {
+  const C = CONFIG.config.climate || {};
+  const days = C.seasonalLookaheadDays || 30;
+  const sat = C.seasonalSwingSaturationC || 18;
+  const c0 = life.ambientTempC(nowMs, y);
+  const c1 = life.ambientTempC(nowMs + days * 24 * 3600 * 1000, y);
+  return Math.max(0, Math.min(1, Math.abs(c1 - c0) / sat));
+}
+
 function observe(playerId) {
   const player = state.players.get(playerId);
   if (!player) return { report: { tactical: [], survival: [] } };
@@ -2045,6 +2062,19 @@ function harvest(playerId, opts = {}) {
     return { ok: false, error: '腰间皮囊已经塞得鼓鼓囊囊，再塞野果就要挤烂了——先吃掉一些再装。' };
   }
   target.stock--;
+  // —— L1：嚼剩 / 落下的籽（农耕起源的触发点）——
+  // 只做"世界里有籽"这个事实，**不提示玩家**、不弹任何数字。
+  // 过些天它自己决定发不发芽（ecology.tickSprouts）。能不能种出来是玩家社群的事（L4）。
+  if (ecology && typeof ecology.dropSeed === 'function' && target.subtype === 'berry') {
+    const S = CONFIG.config.seed || {};
+    if (S.enabled && Math.random() < (S.dropChance || 0)) {
+      ecology.dropSeed(
+        player.x + (Math.random() - 0.5) * 10,
+        player.y + (Math.random() - 0.5) * 10,
+        opts.now || Date.now()
+      );
+    }
+  }
   // 按食物表进食：applyFood 会先做一次动作即时刷新，再落效果。
   // 浆果当前默认可食，偶发有毒（未来可把 poisonous 直接挂到地图资源上）。
   let foodId = target.subtype === 'fish' ? 'fish' : 'berry';
@@ -5959,6 +5989,8 @@ function tickDecay(now = Date.now()) {
       return out;
     };
     const nowMs = typeof now === 'number' ? now : Date.now();
+    // —— L1：推进籽与芽（掉落的籽到期发芽 / 无人照料的芽枯死）——
+    if (ecology && typeof ecology.tickSprouts === 'function') ecology.tickSprouts(nowMs);
     for (const e of smoke.tick(nowMs, { countNear })) {
       const nt = smoke.noticeFor(e);
       if (nt) events.push({ ...e, notice: nt });
@@ -6015,6 +6047,12 @@ function tickDecay(now = Date.now()) {
         humanImpact: fauna.state && typeof fauna.recentHuntingPressure === 'function'
           ? Math.min(1, fauna.recentHuntingPressure(nowMs) / (CONFIG.config.extinction.lv.saturation || 120))
           : 0,
+        // L1/L2 完备化（2026-09-22）：**当前**狩猎强度（衰减量，停猎会回落）
+        populationPressure: fauna.state && typeof fauna.recentHuntingPressure === 'function'
+          ? Math.min(1, fauna.recentHuntingPressure(nowMs) / (CONFIG.config.extinction.lv.saturation || 120))
+          : 0,
+        // 换季突变强度：全图用中部纬度代表（玩家级信号另外按本人坐标算一遍）
+        seasonalShift: seasonalShiftAt(240, nowMs),
       };
 
       // getGlobalSignals：喂给全局 hunter_pressure neuron 的 dendrite 原始值
@@ -6023,6 +6061,8 @@ function tickDecay(now = Date.now()) {
         [neuron.DENDRITES.HUMAN_IMPACT]:    deps.globalSignals.humanImpact,
         [neuron.DENDRITES.CLIMATE_IMPACT]:  deps.globalSignals.climateImpact,
         [neuron.DENDRITES.IRRECOVERABLE]:   deps.globalSignals.anyIrrecoverable,
+        [neuron.DENDRITES.POPULATION_PRESSURE]: deps.globalSignals.populationPressure,
+        [neuron.DENDRITES.SEASONAL_SHIFT]:     deps.globalSignals.seasonalShift,
       });
       // getFireSignals：给每个火塘守卫神经元喂信号
       const getFireSignals = (fire) => {
@@ -6081,10 +6121,32 @@ function tickDecay(now = Date.now()) {
         const fireNear = !!smoke.nearby(p.x, p.y, warmR, ['fire', 'house']);
         // 环境温度：life.temperature（托管中会被 life 设为 55，和洞内温度一致）
         const tempEnv = life.temperature ?? 55;
-        return neuron.defaultPlayerSignals(p, {
+        const sig = neuron.defaultPlayerSignals(p, {
           springDist, berryNear, herdNear, isNight: isNightNow, world: { state },
           clothesWarmth, fireNear, tempEnv,
         });
+        // —— L1/L2 完备化（2026-09-22）：换季突变 + 近旁的芽（seed_curious 的输入）——
+        const D = require('./neuron/dendrites').DENDRITES;
+        sig[D.SEASONAL_SHIFT] = Math.round(seasonalShiftAt(p.y, nowMs) * 100);
+        const nearSprouts = (ecology && typeof ecology.sproutsNear === 'function')
+          ? ecology.sproutsNear(p.x, p.y,
+              (CONFIG.config.seed && CONFIG.config.seed.noticeRadiusPx) || 120, nowMs)
+          : [];
+        let nearestDist = Infinity;
+        for (const s of nearSprouts) {
+          const d = Math.hypot(s.x - p.x, s.y - p.y);
+          if (d < nearestDist) nearestDist = d;
+        }
+        // normalize 期望 { nearestDist, count }；没有芽就给 0（seed_curious 永不凭空 firing）
+        sig[D.FIRST_SEED_TRY] = nearSprouts.length
+          ? {
+              nearestDist: Math.round(nearestDist),
+              count: nearSprouts.length,
+              berryNear: !!berryNear,
+              seasonalShift: Math.round(seasonalShiftAt(p.y, nowMs) * 100)
+            }
+          : 0;
+        return sig;
       };
       // getCampSignals：给每个完整洞防御神经元喂信号（OBSTACLE_GAP / FIRE_OUT / MEAT_ATTRACT / NIGHT / RECENT_RAID / HOSTED_COUNT）
       const getCampSignals = (shelterId) => {
@@ -6170,6 +6232,8 @@ module.exports = {
   enterWorld, leaveWorld, observe,
   command, confirmEvent, cancelTask,
   tickDecay,
+  // L1/L2 完备化：换季突变强度（SEASONAL_SHIFT dendrite 的数据源，供 _verify 直接断言）
+  seasonalShiftAt,
   tickTasks, tickCaretaker, tickLife, finalizeDeath, judgeDeath, rebirthRestrictionText, nightPatrol, advanceResources, flushOnlinePlayers,
   // 托管策略（config.hosting.policy）的两条离线路径：主循环逐 tick / 重启分段补算
   autoFeedOffline, autoDrinkOffline, settleOfflineLife,

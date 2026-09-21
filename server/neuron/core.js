@@ -370,6 +370,11 @@ function makeShelterRepairNeuron(neuronId, shelterId) {
 function makeMedicalTreatNeuron(neuronId, shelterId) {
   return makeNeuronFromScheme('medical_treat', neuronId, { shelterId });
 }
+/** L1/L2 完备化（2026-09-22）玩家级：想试试能不能种（农耕起源的好奇心）。
+ *  只在"世界里有芽"时才可能 firing（FIRST_SEED_TRY）——没有芽的世界里它永远沉默。 */
+function makeSeedCuriousNeuron(neuronId, playerId) {
+  return makeNeuronFromScheme('seed_curious', neuronId, { playerId });
+}
 
 // ======================================================================
 // 导出
@@ -391,5 +396,7 @@ module.exports = {
   makeMeatProcessNeuron,
   makeShelterRepairNeuron,
   makeMedicalTreatNeuron,
+  // —— L1/L2 完备化 ——
+  makeSeedCuriousNeuron,
   makeNeuronFromScheme,
 };

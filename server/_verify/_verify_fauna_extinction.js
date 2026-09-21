@@ -123,6 +123,27 @@ const afterCalf = h4.ages.female.calf + h4.ages.male.calf;
 console.log(`  step 后 calves: ${beforeCalf} → ${afterCalf} (减少 ${beforeCalf - afterCalf})`);
 check(afterCalf < beforeCalf, `失去母象哺育 → 幼崽饿毙 (${beforeCalf}→${afterCalf})`);
 
+// ========== 7. 灭绝时间戳必须吃**注入的 now**（不是裸 Date.now）==========
+// 【为什么单列这一节】离线补算走模拟时钟；裸 Date.now() 会把灭绝写成"现在"，
+//   编年史与灭绝归因的时间线就散了。既有约定：凡落持久层的时间戳都要可注入。
+console.log('\n--- 7. 灭绝时间戳可注入 now ---');
+const SIM_EXTINCT_AT = new Date(2026, 2, 3, 4, 5, 6).getTime();   // 一个不像"现在"的时刻
+const mammoths = fauna.state.herds.filter(h => h.kind === 'mammoth');
+for (const m of mammoths) { m.ages = fauna.initAges(1); m.count = 1; m.status = 'dwindling'; }
+fauna.state.global.extinctAt = 0;
+for (const m of mammoths) fauna.onHerdLoss(m.id, 99, { mode: 'target', now: SIM_EXTINCT_AT });
+
+check(fauna.state.global.extinctAt > 0, 'extinctAt 已设置');
+check(fauna.state.global.extinctAt === SIM_EXTINCT_AT,
+  `extinctAt 等于注入的 now（不是真实时钟）— got ${new Date(fauna.state.global.extinctAt).toISOString()}`);
+const goneHerds = mammoths.filter(m => m.goneAt);
+check(goneHerds.length > 0, '至少一群象被判灭绝');
+check(goneHerds.every(m => m.goneAt === SIM_EXTINCT_AT),
+  `h.goneAt 也等于注入的 now（got ${goneHerds.map(m => m.goneAt).join(',')}）`);
+// 与真实时钟拉开距离，证明不是碰巧
+check(Math.abs(fauna.state.global.extinctAt - Date.now()) > 3600_000,
+  '灭绝时刻与真实时钟相差超过 1 小时（证明确实走了注入值）');
+
 // ========== 总结 ==========
 console.log(`\n========== 结果: ${pass} 通过, ${fail} 失败 ${fail === 0 ? '🎉 ALL OK' : '❌ FAILURES'} ==========\n`);
 if (fail > 0) process.exitCode = 1;

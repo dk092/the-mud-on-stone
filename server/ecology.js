@@ -61,7 +61,13 @@ function defaultWorld() {
     // —— 玩家增长历史（Level B-2：netPlayerGrowth 联动）——
     // playerHistory: [{ t, total, online }]  total=注册角色总数（单调增，新玩家涌入代理）
     playerHistory: [],
-    peakPlayerGrowth: 0   // 历史峰值净增长速率（玩家/天），用于 D4 门控
+    peakPlayerGrowth: 0,  // 历史峰值净增长速率（玩家/天），用于 D4 门控
+    // —— L1：籽与芽（农耕起源的触发点，见 config.seed）——
+    // seedDrops: [{ x, y, at, dueAt }]  嚼剩/落下的籽，到 dueAt 才判定发不发芽
+    seedDrops: [],
+    // sprouts:   [{ id, x, y, at, withersAt, tendedAt }]  已出芽；过 withersAt 无人理会即枯
+    sprouts: [],
+    firstSproutAt: 0      // 世界上第一次出芽的时刻（编年史用；0=还没发生过）
   };
 }
 
@@ -84,6 +90,10 @@ function load() {
       if (typeof world.huntFailCount !== 'number') world.huntFailCount = 0;
       if (!Array.isArray(world.playerHistory)) world.playerHistory = [];
       if (typeof world.peakPlayerGrowth !== 'number') world.peakPlayerGrowth = 0;
+      // L1：籽与芽（旧存档没有这两个字段）
+      if (!Array.isArray(world.seedDrops)) world.seedDrops = [];
+      if (!Array.isArray(world.sprouts)) world.sprouts = [];
+      if (typeof world.firstSproutAt !== 'number') world.firstSproutAt = 0;
     } else {
       world = defaultWorld();
       save();
@@ -262,6 +272,110 @@ function peakPlayerGrowth() {
   return world.peakPlayerGrowth || 0;
 }
 
+// ============ L1：籽与芽（农耕起源的触发点）============
+//
+// 【设计红线】这里只做"世界里有芽"这个**事实**：籽掉进土里、过些天可能出芽、没人理会会枯。
+//   不做种植玩法、不做产量、不给玩家弹任何数字。芽是给 L2 `seed_curious` neuron 的输入信号，
+//   firing 的结果是"部落里有人想去看看/试试"——**能不能种出来是玩家社群自己的事**（L4 抽象层）。
+// 平衡量全部在 `config.seed`。
+
+/** 掉落一颗籽（玩家嚼浆果/采集时把籽留在了这里）。不保证发芽——多数籽活不下来。 */
+function dropSeed(x, y, now = Date.now()) {
+  if (!world) load();
+  const S = config.seed;
+  if (!S || !S.enabled) return { ok: false, reason: 'disabled' };
+  if (!Array.isArray(world.seedDrops)) world.seedDrops = [];
+  const cap = S.maxDrops || 40;
+  if (world.seedDrops.length >= cap) world.seedDrops.shift();
+  const lo = (S.sproutDelayMinDays || 3) * DAY_MS;
+  const hi = Math.max(lo, (S.sproutDelayMaxDays || 7) * DAY_MS);
+  const delay = lo + Math.random() * (hi - lo);
+  world.seedDrops.push({
+    x: Math.round(x), y: Math.round(y),
+    at: now, dueAt: now + delay
+  });
+  save();
+  return { ok: true, dueAt: now + delay };
+}
+
+/** 推进籽与芽（由 world 主循环定期调用；离线补算也走这里，now 可注入）。 */
+function tickSprouts(now = Date.now()) {
+  if (!world) load();
+  const S = config.seed;
+  if (!S || !S.enabled) return { sprouted: 0, withered: 0 };
+  if (!Array.isArray(world.seedDrops)) world.seedDrops = [];
+  if (!Array.isArray(world.sprouts)) world.sprouts = [];
+
+  let sprouted = 0, withered = 0;
+
+  // 1) 到期的籽 → 判定发不发芽
+  const pending = [];
+  for (const d of world.seedDrops) {
+    if (now < d.dueAt) { pending.push(d); continue; }
+    if (Math.random() < (S.sproutChance || 0)) {
+      if (world.sprouts.length < (S.maxSprouts || 12)) {
+        world.sprouts.push({
+          id: 'sprout_' + now + '_' + Math.floor(Math.random() * 1e6),
+          x: d.x, y: d.y, at: now,
+          withersAt: now + (S.witherDays || 10) * DAY_MS,
+          tendedAt: 0
+        });
+        if (!world.firstSproutAt) world.firstSproutAt = now;
+        sprouted++;
+      }
+      // 满了就静默丢弃（世界不堆芽）
+    }
+    // 没发芽的籽就此烂掉
+  }
+  world.seedDrops = pending;
+
+  // 2) 过了枯死期的芽 → 移除
+  const alive = [];
+  for (const s of world.sprouts) {
+    if (now >= (s.withersAt || 0)) { withered++; continue; }
+    alive.push(s);
+  }
+  world.sprouts = alive;
+
+  if (sprouted || withered) save();
+  return { sprouted, withered };
+}
+
+/** 当前活着的芽（只读副本） */
+function sprouts() {
+  if (!world) load();
+  return (world.sprouts || []).map(s => ({ ...s }));
+}
+
+/** 附近的芽（叙事可见半径内）。now 用于剔除已枯的。 */
+function sproutsNear(x, y, radiusPx, now = Date.now()) {
+  const r = radiusPx != null ? radiusPx : (config.seed && config.seed.noticeRadiusPx) || 120;
+  const r2 = r * r;
+  return sprouts().filter(s => {
+    if (now >= (s.withersAt || 0)) return false;
+    const dx = s.x - x, dy = s.y - y;
+    return dx * dx + dy * dy <= r2;
+  });
+}
+
+/** 照料一株芽（浇水/培土）→ 延后枯死期。返回是否找得到这株芽。 */
+function tendSprout(id, now = Date.now()) {
+  if (!world) load();
+  const S = config.seed;
+  const s = (world.sprouts || []).find(v => v.id === id);
+  if (!s || now >= (s.withersAt || 0)) return { ok: false };
+  s.withersAt = now + (S.witherDays || 10) * DAY_MS + ((S.tendExtendDays || 7) * DAY_MS);
+  s.tendedAt = now;
+  save();
+  return { ok: true, withersAt: s.withersAt };
+}
+
+/** 世界上第一次出芽的时刻（编年史用；0=还没发生过） */
+function firstSproutAt() {
+  if (!world) load();
+  return world.firstSproutAt || 0;
+}
+
 // ============ 初始化 ============
 
 // 模块加载时立即读取（同步，确保服务启动时可用）
@@ -276,6 +390,13 @@ module.exports = {
   recordPlayerCount,
   netPlayerGrowth,
   peakPlayerGrowth,
+  // —— L1：籽与芽 ——
+  dropSeed,
+  tickSprouts,
+  sprouts,
+  sproutsNear,
+  tendSprout,
+  firstSproutAt,
   getMood,
   getStartleThreshold,
   onHuntSuccess,
