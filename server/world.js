@@ -5897,8 +5897,23 @@ function tickDecay(now = Date.now()) {
             if (d2 <= 500*500) { herdNear = true; break; }
           }
         }
+        // 衣物保暖度：查 inventory 里 gear（cloak / leggings），取 quality 映射（fine=100/fair=70/rough=30）
+        let clothesWarmth = 0;
+        if (p.inventory && Array.isArray(p.inventory.items)) {
+          for (const item of p.inventory.items) {
+            if (!item || item.type !== 'gear') continue;
+            const qm = item.quality === 'fine' ? 100 : item.quality === 'fair' ? 70 : 30;
+            if (qm > clothesWarmth) clothesWarmth = qm;
+          }
+        }
+        // 近火：用 smoke.nearby 查
+        const warmR = CONFIG.config.smoke.fireWarmRadiusPx || 80;
+        const fireNear = !!smoke.nearby(p.x, p.y, warmR, ['fire', 'house']);
+        // 环境温度：life.temperature（托管中会被 life 设为 55，和洞内温度一致）
+        const tempEnv = life.temperature ?? 55;
         return neuron.defaultPlayerSignals(p, {
           springDist, berryNear, herdNear, isNight: isNightNow, world: { state },
+          clothesWarmth, fireNear, tempEnv,
         });
       };
       const notices = neuron.tick(nowMs, deps, getFireSignals, getPlayerSignals);

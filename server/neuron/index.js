@@ -12,7 +12,7 @@
 const fs = require('fs');
 const path = require('path');
 const { dataRoot } = require('../_dataRoot');
-const { NeuronGraph, makeFireGuardNeuron, makeWaterSeekerNeuron, makeFoodGatherNeuron, makePlayerSleepNeuron } = require('./core');
+const { NeuronGraph, makeFireGuardNeuron, makeWaterSeekerNeuron, makeFoodGatherNeuron, makePlayerSleepNeuron, makePlayerWarmthNeuron, makePlayerHealthNeuron } = require('./core');
 const { DENDRITES, normalize } = require('./dendrites');
 const constraints = require('./constraints');
 
@@ -75,6 +75,12 @@ function ensurePlayerCareNeurons(playerId) {
   }
   if (!graph.get(`player_sleep_${playerId}`)) {
     graph.add(makePlayerSleepNeuron(`player_sleep_${playerId}`, playerId));
+  }
+  if (!graph.get(`player_warmth_${playerId}`)) {
+    graph.add(makePlayerWarmthNeuron(`player_warmth_${playerId}`, playerId));
+  }
+  if (!graph.get(`player_health_${playerId}`)) {
+    graph.add(makePlayerHealthNeuron(`player_health_${playerId}`, playerId));
   }
 }
 
@@ -175,6 +181,12 @@ function defaultPlayerSignals(player, opts = {}) {
   const springDist = opts.springDist ?? 500;   // 默认远
   const berryNear  = opts.berryNear  ? 100 : 0;
   const herdNear   = opts.herdNear   ? 100 : 0;
+  // 保暖/健康新增信号（world.js 传进来，自己算的话需要查 smoke/fire）
+  const tempEnv       = opts.tempEnv       ?? life.temperature ?? 55;
+  const fireNear      = opts.fireNear      ? 100 : 0;
+  const clothesWarmth = opts.clothesWarmth ?? 0;
+  const illness       = opts.illness       ? 100 : (life.illness ? 100 : 0);
+  const wounded       = opts.wounded       ? 100 : (life.wounded ? 100 : 0);
   return {
     [DENDRITES.THIRST]:       normalize(DENDRITES.THIRST,      life.thirst ?? 50),
     [DENDRITES.HUNGER]:       normalize(DENDRITES.HUNGER,       life.hunger ?? 50),
@@ -186,6 +198,13 @@ function defaultPlayerSignals(player, opts = {}) {
     [DENDRITES.SPRING_DIST]:  normalize(DENDRITES.SPRING_DIST,  springDist),
     [DENDRITES.BERRY_NEARBY]: berryNear,
     [DENDRITES.HERD_NEARBY]:  herdNear,
+    // —— player_warmth 用
+    [DENDRITES.TEMP_ENV]:     normalize(DENDRITES.TEMP_ENV, tempEnv),
+    [DENDRITES.FIRE_NEAR]:    fireNear,
+    [DENDRITES.CLOTHES_WARMTH]: clothesWarmth,
+    // —— player_health 用
+    [DENDRITES.ILLNESS]:      illness,
+    [DENDRITES.WOUNDED]:      wounded,
   };
 }
 

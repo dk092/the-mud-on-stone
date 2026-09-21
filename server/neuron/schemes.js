@@ -83,6 +83,53 @@ const SCHEMES = {
     cooldownMs: 900_000,      // 15 分钟冷却
     minIntervalMs: 900_000,   // 15 分钟
   },
+
+  // ============ player_warmth 保暖 ============
+  // 冷感累积 → 驱动正；保暖/在洞/近火 → 驱动负
+  // 典型：TEMP_ENV=30(冷), IN_SHELTER=0, FIRE_NEAR=0, CLOTHES_WARMTH=0, HOSTED=100
+  // drive = -0.5*30 + 0.4*0 + 0.4*0 + 0.3*0 + 0.2*100 = +5 → 温和驱动（托管角色会找火）
+  // 极端：TEMP_ENV=10(冻), IN_SHELTER=0, FIRE_NEAR=0, CLOTHES_WARMTH=0, HOSTED=0
+  // drive = -0.5*10 + 0 + 0 + 0 + 0 = +5 → 在线玩家自己能感觉冷
+  // 舒适：TEMP_ENV=50, IN_SHELTER=100, FIRE_NEAR=100, CLOTHES_WARMTH=70
+  // drive = -0.5*50 + 0.4*100 + 0.4*100 + 0.3*70 + 0.1*0 = -25+40+40+21 = +76 → 不对
+  //   修正：IN_SHELTER / FIRE_NEAR 是"已经有了保暖手段"，应该抑制驱动 → 权重改负
+  // drive = -0.5*50 + (-0.4)*100 + (-0.4)*100 + (-0.3)*70 + 0.1*0 = -25-40-40-21 = -126 → 正确（舒适→不触发）
+  player_warmth: {
+    weights: {
+      [DENDRITES.TEMP_ENV]:       -0.5,   // 环境温度越低 → 冷感越强 → 驱动越正（温度反向）
+      [DENDRITES.IN_SHELTER]:     -0.4,   // 在洞内=已经保暖 → 抑制驱动（反向）
+      [DENDRITES.FIRE_NEAR]:      -0.4,   // 近火=已经暖 → 抑制驱动
+      [DENDRITES.CLOTHES_WARMTH]: -0.3,   // 衣物越暖 → 抑制驱动
+      [DENDRITES.FATIGUE]:        +0.2,   // 累了对温度更敏感
+      [DENDRITES.HOSTED]:         +0.1,   // 托管中可以自动找火/进洞
+    },
+    threshold: 60,
+    decay: 0.008,         // 冷感比睡眠累积快（人在冷里熬不了几小时）
+    cooldownMs: 600_000,
+    minIntervalMs: 600_000,   // 10 分钟（温度变化比睡眠快）
+  },
+
+  // ============ player_health 健康 ============
+  // 健康是综合指标：饿+渴+病+伤 → 驱动正
+  // 典型：HEALTH=50, HUNGER=60, THIRST=70, ILLNESS=0, WOUNDED=0, IN_SHELTER=100
+  // drive = -0.4*50 + 0.2*60 + 0.2*70 + 0.3*0 + 0.3*0 + 0.3*100 = -20+12+14+0+0+30 = +36 → 温和
+  // 病重：HEALTH=20, HUNGER=80, THIRST=80, ILLNESS=100, WOUNDED=0, IN_SHELTER=0
+  // drive = -0.4*20 + 0.2*80 + 0.2*80 + 0.3*100 + 0.3*0 + 0.3*0 = -8+16+16+30+0+0 = +54 → 强驱动
+  player_health: {
+    weights: {
+      [DENDRITES.HEALTH]:     -0.4,    // 健康越低 → 驱动越正（反向权重）
+      [DENDRITES.HUNGER]:     +0.2,    // 饥饿伤健康
+      [DENDRITES.THIRST]:     +0.2,    // 口渴伤健康
+      [DENDRITES.ILLNESS]:    +0.3,    // 染病 → 强驱动
+      [DENDRITES.WOUNDED]:    +0.3,    // 濒死窗口 → 强驱动
+      [DENDRITES.IN_SHELTER]: +0.1,    // 在洞里+驱动（安全养伤）
+      [DENDRITES.HOSTED]:     +0.1,    // 托管中自动养伤
+    },
+    threshold: 65,
+    decay: 0.006,           // 健康恶化/恢复都是中等速度
+    cooldownMs: 900_000,      // 15 分钟冷却
+    minIntervalMs: 900_000,   // 15 分钟
+  },
 };
 
 module.exports = { SCHEMES };

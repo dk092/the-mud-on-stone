@@ -41,6 +41,8 @@ class Neuron {
     // tickDecay 每 60s 调一次 NeuronGraph.tick()，interval 不够就跳过
     this.minIntervalMs = cfg.minIntervalMs ?? 60_000;  // 默认 1 分钟
     this.lastStepAt = cfg.lastStepAt ?? null;
+    this.hibernated = cfg.hibernated ?? false;     // 休眠状态：膜电位低+信号低→进入
+    this.lastHibernateAt = cfg.lastHibernateAt ?? null;
     // 状态
     this.membrane = cfg.membrane ?? this.restPotential;
     this.lastFireAt = cfg.lastFireAt ?? null;
@@ -148,6 +150,8 @@ class Neuron {
       membrane: this.membrane,
       lastFireAt: this.lastFireAt,
       lastStepAt: this.lastStepAt,
+      hibernated: this.hibernated,
+      lastHibernateAt: this.lastHibernateAt,
       totalFired: this.totalFired,
     };
   }
@@ -196,8 +200,28 @@ class NeuronGraph {
       // B2 频率机制：每个 neuron 声明自己的最小 tick 间隔
       // 频率不够就跳过，给 decay 自己自然衰减（不会丢物理意义）
       if (neuron.shouldSkip(nowMs)) continue;
-      neuron.markStepped(nowMs);
       const signals = this._signals[neuron.id] || {};
+
+      // ⚡ 休眠优化（v0.7 P1）：膜电位低 + 所有信号低 → 进入休眠
+      // 休眠后跳过 step，仅让膜电位轻微衰减（0.98×），省 CPU
+      // 有信号 > 30 则唤醒（模拟"有人来了就醒"）
+      const vals = Object.values(signals);
+      const maxSignal = vals.length ? Math.max(...vals) : 0;
+      if (neuron.hibernated) {
+        if (maxSignal > 30) {
+          neuron.hibernated = false;     // 唤醒
+          neuron.markStepped(nowMs);
+        } else {
+          neuron.membrane *= 0.98;       // 休眠期轻微衰减
+          continue;                       // 跳过 step
+        }
+      } else if (neuron.membrane < 10 && maxSignal < 10) {
+        neuron.hibernated = true;        // 进入休眠
+        neuron.lastHibernateAt = nowMs;
+        // 继续下面 step 一次（把最后的物理量跑完）
+      }
+
+      neuron.markStepped(nowMs);
       neuron.step(dtSec, signals, opts);
       const fired = neuron.checkFire(nowMs);
       if (fired) {
@@ -277,6 +301,16 @@ function makePlayerSleepNeuron(neuronId, playerId) {
   return makeNeuronFromScheme('player_sleep', neuronId, { playerId });
 }
 
+/** 保暖神经元：绑定一个 player 实体 */
+function makePlayerWarmthNeuron(neuronId, playerId) {
+  return makeNeuronFromScheme('player_warmth', neuronId, { playerId });
+}
+
+/** 健康神经元：绑定一个 player 实体 */
+function makePlayerHealthNeuron(neuronId, playerId) {
+  return makeNeuronFromScheme('player_health', neuronId, { playerId });
+}
+
 // ======================================================================
 // 导出
 // ======================================================================
@@ -288,5 +322,7 @@ module.exports = {
   makeWaterSeekerNeuron,
   makeFoodGatherNeuron,
   makePlayerSleepNeuron,
+  makePlayerWarmthNeuron,
+  makePlayerHealthNeuron,
   makeNeuronFromScheme,
 };

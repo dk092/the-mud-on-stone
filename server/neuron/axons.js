@@ -20,6 +20,12 @@ const AXONS = {
 
   // —— 睡眠（kind: player_sleep）
   SLEEP_GO:           'sleep_go',           // 应该进洞睡了
+
+  // —— 保暖（kind: player_warmth）
+  WARMTH_SEEK_GO:     'warmth_seek_go',     // 冷了，该找火/进洞/穿衣服
+
+  // —— 健康（kind: player_health）
+  HEALTH_SEEK_GO:     'health_seek_go',     // 伤了/病了，该养了
 };
 
 const KIND_TO_AXONS = {
@@ -27,6 +33,8 @@ const KIND_TO_AXONS = {
   water_seeker:   [AXONS.WATER_SEEK_GO],
   food_gather:    [AXONS.FOOD_GATHER_GO],
   player_sleep:   [AXONS.SLEEP_GO],
+  player_warmth:  [AXONS.WARMTH_SEEK_GO],
+  player_health:  [AXONS.HEALTH_SEEK_GO],
 };
 
 function pickFor(kind, strength) {

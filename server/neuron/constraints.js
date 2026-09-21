@@ -77,16 +77,11 @@ function handle(axon, neuron, ctx) {
     }
 
     // ============ 玩家行为（P1 阶段实现） ============
-    case AXONS.PLAYER_SLEEP_NEAR:
-    case AXONS.PLAYER_COLD:
-    case AXONS.PLAYER_FATIGUED: {
-      return { ok: false, reason: 'player_care 神经元尚未接入（P1）' };
-    }
-
-    // —— v0.7 P0 新增：玩家照料三个神经元
     case AXONS.WATER_SEEK_GO:
     case AXONS.FOOD_GATHER_GO:
-    case AXONS.SLEEP_GO: {
+    case AXONS.SLEEP_GO:
+    case AXONS.WARMTH_SEEK_GO:
+    case AXONS.HEALTH_SEEK_GO: {
       const handler = PLAYER_CARE_HANDLERS[axon];
       return handler ? handler(neuron, ctx) : { ok: false, reason: `无 handler for ${axon}` };
     }
@@ -153,6 +148,26 @@ const PLAYER_CARE_HANDLERS = {
     return {
       ok: true, action: null,
       notice: `托管的 ${player.name} 摸回洞内角落，蜷起身子，没一会儿就打起了鼾。`,
+    };
+  },
+
+  [AXONS.WARMTH_SEEK_GO]: (neuron, ctx) => {
+    const player = getHostedPlayer(neuron, ctx);
+    if (!player) return { ok: true, notice: '族人冷了，得先托管上才好安排。' };
+    if (ctx.hostingPolicy === 'harsh') return { ok: true, notice: `${player.name} 缩了缩脖子，得自己找火烤。` };
+    return {
+      ok: true, action: null,
+      notice: `托管的 ${player.name} 往火塘挪了挪，把漏风的斗篷裹紧了些。`,
+    };
+  },
+
+  [AXONS.HEALTH_SEEK_GO]: (neuron, ctx) => {
+    const player = getHostedPlayer(neuron, ctx);
+    if (!player) return { ok: true, notice: '族人状态不好，得先托管上才好安排。' };
+    if (ctx.hostingPolicy === 'harsh') return { ok: true, notice: `${player.name} 扶着额头喘了口气，得自己撑住。` };
+    return {
+      ok: true, action: null,
+      notice: `托管的 ${player.name} 摸回洞内，靠着墙歇了半晌，才觉得呼吸平顺了些。`,
     };
   },
 };

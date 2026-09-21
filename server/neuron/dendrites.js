@@ -32,6 +32,9 @@ const DENDRITES = {
   SPRING_DIST:      'spring_dist',       // 最近泉眼的接近程度（0=远, 100=在脚下）
   BERRY_NEARBY:     'berry_nearby',      // 300px 内是否有野果树（0/100）
   HERD_NEARBY:      'herd_nearby',       // 500px 内是否有兽群（0/100）
+  CLOTHES_WARMTH:   'clothes_warmth',    // 衣物保暖度（0=无, 30=poor, 70=fair, 100=fine）
+  ILLNESS:          'illness',           // 是否染病（0/100）
+  WOUNDED:          'wounded',           // 是否濒死窗口（0/100）
 };
 
 // ======================================================================
@@ -94,6 +97,8 @@ function normalize(key, raw, ctx = {}) {
     case DENDRITES.WILD_ANIMAL_NEAR:
     case DENDRITES.BERRY_NEARBY:
     case DENDRITES.HERD_NEARBY:
+    case DENDRITES.ILLNESS:
+    case DENDRITES.WOUNDED:
       return raw ? 100 : 0;
     case DENDRITES.SPRING_DIST: {
       // 距离越近值越大。dist = 500 → 0, dist = 0 → 100
