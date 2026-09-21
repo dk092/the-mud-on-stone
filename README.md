@@ -97,6 +97,27 @@
 | 猛犸危险记忆 | ✅ 已实现（v0.6.3） | 落坑记险 → 绕行避让 → 拒绝前进驻足 → 反复损失后**弃水换道**；鹿七日即忘，老象死亡时丢失最旧记忆——**知识随个体消亡，不跨代** |
 | 营地防御 | ✅ 已实现（v0.6.3） | `搬石头 / 堆枝堵洞 / 掩埋尸体 / 查看洞口`（`server/defense.js`）：洞口工事降低夜袭概率，**掩埋尸体除味**；夜袭**在线**→文字决断三选一（威慑 / 添加枯枝 / 躲避），**离线**→直接结算、掉粮但**非致死**；一夜至多一回（冷却 20h） |
 | 全链路模拟脚本 | ✅ 已实现（v0.6.3） | `tools/playthrough_1h.js`：虚拟时钟 + 沙箱数据目录，在线 1 小时操作 → 托管续作 → 双档汇报；另有 `simulate_winter_hunt.js`（冬季围猎） |
+| **P1 Level A：猛犸性别 + K-选择恢复曲线 + 三种猎杀模式** | ✅ 已实现（v0.7.0 · 2026-09-21） | `server/fauna.js`：ages 扁平→嵌套 `{female:{...}, male:{...}}`；`AGE_SEX_RATIO`（calf 50/50、adult 60%♀）；`breedersOf()` 只数雌性青年+成年；`onHerdLoss({mode:'trap'|'primitive'|'target'})` 三种猎杀模式；K-选择恢复曲线：`popDensity<0.2` 繁殖压到 10%、`popDensity<0.1` 连续 3 月→`irrecoverable=true`；失去母象哺育→幼崽饿毙 25%/月。验证：`server/_verify/_verify_fauna_extinction.js`（10 断言全绿）。commit `c292da9` |
+| P1 Level B：栖息地收缩 → K 值动态 + 外来象群刷新 | ⏳ 待开发 | `ecology.js` 加 `grasslandRatio` 动态曲线（0→0.9→0.7→0.4→0.2→0.1）；`fauna.HERD_CAPACITY` 不再固定 12；当 `netPlayerGrowth < peak × 0.5`（净流入进低谷）→ **停止刷新外来象群**（D2/D4 定版）。预计 2 天 |
+| P1 Level C：全局压力 + 灭绝归因 + 新增 dendrite | ⏳ 待开发 | `fauna.state.global` 汇总全部猛犸群 + 累计 `pressure.human / pressure.climate`；tickLifecycle 逐月累计；灭绝时归因 `{human:45%, climate:55%}`；新增 neuron dendrite：`MAMMOTH_DENSITY / HUMAN_IMPACT / CLIMATE_IMPACT`；新增 `hunter_pressure` neuron（猛犸密度下降时 firing → notice）。接口：`fauna.exportForOffline()` 只读导出（线下运营活动素材）。预计 2 天 |
+| A3 正面捕猎成年雄象 command 层接入 | ⏳ 待开发 | `server/commands/hunt.js` 接 `onHerdLoss({mode:'target', band:'adult', sex:'male'})`；伤亡风险（成年雄象战斗力强、需要 8-12 人协作、可能反杀）；协作门槛；叙事文案（玩家自选 vs 托管 primitive vs 陷阱随机三种不同体验）。依赖 Level A 已落地 |
+| G1 需求仲裁层 TRIBE_ORDER_BIAS 接口 | ⏳ 预留（等 L3 社会层） | `arbiter.js` 的 `priorityBias(kind, signals)` 加 `tribeOrder` 加权；L3 部落决策引擎未来推 `tribeOrder = { player_hunt: 0.3 }` → 自动影响 neuron firing 顺序。当前先留接口 |
+| L1/L2 完备化：新增 dendrite + 种群压力 neuron | ⏳ 待开发 | dendrite：`FIRST_SEED_TRY`（berry 偶然发芽 → 农耕起源触发点）/ `POPULATION_PRESSURE`（全局狩猎强度）/ `SEASONAL_SHIFT`（季节突变）；neuron：`seed_curious`（有 sprout 时 firing → 部落有人开始"试试能不能种"） |
+| L3 社会层：部落级决策引擎 | ⏳ 暂缓（等 L2 补满、玩家跑 3-6 月真实数据） | 部落集体行为决策（不是 neuron、不是 LLM）；线下组织→线上协同的技术载体；`TRIBE_ORDER_BIAS` 的生产者 |
+| L4 抽象层：历法祭司 + 百家齐放 | ⏳ 暂缓（等 L3 成熟） | 玩家集体涌现（不是服务器内置）；伏羲结绳→农历、周文王演易→政治理论；L4 信号必须经 L2 转导才能落 L1 |
+| 线下运营模块：`exportForOffline` + 活动素材接口 | ⏳ Level C 同步做 | 见 `docs/00-服务器史诗/线下运营与社会历史意义-2026-09-21.md` §七 |
+
+### 开发文档索引（v0.7 体系）
+
+| 文档 | 回答什么 | 位置 |
+|---|---|---|
+| **地球四层世界架构** | 世界有几层真实？（L1物理→L2生物→L3社会→L4抽象） | `docs/03-神经中间件/地球四层世界架构-2026-09-21.md` |
+| **架构蓝图** | 代码怎么跑？（五层控制模型） | `docs/03-神经中间件/架构蓝图.md` |
+| **需求-响应回路补全** | 神经元怎么驱动行为？（六环回路 + G1 仲裁层） | `docs/03-神经中间件/需求-响应回路补全-2026-09-21.md` |
+| **P1 猛犸灭绝阈值考古与游戏抽象** | 猛犸灭绝怎么在游戏里发生？（考古→代码映射） | `docs/03-神经中间件/P1-猛犸灭绝阈值考古与游戏抽象-2026-09-21.md` |
+| **史诗路线图** | 世界最终走向哪里？（6 幕 + 2-3 自然年） | `docs/00-服务器史诗/旧石器到农耕历史对照与史诗路线图-2026-09-21.md` |
+| **线下运营与社会历史意义** | 线上-线下怎么联动？活动清单 + 当代关联 | `docs/00-服务器史诗/线下运营与社会历史意义-2026-09-21.md` |
+| **玩家需求三层九条** | 玩家想要什么？（即时/中期/长期 + 历史使命层） | `docs/02-玩法设计/玩家需求三层九条-2026-09-21.md` |
 
 ---
 
