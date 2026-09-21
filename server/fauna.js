@@ -932,7 +932,7 @@ function makeMigrationHerd(x, y, count, name, now) {
  * 返回 { spawned, skipped }。
  */
 function spawnMigrationHerds(now = Date.now()) {
-  const cfg = (config.extinction && config.extinction.migration) || {};
+  const cfg = (CONFIG.extinction && CONFIG.extinction.migration) || {};
   if (cfg.enabled === false) return { spawned: 0, skipped: 'disabled' };
 
   // D4 门控：净流入低于峰值一半 → 停止刷新外来象群
@@ -1130,7 +1130,7 @@ function tick(now = Date.now(), onlinePlayers = []) {
     }
   }
   // —— 外来迁徙象群刷新（Level B-2：每 intervalMin 评估一次，30 分钟节流）——
-  const migCfg = (config.extinction && config.extinction.migration) || {};
+  const migCfg = (CONFIG.extinction && CONFIG.extinction.migration) || {};
   if (migCfg.enabled !== false) {
     const migInt = ((migCfg.intervalMin != null) ? migCfg.intervalMin : 30) * 60000;
     if (now - (state.lastMigrationAt || 0) >= migInt) {
