@@ -74,7 +74,34 @@ function saveEntry(entry) {
   );
 }
 
-// 启动恢复：扫描 chronicles 目录
+// ============ 世界事件编年史（Level D-1）============
+/** 写入一条**世界事件**编年史条目——不走狩猎复盘流水线、没有四格漫画。
+ *  用于：猛犸灭绝、种群密度阈值突破、气候大事件等。
+ *  @param {object} opts
+ *  @param {string} opts.type  事件类型（如 'mammoth_extinct' / 'density_threshold' / 'climate_shift'）
+ *  @param {string} opts.text  叙事文案（无数值化铁律，文案里不能有数字）
+ *  @param {number} opts.ts    事件发生时间戳（ms）
+ *  @param {object} [opts.meta]  线下运营用的 metadata（如 { attribution: {human:45, climate:55} }）
+ *  @returns {string} entry.id
+ */
+function recordWorldEvent({ type, text, ts, meta }) {
+  const entry = {
+    id: `world_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    kind: 'world_event',
+    type: type || 'generic',
+    text: text || '(无描述)',
+    ts: ts || Date.now(),
+    meta: meta || null,
+    createdAt: Date.now(),
+  };
+  chronicles.set(entry.id, entry);
+  saveEntry(entry);
+  emitUpdate(entry);
+  console.log(`[chronicle] 世界事件已归档：${type} — ${text.slice(0, 40)}${text.length > 40 ? '…' : ''}`);
+  return entry.id;
+}
+
+// ============ 启动恢复 ============
 function restoreAll() {
   ensureDirs();
   const files = fs.readdirSync(CHRONICLES_DIR).filter(f => f.endsWith('.json') && f !== 'meta.json');
@@ -257,5 +284,7 @@ module.exports = {
   logFailedHunt,
   listEntries,
   getEntry,
+  // —— Level D-1：世界事件编年史 ——
+  recordWorldEvent,
   IMAGES_DIR
 };

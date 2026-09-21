@@ -16,6 +16,9 @@ const ecology = require('./ecology');
 const explore = require('./explore');
 const CONFIG = require('./config');   // 运营调控（围猎人数曲线等）
 const { dataRoot } = require('./_dataRoot');
+// Level D-1: 编年史集成（ai.js 不可用时降级为 null）
+let chronicle = null;
+try { chronicle = require('./chronicle'); } catch (e) { /* chronicle 依赖 ai.js，ai 不可用时跳过 */ }
 
 // ============ 常量 ============
 const WORLD_DIR = path.join(dataRoot(), 'world');
@@ -121,6 +124,10 @@ const state = {
     extinctAt: 0,              // 最后一个象群灭绝时间戳（全部猛犸 gone）
     extinctAttribution: null,  // { human: 45, climate: 55 } 百分比（只在全灭时生成）
     totalMammothEver: 0,       // 历史上猛犸总量峰值（用来算归因的分母）
+    // —— Level D-3: L3 部落集体决策钩子（L3 上线后由部落决策引擎写入）——
+    // 默认 null → 不影响。写入 { huntBoost: 0.3 } 表示部落集体决定"今年停猎猛犸"→ 狩猎压力只计入 30%
+    // 不持久化（部落政策是临时性的，重启后清零，运营/L3 引擎会重新设置）
+    tribePolicy: null,
   },
 };
 
@@ -708,6 +715,20 @@ function recordExtinction(h) {
       ts: Date.now(),
       attribution: state.global.extinctAttribution,  // 挂 metadata，但 notice 文案无数字
     });
+
+    // —— Level D-1: 编年史归档 ——
+    if (chronicle && typeof chronicle.recordWorldEvent === 'function') {
+      try {
+        chronicle.recordWorldEvent({
+          type: 'mammoth_extinct',
+          text: `最后一群猛犸也消失了。它们的骨头散在草场上，${humanVerdict}。`,
+          ts: state.global.extinctAt,
+          meta: { attribution: state.global.extinctAttribution },
+        });
+      } catch (err) {
+        console.warn(`[fauna] chronicle 归档失败：${err.message}`);
+      }
+    }
   }
 }
 
@@ -950,11 +971,13 @@ function onHerdLoss(herdId, n = 1, opts = {}) {
   h.status = deriveStatus(h);
   if (h.status === 'gone' && prev !== 'gone') { h.goneAt = Date.now(); recordExtinction(h); }
 
-  // —— P1 Level C：累加全局人类狩猎压力 ——
+  // —— P1 Level C + D-3：累加全局人类狩猎压力（乘部落政策系数）——
   // mode 权重：target=1.5（正面猎成年雄象，杀得最狠）/ primitive=1.2（托管原始人好猎小象，破坏繁殖层）/ trap=1.0（默认）
+  // D-3 tribePolicy.huntBoost：部落集体决定"今年停猎"→ 狩猎压力只计入 30%。默认 null → 1.0（不影响）
   if (killed > 0) {
     const modeWeight = mode === 'target' ? 1.5 : mode === 'primitive' ? 1.2 : 1.0;
-    state.global.pressure.human += killed * modeWeight;
+    const tribeBoost = state.global.tribePolicy?.huntBoost ?? 1.0;
+    state.global.pressure.human += killed * modeWeight * tribeBoost;
   }
 
   save();
@@ -2230,6 +2253,8 @@ module.exports = {
   HERD_STRESSED,
   // —— P1 Level C：线下运营只读导出接口 ——
   exportForOffline,
+  // —— Level D-3：L3 部落集体决策钩子 ——
+  setTribePolicy,
 };
 
 /** P1 Level C：给线下运营活动用的**只读导出**（绝不反写服务器）
@@ -2238,16 +2263,20 @@ module.exports = {
  *  见 docs/00-服务器史诗/线下运营与社会历史意义-2026-09-21.md §七 */
 function exportForOffline(opts = {}) {
   const nowMs = opts.nowMs || Date.now();
-  const herdsAlive = state.herds.filter(h => h.status !== 'gone');
-  const totalMammoth = herdsAlive.reduce((s, h) => s + h.count, 0);
+  // 只统计 mammoth 群（deer 鹿群不算猛犸灭绝叙事的一部分）
+  const mammothsAlive = state.herds.filter(h => h.kind === 'mammoth' && h.status !== 'gone');
+  const totalMammoth = mammothsAlive.reduce((s, h) => s + h.count, 0);
   let totalCapacity = 0;
   try {
-    totalCapacity = state.herds.reduce((s, h) => s + (effectiveCapacity('mammoth', nowMs) || h.capacity || 12), 0);
+    // 只算 mammoth 群的承载量
+    totalCapacity = state.herds
+      .filter(h => h.kind === 'mammoth')
+      .reduce((s, h) => s + (effectiveCapacity('mammoth', nowMs) || h.capacity || 12), 0);
   } catch (e) { /* ecology 未 init 时 fallback */ }
   const popDensity = totalCapacity > 0 ? totalMammoth / totalCapacity : 1;
 
-  // 只导出"摘要"，不导完整 ages 明细（防止线下运营手改）
-  const herdSnapshots = herdsAlive.map(h => ({
+  // 只导出 mammoth 群的"摘要"，不导完整 ages 明细（防止线下运营手改）
+  const herdSnapshots = mammothsAlive.map(h => ({
     name: h.name,
     count: h.count,
     status: h.status,
@@ -2264,7 +2293,7 @@ function exportForOffline(opts = {}) {
     exportedAt: nowMs,
     summary: {
       totalMammothAlive: totalMammoth,
-      totalHerdsAlive: herdsAlive.length,
+      totalHerdsAlive: mammothsAlive.length,
       totalHerdsEver: state.herds.length,
       popDensity: Math.round(popDensity * 100),  // 整数百分比（无数值化——运营自己用，不给玩家）
       // 全局压力（累计值，不是百分比）
@@ -2280,3 +2309,27 @@ function exportForOffline(opts = {}) {
   };
 }
 
+
+// ============ Level D-3: L3 部落集体决策钩子 ============
+/** 设置部落集体狩猎政策（L3 部落决策引擎/线下运营工具调用）。
+ *  @param {object|null} policy
+ *  @param {number} [policy.huntBoost=1.0]  狩猎压力系数：0.0=完全不计入 / 0.3=只计30% / 1.0=正常
+ *                                           例：部落协商"今年停猎猛犸"→ { huntBoost: 0.3 }
+ *  不传 / null → 恢复默认（不影响）
+ *  注意：这个政策**不持久化**——L3/运营重启后需要重新设置。
+ *  为什么：部落政策是临时性的（"今年停猎"只停一年），不应该永久挂在 .data 里。
+ */
+function setTribePolicy(policy) {
+  if (policy == null) {
+    state.global.tribePolicy = null;
+    console.log('[fauna] 部落政策已重置');
+  } else {
+    // 只白名单允许的字段，防止运营/L3 引擎误写其他东西
+    const clean = {};
+    if (typeof policy.huntBoost === 'number' && policy.huntBoost >= 0 && policy.huntBoost <= 2) {
+      clean.huntBoost = policy.huntBoost;
+    }
+    state.global.tribePolicy = Object.keys(clean).length > 0 ? clean : null;
+    console.log('[fauna] 部落政策已设置: ' + JSON.stringify(state.global.tribePolicy));
+  }
+}

@@ -405,6 +405,25 @@ setInterval(() => {
         // 处理不及时 = 资源纯浪费（全服可见的社会后果：不点名，但人人知道某处糟蹋了一头巨兽）
         io.emit('world:notice', { type: 'carcass_frozen_waste', ts: Date.now(),
           text: `【荒原】彻骨的冷把${ev.desc || '一具尸体'}整具冻成了铁块——石刀砍不进去，剩下的肉再没能割下来，白白废在了原地。` });
+      } else if (ev.kind === 'neuron_notice') {
+        // Level D-2: 神经元 notice 正确分发
+        const noticeObj = { type: `neuron_${ev.neuronKind || 'generic'}`, ts: Date.now(), text: ev.notice };
+        if (ev.global) {
+          // hunter_pressure 全局 neuron → 广播给全体在线玩家
+          io.emit('world:notice', noticeObj);
+        } else if (ev.shelterId) {
+          // camp_defense / fire_guard / player_care → 定向发给该洞玩家
+          const shelter = world.getShelter(ev.shelterId);
+          if (shelter) {
+            for (const pid of shelter.occupants) {
+              const sock = world.state.players.get(pid)?.socket;
+              if (sock) sock.emit('world:notice', noticeObj);
+            }
+          }
+        } else {
+          // 兜底：不知道发给谁 → 广播（旧逻辑兼容）
+          io.emit('world:notice', noticeObj);
+        }
       } else if (ev.notice) {
         // 火塘烧尽 / 熏制点出批（smoke.noticeFor 已备好文案）
         io.emit('world:notice', ev.notice);

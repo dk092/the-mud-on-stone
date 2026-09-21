@@ -6115,7 +6115,8 @@ function tickDecay(now = Date.now()) {
       };
       const notices = neuron.tick(nowMs, deps, getFireSignals, getPlayerSignals, getCampSignals);
       for (const nt of notices) {
-        events.push({ kind: 'neuron_notice', level: nt.level, shelterId: nt.shelterId, fireId: nt.fireId, notice: nt.text, axon: nt.axon, neuronKind: nt.neuronKind });
+        // Level D-2: 保留 global 标记——hunter_pressure 全局 neuron firing → 广播给全体在线玩家
+        events.push({ kind: 'neuron_notice', level: nt.level, shelterId: nt.shelterId, fireId: nt.fireId, notice: nt.text, axon: nt.axon, neuronKind: nt.neuronKind, global: !!nt.global });
       }
     } catch (e) { console.error('[world] neuron tick 失败：', e.message); }
   } catch (e) { console.error('[world] smoke tick 失败：', e.message); }
