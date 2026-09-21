@@ -160,19 +160,25 @@ io.on('connection', (socket) => {
       const p = world.state.players.get(result.player.id);
       p.tutorial = tutorial.initTutorial();
       world.savePlayer(p);
+      const curStep = tutorial.getCurrentStep(p.tutorial);
       socket.emit('tutorial:update', {
         finished: false,
-        currentStep: tutorial.getCurrentStep(p.tutorial),
+        currentStep: curStep ? { id: curStep.id, step: curStep.step, title: curStep.title, hint: curStep.hint } : null,
         rewardText: '',
-        completedSteps: p.tutorial.completedSteps
+        completedSteps: p.tutorial.completedSteps,
+        totalSteps: tutorial.TUTORIAL_STEPS.length,
+        allSteps: tutorial.getAllSteps(),
       });
     } else if (result.player.tutorial && !result.player.tutorial.finished) {
       // 老玩家回归且引导未完成：继续显示
+      const curStep = tutorial.getCurrentStep(result.player.tutorial);
       socket.emit('tutorial:update', {
         finished: false,
-        currentStep: tutorial.getCurrentStep(result.player.tutorial),
+        currentStep: curStep ? { id: curStep.id, step: curStep.step, title: curStep.title, hint: curStep.hint } : null,
         rewardText: '',
-        completedSteps: result.player.tutorial.completedSteps
+        completedSteps: result.player.tutorial.completedSteps,
+        totalSteps: tutorial.TUTORIAL_STEPS.length,
+        allSteps: tutorial.getAllSteps(),
       });
     }
     // 推送角色信息（含持久化 id，客户端存 localStorage）
@@ -208,12 +214,16 @@ io.on('connection', (socket) => {
       const tutResult = tutorial.onCommand(player.tutorial, text);
       if (tutResult.advanced) {
         world.savePlayer(player);
-        // 推送更新
+        const nextStep = tutResult.step
+          ? { id: tutResult.step.id, step: tutResult.step.step, title: tutResult.step.title, hint: tutResult.step.hint }
+          : null;
         socket.emit('tutorial:update', {
           finished: tutResult.completed,
-          currentStep: tutResult.step,
+          currentStep: nextStep,
           rewardText: tutResult.rewardText,
-          completedSteps: player.tutorial.completedSteps
+          completedSteps: player.tutorial.completedSteps,
+          totalSteps: tutorial.TUTORIAL_STEPS.length,
+          allSteps: tutorial.getAllSteps(),
         });
       }
     }
@@ -411,8 +421,26 @@ setInterval(() => {
         if (ev.global) {
           // hunter_pressure 全局 neuron → 广播给全体在线玩家
           io.emit('world:notice', noticeObj);
+        } else if (ev.playerId) {
+          // v2 玩家级神经元（water_seeker / food_gather / warmth / sleep / health / trap_setter / meat_process）→ 定向发给该玩家
+          const sock = world.state.players.get(ev.playerId)?.socket;
+          if (sock) {
+            sock.emit('world:notice', noticeObj);
+            // v2 教程集成：如果有 tutorial 信息，同步给前端
+            if (ev.tutorial) {
+              sock.emit('tutorial:neuron_hint', ev.tutorial);
+              sock.emit('tutorial:update', {
+                ...ev.tutorial.tutorialState,
+                step: ev.tutorial.completedStep ? null : {
+                  id: ev.tutorial.stepId,
+                  hint: ev.tutorial.hintText,
+                },
+                rewardText: ev.tutorial.rewardText,
+              });
+            }
+          }
         } else if (ev.shelterId) {
-          // camp_defense / fire_guard / player_care → 定向发给该洞玩家
+          // camp_defense / fire_guard → 定向发给该洞玩家
           const shelter = world.getShelter(ev.shelterId);
           if (shelter) {
             for (const pid of shelter.occupants) {

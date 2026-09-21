@@ -1,4 +1,4 @@
-﻿// app.js - 石上泥痕 客户端（纯文字 MUD + 经验地图）
+// app.js - 石上泥痕 客户端（纯文字 MUD + 经验地图）
 // 一切交互通过文字指令；Canvas 仅显示玩家自己记录过的地标，未探索皆为黑暗
 
 let socket = null;
@@ -805,45 +805,31 @@ function connect() {
     if (briefing.life) updateLife(briefing.life);
   });
 
-  // 新手引导更新
+  // 新手引导更新（v2：6 步动态进度条）
   socket.on('tutorial:update', (tut) => {
     if (!tut) return;
+    const totalSteps = tut.totalSteps || tut.allSteps?.length || 6;
+    removeOldTutorialCard();  // 清掉上一张 card（每次 update 换新）
     if (tut.finished) {
-      // 全部完成：显示完成卡片，3 秒后自动淡出
+      // 全部完成：最后一张完成卡片，5 秒后淡出
       termAdd(`
-        <div class="tutorial-card" id="tutorial-card">
+        <div class="tutorial-card tutorial-finish-card" id="tutorial-card">
           <div class="tutorial-header">
             <span class="tutorial-title">引导完成</span>
-            <span class="tutorial-step-indicator">3 / 3</span>
+            <span class="tutorial-step-indicator">${totalSteps} / ${totalSteps}</span>
           </div>
-          <div class="tutorial-finish">${esc(tut.rewardText || '你已经掌握了在荒原上生存的入门之法。')}</div>
-          <div class="tutorial-progress">
-            <span class="tutorial-dot done"></span>
-            <span class="tutorial-dot done"></span>
-            <span class="tutorial-dot done"></span>
-          </div>
+          <div class="tutorial-finish">${esc(tut.rewardText || '你已经掌握了在荒原上生存的全部入门之法。')}</div>
+          ${renderProgressDots(tut.completedSteps || [], totalSteps, null)}
         </div>`, 'tutorial');
-      // 3 秒后淡出
       setTimeout(() => {
         const card = document.getElementById('tutorial-card');
-        if (card) {
-          card.style.transition = 'opacity 0.8s';
-          card.style.opacity = '0';
-          setTimeout(() => { if (card.parentNode) card.parentNode.removeChild(card); }, 800);
-        }
+        fadeOutTutorialCard(card);
       }, 5000);
       return;
     }
     // 当前步骤
     const step = tut.currentStep;
-    if (!step) return;
-    const totalSteps = 3;
-    const dots = [];
-    for (let i = 1; i <= totalSteps; i++) {
-      const isDone = (tut.completedSteps || []).length >= i;
-      const isCurrent = step.step === i;
-      dots.push(`<span class="tutorial-dot ${isDone ? 'done' : ''} ${isCurrent ? 'current' : ''}"></span>`);
-    }
+    if (!step) return;  // 神经元辅助触发完成 step 时 currentStep=null（已推进）
     const rewardHtml = tut.rewardText
       ? `<div class="tutorial-reward">✓ ${esc(tut.rewardText)}</div>` : '';
     termAdd(`
@@ -854,9 +840,49 @@ function connect() {
         </div>
         <div class="tutorial-hint">${esc(step.hint)}</div>
         ${rewardHtml}
-        <div class="tutorial-progress">${dots.join('')}</div>
+        ${renderProgressDots(tut.completedSteps || [], totalSteps, step.step)}
       </div>`, 'tutorial');
   });
+
+  // v2 神经元辅助触发提示（气泡形式，比 card 轻量）
+  socket.on('tutorial:neuron_hint', (tut) => {
+    if (!tut || !tut.hintText) return;
+    removeOldTutorialCard();  // 神经元 hint 覆盖硬引导 card
+    const stepId = tut.stepId || '';
+    const hintEscaped = esc(tut.hintText);
+    termAdd(`
+      <div class="tutorial-bubble" id="tutorial-bubble" data-step="${stepId}">
+        <span class="tutorial-bubble-icon">💡</span>
+        <div class="tutorial-bubble-body">${hintEscaped}</div>
+      </div>`, 'tutorial_bubble');
+    // 10 秒后自动淡出（不阻塞玩家）
+    setTimeout(() => {
+      const bub = document.getElementById('tutorial-bubble');
+      if (bub) fadeOutTutorialCard(bub);
+    }, 10000);
+  });
+
+  // ============ tutorial DOM 辅助函数 ============
+  function removeOldTutorialCard() {
+    document.querySelectorAll('#tutorial-card, #tutorial-bubble').forEach(el => {
+      if (el.parentNode) el.parentNode.removeChild(el);
+    });
+  }
+  function fadeOutTutorialCard(el) {
+    if (!el) return;
+    el.style.transition = 'opacity 0.8s';
+    el.style.opacity = '0';
+    setTimeout(() => { if (el.parentNode) el.parentNode.removeChild(el); }, 800);
+  }
+  function renderProgressDots(completedSteps, totalSteps, currentStepNum) {
+    const dots = [];
+    for (let i = 1; i <= totalSteps; i++) {
+      const isDone = completedSteps.length >= i;
+      const isCurrent = currentStepNum === i;
+      dots.push(`<span class="tutorial-dot ${isDone ? 'done' : ''} ${isCurrent ? 'current' : ''}"></span>`);
+    }
+    return `<div class="tutorial-progress">${dots.join('')}</div>`;
+  }
 
   // 长眠（在线角色死亡广播）
   socket.on('life:death', ({ name, cause, text }) => {

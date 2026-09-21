@@ -238,7 +238,8 @@ function tick(nowMs, deps, getFireSignals, getPlayerSignals, getCampSignals) {
         text: result.notice,
         ts: nowMs,
         neuronKind: e.neuronKind,
-        shelterId: e.shelterId || e.neuronId.replace('camp_def_', ''),
+        shelterId: e.shelterId || e.neuronId?.replace('camp_def_', ''),
+        playerId: e.playerId || null,   // 玩家级神经元带 playerId（定向分发用）
       });
     }
   }

@@ -6116,7 +6116,38 @@ function tickDecay(now = Date.now()) {
       const notices = neuron.tick(nowMs, deps, getFireSignals, getPlayerSignals, getCampSignals);
       for (const nt of notices) {
         // Level D-2: 保留 global 标记——hunter_pressure 全局 neuron firing → 广播给全体在线玩家
-        events.push({ kind: 'neuron_notice', level: nt.level, shelterId: nt.shelterId, fireId: nt.fireId, notice: nt.text, axon: nt.axon, neuronKind: nt.neuronKind, global: !!nt.global });
+        const ev = {
+          kind: 'neuron_notice',
+          level: nt.level,
+          shelterId: nt.shelterId,
+          fireId: nt.fireId,
+          notice: nt.text,
+          axon: nt.axon,
+          neuronKind: nt.neuronKind,
+          global: !!nt.global,
+          playerId: nt.playerId || null,  // 透传玩家级神经元的 playerId
+        };
+        // v2 教程集成：玩家级 neuron firing → 查该玩家 tutorial 状态
+        if (nt.playerId && !nt.global) {
+          const p = state.players.get(nt.playerId);
+          if (p && p.tutorial && !p.tutorial.finished) {
+            const tutResult = tutorial.onNeuronFiring(p.tutorial, nt.neuronKind);
+            if (tutResult.hintText || tutResult.completedStep) {
+              ev.tutorial = {
+                hintText: tutResult.hintText || null,
+                stepId: tutResult.stepId || null,
+                completedStep: tutResult.completedStep || false,
+                rewardText: tutResult.rewardText || null,
+                tutorialState: {  // 让前端同步 tutorial 完整状态
+                  currentStep: p.tutorial.currentStep,
+                  completedSteps: [...p.tutorial.completedSteps],
+                  finished: p.tutorial.finished,
+                }
+              };
+            }
+          }
+        }
+        events.push(ev);
       }
     } catch (e) { console.error('[world] neuron tick 失败：', e.message); }
   } catch (e) { console.error('[world] smoke tick 失败：', e.message); }

@@ -280,3 +280,5 @@ const SCHEMES = {
     scope: 'camp',
   },
 };
+
+module.exports = { SCHEMES };
