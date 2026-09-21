@@ -1,0 +1,106 @@
+'use strict';
+// ======================================================================
+// 树突键 & 规范化函数
+// ----------------------------------------------------------------------
+// 所有神经元的输入都必须先"归一化到 [0,100]"——这样权重才有可比性，
+// 权重数值才能"调参"而不是每次改公式。
+// ======================================================================
+
+const DENDRITES = {
+  // —— 篝火相关（单位时间实体）
+  WOOD_LEFT:        'wood_left',         // 柴堆剩余根数 [0..∞)
+  BURN_SEC_LEFT:    'burn_sec_left',     // 当前燃烧剩余秒数 [0..perLog]（剩余量）
+  BURN_URGENCY:     'burn_urgency',      // = 100 - BURN_SEC_LEFT%（紧张度：越紧张值越大）
+  WOOD_PER_LOG:     'wood_per_log',      // 常量：每根柴燃烧秒数
+  TEMP_BODY:        'temp_body',         // 玩家体温感受 [0..100]
+  TEMP_ENV:         'temp_env',          // 环境温度摄氏度 [-30..40]
+  TEMP_GAP:         'temp_gap',          // 冷痛强度（温差归一化）
+  FIRE_WARM:        'fire_warm',         // 附近火塘暖不暖（0/1 或温度差）
+  // —— 玩家状态（角色级）
+  FATIGUE:          'fatigue',           // 疲劳度 [0..100]
+  SLEEP:            'sleep',             // 睡眠满足度 [0..100]
+  HUNGER:           'hunger',            // 饱腹度 [0..100]
+  THIRST:           'thirst',            // 润泽度 [0..100]
+  IN_SHELTER:       'in_shelter',        // 是否在洞内（0/1）
+  HOSTED:           'hosted',            // 是否托管中（0/1）
+  HEALTH:           'health',            // 健康 [0..100]
+  // —— 事件（离散触发）
+  FIRE_NEAR:        'fire_near',         // 附近有无火塘（0/1）
+  NIGHT:            'night',             // 是否夜间（0/1）
+  WILD_ANIMAL_NEAR: 'wild_animal_near',  // 附近是否有野兽（0/1）
+};
+
+// ======================================================================
+// 归一化：把任意原始数值映射到 [0, 100]
+// 原则：**越大越"需要/应该"是 100；越小越"没有/不需要"是 0**
+// ======================================================================
+
+/**
+ * @param {string} key    DENDRITES 里的键
+ * @param {*}      raw    原始值
+ * @param {object} [ctx]  可选上下文（需要额外参数时用）
+ */
+function normalize(key, raw, ctx = {}) {
+  switch (key) {
+    // ---- 篝火 ----
+    case DENDRITES.WOOD_LEFT: {
+      // 柴堆 0~10 根 → 0~100，封顶 20 根全满
+      const perLog = ctx.perLog ?? 3600;
+      const max = ctx.maxWood ?? 20;
+      return clamp0100((raw ?? 0) / max * 100);
+    }
+    case DENDRITES.BURN_SEC_LEFT: {
+      // 剩余量 %（越大越安心）
+      const perLog = ctx.perLog ?? 3600;
+      return clamp0100((raw ?? 0) / perLog * 100);
+    }
+    case DENDRITES.BURN_URGENCY: {
+      // 紧张度 %（越大越紧张）= 100 - 剩余量%
+      const perLog = ctx.perLog ?? 3600;
+      return clamp0100(100 - (raw ?? 0) / perLog * 100);
+    }
+    case DENDRITES.WOOD_PER_LOG:
+      return 50;  // 常量，固定值不参与权重讨论
+    case DENDRITES.TEMP_BODY:
+      return clamp0100(raw ?? 0);  // 本身已在 [0,100]
+    case DENDRITES.TEMP_ENV: {
+      // 环境温度 ℃ [-30..40] 映射到 [0..100]；冷=0，热=100
+      return clamp0100(((raw ?? 0) + 30) / 70 * 100);
+    }
+    case DENDRITES.TEMP_GAP: {
+      // 温差（BODY - ENV 或绝对值），越大越需要火
+      const body = ctx.body ?? 50;
+      const env  = raw ?? 10;
+      const gap = Math.max(0, body / 2.5 - (env + 30));  // 简化版
+      return clamp0100(gap * 2);
+    }
+    case DENDRITES.FIRE_WARM:
+      return raw ? 80 : 0;
+    // ---- 玩家 ----
+    case DENDRITES.FATIGUE:
+    case DENDRITES.SLEEP:
+    case DENDRITES.HUNGER:
+    case DENDRITES.THIRST:
+    case DENDRITES.HEALTH:
+      return clamp0100(raw ?? 0);  // 都已是 [0,100]
+    case DENDRITES.IN_SHELTER:
+    case DENDRITES.HOSTED:
+    case DENDRITES.FIRE_NEAR:
+    case DENDRITES.NIGHT:
+    case DENDRITES.WILD_ANIMAL_NEAR:
+      return raw ? 100 : 0;
+    default:
+      return clamp0100(raw ?? 0);
+  }
+}
+
+function clamp0100(v) {
+  if (v < 0) return 0;
+  if (v > 100) return 100;
+  return v;
+}
+
+module.exports = {
+  DENDRITES,
+  normalize,
+};
