@@ -35,6 +35,12 @@ const DENDRITES = {
   CLOTHES_WARMTH:   'clothes_warmth',    // 衣物保暖度（0=无, 30=poor, 70=fair, 100=fine）
   ILLNESS:          'illness',           // 是否染病（0/100）
   WOUNDED:          'wounded',           // 是否濒死窗口（0/100）
+  // —— camp_defense 用（营地防御）
+  OBSTACLE_GAP:     'obstacle_gap',      // 洞口工事缺口度（0=严严实实, 100=空荡荡）
+  FIRE_OUT:         'fire_out',          // 洞口火熄（0=燃着, 100=熄了）
+  MEAT_ATTRACT:     'meat_attract',      // 洞口附近有肉/尸体吸引（0/100）
+  RECENT_RAID:      'recent_raid',       // 刚被袭过（RAID_COOLDOWN 内=100）
+  HOSTED_COUNT:     'hosted_count',      // 洞内托管族人数量（0=没人手, 100=4+人）
 };
 
 // ======================================================================
@@ -99,7 +105,20 @@ function normalize(key, raw, ctx = {}) {
     case DENDRITES.HERD_NEARBY:
     case DENDRITES.ILLNESS:
     case DENDRITES.WOUNDED:
+    case DENDRITES.FIRE_OUT:
+    case DENDRITES.MEAT_ATTRACT:
+    case DENDRITES.RECENT_RAID:
       return raw ? 100 : 0;
+    case DENDRITES.HOSTED_COUNT: {
+      // 托管族人数量 → 0=没人手, 4人=100
+      const n = raw ?? 0;
+      return clamp0100(n * 25);
+    }
+    case DENDRITES.OBSTACLE_GAP: {
+      // 工事缺口度：总工事数（枝+石） → 5块=严严实实=0，0块=空荡荡=100
+      const count = raw ?? 0;
+      return clamp0100(Math.max(0, 100 - count * 20));
+    }
     case DENDRITES.SPRING_DIST: {
       // 距离越近值越大。dist = 500 → 0, dist = 0 → 100
       const dist = raw ?? 1000;

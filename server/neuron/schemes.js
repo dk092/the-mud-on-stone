@@ -130,6 +130,52 @@ const SCHEMES = {
     cooldownMs: 900_000,      // 15 分钟冷却
     minIntervalMs: 900_000,   // 15 分钟
   },
+
+  // ============ camp_defense 营地防御 ============
+  // 注意：C1 决策——本神经元只做**行为编排**，不做概率判定。
+  // defense.js 仍负责 RAID_COOLDOWN / RAID_BASE / 洞口工事折减 → 算概率、决定"今夜来不来"
+  // 本神经元负责：概率判定还没到 raid 但快到了的时候，托管族人开始主动加固
+  //
+  // 物理量来源：defense.fortFor(shelterId) + smoke.litFireNear + meatAttraction + explore.isNight
+  // 归一化：
+  //   OBSTACLE_GAP = 100 - min((fort.branches.length + fort.stones.length) * 20, 100)
+  //   FIRE_OUT     = smoke.litFireNear(cx,cy,40) ? 0 : 100
+  //   MEAT_ATTRACT = meatAttraction(cx,cy).stocked || .carcass ? 100 : 0
+  //   NIGHT        = explore.isNight() ? 100 : 0
+  //   RECENT_RAID  = (now - fort.lastRaidAt) < RAID_COOLDOWN ? 100 : 0
+  //   HOSTED_COUNT = min(洞内托管族人数量 * 25, 100)
+  //
+  // 三场景驱动推导（权重初值，tune-neuron.js 迭代后可能调）：
+  //
+  // 场景 A·紧张（夜里洞口空+火熄+有肉+没冷却+托管4人）：
+  //   drive = 0.4*100 + 0.3*100 + 0.25*100 + 0.4*100 + (-0.5)*0 + 0.15*100
+  //         = 40 + 30 + 25 + 40 + 0 + 15 = +150 /s
+  //   净驱动 = +150 - 0.006*50 ≈ +149.7 /s  → 极强正驱动（秒冲阈值）✅
+  //
+  // 场景 B·舒适（白天洞口实+火燃+无肉+刚被袭过）：
+  //   drive = 0.4*0 + 0.3*0 + 0.25*0 + 0.4*0 + (-0.5)*100 + 0.15*50
+  //         = 0 + 0 + 0 + 0 - 50 + 7.5 = -42.5 /s
+  //   净驱动 ≈ -42.8 /s  → 强负驱动（膜电位快速衰减）✅
+  //
+  // 场景 C·极端（夜里洞口空+火熄+有肉+刚被袭过+托管4人）：
+  //   drive = 0.4*100 + 0.3*100 + 0.25*100 + 0.4*100 + (-0.5)*100 + 0.15*100
+  //         = 40 + 30 + 25 + 40 - 50 + 15 = +100 /s
+  //   净驱动 ≈ +99.7 /s  → 正驱动（冷却期但洞还空，还是要加固）✅
+  //   物理意义：刚被袭过说明这个洞已经暴露过，更需要主动加固
+  camp_defense: {
+    weights: {
+      [DENDRITES.OBSTACLE_GAP]:   +0.4,     // 洞口最空 → 最需要补
+      [DENDRITES.FIRE_OUT]:       +0.3,     // 火熄=野兽敢来
+      [DENDRITES.MEAT_ATTRACT]:   +0.25,    // 有腥气=吸引野兽
+      [DENDRITES.NIGHT]:          +0.4,     // 夜间才 raid（时间门控）
+      [DENDRITES.RECENT_RAID]:    -0.5,     // 刚被袭过→抑制（权重最大负）
+      [DENDRITES.HOSTED_COUNT]:   +0.15,    // 有人手才能自动加固（辅助）
+    },
+    threshold: 60,
+    decay: 0.006,            // 紧张感在 raid 20h 冷却内自然衰减
+    cooldownMs: 300_000,     // 5 分钟（和 minIntervalMs 同）
+    minIntervalMs: 300_000,  // 5 分钟（和 defense.RAID_CHECK_MS 对齐）
+  },
 };
 
 module.exports = { SCHEMES };

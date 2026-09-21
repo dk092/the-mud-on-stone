@@ -12,7 +12,7 @@
 const fs = require('fs');
 const path = require('path');
 const { dataRoot } = require('../_dataRoot');
-const { NeuronGraph, makeFireGuardNeuron, makeWaterSeekerNeuron, makeFoodGatherNeuron, makePlayerSleepNeuron, makePlayerWarmthNeuron, makePlayerHealthNeuron } = require('./core');
+const { NeuronGraph, makeFireGuardNeuron, makeWaterSeekerNeuron, makeFoodGatherNeuron, makePlayerSleepNeuron, makePlayerWarmthNeuron, makePlayerHealthNeuron, makeCampDefenseNeuron } = require('./core');
 const { DENDRITES, normalize } = require('./dendrites');
 const constraints = require('./constraints');
 
@@ -84,15 +84,24 @@ function ensurePlayerCareNeurons(playerId) {
   }
 }
 
+/** 给一个完整洞注册防御神经元（半成品洞不需要） */
+function ensureCampDefenseNeurons(shelterId) {
+  const id = `camp_def_${shelterId}`;
+  if (!graph.get(id)) {
+    graph.add(makeCampDefenseNeuron(id, shelterId));
+  }
+}
+
 /**
  * 主推进函数（world.js 在 tickDecay 里调用，smoke.tick 之后）
  * @param {number} nowMs 当前时间戳
- * @param {object} deps   { world, smoke, hostingPolicy }
+ * @param {object} deps   { world, smoke, defense, hostingPolicy, explore }
  * @param {function} getFireSignals(fire) → { dendriteKey: value }
- * @param {function} getPlayerSignals(playerId) → { dendriteKey: value }  【新增】
+ * @param {function} getPlayerSignals(playerId) → { dendriteKey: value }
+ * @param {function} getCampSignals(shelterId) → { dendriteKey: value }  【v0.7 P2 新增】
  * @returns {Array} notice 数组
  */
-function tick(nowMs, deps, getFireSignals, getPlayerSignals) {
+function tick(nowMs, deps, getFireSignals, getPlayerSignals, getCampSignals) {
   if (!initialized) init();
   if (lastTick == null) lastTick = nowMs;
   const dtSec = Math.max(0, Math.min(24 * 3600, (nowMs - lastTick) / 1000));
@@ -103,13 +112,20 @@ function tick(nowMs, deps, getFireSignals, getPlayerSignals) {
   for (const fire of deps.smoke.fires()) {
     ensureFireGuard(fire.id);
   }
-  // 1b. 确保所有活跃玩家都有照料神经元（water_seeker / food_gather / player_sleep）
+  // 1b. 确保所有活跃玩家都有照料神经元
   for (const player of deps.world.state.players.values()) {
     if (player.life && player.life.dead) continue;
     ensurePlayerCareNeurons(player.id);
   }
+  // 1c. 确保所有完整洞都有防御神经元（camp_defense）
+  if (deps.defense && deps.defense.getShelters) {
+    for (const sh of deps.defense.getShelters()) {
+      if (sh.halfBuilt) continue; // 半成品洞不用
+      ensureCampDefenseNeurons(sh.id);
+    }
+  }
 
-  // 2. 填充信号：fire_guard + player 照料神经元
+  // 2. 填充信号：fire_guard + player 照料 + camp_defense
   for (const neuron of graph.neurons.values()) {
     if (neuron.kind === 'fire_guard') {
       const fire = deps.smoke.get(neuron.fireId || neuron.id.replace('fire_g_', ''));
@@ -121,9 +137,14 @@ function tick(nowMs, deps, getFireSignals, getPlayerSignals) {
       const signals = getFireSignals(fire);
       for (const [k, v] of Object.entries(signals)) graph.setSignal(neuron.id, k, v);
 
-    } else if (getPlayerSignals && ['water_seeker', 'food_gather', 'player_sleep'].includes(neuron.kind)) {
+    } else if (getPlayerSignals && ['water_seeker', 'food_gather', 'player_sleep', 'player_warmth', 'player_health'].includes(neuron.kind)) {
       const playerId = neuron.playerId || neuron.id.split('_').slice(-1)[0];
       const signals = getPlayerSignals(playerId) || {};
+      for (const [k, v] of Object.entries(signals)) graph.setSignal(neuron.id, k, v);
+
+    } else if (getCampSignals && neuron.kind === 'camp_defense') {
+      const shelterId = neuron.shelterId || neuron.id.replace('camp_def_', '');
+      const signals = getCampSignals(shelterId) || {};
       for (const [k, v] of Object.entries(signals)) graph.setSignal(neuron.id, k, v);
     }
   }
@@ -131,10 +152,26 @@ function tick(nowMs, deps, getFireSignals, getPlayerSignals) {
   // 3. 推进神经元
   const events = graph.tick(dtSec, nowMs);
 
-  // 4. 约束外壳处理
+  // 4. 约束外壳处理（ctx 里注入 defense + hostedShelterPlayers 给 camp_defense handler 用）
+  const ctx = { ...deps };
+  if (deps.defense && deps.world && deps.defense.getShelters) {
+    ctx.hostedShelterPlayers = {};
+    for (const sh of deps.defense.getShelters()) {
+      if (sh.halfBuilt) continue;
+      const cx = sh.x + (sh.width || 16) / 2;
+      const cy = sh.y + (sh.height || 16) / 2;
+      const hosted = [];
+      for (const p of deps.world.state.players.values()) {
+        if (p.online || (p.life && p.life.dead)) continue;
+        if (p.life && !p.life.inShelter) continue;
+        if (Math.hypot(p.x - cx, p.y - cy) < 120) hosted.push(p);
+      }
+      ctx.hostedShelterPlayers[sh.id] = hosted;
+    }
+  }
+
   for (const e of events) {
-    const fireId = e.neuronId.replace('fire_g_', '');
-    const result = constraints.handle(e.axon, { ...e, fireId }, deps);
+    const result = constraints.handle(e.axon, { ...e }, ctx);
     if (result.ok && result.action) {
       try { result.action(); } catch (err) {
         console.error('[neuron] action 执行失败：', err.message);
@@ -142,12 +179,12 @@ function tick(nowMs, deps, getFireSignals, getPlayerSignals) {
     }
     if (result.ok && result.notice) {
       notices.push({
-        fireId,
         axon: e.axon,
         level: result.level,
         text: result.notice,
         ts: nowMs,
         neuronKind: e.neuronKind,
+        shelterId: e.shelterId || e.neuronId.replace('camp_def_', ''),
       });
     }
   }
@@ -211,6 +248,6 @@ function defaultPlayerSignals(player, opts = {}) {
 module.exports = {
   init, restore, save, tick,
   graph, defaultFireSignals, defaultPlayerSignals,
-  ensurePlayerCareNeurons, ensureFireGuard,
-  _internals: { NeuronGraph: graph, ensureFireGuard, ensurePlayerCareNeurons },
+  ensurePlayerCareNeurons, ensureFireGuard, ensureCampDefenseNeurons,
+  _internals: { NeuronGraph: graph, ensureFireGuard, ensurePlayerCareNeurons, ensureCampDefenseNeurons },
 };

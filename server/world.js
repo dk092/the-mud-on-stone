@@ -5852,6 +5852,7 @@ function tickDecay(now = Date.now()) {
       const deps = {
         smoke,
         world: { state },
+        defense,         // 【v0.7 P2 新增】给 camp_defense handler 用
         hostingPolicy: CONFIG.config.hosting.policy,
       };
       // getFireSignals：给每个火塘守卫神经元喂信号
@@ -5916,9 +5917,39 @@ function tickDecay(now = Date.now()) {
           clothesWarmth, fireNear, tempEnv,
         });
       };
-      const notices = neuron.tick(nowMs, deps, getFireSignals, getPlayerSignals);
+      // getCampSignals：给每个完整洞防御神经元喂信号（OBSTACLE_GAP / FIRE_OUT / MEAT_ATTRACT / NIGHT / RECENT_RAID / HOSTED_COUNT）
+      const getCampSignals = (shelterId) => {
+        const sh = defense.getShelters().find(s => s.id === shelterId);
+        if (!sh) return {};
+        const fort = defense.fortFor(shelterId);
+        const totalObstacle = (fort.branches || []).length + (fort.stones || []).length;
+        const cx = sh.x + (sh.width || 16) / 2;
+        const cy = sh.y + (sh.height || 16) / 2;
+        // 洞口火
+        const fire = smoke.litFireNear(cx, cy, 40);
+        // 肉吸引
+        const att = defense.meatAttraction(cx, cy);
+        // 洞内托管族人数量
+        let hostedCount = 0;
+        for (const p of state.players.values()) {
+          if (p.online || (p.life && p.life.dead)) continue;
+          if (p.life && !p.life.inShelter) continue;
+          if (Math.hypot(p.x - cx, p.y - cy) < 120) hostedCount++;
+        }
+        // RECENT_RAID：距上次 raid < RAID_COOLDOWN（20h）
+        const recentRaid = (nowMs - (fort.lastRaidAt || 0)) < 20 * 3600 * 1000;
+        return {
+          [require('./neuron/dendrites').DENDRITES.OBSTACLE_GAP]: 100 - Math.min(totalObstacle * 20, 100),
+          [require('./neuron/dendrites').DENDRITES.FIRE_OUT]: fire ? 0 : 100,
+          [require('./neuron/dendrites').DENDRITES.MEAT_ATTRACT]: (att.stocked || att.carcass) ? 100 : 0,
+          [require('./neuron/dendrites').DENDRITES.NIGHT]: isNightNow ? 100 : 0,
+          [require('./neuron/dendrites').DENDRITES.RECENT_RAID]: recentRaid ? 100 : 0,
+          [require('./neuron/dendrites').DENDRITES.HOSTED_COUNT]: Math.min(hostedCount * 25, 100),
+        };
+      };
+      const notices = neuron.tick(nowMs, deps, getFireSignals, getPlayerSignals, getCampSignals);
       for (const nt of notices) {
-        events.push({ kind: 'neuron_notice', level: nt.level, fireId: nt.fireId, notice: nt.text, axon: nt.axon, neuronKind: nt.neuronKind });
+        events.push({ kind: 'neuron_notice', level: nt.level, shelterId: nt.shelterId, fireId: nt.fireId, notice: nt.text, axon: nt.axon, neuronKind: nt.neuronKind });
       }
     } catch (e) { console.error('[world] neuron tick 失败：', e.message); }
   } catch (e) { console.error('[world] smoke tick 失败：', e.message); }

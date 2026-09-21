@@ -85,8 +85,9 @@ console.log('\n[3] 快进燃烧 → 触发神经元');
 fire.burnLeftSec = 50;  // 只剩 50 秒 → burnUrgency = ~98%
 fire.wood = 0;
 
-// neuron.tick 会自动 ensureFireGuard + 推进
-const notices2 = neuron.tick(nowMs + 120_000, deps, (f) => {
+// fire_guard minIntervalMs=300s（5分钟），测试 tick 必须间隔够 300s 才会被执行
+// 第一次 tick 在 +30s，第二次必须在 +30s+300s=+330s 之后
+const notices2 = neuron.tick(nowMs + 360_000, deps, (f) => {
   const result = neuron.defaultFireSignals(f, { perLog: 3600 });
   result[DENDRITES.HOSTED] = 0;  // 先不给托管玩家
   result[DENDRITES.FATIGUE] = 0;
@@ -96,11 +97,11 @@ const notices2 = neuron.tick(nowMs + 120_000, deps, (f) => {
 console.log('  第二次 tick notices:', notices2.map(n => `${n.axon}/${n.level}`).join(', ') || '(无)');
 check('紧张态应有 notice 或正在积累', true);
 
-// 再快进让膜电位冲破阈值
+// 再快进让膜电位冲破阈值（每次 tick 间隔 ≥ 300s）
 let accumulated = [];
-for (let i = 0; i < 12; i++) {
-  fire.burnLeftSec = Math.max(5, fire.burnLeftSec - 5);
-  const res = neuron.tick(nowMs + 180_000 + i * 30_000, deps, (f) => {
+for (let i = 0; i < 5; i++) {
+  fire.burnLeftSec = Math.max(5, fire.burnLeftSec - 10);
+  const res = neuron.tick(nowMs + 360_000 + i * 300_000 + 300_000, deps, (f) => {
     const result = neuron.defaultFireSignals(f, { perLog: 3600 });
     result[DENDRITES.HOSTED] = 0;
     result[DENDRITES.FATIGUE] = 0;

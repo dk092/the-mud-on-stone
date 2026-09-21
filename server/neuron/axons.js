@@ -26,6 +26,9 @@ const AXONS = {
 
   // —— 健康（kind: player_health）
   HEALTH_SEEK_GO:     'health_seek_go',     // 伤了/病了，该养了
+
+  // —— 营地防御（kind: camp_defense）
+  CAMP_BARRICATE:     'camp_barricate',     // 洞口危险，该加固了（搬枯枝/石头）
 };
 
 const KIND_TO_AXONS = {
@@ -35,6 +38,7 @@ const KIND_TO_AXONS = {
   player_sleep:   [AXONS.SLEEP_GO],
   player_warmth:  [AXONS.WARMTH_SEEK_GO],
   player_health:  [AXONS.HEALTH_SEEK_GO],
+  camp_defense:   [AXONS.CAMP_BARRICATE],
 };
 
 function pickFor(kind, strength) {

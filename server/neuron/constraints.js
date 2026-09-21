@@ -86,6 +86,11 @@ function handle(axon, neuron, ctx) {
       return handler ? handler(neuron, ctx) : { ok: false, reason: `无 handler for ${axon}` };
     }
 
+    // —— v0.7 P2：营地防御（绑定 shelterId）
+    case AXONS.CAMP_BARRICATE: {
+      return handleCampBarricate(neuron, ctx);
+    }
+
     default:
       return { ok: false, reason: `未知 axon: ${axon}` };
   }
@@ -171,6 +176,64 @@ const PLAYER_CARE_HANDLERS = {
     };
   },
 };
+
+// ============ 营地防御 handler（绑定 shelterId，不是 playerId） ============
+
+function handleCampBarricate(neuron, ctx) {
+  // C1 决策：本 handler 只做行为编排，不做概率判定（defense.js 仍管 RAID_COOLDOWN 等）
+  const shelterId = neuron.shelterId || neuron.id.replace('camp_def_', '');
+  const defense = ctx.defense;
+  if (!defense) return { ok: false, reason: 'defense 模块未注入 ctx' };
+
+  const fort = defense.fortFor(shelterId);
+  const total = (fort.branches || []).length + (fort.stones || []).length;
+
+  // 找洞内托管族人（ctx 里有 hostedShelterPlayers[shelterId]）
+  const hostedPlayers = (ctx.hostedShelterPlayers && ctx.hostedShelterPlayers[shelterId]) || [];
+
+  // 约束：harsh 策略下不自动执行（玩家得自己守）
+  if (ctx.hostingPolicy === 'harsh') {
+    return {
+      ok: true, notice: `洞口空荡荡的，你得自己去搬枯枝堵一堵——夜里野兽会来。`,
+      level: 'warn',
+    };
+  }
+
+  if (!hostedPlayers.length) {
+    return {
+      ok: true, notice: '洞口空荡荡的，但洞里没人守着——得有人先托管上才能干活。',
+      level: 'warn',
+    };
+  }
+
+  // 自动加固：搬 1 根枯枝 + 1 块石头（如果还没满）
+  const noticeParts = [];
+  let addedAction = null;
+
+  const player = hostedPlayers[0]; // 选第一个托管族人干活
+  if (fort.branches.length < 3) {
+    addedAction = () => {
+      // 用 defense 的模块接口（实际在 world.js tickDecay 里我们传进来）
+      if (defense.addBranches) defense.addBranches(player, shelterId, { world: ctx.world });
+    };
+    noticeParts.push(`托管的 ${player.name} 摸出洞，抱了几根枯枝堵在洞口`);
+  }
+  if (fort.stones.length < 3) {
+    addedAction = () => {
+      if (defense.addStones) defense.addStones(player, shelterId, { world: ctx.world });
+    };
+    noticeParts.push(`又抱了块石头压在上面`);
+  }
+
+  return {
+    ok: true,
+    action: addedAction,
+    notice: noticeParts.length
+      ? noticeParts.join('，') + '。'
+      : `洞口已经堵得严实（${total} 块工事），暂时不用再加固。`,
+    level: 'warn',
+  };
+}
 
 // 把照料 handler 注入 handle() 的 switch——用 monkey patch 替换 default
 // （handle 是闭包内函数，这里直接改源码的 switch 更清晰）

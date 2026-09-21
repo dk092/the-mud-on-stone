@@ -47,6 +47,11 @@ class Neuron {
     this.membrane = cfg.membrane ?? this.restPotential;
     this.lastFireAt = cfg.lastFireAt ?? null;
     this.totalFired = cfg.totalFired ?? 0;
+    // 绑定实体（fire_guard.fireId / camp_defense.shelterId / player_care.playerId）
+    // 这些字段由 make*Neuron 工厂传入，约束外壳 handle() 里用到
+    this.fireId = cfg.fireId;
+    this.shelterId = cfg.shelterId;
+    this.playerId = cfg.playerId;
   }
 
   /**
@@ -233,6 +238,10 @@ class NeuronGraph {
           strength: fired.strength,
           membrane: neuron.membrane,
           ts: nowMs,
+          // 绑定实体字段（fire_guard.fireId / camp_defense.shelterId / player_care.playerId）
+          fireId: neuron.fireId,
+          shelterId: neuron.shelterId,
+          playerId: neuron.playerId,
         };
         events.push(event);
         if (opts.onFire) opts.onFire(neuron, event);
@@ -311,6 +320,11 @@ function makePlayerHealthNeuron(neuronId, playerId) {
   return makeNeuronFromScheme('player_health', neuronId, { playerId });
 }
 
+/** 营地防御神经元：绑定一个完整洞实体 */
+function makeCampDefenseNeuron(neuronId, shelterId) {
+  return makeNeuronFromScheme('camp_defense', neuronId, { shelterId });
+}
+
 // ======================================================================
 // 导出
 // ======================================================================
@@ -324,5 +338,6 @@ module.exports = {
   makePlayerSleepNeuron,
   makePlayerWarmthNeuron,
   makePlayerHealthNeuron,
+  makeCampDefenseNeuron,
   makeNeuronFromScheme,
 };
