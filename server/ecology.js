@@ -15,6 +15,7 @@
 const fs = require('fs');
 const path = require('path');
 const { dataRoot } = require('./_dataRoot');
+const { config } = require('./config');
 
 // ============ 常量 ============
 
@@ -52,6 +53,7 @@ function defaultWorld() {
     huntingPressure: 0,   // 全局狩猎压力（成功 +1）
     huntSuccessCount: 0,  // 全局成功狩猎总次数
     huntFailCount: 0,     // 全局失败/撤离总次数
+    worldEpoch: null,     // 游戏元年（世界首次启动时刻）；首次 load 时设为 now
     updatedAt: Date.now()
   };
 }
@@ -81,6 +83,7 @@ function load() {
     console.error('[ecology] 加载失败，使用默认状态:', e.message);
     world = defaultWorld();
   }
+  if (!world.worldEpoch) { world.worldEpoch = Date.now(); save(); }
   return world;
 }
 
@@ -166,6 +169,45 @@ function snapshot() {
   };
 }
 
+// ============ 栖息地收缩（P1 Level B）============
+
+const MONTH_MS = 30 * 24 * 3600 * 1000;
+const DEFAULT_SHRINK_CURVE = [
+  [0, 1.0], [3, 0.9], [6, 0.7], [9, 0.4], [12, 0.2], [15, 0.1]
+];
+
+/** 草原收缩曲线插值：月数 → 草原比例 [minRatio, 1.0] */
+function grasslandRatioAtMonths(months) {
+  const curve = (config.extinction && config.extinction.shrinkCurve) || DEFAULT_SHRINK_CURVE;
+  const minRatio = (config.extinction && config.extinction.minRatio) || 0.1;
+  if (months <= curve[0][0]) return curve[0][1];
+  const last = curve[curve.length - 1];
+  if (months >= last[0]) return last[1];
+  for (let i = 0; i < curve.length - 1; i++) {
+    const [m0, r0] = curve[i], [m1, r1] = curve[i + 1];
+    if (months >= m0 && months <= m1) {
+      const t = (months - m0) / (m1 - m0);
+      return r0 + (r1 - r0) * t;
+    }
+  }
+  return last[1];
+}
+
+/** 当前草原比例（栖息地收缩度）。now 可注入，便于 _verify 测试。 */
+function grasslandRatio(now = Date.now()) {
+  if (!world) load();
+  const epoch = world.worldEpoch || now;
+  const months = Math.max(0, (now - epoch) / MONTH_MS);
+  return grasslandRatioAtMonths(months);
+}
+
+/** 仅供测试 / 首启控制：设定游戏元年（默认首次 load 时取 now）。 */
+function setWorldEpoch(ts) {
+  if (!world) load();
+  world.worldEpoch = ts;
+  save();
+}
+
 // ============ 初始化 ============
 
 // 模块加载时立即读取（同步，确保服务启动时可用）
@@ -175,6 +217,8 @@ module.exports = {
   load,
   save,
   snapshot,
+  grasslandRatio,
+  setWorldEpoch,
   getMood,
   getStartleThreshold,
   onHuntSuccess,

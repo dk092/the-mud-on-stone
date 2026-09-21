@@ -112,11 +112,15 @@ console.log('== 6. 永久记险半径更大：35px 处仍拒绝 ==');
 console.log('== 7. 老象死亡 → 丢失最旧一段记忆 ==');
 {
   // 造一个合成象群做代际记忆测试（测试后移除）
+  // ages 用 Level A 后的嵌套结构 {female,male}，count 与 ages 总头数保持一致
+  // （避免 onHerdLoss 的升级迁移把不一致的头数塌掉，导致象群被误判灭绝）
   const synth = {
     id: 'herd_synth_memory', mapId: 99990, kind: 'mammoth', name: '合成象群', sizeText: '十余头',
     x: 600, y: 300, homeX: 600, homeY: 300, roamRadius: 130, mode: 'grazing',
     targetX: 600, targetY: 300, nextMoveAt: Date.now() + 3600e3, updatedAt: Date.now(),
-    count: 3, capacity: 12, ages: { calf: 0, juvenile: 0, adolescent: 0, adult: 0, elder: 1 },
+    count: 3, capacity: 12,
+    ages: { female: { calf: 0, juvenile: 0, adolescent: 0, adult: 0, elder: 2 },
+            male:   { calf: 0, juvenile: 0, adolescent: 0, adult: 0, elder: 1 } },
     accum: {}, young: 0, status: 'stable', lifeCheckedAt: Date.now(), stressedUntil: 0,
     goneAt: 0, lastBirthAt: 0, lastDeathAt: 0,
     circuitWater: null, circuit: null, circuitIdx: 0, circuitTravel: false,
@@ -126,8 +130,10 @@ console.log('== 7. 老象死亡 → 丢失最旧一段记忆 ==');
   fauna.recordDanger(synth, 500, 200, Date.now() - 10 * 24 * 3600 * 1000); // 最旧
   fauna.recordDanger(synth, 700, 400, Date.now());                          // 最新
   assert(synth.memory.dangers.length === 2, '合成象群有两段记忆');
-  fauna.onHerdLoss('herd_synth_memory', 1); // adult/adol 均 0 → 取 elder
-  assert(synth.ages.elder === 0, '老象被抽走');
+  const elderBefore = (synth.ages.female.elder || 0) + (synth.ages.male.elder || 0);
+  fauna.onHerdLoss('herd_synth_memory', 1); // 无 adult/adol → trap 取 elder
+  const elderAfter = (synth.ages.female.elder || 0) + (synth.ages.male.elder || 0);
+  assert(elderAfter === elderBefore - 1, `老象被抽走（elder ${elderBefore}→${elderAfter}）`);
   assert(synth.memory.dangers.length === 1, '老象死亡丢失最旧记忆');
   assert(synth.memory.dangers[0].x === 700, '保留的是最新记忆');
   // 清理合成群

@@ -40,6 +40,12 @@ const HERD_DEFAULT_COUNT = { mammoth: 12, deer: 8 };
 // 承载量 K：每群独立 K 值；整体承载力随 map.json 尺寸放大
 // 2400×1488 ≈ 89.3km²，≈1.2 头/km² → 3 群猛犸 (K=12/12/8) + 2 群鹿 (K=8/6)
 const HERD_CAPACITY = { mammoth: 12, deer: 8 };
+// B: 栖息地收缩 → 承载量 K 动态化（grasslandRatio 从 ecology 读；每 tick 由 tickLifecycle 重算）
+const MIN_CAPACITY = 0.5;  // 承载量下限（草原比例有 minRatio 兜底，这里再夹一道，防归零）
+function effectiveCapacity(kind, now = Date.now()) {
+  const base = HERD_CAPACITY[kind] || HERD_CAPACITY.mammoth;
+  return Math.max(MIN_CAPACITY, base * ecology.grasslandRatio(now));
+}
 const HERD_BIRTH_RATE = { calm: 0.12, stressed: 0.04 };   // 春季每头可育个体产仔基准比例
 const HERD_THRIVING = 16, HERD_STABLE = 9, HERD_STRESSED = 4;  // status 阈值（count）
 const CALF_WINDOW_MS = 90 * 24 * 3600 * 1000;   // 幼崽依赖期（约一个季节）：此窗口内叙事显示"有新生崽"
@@ -155,7 +161,7 @@ function loadFromMap() {
         updatedAt: Date.now(),
         // —— 生命周期（v0.4.8 起；v0.4.9 加年龄结构）——
         count: Number(p.count) || HERD_DEFAULT_COUNT[kind] || 8,
-        capacity: HERD_CAPACITY[kind] || 8,   // 承载量 K（无天敌时种群规模上限）
+        capacity: effectiveCapacity(kind),   // 承载量 K 动态化：HERD_CAPACITY[kind] * grasslandRatio（无天敌时种群规模上限）
         ages: initAges(Number(p.count) || HERD_DEFAULT_COUNT[kind] || 8),  // 各年龄段头数（稳定分布）
         accum: {},                 // 老化/出生/死亡的小数累加器（保证小种群也能确定性推进）
         young: 0,                  // 累计幼崽（风味）
@@ -795,6 +801,8 @@ function tickLifecycle(h, now) {
   if (h.status === 'gone') return;
   if (h.goneAt) { h.status = 'gone'; return; }
   if (h.lifeCheckedAt == null) h.lifeCheckedAt = now;
+  // B: 栖息地收缩 → 每 tick 用当前草原比例重算承载量 K（动态 K）
+  h.capacity = effectiveCapacity(h.kind, now);
   let guard = 0;
   while (now - h.lifeCheckedAt >= LIFECYCLE_STEP_MS && guard++ < TICK_GUARD) {
     h.lifeCheckedAt += LIFECYCLE_STEP_MS;
