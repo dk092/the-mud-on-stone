@@ -5864,6 +5864,44 @@ function tickDecay(now = Date.now()) {
         seasonWinter: life.seasonOf(nowMs) === 'winter',
         larderEmpty: !larder || Object.values(larder.state?.stores || {}).every(s => !s || s.count <= 0),
       };
+
+      // —— P1 Level A/B: 猛犸灭绝感知信号（给 hunter_pressure 全局 dendrite 用）——
+      // 计算全局猛犸种群密度、不可恢复状态
+      let mammothPopDensity = 1, anyIrrecoverable = false, climateImpact = 0;
+      if (fauna.state && fauna.state.herds) {
+        let totalMammoth = 0, totalCapacity = 0;
+        for (const h of fauna.state.herds) {
+          if (h.status === 'gone') continue;
+          totalMammoth += h.count || 0;
+          // Level B-1 已改 effectiveCapacity 动态化，fallback 到固定 12
+          totalCapacity += (typeof fauna.effectiveCapacity === 'function'
+            ? fauna.effectiveCapacity('mammoth', nowMs)
+            : (h.capacity || 12));
+          if (h.irrecoverable) anyIrrecoverable = true;
+        }
+        mammothPopDensity = totalCapacity > 0 ? totalMammoth / totalCapacity : 1;
+        mammothPopDensity = Math.max(0, Math.min(1, mammothPopDensity));
+      }
+      // 栖息地收缩：grasslandRatio 来自 ecology（Level B-1），fallback 1.0（无收缩）
+      if (ecology && typeof ecology.grasslandRatio === 'function') {
+        climateImpact = 1 - ecology.grasslandRatio(nowMs);
+      }
+      deps.globalSignals = {
+        mammothPopDensity,           // [0,1] 越低越危险
+        anyIrrecoverable,            // bool
+        climateImpact,               // [0,1] 越高收缩越多
+        humanImpact: fauna.state && fauna.state.global
+          ? Math.min(1, (fauna.state.global.pressure?.human || 0) / 200)
+          : 0,                        // Level C 会给 state.global.pressure.human 赋值，fallback 0
+      };
+
+      // getGlobalSignals：喂给全局 hunter_pressure neuron 的 dendrite 原始值
+      deps.getGlobalSignals = () => ({
+        [neuron.DENDRITES.MAMMOTH_DENSITY]: deps.globalSignals.mammothPopDensity,
+        [neuron.DENDRITES.HUMAN_IMPACT]:    deps.globalSignals.humanImpact,
+        [neuron.DENDRITES.CLIMATE_IMPACT]:  deps.globalSignals.climateImpact,
+        [neuron.DENDRITES.IRRECOVERABLE]:   deps.globalSignals.anyIrrecoverable,
+      });
       // getFireSignals：给每个火塘守卫神经元喂信号
       const getFireSignals = (fire) => {
         let hostedNear = null, minD = Infinity;

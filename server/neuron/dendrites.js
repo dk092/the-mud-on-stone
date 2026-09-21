@@ -41,6 +41,11 @@ const DENDRITES = {
   MEAT_ATTRACT:     'meat_attract',      // 洞口附近有肉/尸体吸引（0/100）
   RECENT_RAID:      'recent_raid',       // 刚被袭过（RAID_COOLDOWN 内=100）
   HOSTED_COUNT:     'hosted_count',      // 洞内托管族人数量（0=没人手, 100=4+人）
+  // —— P1 Level A/B 新增（猛犸灭绝感知）——
+  MAMMOTH_DENSITY:  'mammoth_density',   // 全局猛犸种群密度 (0=全灭, 100=巅峰)
+  HUMAN_IMPACT:     'human_impact',       // 玩家狩猎累计压力 (0=没杀过, 100=杀尽)
+  CLIMATE_IMPACT:   'climate_impact',     // 栖息地收缩度 (0=原始, 100=草原近乎消失)
+  IRRECOVERABLE:    'irrecoverable',      // 象群是否已不可恢复 (0/100)
 };
 
 // ======================================================================
@@ -123,6 +128,27 @@ function normalize(key, raw, ctx = {}) {
       // 距离越近值越大。dist = 500 → 0, dist = 0 → 100
       const dist = raw ?? 1000;
       return clamp0100(Math.max(0, 100 - dist / 5));
+    }
+    // ---- P1 Level A/B: 猛犸灭绝感知 ----
+    case DENDRITES.MAMMOTH_DENSITY: {
+      // 语义统一：**越大越紧张**（fire_guard/camp_defense 同）
+      // raw = popDensity [0,1]（实际种群密度，1=满载，0=全灭）
+      // → 反转为 (1-ratio)*100，这样 density 越低返回越大（越紧张）
+      const ratio = raw ?? 1;  // 默认满密度（没数据时假设正常，不制造虚假紧张）
+      return clamp0100((1 - ratio) * 100);
+    }
+    case DENDRITES.HUMAN_IMPACT: {
+      // 越大越紧张：玩家狩猎累计压力 normalised [0,1]
+      const ratio = raw ?? 0;
+      return clamp0100(ratio * 100);
+    }
+    case DENDRITES.CLIMATE_IMPACT: {
+      // 越大越紧张：栖息地收缩度 = 1 - grasslandRatio
+      const ratio = raw ?? 0;
+      return clamp0100(ratio * 100);
+    }
+    case DENDRITES.IRRECOVERABLE: {
+      return raw ? 100 : 0;
     }
     default:
       return clamp0100(raw ?? 0);

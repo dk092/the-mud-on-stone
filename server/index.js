@@ -386,7 +386,10 @@ setInterval(() => {
       });
     }
   } catch (e) {}
-  fauna.tick(Date.now(), [...world.state.players.values()].filter(p => p.online));
+  // 玩家增长统计（Level B-2：netPlayerGrowth 联动）→ 喂给 ecology 历史
+  const onlinePlayers = [...world.state.players.values()].filter(p => p.online);
+  try { ecology.recordPlayerCount(world.state.players.size, onlinePlayers.length, Date.now()); } catch (e) {}
+  fauna.tick(Date.now(), onlinePlayers);
   // 兽群世界事件（如象群灭绝）→ 全服广播（社会后果：不点名，靠共享命运约束）
   try { for (const nt of fauna.drainNotices()) io.emit('world:notice', nt); } catch (e) {}
   // 尸体与粮仓按真实时间+气温衰败（自然死落尸也在这一步）；变质事件全服广播

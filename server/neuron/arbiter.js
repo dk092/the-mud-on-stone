@@ -43,8 +43,21 @@ function priorityBias(kind, signals) {
     // --- 营地防御 ---
     camp_defense:   signals.night ? 2.5 : 1.0,
     fire_guard:     signals.night ? 2.0 : 1.0,
+
+    // --- L2 新增：猛犸灭绝感知（全局 neuron 不参与仲裁，直接 firing 发 notice）---
+    // hunter_pressure: 不进仲裁，跳过（它 firing 时 world.js 直接 notice 全体）
   };
-  return bias[kind] ?? 1.0;
+
+  // **G1 TRIBE_ORDER_BIAS 接口预留（等 L3 社会层）**
+  // L3 部落决策引擎未来会往 worldSignals 里推 tribeOrder = { player_food: 2.0, fire_guard: 0.5 }
+  // 部落集体行为约定："今年不猎猛犸，多采 berry" → player_food 加权，fire_guard 降权
+  // 这里先留接口，L3 上线后自动生效（tribeOrder 不存在时乘 1.0，不影响任何现有行为）
+  const base = bias[kind] ?? 1.0;
+  const tribeBias = signals && signals.tribeOrder && signals.tribeOrder[kind] != null
+    ? signals.tribeOrder[kind]
+    : 1.0;
+
+  return base * tribeBias;
 }
 
 /**

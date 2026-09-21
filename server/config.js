@@ -74,7 +74,27 @@ const config = {
     ],
     minRatio: 0.1,             // 草原比例下限（不归零，否则承载量塌成 0）
     // 承载量 K 缩放：capacity = HERD_CAPACITY[kind] * grasslandRatio（在 fauna.tickLifecycle 每 tick 重算）
-    // 外来象群刷新 + netPlayerGrowth 联动（Level B 第二部分）待 D2/D4 定版，此处先留空
+
+    // —— 外来迁徙象群刷新（Level B-2，D2/D4 定版）——
+    // 【考古锚点】F4 草原收缩 90% + K5「栖息地收缩先于种群崩溃」。新玩家涌入期用"远处冰川化了、几群猛犸往这边跑"
+    //   做合理虚构缓冲，避免原生种群被快速杀尽；一旦净流入进低谷就关掉（D4：地球承载力到头了）。
+    // 【门控】netPlayerGrowth < peak × lowGrowthStopRatio 时停止刷新（D4 定版：净流入低于峰值一半）。
+    //   注意：doc §五 D2 行误写为 `> peak × 0.5`，括号"净流入低于峰值一半"与 README/协议均判定为 `<`，以此为准。
+    migration: {
+      enabled: true,            // 总开关（关掉则永不刷外来象群）
+      intervalMin: 30,          // 评估频率：每 30 分钟由 fauna.tick 触发一次 spawnMigrationHerds
+      maxHerds: 8,              // 猛犸群上限（原生 + 迁徙合计），达到即不再刷
+      lowGrowthStopRatio: 0.5,  // D4 门控阈值：netPlayerGrowth < peak × 0.5 → 停止刷新
+      sizeMin: 8,               // 迁徙象群规模下限（头）
+      sizeMax: 18,              // 迁徙象群规模上限（头）
+      edges: ['south', 'east'], // 从地图南边/东边冰川方向涌入
+      namePrefix: '迁徙',       // 玩家可见名前缀（"迁徙的象群"），无数值
+      perCheck: 1,              // 每次评估最多生成几群（避免一夜刷爆）
+      // —— netPlayerGrowth 统计口径（ecology.recordPlayerCount 用）——
+      sampleWindowDays: 7,      // 增长率计算窗口（天）
+      sampleIntervalMin: 60,    // 历史采样节流：至少间隔 60 分钟记一条，避免 60s/tick 把历史撑爆
+      historyCap: 400           // 历史样本上限（条）
+    }
   },
 
   // ============ 二、大型狩猎：围猎人数 → 成事概率 ============

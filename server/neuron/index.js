@@ -12,7 +12,7 @@
 const fs = require('fs');
 const path = require('path');
 const { dataRoot } = require('../_dataRoot');
-const { NeuronGraph, makeFireGuardNeuron, makeWaterSeekerNeuron, makeFoodGatherNeuron, makePlayerSleepNeuron, makePlayerWarmthNeuron, makePlayerHealthNeuron, makeCampDefenseNeuron } = require('./core');
+const { NeuronGraph, makeFireGuardNeuron, makeWaterSeekerNeuron, makeFoodGatherNeuron, makePlayerSleepNeuron, makePlayerWarmthNeuron, makePlayerHealthNeuron, makeCampDefenseNeuron, makeHunterPressureNeuron } = require('./core');
 const { DENDRITES, normalize } = require('./dendrites');
 const constraints = require('./constraints');
 
@@ -92,6 +92,16 @@ function ensureCampDefenseNeurons(shelterId) {
   }
 }
 
+/** 确保全局 hunter_pressure 神经元存在（仅一个，绑服务器全局状态）
+ *  firing → notice 给全体玩家："荒原上的猛犸好像越来越少了"
+ *  不走约束外壳（没有物理 action），直接发 notice */
+function ensureHunterPressureGlobal() {
+  const id = 'hunter_pressure_global';
+  if (!graph.get(id)) {
+    graph.add(makeHunterPressureNeuron(id));
+  }
+}
+
 /**
  * 主推进函数（world.js 在 tickDecay 里调用，smoke.tick 之后）
  * @param {number} nowMs 当前时间戳
@@ -124,8 +134,10 @@ function tick(nowMs, deps, getFireSignals, getPlayerSignals, getCampSignals) {
       ensureCampDefenseNeurons(sh.id);
     }
   }
+  // 1d. 确保全局 hunter_pressure 神经元存在（仅一个，绑服务器全局状态）
+  ensureHunterPressureGlobal();
 
-  // 2. 填充信号：fire_guard + player 照料 + camp_defense
+  // 2. 填充信号：fire_guard + player 照料 + camp_defense + 全局
   for (const neuron of graph.neurons.values()) {
     if (neuron.kind === 'fire_guard') {
       const fire = deps.smoke.get(neuron.fireId || neuron.id.replace('fire_g_', ''));
@@ -146,6 +158,13 @@ function tick(nowMs, deps, getFireSignals, getPlayerSignals, getCampSignals) {
       const shelterId = neuron.shelterId || neuron.id.replace('camp_def_', '');
       const signals = getCampSignals(shelterId) || {};
       for (const [k, v] of Object.entries(signals)) graph.setSignal(neuron.id, k, v);
+
+    } else if (neuron.kind === 'hunter_pressure' && deps.getGlobalSignals) {
+      const rawSignals = deps.getGlobalSignals();
+      for (const [k, raw] of Object.entries(rawSignals)) {
+        // 全局 neuron 的信号也走 normalize（统一 [0,100]）
+        graph.setSignal(neuron.id, k, normalize(k, raw));
+      }
     }
   }
 
@@ -171,6 +190,27 @@ function tick(nowMs, deps, getFireSignals, getPlayerSignals, getCampSignals) {
   }
 
   for (const e of events) {
+    // 全局神经元：不走约束外壳，直接根据膜电位强度选 notice 文案
+    if (e.neuronKind === 'hunter_pressure') {
+      const strength = e.strength || 50;
+      const globalNotices = [
+        { threshold: 30, text: '荒原上的猛犸好像没有以前多了。' },
+        { threshold: 60, text: '这一季猎到的猛犸更少，荒原上的蹄印也稀了。' },
+        { threshold: 80, text: '猛犸越来越难寻——最近几次出猎都是空手而归。' },
+        { threshold: 95, text: '荒原上最后一群猛犸在往南边迁徙，走得很慢，像是在等谁。' },
+      ];
+      const noticeEntry = [...globalNotices].reverse().find(n => strength >= n.threshold) || globalNotices[0];
+      notices.push({
+        axon: 'HUNTER_WARNING',
+        level: strength > 80 ? 'warning' : 'info',
+        text: noticeEntry.text,
+        ts: nowMs,
+        neuronKind: 'hunter_pressure',
+        global: true,  // 标记为全局 notice，world.js 要给全部在线玩家广播
+      });
+      continue;
+    }
+
     const result = constraints.handle(e.axon, { ...e }, ctx);
     if (result.ok && result.action) {
       try { result.action(); } catch (err) {

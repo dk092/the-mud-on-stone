@@ -348,6 +348,12 @@ function makeCampDefenseNeuron(neuronId, shelterId) {
   return makeNeuronFromScheme('camp_defense', neuronId, { shelterId });
 }
 
+/** 全局神经元——不绑特定玩家/火塘/营地，绑服务器全局状态
+ *  firing → notice 给全体玩家："荒原上的猛犸好像越来越少了" */
+function makeHunterPressureNeuron(neuronId = 'hunter_pressure_global') {
+  return makeNeuronFromScheme('hunter_pressure', neuronId, { scope: 'global' });
+}
+
 // ======================================================================
 // 导出
 // ======================================================================
@@ -362,5 +368,6 @@ module.exports = {
   makePlayerWarmthNeuron,
   makePlayerHealthNeuron,
   makeCampDefenseNeuron,
+  makeHunterPressureNeuron,
   makeNeuronFromScheme,
 };

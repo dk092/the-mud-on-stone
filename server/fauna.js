@@ -110,7 +110,8 @@ const state = {
   herds: [],  // 全局共享兽群
   springs: [], // 地图水源（spring），兽道饮水日程用
   pendingNotices: [], // 待广播的世界事件（如象群灭绝）；由 index.js 每轮 drainNotices 取走
-  naturalDeaths: []   // 自然死亡个体（老象寿终）——待落成尸体（供"拾荒"），由 index/world 取走
+  naturalDeaths: [],  // 自然死亡个体（老象寿终）——待落成尸体（供"拾荒"），由 index/world 取走
+  lastMigrationAt: 0  // 上次评估外来迁徙象群刷新时刻（Level B-2，30 分钟节流，非持久化）
 };
 
 /** 取走并清空待广播事件（index.js 每轮调用 → 转 world:notice） */
@@ -893,6 +894,97 @@ function onHerdLoss(herdId, n = 1, opts = {}) {
   return { killed, breakdown, mode };
 }
 
+// ============ 外来迁徙象群刷新（Level B-2，D2/D4 定版）============
+
+/** 构造一个与 loadFromMap 同构的猛犸群对象（迁徙象群用）。 */
+function makeMigrationHerd(x, y, count, name, now) {
+  return {
+    id: 'herd_migr_' + now + '_' + Math.floor(Math.random() * 1e6),
+    mapId: 0,
+    kind: 'mammoth',
+    name,
+    sizeText: count >= 12 ? '十余头' : (count >= 8 ? '一小群' : '几头'),
+    x, y, homeX: x, homeY: y,
+    roamRadius: KINDS.mammoth.roamRadius,
+    mode: 'grazing',
+    targetX: x, targetY: y,
+    nextMoveAt: now + Math.floor(Math.random() * 3600 * 1000),
+    updatedAt: now,
+    count,
+    capacity: effectiveCapacity('mammoth', now),  // 动态 K（grasslandRatio 缩放）
+    ages: initAges(count),
+    accum: {},
+    young: 0,
+    status: 'stable',
+    lifeCheckedAt: now,
+    stressedUntil: 0,
+    goneAt: 0,
+    lastBirthAt: 0,
+    lastDeathAt: 0,
+    memory: { dangers: [], abandonedWater: null, abandonedWaterAt: 0, holdUntil: 0, lastRefusalAt: 0 }
+  };
+}
+
+/**
+ * 评估并刷新外来迁徙象群（南边/东边冰川方向涌入的"迁徙的象群"）。
+ * 门控（D4）：netPlayerGrowth < peak × lowGrowthStopRatio → 跳过（净流入进低谷，地球承载力到头）。
+ * 上限：猛犸群数达 maxHerds → 跳过。
+ * 返回 { spawned, skipped }。
+ */
+function spawnMigrationHerds(now = Date.now()) {
+  const cfg = (config.extinction && config.extinction.migration) || {};
+  if (cfg.enabled === false) return { spawned: 0, skipped: 'disabled' };
+
+  // D4 门控：净流入低于峰值一半 → 停止刷新外来象群
+  const peak = ecology.peakPlayerGrowth();
+  const growth = ecology.netPlayerGrowth(now);
+  const lowRatio = (cfg.lowGrowthStopRatio != null) ? cfg.lowGrowthStopRatio : 0.5;
+  if (peak > 0 && growth < peak * lowRatio) {
+    return { spawned: 0, skipped: 'low-growth' };
+  }
+
+  // 上限：猛犸群数（含原生）达到 maxHerds 不再刷
+  const mammoths = state.herds.filter(h => h.kind === 'mammoth' && h.status !== 'gone');
+  const maxHerds = (cfg.maxHerds != null) ? cfg.maxHerds : 8;
+  let room = maxHerds - mammoths.length;
+  if (room <= 0) return { spawned: 0, skipped: 'at-cap' };
+
+  const edges = (cfg.edges && cfg.edges.length) ? cfg.edges : ['south', 'east'];
+  const sizeMin = (cfg.sizeMin != null) ? cfg.sizeMin : 8;
+  const sizeMax = (cfg.sizeMax != null) ? cfg.sizeMax : 18;
+  const prefix = cfg.namePrefix || '迁徙';
+  const perCheck = (cfg.perCheck != null) ? cfg.perCheck : 1;
+  const ww = WORLD_W || 2400, wh = WORLD_H || 1488, m = MARGIN || 30;
+
+  const toSpawn = Math.min(room, perCheck);
+  let spawned = 0;
+  for (let i = 0; i < toSpawn; i++) {
+    const edge = edges[Math.floor(Math.random() * edges.length)];
+    let x, y;
+    if (edge === 'south') {
+      x = m + Math.random() * (ww - 2 * m);
+      y = wh - m - Math.random() * 40;
+    } else { // east
+      x = ww - m - Math.random() * 40;
+      y = m + Math.random() * (wh - 2 * m);
+    }
+    const count = sizeMin + Math.floor(Math.random() * (sizeMax - sizeMin + 1));
+    const h = makeMigrationHerd(x, y, count, prefix + '的象群', now);
+    try { assignCircuit(h); } catch (e) { /* 兽道推算失败不影响生成 */ }
+    state.herds.push(h);
+    spawned++;
+  }
+  if (spawned > 0) {
+    state.pendingNotices.push({
+      type: 'herd_migration',
+      text: '【荒原】远处的地平线上动了动——几头陌生的猛犸正从南方荒原的方向走来，像是被融化的冰川赶着，往这片草场聚拢。',
+      ts: now
+    });
+    save();
+  }
+  return { spawned, skipped: null };
+}
+
 function stepToward(h, speedPxMin, dtMin) {
   const dx = h.targetX - h.x;
   const dy = h.targetY - h.y;
@@ -1035,6 +1127,15 @@ function tick(now = Date.now(), onlinePlayers = []) {
         }
         changed = true;
       }
+    }
+  }
+  // —— 外来迁徙象群刷新（Level B-2：每 intervalMin 评估一次，30 分钟节流）——
+  const migCfg = (config.extinction && config.extinction.migration) || {};
+  if (migCfg.enabled !== false) {
+    const migInt = ((migCfg.intervalMin != null) ? migCfg.intervalMin : 30) * 60000;
+    if (now - (state.lastMigrationAt || 0) >= migInt) {
+      state.lastMigrationAt = now;
+      try { spawnMigrationHerds(now); } catch (e) { /* 刷新失败不影响兽群游荡 */ }
     }
   }
   // 姿态层：象群如何评估站在面前的这个人（哨兵/火/人多 → 提高警戒；详见 docs/02-玩法设计/象群对人的反应-情绪阶梯.md）
@@ -2041,6 +2142,7 @@ module.exports = {
   tickLifecycle,
   evaluateLifecycleStep,
   onHerdLoss,
+  spawnMigrationHerds,
   herdHasCalves,
   seasonOf,
   drainNotices,
@@ -2053,6 +2155,7 @@ module.exports = {
   AGE_LABEL,
   HUNT_TAKE_ORDER,
   HERD_CAPACITY,
+  effectiveCapacity,
   HERD_DEFAULT_COUNT,
   HERD_THRIVING,
   HERD_STABLE,

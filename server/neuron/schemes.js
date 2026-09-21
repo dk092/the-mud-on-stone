@@ -176,6 +176,28 @@ const SCHEMES = {
     cooldownMs: 300_000,     // 5 分钟（和 minIntervalMs 同）
     minIntervalMs: 300_000,  // 5 分钟（和 defense.RAID_CHECK_MS 对齐）
   },
+
+  // ============ hunter_pressure 猛犸灭绝感知 ============
+  // **全局神经元**——不绑特定玩家，绑服务器全局状态。
+  // firing → 产出 notice 给**全体玩家**："荒原上的猛犸好像越来越少了"
+  // 语义统一：越大越紧张（fire_guard/camp_defense 同）。
+  //   MAMMOTH_DENSITY normalize 已修正为 (1-ratio)*100 → density 越低返回越大
+  //   HUMAN_IMPACT / CLIMATE_IMPACT 已经是"越大越紧张"
+  // threshold: 50 — 膜电位过半就 firing（这个信号要积极推送，不是只在极端紧张时）
+  hunter_pressure: {
+    weights: {
+      [DENDRITES.MAMMOTH_DENSITY]:  +0.4,     // 越少越紧张（dendrite 已修正语义）
+      [DENDRITES.HUMAN_IMPACT]:     +0.3,     // 玩家杀得狠 → 紧张
+      [DENDRITES.CLIMATE_IMPACT]:   +0.3,     // 自然收缩 → 紧张
+      [DENDRITES.IRRECOVERABLE]:    +0.8,     // 不可恢复 → 强紧张（单独一个就能 firing）
+    },
+    threshold: 50,
+    decay: 0.002,             // 慢衰减（灭绝感知是长期信号，不是突发事件）
+    cooldownMs: 600_000,      // 10 分钟（给 notice 推送留冷却）
+    minIntervalMs: 600_000,   // 10 分钟
+    // 全局神经元，不绑 fireId/shelterId/playerId——靠 neuron.index 单独注册
+    scope: 'global',
+  },
 };
 
 module.exports = { SCHEMES };

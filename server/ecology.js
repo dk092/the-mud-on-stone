@@ -45,6 +45,9 @@ const MOOD_NAMES = {
 const ECOLOGY_DIR = path.join(dataRoot(), 'ecology');
 const WORLD_FILE = path.join(ECOLOGY_DIR, 'world.json');
 
+// 玩家增长统计用的常量
+const DAY_MS = 24 * 3600 * 1000;
+
 // 内存中的全局生态状态
 let world = null;
 
@@ -54,7 +57,11 @@ function defaultWorld() {
     huntSuccessCount: 0,  // 全局成功狩猎总次数
     huntFailCount: 0,     // 全局失败/撤离总次数
     worldEpoch: null,     // 游戏元年（世界首次启动时刻）；首次 load 时设为 now
-    updatedAt: Date.now()
+    updatedAt: Date.now(),
+    // —— 玩家增长历史（Level B-2：netPlayerGrowth 联动）——
+    // playerHistory: [{ t, total, online }]  total=注册角色总数（单调增，新玩家涌入代理）
+    playerHistory: [],
+    peakPlayerGrowth: 0   // 历史峰值净增长速率（玩家/天），用于 D4 门控
   };
 }
 
@@ -75,6 +82,8 @@ function load() {
       if (typeof world.huntingPressure !== 'number') world.huntingPressure = 0;
       if (typeof world.huntSuccessCount !== 'number') world.huntSuccessCount = 0;
       if (typeof world.huntFailCount !== 'number') world.huntFailCount = 0;
+      if (!Array.isArray(world.playerHistory)) world.playerHistory = [];
+      if (typeof world.peakPlayerGrowth !== 'number') world.peakPlayerGrowth = 0;
     } else {
       world = defaultWorld();
       save();
@@ -208,6 +217,51 @@ function setWorldEpoch(ts) {
   save();
 }
 
+// ============ 玩家增长统计（Level B-2：netPlayerGrowth 联动）============
+
+/** 近 sampleWindowDays 窗口的净增长速率（玩家/天），可正可负。
+ *  start = 窗口内最早一条样本；rate = (当前总数 - start.total) / 窗口天数。 */
+function computePlayerGrowthRate(hist, now) {
+  if (!hist || hist.length < 2) return 0;
+  const winDays = (config.extinction && config.extinction.migration && config.extinction.migration.sampleWindowDays) || 7;
+  const winMs = winDays * DAY_MS;
+  const cutoff = now - winMs;
+  let start = hist[0];
+  for (const s of hist) { if (s.t >= cutoff) { start = s; break; } }
+  const cur = hist[hist.length - 1];
+  const days = Math.max(1, (now - start.t) / DAY_MS);
+  return (cur.total - start.total) / days;
+}
+
+/** 记录一次玩家计数（由 index.js 每轮 fauna.tick 调用）。
+ *  - 采样节流：距上次样本不足 sampleIntervalMin 则跳过（避免 60s/tick 把历史撑爆）
+ *  - 限长 historyCap；每次落样本时更新 peakPlayerGrowth 并持久化 */
+function recordPlayerCount(total, online, now = Date.now()) {
+  if (!world) load();
+  if (!Array.isArray(world.playerHistory)) world.playerHistory = [];
+  const intervalMin = (config.extinction && config.extinction.migration && config.extinction.migration.sampleIntervalMin) || 60;
+  const last = world.playerHistory[world.playerHistory.length - 1];
+  if (last && now - last.t < intervalMin * 60000) return; // 节流：未到采样间隔，跳过
+  world.playerHistory.push({ t: now, total: total, online: online });
+  const cap = (config.extinction && config.extinction.migration && config.extinction.migration.historyCap) || 400;
+  if (world.playerHistory.length > cap) world.playerHistory = world.playerHistory.slice(-cap);
+  const rate = computePlayerGrowthRate(world.playerHistory, now);
+  if (rate > (world.peakPlayerGrowth || 0)) world.peakPlayerGrowth = rate;
+  save();
+}
+
+/** 当前净增长速率（玩家/天）。D4 门控：netPlayerGrowth < peak × lowGrowthStopRatio → 停止刷新外来象群。 */
+function netPlayerGrowth(now = Date.now()) {
+  if (!world) load();
+  return computePlayerGrowthRate(world.playerHistory, now);
+}
+
+/** 历史峰值净增长速率（玩家/天）。 */
+function peakPlayerGrowth() {
+  if (!world) load();
+  return world.peakPlayerGrowth || 0;
+}
+
 // ============ 初始化 ============
 
 // 模块加载时立即读取（同步，确保服务启动时可用）
@@ -219,6 +273,9 @@ module.exports = {
   snapshot,
   grasslandRatio,
   setWorldEpoch,
+  recordPlayerCount,
+  netPlayerGrowth,
+  peakPlayerGrowth,
   getMood,
   getStartleThreshold,
   onHuntSuccess,
