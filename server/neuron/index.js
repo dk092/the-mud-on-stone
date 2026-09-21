@@ -12,7 +12,7 @@
 const fs = require('fs');
 const path = require('path');
 const { dataRoot } = require('../_dataRoot');
-const { NeuronGraph, makeFireGuardNeuron } = require('./core');
+const { NeuronGraph, makeFireGuardNeuron, makeWaterSeekerNeuron, makeFoodGatherNeuron, makePlayerSleepNeuron } = require('./core');
 const { DENDRITES, normalize } = require('./dendrites');
 const constraints = require('./constraints');
 
@@ -65,18 +65,29 @@ function ensureFireGuard(fireId) {
   graph.add(makeFireGuardNeuron(`fire_g_${fireId}`, fireId));
 }
 
+/** 给一个 player 注册三个照料神经元（如果还没有） */
+function ensurePlayerCareNeurons(playerId) {
+  if (!graph.get(`water_seek_${playerId}`)) {
+    graph.add(makeWaterSeekerNeuron(`water_seek_${playerId}`, playerId));
+  }
+  if (!graph.get(`food_gather_${playerId}`)) {
+    graph.add(makeFoodGatherNeuron(`food_gather_${playerId}`, playerId));
+  }
+  if (!graph.get(`player_sleep_${playerId}`)) {
+    graph.add(makePlayerSleepNeuron(`player_sleep_${playerId}`, playerId));
+  }
+}
+
 /**
  * 主推进函数（world.js 在 tickDecay 里调用，smoke.tick 之后）
  * @param {number} nowMs 当前时间戳
- * @param {number} dtSec  距上次 tick 的秒数
- * @param {object} deps   { world, smoke, hostingPolicy } — 给约束外壳用
- * @param {function} getPlayerSignals(player) → { dendriteKey: value }
- * @param {function} getFireSignals(fire, playersNear) → { dendriteKey: value }
- * @returns {Array} 需要广播的 notice 文案
+ * @param {object} deps   { world, smoke, hostingPolicy }
+ * @param {function} getFireSignals(fire) → { dendriteKey: value }
+ * @param {function} getPlayerSignals(playerId) → { dendriteKey: value }  【新增】
+ * @returns {Array} notice 数组
  */
-function tick(nowMs, deps, getFireSignals) {
+function tick(nowMs, deps, getFireSignals, getPlayerSignals) {
   if (!initialized) init();
-  // 自维护 dtSec（和 smoke.js 同模式：首次 tick 钉住基准）
   if (lastTick == null) lastTick = nowMs;
   const dtSec = Math.max(0, Math.min(24 * 3600, (nowMs - lastTick) / 1000));
   lastTick = nowMs;
@@ -86,20 +97,28 @@ function tick(nowMs, deps, getFireSignals) {
   for (const fire of deps.smoke.fires()) {
     ensureFireGuard(fire.id);
   }
+  // 1b. 确保所有活跃玩家都有照料神经元（water_seeker / food_gather / player_sleep）
+  for (const player of deps.world.state.players.values()) {
+    if (player.life && player.life.dead) continue;
+    ensurePlayerCareNeurons(player.id);
+  }
 
-  // 2. 填充信号：对每个 fire_guard 神经元喂物理状态
+  // 2. 填充信号：fire_guard + player 照料神经元
   for (const neuron of graph.neurons.values()) {
-    if (neuron.kind !== 'fire_guard') continue;
-    const fire = deps.smoke.get(neuron.fireId || neuron.id.replace('fire_g_', ''));
-    if (!fire || !fire.burnLeftSec) {
-      // 火不存在或已灭 → 清空信号（神经元自然衰减到静息）
-      graph.setSignal(neuron.id, DENDRITES.WOOD_LEFT, 0);
-      graph.setSignal(neuron.id, DENDRITES.BURN_URGENCY, 0);
-      continue;
-    }
-    const signals = getFireSignals(fire);
-    for (const [k, v] of Object.entries(signals)) {
-      graph.setSignal(neuron.id, k, v);
+    if (neuron.kind === 'fire_guard') {
+      const fire = deps.smoke.get(neuron.fireId || neuron.id.replace('fire_g_', ''));
+      if (!fire || !fire.burnLeftSec) {
+        graph.setSignal(neuron.id, DENDRITES.WOOD_LEFT, 0);
+        graph.setSignal(neuron.id, DENDRITES.BURN_URGENCY, 0);
+        continue;
+      }
+      const signals = getFireSignals(fire);
+      for (const [k, v] of Object.entries(signals)) graph.setSignal(neuron.id, k, v);
+
+    } else if (getPlayerSignals && ['water_seeker', 'food_gather', 'player_sleep'].includes(neuron.kind)) {
+      const playerId = neuron.playerId || neuron.id.split('_').slice(-1)[0];
+      const signals = getPlayerSignals(playerId) || {};
+      for (const [k, v] of Object.entries(signals)) graph.setSignal(neuron.id, k, v);
     }
   }
 
@@ -108,7 +127,6 @@ function tick(nowMs, deps, getFireSignals) {
 
   // 4. 约束外壳处理
   for (const e of events) {
-    // 给事件注入 fireId（从 neuron.id 解析）
     const fireId = e.neuronId.replace('fire_g_', '');
     const result = constraints.handle(e.axon, { ...e, fireId }, deps);
     if (result.ok && result.action) {
@@ -123,41 +141,57 @@ function tick(nowMs, deps, getFireSignals) {
         level: result.level,
         text: result.notice,
         ts: nowMs,
+        neuronKind: e.neuronKind,
       });
     }
   }
 
   // 5. 持久化
   save();
-
   return notices;
 }
 
 // ======================================================================
-// 给 world.js 用的默认信号构造器
+// 默认信号构造器
 // ======================================================================
 
-/** 默认信号构造：从 fire 实体读归一化后的物理值 */
 function defaultFireSignals(fire, opts = {}) {
   const ctx = opts.perLog ? { perLog: opts.perLog } : undefined;
-  const signals = {
+  return {
     [DENDRITES.WOOD_LEFT]:     normalize(DENDRITES.WOOD_LEFT, fire.wood ?? 0),
     [DENDRITES.BURN_URGENCY]:  normalize(DENDRITES.BURN_URGENCY, fire.burnLeftSec ?? 0, ctx),
-    // TEMP_GAP / FATIGUE / HOSTED 需要玩家上下文 → 留空，world.js 调用时补
     [DENDRITES.TEMP_GAP]:      opts.tempGap ?? 0,
     [DENDRITES.FATIGUE]:       opts.fatigue ?? 0,
     [DENDRITES.HOSTED]:        opts.hosted ?? 0,
   };
-  return signals;
 }
 
-// ======================================================================
-// 导出
-// ======================================================================
+/** 默认玩家信号构造：从 player.life + 附近实体读归一化值
+ *  world.js 里实际调用时会传入 getPlayerSignals 回调覆盖 */
+function defaultPlayerSignals(player, opts = {}) {
+  const life = player.life || {};
+  const worldRef = opts.world;
+  // 附近实体：泉眼距离 / 野果 / 兽群（由 world.js 传进来）
+  const springDist = opts.springDist ?? 500;   // 默认远
+  const berryNear  = opts.berryNear  ? 100 : 0;
+  const herdNear   = opts.herdNear   ? 100 : 0;
+  return {
+    [DENDRITES.THIRST]:       normalize(DENDRITES.THIRST,      life.thirst ?? 50),
+    [DENDRITES.HUNGER]:       normalize(DENDRITES.HUNGER,       life.hunger ?? 50),
+    [DENDRITES.SLEEP]:        normalize(DENDRITES.SLEEP,        life.sleep  ?? 50),
+    [DENDRITES.FATIGUE]:      normalize(DENDRITES.FATIGUE,     life.fatigue ?? 0),
+    [DENDRITES.IN_SHELTER]:   player.inShelter ? 100 : 0,
+    [DENDRITES.HOSTED]:       player.online ? 0 : 100,
+    [DENDRITES.NIGHT]:        opts.isNight ? 100 : 0,
+    [DENDRITES.SPRING_DIST]:  normalize(DENDRITES.SPRING_DIST,  springDist),
+    [DENDRITES.BERRY_NEARBY]: berryNear,
+    [DENDRITES.HERD_NEARBY]:  herdNear,
+  };
+}
 
 module.exports = {
   init, restore, save, tick,
-  graph, defaultFireSignals,
-  // 给验证脚本用
-  _internals: { NeuronGraph: graph, ensureFireGuard },
+  graph, defaultFireSignals, defaultPlayerSignals,
+  ensurePlayerCareNeurons, ensureFireGuard,
+  _internals: { NeuronGraph: graph, ensureFireGuard, ensurePlayerCareNeurons },
 };

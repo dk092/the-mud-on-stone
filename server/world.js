@@ -5856,7 +5856,6 @@ function tickDecay(now = Date.now()) {
       };
       // getFireSignals：给每个火塘守卫神经元喂信号
       const getFireSignals = (fire) => {
-        // 找附近托管玩家（offline + caretaker 在管），取最紧的一个
         let hostedNear = null, minD = Infinity;
         const r2 = 60 * 60;
         for (const p of state.players.values()) {
@@ -5865,21 +5864,46 @@ function tickDecay(now = Date.now()) {
           const d2 = (p.x - fire.x) ** 2 + (p.y - fire.y) ** 2;
           if (d2 <= r2 && d2 < minD) { minD = d2; hostedNear = p; }
         }
-        // 归一化物理值
-        const perLog = smoke.WORLD_PER_LOG || CONFIG.config.smoke.fireSecPerWood || 3600;
+        const perLog = CONFIG.config.smoke.fireSecPerWood || 3600;
         const result = neuron.defaultFireSignals(fire, { perLog });
         if (hostedNear) {
           result[require('./neuron/dendrites').DENDRITES.HOSTED] = 100;
           result[require('./neuron/dendrites').DENDRITES.FATIGUE] = Math.round(hostedNear.life.fatigue ?? 0);
-          result[require('./neuron/dendrites').DENDRITES.TEMP_GAP] = neuron.defaultFireSignals(fire, {}).TEMP_GAP;
         } else {
           result[require('./neuron/dendrites').DENDRITES.HOSTED] = 0;
         }
         return result;
       };
-      const notices = neuron.tick(nowMs, deps, getFireSignals);
+      // getPlayerSignals：给每个玩家照料神经元喂信号（查最近泉眼/野果/兽群）
+      const isNightNow = explore.isNight();
+      const getPlayerSignals = (playerId) => {
+        const p = state.players.get(playerId);
+        if (!p) return {};
+        const life = p.life || {};
+        // 最近 spring / berry / herd 距离（用 state.resources + fauna.state.herds）
+        let springDist = 1000, berryNear = false, herdNear = false;
+        for (const r of state.resources) {
+          if (!r || typeof r.x !== 'number') continue;
+          const dx = r.x - p.x, dy = r.y - p.y, d2 = dx*dx + dy*dy;
+          if (r.subtype === 'spring' || r.subtype === 'river') {
+            const d = Math.sqrt(d2); if (d < springDist) springDist = d;
+          }
+          if (r.subtype === 'berry' && d2 <= 300*300) berryNear = true;
+        }
+        if (fauna.state && fauna.state.herds) {
+          for (const h of fauna.state.herds) {
+            if (!h || typeof h.x !== 'number') continue;
+            const d2 = (h.x - p.x)**2 + (h.y - p.y)**2;
+            if (d2 <= 500*500) { herdNear = true; break; }
+          }
+        }
+        return neuron.defaultPlayerSignals(p, {
+          springDist, berryNear, herdNear, isNight: isNightNow, world: { state },
+        });
+      };
+      const notices = neuron.tick(nowMs, deps, getFireSignals, getPlayerSignals);
       for (const nt of notices) {
-        events.push({ kind: 'neuron_notice', level: nt.level, fireId: nt.fireId, notice: nt.text, axon: nt.axon });
+        events.push({ kind: 'neuron_notice', level: nt.level, fireId: nt.fireId, notice: nt.text, axon: nt.axon, neuronKind: nt.neuronKind });
       }
     } catch (e) { console.error('[world] neuron tick 失败：', e.message); }
   } catch (e) { console.error('[world] smoke tick 失败：', e.message); }

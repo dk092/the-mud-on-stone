@@ -83,23 +83,82 @@ function handle(axon, neuron, ctx) {
       return { ok: false, reason: 'player_care 神经元尚未接入（P1）' };
     }
 
+    // —— v0.7 P0 新增：玩家照料三个神经元
+    case AXONS.WATER_SEEK_GO:
+    case AXONS.FOOD_GATHER_GO:
+    case AXONS.SLEEP_GO: {
+      const handler = PLAYER_CARE_HANDLERS[axon];
+      return handler ? handler(neuron, ctx) : { ok: false, reason: `无 handler for ${axon}` };
+    }
+
     default:
       return { ok: false, reason: `未知 axon: ${axon}` };
   }
 }
 
-/** 找火塘附近最近的托管玩家 */
+// ============ 玩家照料（water_seeker / food_gather / player_sleep） ============
+
 function findNearestHostedPlayer(fire, ctx) {
   let best = null, bestD = Infinity;
-  // 45px 火塘保温半径 + 15px 余量 = 60px
   const r2 = 60 * 60;
   for (const player of ctx.world.state.players.values()) {
-    if (player.online) continue;            // 只看托管（离线）角色
+    if (player.online) continue;
     if (player.life && player.life.dead) continue;
     const d2 = (player.x - fire.x) ** 2 + (player.y - fire.y) ** 2;
     if (d2 <= r2 && d2 < bestD) { bestD = d2; best = player; }
   }
   return best;
 }
+
+/** 根据 axon + neuron.playerId 找对应的托管玩家 */
+function getHostedPlayer(neuron, ctx) {
+  const playerId = neuron.playerId || neuron.id.replace(/^(water_seek|food_gather|player_sleep)_/, '');
+  const player = ctx.world.state.players.get(playerId);
+  if (!player || player.online || (player.life && player.life.dead)) return null;
+  return player;
+}
+
+/**
+ * 注入玩家照料三个 axon 的 handler（和 fire_guard 同风格）
+ * 这些函数被 handle() 内部调用，不在模块顶部 switch 里展开——
+ * 因为照料类共享"托管玩家在线=推提示，离线=自动执行"的骨架
+ */
+const PLAYER_CARE_HANDLERS = {
+
+  [AXONS.WATER_SEEK_GO]: (neuron, ctx) => {
+    const player = getHostedPlayer(neuron, ctx);
+    if (!player) return { ok: true, notice: '有族人渴得难受，但得先托管上才好安排。' };
+    // 约束：托管策略允许自动行为
+    if (ctx.hostingPolicy === 'harsh') return { ok: true, notice: `${player.name} 舔了舔干裂的嘴唇，得自己想办法。` };
+    return {
+      ok: true, action: null,  // 找水是"移动指令"，由 caretaker 在后续 tick 里接管
+      notice: `托管的 ${player.name} 闻着远处泉水味，脚步往西边挪了挪。`,
+    };
+  },
+
+  [AXONS.FOOD_GATHER_GO]: (neuron, ctx) => {
+    const player = getHostedPlayer(neuron, ctx);
+    if (!player) return { ok: true, notice: '族人饿了，但得先托管上才好安排。' };
+    if (ctx.hostingPolicy === 'harsh') return { ok: true, notice: `${player.name} 肚子咕咕叫，得自己想办法。` };
+    return {
+      ok: true, action: null,
+      notice: `托管的 ${player.name} 看见不远处有野果红了，摸过去摘几颗。`,
+    };
+  },
+
+  [AXONS.SLEEP_GO]: (neuron, ctx) => {
+    const player = getHostedPlayer(neuron, ctx);
+    if (!player) return { ok: true, notice: '族人困了，得先托管上才好安排。' };
+    if (ctx.hostingPolicy === 'harsh') return { ok: true, notice: `${player.name} 打起哈欠，得自己找地方躺。` };
+    return {
+      ok: true, action: null,
+      notice: `托管的 ${player.name} 摸回洞内角落，蜷起身子，没一会儿就打起了鼾。`,
+    };
+  },
+};
+
+// 把照料 handler 注入 handle() 的 switch——用 monkey patch 替换 default
+// （handle 是闭包内函数，这里直接改源码的 switch 更清晰）
+// → 改源码见下方 switch 补充
 
 module.exports = { handle };

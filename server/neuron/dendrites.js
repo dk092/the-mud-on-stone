@@ -28,6 +28,10 @@ const DENDRITES = {
   FIRE_NEAR:        'fire_near',         // 附近有无火塘（0/1）
   NIGHT:            'night',             // 是否夜间（0/1）
   WILD_ANIMAL_NEAR: 'wild_animal_near',  // 附近是否有野兽（0/1）
+  // —— 附近实体（归一化到 [0,100]：距离越近值越大）
+  SPRING_DIST:      'spring_dist',       // 最近泉眼的接近程度（0=远, 100=在脚下）
+  BERRY_NEARBY:     'berry_nearby',      // 300px 内是否有野果树（0/100）
+  HERD_NEARBY:      'herd_nearby',       // 500px 内是否有兽群（0/100）
 };
 
 // ======================================================================
@@ -88,7 +92,14 @@ function normalize(key, raw, ctx = {}) {
     case DENDRITES.FIRE_NEAR:
     case DENDRITES.NIGHT:
     case DENDRITES.WILD_ANIMAL_NEAR:
+    case DENDRITES.BERRY_NEARBY:
+    case DENDRITES.HERD_NEARBY:
       return raw ? 100 : 0;
+    case DENDRITES.SPRING_DIST: {
+      // 距离越近值越大。dist = 500 → 0, dist = 0 → 100
+      const dist = raw ?? 1000;
+      return clamp0100(Math.max(0, 100 - dist / 5));
+    }
     default:
       return clamp0100(raw ?? 0);
   }

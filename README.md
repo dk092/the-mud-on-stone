@@ -917,3 +917,64 @@ TheMudOnStone/
 2. ~~**托管日志文案修正**~~ —— **已于 v0.6.3 完成**：动词按食物形态（水"饮下些"/果肉"吃了些"）、状态段无变化则不写、泉水不再说"顶了些饥"；`_verify_life_narration.js` 已覆盖。
 3. **单人遭遇围猎接回**：兽群遭遇目前单人只能"继续/停止"（world.js 标注"下一轮文字化围猎接回"），需把围猎指令组接进遭遇决断。
 4. **验证补齐（上轮子任务 3 遗留）**：`_verify_crafting.js` 独立验证脚本（打制工艺分步 + 材料链增量 + 崩刃返工 + 半成品保留）；~~帮助面板与前端指令解析渲染对齐~~ —— **帮助面板已于 v0.6.2 落地**（`client/app.js` 把结构化 `HELP_MENU` 渲染成 `<details>` 折叠面板），只剩打制工艺的独立验证脚本。
+
+## 十六、神经中间件约束（v0.7+）
+
+v0.7 引入神经中间件（server/neuron/），用**神经动力学微分方程**做行为决策，代替离散 if-else。所有新增神经元/调整现有神经元必须遵守以下约束，不遵守就会破坏 1:1 铁律或造成跨模块竞态。
+
+### 1. 模块边界（三权分立）
+
+| 层 | 文件 | 决策什么 | 禁止什么 |
+|---|---|---|---|
+| **物理层** | smoke.js / life.js / auna.js | 数值算对（燃烧秒数、饱食度、体温） | 禁止做行为决策（"该添柴了"） |
+| **神经元层** | 
+euron/core.js / constraints.js | 行为决策（膜电位微分方程 → 触发事件） | 禁止直接改物理状态（fire.wood / player.life 只能经 constraints.handle） |
+| **约束外壳** | 
+euron/constraints.js | 终审（白名单+物理校验+托管策略） | 禁止绕开直接调用 smoke.feed() 等模块函数 |
+
+**唯一合法的副作用路径**：NeuronGraph.tick() → constraints.handle() → handle() 返回的 ction() → world.js 里才被调用。
+
+### 2. 频率机制（B2 已落地）
+
+每个神经元通过 minIntervalMs 声明自己的最小 tick 间隔。NeuronGraph.tick() 统一从 world.tickDecay（1 分钟循环）调用，但频率不够的 neuron 会被跳过。
+
+**当前 4 个神经元的 minIntervalMs**：
+
+| kind | minIntervalMs | 为什么 |
+|---|---|---|
+| ire_guard | 5 分钟 | 柴堆 1 小时烧完，添柴决策不需要 1 分钟一次 |
+| water_seeker | 15 分钟 | 口渴是 2 小时周期，找水决策 15 分钟足够 |
+| ood_gather | 15 分钟 | 饱腹是 3 小时周期，觅食决策 15 分钟足够 |
+| player_sleep | 15 分钟 | 睡眠是 8 小时周期，决策 15 分钟足够 |
+
+**新增神经元必须**：
+- 在 schemes.js 注册权重/阈值/decay/冷却/频率（**禁止硬编码权重**）
+- 填对 minIntervalMs（参考上表按时间尺度匹配）
+- 不填 → 默认 60_000（1 分钟，多半太快）
+
+### 3. defense.js 边界（C1 决策）
+
+server/defense.js（营地夜袭概率判定）**在 v0.7 不并入神经元**。
+
+- **defense.js 负责**：RAID_COOLDOWN/RAID_BASE/洞口工事折减 → 算概率、决定"今夜来不来"
+- **神经元负责（v0.7 P1 接入）**：camp_defense kind 做**行为编排**——概率判定来了之后，托管族人谁去堵洞、谁去埋尸、谁守火
+
+**当前 C1 是临时状态**：未来想让神经元统管防御，先在 
+euron/constraints.js 里加 camp_defense 的 handler，再逐步把 defense.js 的概率逻辑搬进神经元。**本阶段禁止同时改两边的洞口状态**（会出现"神经元在堵洞，defense 说洞已被攻破"的时序冲突）。
+
+### 4. 配置集中化（D 决策）
+
+神经元的权重/阈值/decay/冷却/频率 **必须全部在 server/neuron/schemes.js 注册**。**禁止**在代码里写死权重数组。理由：
+- 权重需要调试（ire_guard 权重配平花了 1 小时）
+- 调参改 schemes.js 重启即可，不用重新部署
+- 运营想"狼的凶猛度提高 30%"改一行数值就行
+
+**新增神经元 checklist**：
+1. 在 schemes.js 加 kind 配置（weights/threshold/decay/cooldownMs/minIntervalMs）
+2. 在 dendrites.js 加需要的树突键 + 
+ormalize() case
+3. 在 xons.js 加轴突输出 + KIND_TO_AXONS 映射 + pickFor() case
+4. 在 constraints.js 加 handler 分支 + 托管策略分级
+5. 在 core.js 加工厂函数（makeNeuronFromScheme('new_kind', ...)）
+6. 在 world.js tickDecay 的 getFireSignals / getPlayerSignals 里喂信号
+7. 写 _verify_neuron_xxx.js 验证脚本（沙箱头）
