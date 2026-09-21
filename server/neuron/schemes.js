@@ -198,6 +198,85 @@ const SCHEMES = {
     // 全局神经元，不绑 fireId/shelterId/playerId——靠 neuron.index 单独注册
     scope: 'global',
   },
-};
 
-module.exports = { SCHEMES };
+  // ============ N1 trap_setter 设陷阱 ============
+  // 托管角色在洞外发现附近有兽群 → 自动找地点设陷阱
+  // 场景 A：托管 + 500px 有兽群 + 不累 + 不在洞内
+  //   drive = 0.5*100 + 0.2*0 - 0.25*20 - 0.1*0 = 50 - 5 - 0 = +45 → 强正驱动
+  // 场景 B：在线玩家 + 无兽群 + 累 + 在洞内
+  //   drive = 0.5*0 + 0.2*100 - 0.25*80 - 0.1*100 = 20 - 20 - 10 = -10 → 负驱动
+  trap_setter: {
+    weights: {
+      [DENDRITES.HERD_NEARBY]:  +0.5,    // 附近有兽群 → 强驱动
+      [DENDRITES.HOSTED]:       +0.2,    // 托管中自动设
+      [DENDRITES.FATIGUE]:      -0.25,   // 累了别乱跑设陷阱
+      [DENDRITES.IN_SHELTER]:   -0.1,    // 在洞内先待着
+    },
+    threshold: 65,
+    decay: 0.004,
+    cooldownMs: 30 * 60_000,     // 30 分钟冷却（陷阱不是高频操作）
+    minIntervalMs: 30 * 60_000,  // 30 分钟
+  },
+
+  // ============ N2 meat_process 肉品加工 ============
+  // 洞口有新鲜尸体/肉 → 托管角色自动选最优保存方式（熏制/冻存/晒肉干）
+  // 场景 A：托管 + 洞口有肉 + 有火 + 在洞内
+  //   drive = 0.6*100 + 0.3*100 + 0.2*100 + 0.2*0 = 60+30+20 = +110 → 极强驱动
+  // 场景 B：在线 + 无肉 + 累
+  //   drive = 0.6*0 + 0.3*0 - 0.4*80 + 0.2*0 = -32 → 负驱动
+  meat_process: {
+    weights: {
+      [DENDRITES.MEAT_ATTRACT]:  +0.6,    // 洞口附近有肉/尸体 → 强驱动
+      [DENDRITES.FIRE_NEAR]:     +0.3,    // 有火可熏
+      [DENDRITES.IN_SHELTER]:    +0.2,    // 在洞内方便操作
+      [DENDRITES.HOSTED]:        +0.2,    // 托管自动处理
+      [DENDRITES.FATIGUE]:       -0.4,    // 累了别处理（熏制需要盯）
+    },
+    threshold: 60,
+    decay: 0.005,
+    cooldownMs: 20 * 60_000,     // 20 分钟
+    minIntervalMs: 20 * 60_000,
+  },
+
+  // ============ N3 shelter_repair 修墙补洞 ============
+  // 洞口工事缺口大 + 洞内有人手 → 托管角色自动加固
+  // 场景 A：托管 + 缺口满 + 3 人在 + 有火
+  //   drive = 0.5*100 + 0.2*75 + 0.2*100 + 0.2*100 = 50+15+20+20 = +105 → 强驱动
+  // 场景 B：在线 + 缺口小 + 没人手
+  //   drive = 0.5*10 + 0.2*0 + 0.2*0 + 0.2*0 = +5 → 很弱
+  shelter_repair: {
+    weights: {
+      [DENDRITES.OBSTACLE_GAP]:   +0.5,    // 洞口缺口越空越需要修
+      [DENDRITES.HOSTED_COUNT]:   +0.2,    // 洞内托管族人多（有人手）
+      [DENDRITES.FIRE_OUT]:       +0.2,    // 火熄了更要修（夜袭风险高）
+      [DENDRITES.HOSTED]:         +0.2,    // 托管自动修
+    },
+    threshold: 60,
+    decay: 0.006,
+    cooldownMs: 30 * 60_000,
+    minIntervalMs: 30 * 60_000,
+    // camp 级神经元——跟 camp_defense 同 scope
+    scope: 'camp',
+  },
+
+  // ============ N4 medical_treat 医疗救治 ============
+  // 有伤员/病人 + 在洞内 + 托管 → 自动采药/敷药
+  // 场景 A：托管 + 有伤员 + 健康低 + 在洞内
+  //   drive = 0.5*100 + 0.4*0 + 0.3*20 + 0.2*100 + 0.25*100 = 50+6+20+25 = +101 → 强驱动
+  // 场景 B：在线 + 伤员 + 健康好
+  //   drive = 0.5*100 + 0.4*0 + 0.3*80 + 0.2*0 + 0.25*0 = 50+24 = +74 → 仍有驱动（伤员要救）
+  medical_treat: {
+    weights: {
+      [DENDRITES.WOUNDED]:      +0.5,    // 有濒死窗口族人 → 强驱动
+      [DENDRITES.ILLNESS]:      +0.4,    // 有染病族人 → 强驱动
+      [DENDRITES.HEALTH]:       -0.3,    // 自己健康越低（HEALTH 反向）→ 越需要先养伤
+      [DENDRITES.IN_SHELTER]:   +0.2,    // 在洞内方便处理
+      [DENDRITES.HOSTED]:       +0.25,   // 托管自动处理
+    },
+    threshold: 55,
+    decay: 0.005,
+    cooldownMs: 15 * 60_000,
+    minIntervalMs: 15 * 60_000,
+    scope: 'camp',
+  },
+};

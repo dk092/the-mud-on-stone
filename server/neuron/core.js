@@ -354,6 +354,23 @@ function makeHunterPressureNeuron(neuronId = 'hunter_pressure_global') {
   return makeNeuronFromScheme('hunter_pressure', neuronId, { scope: 'global' });
 }
 
+/** N1 玩家级：设陷阱 */
+function makeTrapSetterNeuron(neuronId, playerId) {
+  return makeNeuronFromScheme('trap_setter', neuronId, { playerId });
+}
+/** N2 玩家级：肉品加工（熏制/冻存/晒肉干） */
+function makeMeatProcessNeuron(neuronId, playerId) {
+  return makeNeuronFromScheme('meat_process', neuronId, { playerId });
+}
+/** N3 camp 级：修墙补洞 */
+function makeShelterRepairNeuron(neuronId, shelterId) {
+  return makeNeuronFromScheme('shelter_repair', neuronId, { shelterId });
+}
+/** N4 camp 级：医疗救治 */
+function makeMedicalTreatNeuron(neuronId, shelterId) {
+  return makeNeuronFromScheme('medical_treat', neuronId, { shelterId });
+}
+
 // ======================================================================
 // 导出
 // ======================================================================
@@ -369,5 +386,10 @@ module.exports = {
   makePlayerHealthNeuron,
   makeCampDefenseNeuron,
   makeHunterPressureNeuron,
+  // —— N1-N4 新神经元 ——
+  makeTrapSetterNeuron,
+  makeMeatProcessNeuron,
+  makeShelterRepairNeuron,
+  makeMedicalTreatNeuron,
   makeNeuronFromScheme,
 };

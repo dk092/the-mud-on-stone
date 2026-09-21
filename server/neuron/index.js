@@ -12,7 +12,7 @@
 const fs = require('fs');
 const path = require('path');
 const { dataRoot } = require('../_dataRoot');
-const { NeuronGraph, makeFireGuardNeuron, makeWaterSeekerNeuron, makeFoodGatherNeuron, makePlayerSleepNeuron, makePlayerWarmthNeuron, makePlayerHealthNeuron, makeCampDefenseNeuron, makeHunterPressureNeuron } = require('./core');
+const { NeuronGraph, makeFireGuardNeuron, makeWaterSeekerNeuron, makeFoodGatherNeuron, makePlayerSleepNeuron, makePlayerWarmthNeuron, makePlayerHealthNeuron, makeCampDefenseNeuron, makeHunterPressureNeuron, makeTrapSetterNeuron, makeMeatProcessNeuron, makeShelterRepairNeuron, makeMedicalTreatNeuron } = require('./core');
 const { DENDRITES, normalize } = require('./dendrites');
 const constraints = require('./constraints');
 
@@ -65,7 +65,7 @@ function ensureFireGuard(fireId) {
   graph.add(makeFireGuardNeuron(`fire_g_${fireId}`, fireId));
 }
 
-/** 给一个 player 注册三个照料神经元（如果还没有） */
+/** 给一个 player 注册照料 + N1/N2 神经元（如果还没有） */
 function ensurePlayerCareNeurons(playerId) {
   if (!graph.get(`water_seek_${playerId}`)) {
     graph.add(makeWaterSeekerNeuron(`water_seek_${playerId}`, playerId));
@@ -82,13 +82,26 @@ function ensurePlayerCareNeurons(playerId) {
   if (!graph.get(`player_health_${playerId}`)) {
     graph.add(makePlayerHealthNeuron(`player_health_${playerId}`, playerId));
   }
+  // N1 trap_setter + N2 meat_process（托管自动化任务）
+  if (!graph.get(`trap_set_${playerId}`)) {
+    graph.add(makeTrapSetterNeuron(`trap_set_${playerId}`, playerId));
+  }
+  if (!graph.get(`meat_proc_${playerId}`)) {
+    graph.add(makeMeatProcessNeuron(`meat_proc_${playerId}`, playerId));
+  }
 }
 
-/** 给一个完整洞注册防御神经元（半成品洞不需要） */
+/** 给一个完整洞注册防御 + N3/N4 神经元（半成品洞不需要） */
 function ensureCampDefenseNeurons(shelterId) {
-  const id = `camp_def_${shelterId}`;
-  if (!graph.get(id)) {
-    graph.add(makeCampDefenseNeuron(id, shelterId));
+  if (!graph.get(`camp_def_${shelterId}`)) {
+    graph.add(makeCampDefenseNeuron(`camp_def_${shelterId}`, shelterId));
+  }
+  // N3 shelter_repair + N4 medical_treat（camp 级托管自动化）
+  if (!graph.get(`shelter_rep_${shelterId}`)) {
+    graph.add(makeShelterRepairNeuron(`shelter_rep_${shelterId}`, shelterId));
+  }
+  if (!graph.get(`medical_trt_${shelterId}`)) {
+    graph.add(makeMedicalTreatNeuron(`medical_trt_${shelterId}`, shelterId));
   }
 }
 
@@ -149,14 +162,15 @@ function tick(nowMs, deps, getFireSignals, getPlayerSignals, getCampSignals) {
       const signals = getFireSignals(fire);
       for (const [k, v] of Object.entries(signals)) graph.setSignal(neuron.id, k, v);
 
-    } else if (getPlayerSignals && ['water_seeker', 'food_gather', 'player_sleep', 'player_warmth', 'player_health'].includes(neuron.kind)) {
-      const playerId = neuron.playerId || neuron.id.split('_').slice(-1)[0];
-      const signals = getPlayerSignals(playerId) || {};
+    } else if (getPlayerSignals && neuron.playerId) {
+      // 玩家级神经元：所有带 playerId 的都走 getPlayerSignals（water_seeker/food_gather/
+      // player_sleep/player_warmth/player_health/trap_setter/meat_process …）
+      const signals = getPlayerSignals(neuron.playerId) || {};
       for (const [k, v] of Object.entries(signals)) graph.setSignal(neuron.id, k, v);
 
-    } else if (getCampSignals && neuron.kind === 'camp_defense') {
-      const shelterId = neuron.shelterId || neuron.id.replace('camp_def_', '');
-      const signals = getCampSignals(shelterId) || {};
+    } else if (getCampSignals && neuron.shelterId) {
+      // camp 级神经元：所有带 shelterId 的都走 getCampSignals（camp_defense/shelter_repair/medical_treat …）
+      const signals = getCampSignals(neuron.shelterId) || {};
       for (const [k, v] of Object.entries(signals)) graph.setSignal(neuron.id, k, v);
 
     } else if (neuron.kind === 'hunter_pressure' && deps.getGlobalSignals) {
