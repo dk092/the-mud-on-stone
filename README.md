@@ -103,7 +103,7 @@
 | **P1 Level C：全局压力 + 灭绝归因 + 新增 dendrite + exportForOffline** | ✅ 已实现（v0.7.0 · 2026-09-21） | `fauna.state.global` 汇总全部猛犸群 + 累计 `pressure.human / pressure.climate`；`onHerdLoss` 按 mode 权重累加（trap=1.0 / primitive=1.2 / target=1.5）；`evaluateLifecycleStep` 逐月累加气候压力 `(1-grasslandRatio)×(1-popDensity)`；全部 mammoth 群 gone 时生成 `extinctAttribution {human%, climate%}`；最终 world_event 叙事 notice（文案无数值化，metadata 挂 attribution 供线下运营）；`neuron/dendrites.js` 新增 `MAMMOTH_DENSITY / HUMAN_IMPACT / CLIMATE_IMPACT / IRRECOVERABLE`；`neuron/schemes.js` 新增 `hunter_pressure` 全局 neuron；`worldSignals.humanImpact` 直接读 pressure.human 真实值；`fauna.exportForOffline(opts)` 只读导出（summary / herds 不含 ages / extinction）。验证 `server/_verify/_verify_fauna_global_pressure.js`（24 断言全绿）。修复 Level A 遗留 typo：trap 模式 roundDiff 修正 `const`→`let` + 漏写 `=`。commit `7e1852a` |
 | A3 正面捕猎成年雄象 command 层接入 | ✅ 已实现（v0.7.0 · 2026-09-21） | `server/commands/hunt.js` 接 `onHerdLoss({mode:'target', band:'adult', sex:'male'})`；伤亡风险（成年雄象战斗力强、需要 8-12 人协作、可能反杀）；协作门槛；叙事文案（玩家自选 vs 托管 primitive vs 陷阱随机三种不同体验）。依赖 Level A 已落地 |
 | **P1 Level D：编年史集成 + neuron→notice 定向广播 + tribePolicy 钩子** | ✅ 已实现（v0.7.0 · 2026-09-21） | `chronicle.recordWorldEvent()` 世界事件编年史（灭绝自动归档 + metadata 挂 attribution）；`neuron_notice` 按 `global` 正确分发（**修复旧 bug**：原先定向 notice 也被全体广播）；`fauna.setTribePolicy({huntBoost})` L3 部落决策钩子（默认 `null` 不影响，`{huntBoost:0.3}` → 狩猎压力只计 30%，不持久化）；`exportForOffline` 修正 `herdsAlive` 只数 mammoth（此前把鹿也算进去了）。验证 `server/_verify/_verify_e2e_30days.js`（180 天快进）。commit `148286e` |
-| **物理模型：牛顿冷却体温 + Lotka-Volterra 捕食耦合** | ⚠️ 已实现（**含缺陷，见 §十七**） | `life.tickLife` 体温改解析解 `T(t)=Teq+(T0-Teq)·e^(-k·dt)`（衣物 / 洞内 / 火塘分别改 k 与 Teq）；`fauna.evaluateLifecycleStep` 繁殖率再乘 `(1-α·humanImpact)`（α=0.4）。**审评实证：北境洞内 24h 体温掉到 24（危险低温线 30）→ 在自己洞里会冻死**，详见 §十七。commit `4434a0b` |
+| **物理模型：牛顿冷却体温 + Lotka-Volterra 捕食耦合** | ⚠️ 已实现（**含缺陷，见 §十七**） | `life.tickLife` 体温改解析解 `T(t)=Teq+(T0-Teq)·e^(-k·dt)`（衣物 / 洞内 / 火塘分别改 k 与 Teq）；`fauna.evaluateLifecycleStep` 繁殖率再乘 `(1-α·humanImpact)`（α=0.4）。**审评实证：量纲错乱——中部 −16℃ 严冬露天 24h，体温反而升到 75（南境升到 100），季节与庇护所双双失效**。2026-09-22 已由架构师修复（改用 `ambientTempC()` 摄氏口径 + 洞穴恒温兜底），详见 §十七。commit `4434a0b` |
 | **P1+ N1-N4 新神经元 + tick() 信号填充通用化** | ✅ 已实现（v0.7.0 · 2026-09-21） | `neuron/schemes.js` 新增 N1-N4 四条 neuron；`neuron/core.js`、`neuron/index.js` 的 `tick()` 信号填充通用化。commit `1b08ecf` |
 | G1 需求仲裁层 TRIBE_ORDER_BIAS 接口 | ⏳ 预留（等 L3 社会层） | `arbiter.js` 的 `priorityBias(kind, signals)` 加 `tribeOrder` 加权；L3 部落决策引擎未来推 `tribeOrder = { player_hunt: 0.3 }` → 自动影响 neuron firing 顺序。当前先留接口 |
 | L1/L2 完备化：新增 dendrite + 种群压力 neuron | ⏳ 待开发 | dendrite：`FIRST_SEED_TRY`（berry 偶然发芽 → 农耕起源触发点）/ `POPULATION_PRESSURE`（全局狩猎强度）/ `SEASONAL_SHIFT`（季节突变）；neuron：`seed_curious`（有 sprout 时 firing → 部落有人开始"试试能不能种"） |
@@ -608,7 +608,20 @@ LLM 要求输出严格 JSON `{zh, en}`；调用失败自动降级为基于真实
 
 - **P1 Level D（架构师 · `148286e`）**：`chronicle.recordWorldEvent()` 世界事件编年史（灭绝自动归档 + metadata 挂 attribution）；**修复旧 bug**——`neuron_notice` 原先不分 `global` 一律全体广播，现按 `global` / `shelterId` 正确分发；`fauna.setTribePolicy({huntBoost})` L3 部落决策钩子（不持久化，重启清零）；`exportForOffline` 的 `herdsAlive` 改为只数 mammoth；新增 `_verify_e2e_30days.js`（180 天快进）。
 
-- **物理模型升级（架构师 · `4434a0b`）**：`life.tickLife` 体温改牛顿冷却解析解 `T(t)=Teq+(T0-Teq)·e^(-k·dt)`（衣物 / 洞内 / 火塘分别改 k 与 Teq）；`fauna.evaluateLifecycleStep` 繁殖率再乘 `(1-α·humanImpact)`（Lotka-Volterra 捕食项）。⚠️ **审评发现两处缺陷，已登记 §十七**——洞内体温量纲错乱（北境洞内 24h 掉到 24，会冻死人）、LV 用累计压力导致繁殖压制不可逆。
+- **物理模型升级（架构师 · `4434a0b`）**：`life.tickLife` 体温改牛顿冷却解析解 `T(t)=Teq+(T0-Teq)·e^(-k·dt)`（衣物 / 洞内 / 火塘分别改 k 与 Teq）；`fauna.evaluateLifecycleStep` 繁殖率再乘 `(1-α·humanImpact)`（Lotka-Volterra 捕食项）。⚠️ **审评发现两处缺陷，已登记 §十七**——洞内体温量纲错乱（中部严冬露天体温反升到 75，季节失效）、LV 用累计压力导致繁殖压制不可逆。
+
+- **🔧 物理模型缺陷修复（架构师 · 2026-09-22，见 §十七）**：上一条落地后的交叉审评查出量纲与语义两处硬伤，本条为修复：
+  - **体温量纲修正**：原先把 `temperatureByY()`（**体感尺度** 25/55/80）当摄氏度再映射一次（等价 `2×T_geo−35`），
+    导致中部 −16℃ 严冬露天体温反而升到 75、南境 100，**季节与庇护所双双失效**。现改走 `ambientTempC()` 摄氏口径，
+    换算统一由 `config.tempCToLife()` 承担；**洞内取当地年均温**（`life.caveTempC()`——真实洞穴恒温）+ 挡风加成 +
+    `shelterFloorLife` 兜底 → 三区洞内 46 / 56 / 64，与露天 0 / 10 / 24 拉开 40+ 点。
+    全部系数收进新增的 **`config.body`**；`tickLife` 支持注入 `opts.now`。
+  - **Lotka-Volterra 捕食项改用衰减量**：原先拿只增不减的累计量 `pressure.human` 当"当前狩猎强度"，
+    繁殖压制**永久锁死**、停猎不恢复（与 D1/D2 冲突）。现新增 `pressure.recentHuman`
+    （按 `config.extinction.lv.halfLifeDays` 指数衰减，闭式求值、与调用顺序无关），
+    `fauna` 捕食项与 `world.js` 的 `HUMAN_IMPACT` dendrite 同改；累计量保留给编年史 / 灭绝归因。
+  - 复核澄清：`hosted` 实际是 `immune`（`hosted && policy==='protect'`）的别名，托管体温夹取本就只在 protect 档生效 —— 初版审评的"未读 hosting.policy"是误报。
+  - 新增两份"不变量型"验证：`_verify_temperature_cave.js`（22 断言）、`_verify_lv_pressure.js`（21 断言）。全量 **44/44 全绿**。
 
 - **P1+ N1-N4 新神经元（架构师 · `1b08ecf`）**：`neuron/schemes.js` 新增 N1-N4 四条 neuron；`core.js` / `index.js` 的 `tick()` 信号填充通用化。
 
@@ -900,7 +913,7 @@ TheMudOnStone/
 │   ├── ai.js           # LLM 史记（可配置/模板降级）+ 文生图/SVG 占位
 │   ├── seed.js         # 固定测试角色「燧」
 │   ├── map.json        # 全局地图 2400×1488（Tiled 兼容；含 shelter 环境参数）
-│   ├── _verify/        # 可复现验证脚本 42 个（cd server && node _verify/_run_all.js）
+│   ├── _verify/        # 可复现验证脚本 44 个（cd server && node _verify/_run_all.js）
 │   └── package.json    # 依赖声明（version 0.7.0）
 ├── client/
 │   ├── index.html      # 文字终端主界面：角色建立 + 荒原记事 + 状态栏
@@ -1034,72 +1047,78 @@ euron/constraints.js 里加 camp_defense 的 handler，再逐步把 defense.js �
 
 ## 十七、已知缺陷与代码审评（2026-09-22）
 
-> 本节由模块开发 AI 对架构师 2026-09-21 的交付（`cd46945` / `7e1852a` / `4434a0b` / `1b08ecf` / `148286e` / `a8d39e0`）做交叉审评后登记。
-> 当前全量 `_verify` **42/42 全绿**——下列缺陷**均落在 verify 覆盖缺口里**，属于"跑绿但语义错"，不是跑绿就没事。
+> 本节由模块开发 AI 对架构师 2026-09-21 的交付（`cd46945` / `7e1852a` / `4434a0b` / `1b08ecf` / `148286e` / `a8d39e0`）做交叉审评后登记；
+> **2026-09-22 由架构师本人接手修复并复核**（P0-1 / P0-2 / P1-3 已修，P1-4 经复核为**误报**）。
+> 审评时全量 `_verify` **42/42 全绿**——下列缺陷**均落在 verify 覆盖缺口里**，属于"跑绿但语义错"，不是跑绿就没事。
+> 修复后新增 2 份 verify（`_verify_temperature_cave.js` 22 断言 / `_verify_lv_pressure.js` 21 断言），全量 **44/44 全绿**。
 
-### 🔴 P0-1 牛顿冷却体温：量纲错乱 → 北境洞内会冻死人
+### ✅ P0-1 牛顿冷却体温：量纲错乱（**已修**）
 
 - **位置**：`server/life.js` 的 `tickLife()`（commit `4434a0b`）。
 - **现象（实测，非推理）**：裸奔、无火，静置 24 小时（life 体温尺度：`30`=危险低温，`55`=正常，`80`=温暖舒适）
 
-  | 场景 | 2h | 8h | 24h | 判定 |
-  |---|---|---|---|---|
-  | 北境 **洞内** | 48 | 34 | **24** | ❌ 跌破危险低温线 30 → 在自己洞里失温致死 |
-  | 北境 露天 | 33 | 16 | 16 | 合理 |
-  | 中部 **洞内** | 60 | 70 | 76 | ❌ 中部是"凉爽"，应趋近 55 |
-  | 南境 **洞内** | 64 | 82 | 96 | ❌ 逼近满值 100 |
+  | 场景 | 修复前 | 修复后 | 判定 |
+  |---|---|---|---|
+  | 北境 露天（严冬） | 15 | **0** | ✅ 致命（北境严冬就该要命） |
+  | 北境 洞内（严冬） | 22 | **46** | ✅ 庇护所真正庇护 |
+  | 中部 露天（严冬 −16℃） | **75** | **10** | ✅ 修复前"严冬变暖"，季节彻底失效 |
+  | 中部 洞内（严冬） | 79 | **56** | ✅ 趋近正常体温 55 |
+  | 南境 露天（严冬） | **100** | **24** | ✅ 修复前逼近满值 |
+  | 南境 洞内（严冬） | 97 | **64** | ✅ 三区梯度正确（46 < 56 < 64） |
 
-- **根因**：`temperatureByY(y)` 返回的**已经是 life 体温尺度**（北境 25 / 中部 55 / 南境 80，见 `life.js:214`），
-  新代码却把它当"摄氏度"再映射一次：
-  `envTempC = temperatureByY(y) - 30` → `T_env = 25 + envTempC × 2`，等价于 **`T_env = 2×T_geo − 35`**。
-  于是 25→15、55→75、80→100（放大两倍再平移）；洞内只在此基础上 `+5`，**北境洞内平衡点仅 20**。
-- **为什么老代码没事**：改动前洞内是 `temperature = 55` 硬编码恒定（"洞内恒温"）。换成牛顿冷却后，
-  洞内变成"趋近环境温度"，而环境温度算错 → **庇护所不再庇护**。
-- **修复方案（两处）**：
-  1. `T_env` 直接取 `temperatureByY(opts.yCoord ?? 240)`，删掉 `- 30` 与 `25 + …×2` 这层转换；
-     若确实要接真实摄氏度，应改用 `ambientTempC()`（那才是摄氏度口径）。
-  2. **洞内兜底**：`inShelter` 时把平衡点抬到不低于 55——"洞 = 庇护所"是核心设计，不能让 Teq 拖着人走。
-- **配套**：补 `_verify_temperature_cave.js`（三区 × 洞内/露天 × 24h），堵住这个覆盖缺口。
+- **根因**：`temperatureByY(y)` 返回的**已经是 life 体温尺度**（北境 25 / 中部 55 / 南境 80），
+  新代码却把它当"摄氏度"再映射一次：`envTempC = temperatureByY(y) - 30` → `T_env = 25 + envTempC × 2`，
+  等价于 **`T_env = 2×T_geo − 35`**（放大两倍再平移）：25→15、55→75、80→100。
+  **两套口径**：`temperatureByY` / `life.temperature` 是体感尺度，`ambientTempC()` 才是摄氏度——绝不能互相代入。
+- **⚠️ 审评修正**：初版审评写"北境洞内掉到 24 会冻死"是**过判**——所有低温伤害判定都带 `&& !life.inShelter`
+  （`HEALTH_DRAIN_EXPOSURE` / 染病 / 伤口恶化 / 死因 exposure），洞内**不会**因低温致死。
+  真正的硬伤是**中部/南境严冬体温不降反升**（季节失效）+ **洞内与露天只差 7 点**（庇护所近乎无效）。
+- **已实施修复**：
+  1. 环境气温改走 `ambientTempC(now, y)`（摄氏口径，含季节），换算一律走 `tempCToLife()`（`config.body` 标定锚点）；
+  2. **洞内取当地年均温**（`life.caveTempC(y)`：真实洞穴恒温 ≈ 四季平均）+ 挡风加成，并有 `shelterFloorLife` 兜底
+     → 北境 46 / 中部 56 / 南境 64，全部远离危险线 30，且保留区域差异；
+  3. 全部系数（k_base / 衣物 / 洞内 / 火塘 / 平衡点加成）移入 `config.body`；
+  4. `tickLife` 支持注入 `opts.now`（离线补算不吃真实时钟）；
+  5. 新增 `_verify_temperature_cave.js`（22 断言：两套口径、地理梯度、季节梯度、庇护所必成立、寒冷必为真威胁、托管读 config、可注入 now）。
 
-### 🟠 P0-2 Lotka-Volterra：把"累计量"当"当前捕食者数量" → 繁殖率永久不可逆
+### ✅ P0-2 Lotka-Volterra：把"累计量"当"当前捕食者数量"（**已修**）
 
-- **位置**：`server/fauna.js` 的 `evaluateLifecycleStep()`（commit `4434a0b`）。
+- **位置**：`server/fauna.js` 的 `evaluateLifecycleStep()`（commit `4434a0b`）；**同样的问题也在 `world.js:6012`**
+  （喂给 `HUMAN_IMPACT` dendrite 的 `humanImpact`，会让该 neuron 一旦升高永不回落）。
 - **现象**：`pressure.human` **只增不减**（`onHerdLoss` 里 `+= killed × modeWeight`，全仓无衰减/重置），
-  于是 `humanImpact = min(1, pressure.human / 200)` 单调爬到 1 后**永久锁死**，
-  繁殖率长期被钉在 ×0.6，**即使全服停猎也不恢复**。
-- **为什么错**：LV 方程 `dP/dt = rP − αPH` 里的 `H` 是**当前捕食者数量/捕食强度**，
-  不是历史累计猎杀数。用累计量当存量，等于把"曾经杀过"当成"一直在杀"。
-- **冲突的设计锚点**：P1 文档 **D2**（Wrangel ≤8 头仍能恢复到 200–300 头）与 **D1**（灭绝速度由**当前**狩猎强度决定）
-  都要求"停止狩猎 → 压力应回落"。本实现让恢复通道永久变窄。
-- **修复方案**：
-  1. 改用**滑动窗口的近期狩猎强度**（如近 30 天猎杀量 ÷ 天数），而不是累计值；
-  2. 或给 `pressure.human` 加**衰减项**（按月衰减，停猎即回落）。
+  于是 `humanImpact = min(1, pressure.human / 200)` 单调爬到 1 后**永久锁死**，繁殖率长期钉在 ×0.6，**停猎也不恢复**。
+- **为什么错**：LV 方程 `dP/dt = rP − αPH` 里的 `H` 是**当前捕食强度**，不是历史累计猎杀数。
+- **冲突的设计锚点**：P1 文档 **D2**（Wrangel ≤8 头仍能恢复到 200–300 头）与 **D1**（灭绝速度由**当前**强度决定）。
+- **已实施修复**：
+  1. 新增 `pressure.recentHuman`（**按半衰期指数衰减的近期狩猎强度**），LV 捕食项与 `HUMAN_IMPACT` dendrite 改用它；
+  2. `pressure.human` 保留为**累计量**（编年史 / 灭绝归因仍需要它），两者语义在注释里写死区分；
+  3. 衰减是**按 elapsed 闭式求值**（`recentHuntingPressure(asOf)`），与调用顺序无关——离线补算先算哪群象都一样；
+  4. `alpha / saturation / halfLifeDays` 全部进 `config.extinction.lv`，并在 `describe()` 输出；
+  5. 新增 `_verify_lv_pressure.js`（21 断言：半衰期衰减、累计量不衰减、顺序无关、断续猎杀叠加、huntBoost=0、源码无硬编码回归检查）。
 
-### 🟡 P1-3 平衡量硬编码（违反本项目铁律）
+### ✅ P1-3 平衡量硬编码（违反本项目铁律）——**已修**
 
-- `fauna.js` 的 `LV_ALPHA = 0.4`、归一化分母 `200`；`life.js` 的 `k_base = 0.000109`、
-  衣物系数 `0.3 / 0.51 / 0.79`、洞内 `0.3`、火塘 `0.5`、平衡点加成 `+5 / +15` —— 全部写死在业务代码里。
-- 本项目铁律：**平衡参数一律进 `server/config.js`**（`config.describe()` 可打印全表），玩家数变了改数字、不重写代码。
-- 建议新增 `config.physics = { kBase, clothesFactor:{rough,fair,fine}, shelterFactor, fireFactor, eqShelterBonus, eqFireBonus }`
-  与 `config.predation = { alpha, pressureNorm, windowDays }`，并在 `describe()` 里输出。
+- 原先写死：fauna 的 `LV_ALPHA = 0.4`、归一化分母 `200`；life 的 `k_base = 0.000109`、衣物系数、洞内 `0.3`、火塘 `0.5`、平衡点加成 `+5 / +15`。
+- 现已分别收进 `config.extinction.lv` 与新增的 **`config.body`**（体温标定的唯一入口），
+  `config.tempCToLife()` 为唯一换算函数，`config.describe()` 打印全表。玩家数/季节强度变了改数字，不重写代码。
 
-### 🟡 P1-4 托管体温未读 `hosting.policy`（违反铁律 6）
+### ⚪ P1-4 托管体温未读 `hosting.policy` —— **复核为误报，无需修**
 
-- commit message 写"**protect 下**体温夹在 40–85 安全区"，但代码判断的是 `if (hosted)`（是否被托管），
-  **并没有读 `config.hosting.policy`** —— 即 `sustain` / `harsh` 下也吃同一套夹取。
-- 铁律 6：托管行为一律读 `hosting.policy`，不许在业务代码里写死。
-- 建议：`const pol = opts.policy || 'protect'`，仅 `pol === 'protect'` 时夹安全区。
+- 代码里 `hosted` **不是**"是否被托管"，而是 `tickLife` 顶部算出的 `immune`（`opts.hosted && policy === 'protect'`）
+  的别名（见 `life.js` 的 `const hosted = immune;`）。所以 `if (hosted)` 夹安全区**只有 protect 档会走**，
+  `sustain` / `harsh` 下离线照样冷透——行为本就正确。当初审评只读了 commit message 没读这段推导。
+- 教训：审评**必须读到赋值链**，不能只看 commit message 的措辞。
 
 ### 🟢 P2-5 卫生与遗留
 
-- `_tmp_hl.log` 遗留在**项目根**（`_verify_herd_lifecycle.js` 的输出被重定向到此）——违反 AGENTS.md §3.1，应删除。
-- `fauna.js` 的 `h.goneAt = Date.now()` 是裸真实时钟且落持久层；离线补算路径（`tickTrapped(now)` → `onHerdLoss`）
-  会写入真实时间而非模拟时间，与"时间戳必须可注入 `now`"的既有约定不一致（**遗留问题，非本次引入**）。
-- README §十六 checklist 曾因转义事故损坏（`normalize()` → `ormalize()`、`axons.js` → 含 BEL 控制字符的 `xons.js`），
-  本次已修复。教训重申：**写 Markdown 不要经由 shell 命令字符串**（反引号/转义序列会被吞，见项目记忆"环境坑"）。
+- `_tmp_hl.log`（`_verify_herd_lifecycle.js` 输出重定向）已从项目根清理；重申：**`_verify` 输出不要重定向到 `_tmp_*`**。
+- `fauna.js` 的 `h.goneAt = Date.now()` 仍是裸真实时钟且落持久层；`onHerdLoss` 现已支持 `opts.now` 转发，
+  但 `goneAt` / `recordExtinction` 尚未接——**遗留，非本次引入**，下次动灭绝路径时一并改为可注入。
 
-### 审评结论
+### 复核结论
 
 架构师这批交付的**架构方向是对的**——六环回路、全局压力归因、编年史集成、定向广播修复都成立。
 问题集中在两点：**没核对单位就替换了既有物理模型**（P0-1），以及**把累计量当成当前存量**（P0-2）。
-两者都属于"跑绿但语义错"，现有 42 个 verify 测不出来；建议按上述配套 verify 补测后再动线上。
+两者都属于"跑绿但语义错"，原有 42 个 verify 测不出来——**根因是 verify 只覆盖了机制存在性，没覆盖物理量纲与语义方向**。
+本次修复同时补了两份"不变量型"verify（断言的是**关系**：越北越冷、洞内必暖于露天、停猎必回落），
+这类断言才拦得住"跑绿但语义错"。

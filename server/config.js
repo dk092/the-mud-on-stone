@@ -61,6 +61,33 @@ const config = {
     repeatWindowMs: 72 * 3600 * 1000
   },
 
+  // ============ 一之四、体温与庇护所（P1 R1 物理模型的标定）============
+  // 【为什么单列】life.js 的体温是 [0..100] 的**体感尺度**，不是摄氏度——两套口径混用会把
+  //   中部严冬算成"温暖"（v0.7.0 实测：中部 -16℃ 露天 24h，体温反而升到 75；南境升到 100）。
+  //   ⇒ 摄氏↔体感的换算锚点、洞穴恒温、冷却系数一律收在这里：改寒冷强度只改数字，不动代码。
+  body: {
+    // 摄氏 → 体感尺度（30=危险低温，55=正常，80=温暖）的线性标定
+    //   锚点：中部严冬 -16℃ → 10。配合 kBasePerSec 恰好复现物理模型注释里的
+    //   「裸奔 55 → 30 约 2 小时」。改这两个数 = 整体改写寒冷强度。
+    tempRefC: -16,
+    tempRefLife: 10,
+    tempPerC: 2.4,
+    // 洞内/庇护所：真实洞穴恒温 ≈ 当地**年均温**（四季平均），冬天比露天暖得多——
+    //   这是"庇护所"四个字的物理根据，也是 AGENTS.md 铁律「洞内不能冻死人」的兜底。
+    //   实测平衡点：北境 ≈47 / 中部 ≈58 / 南境 ≈66（危险线 30 之上都留足余量）。
+    shelterFloorLife: 38,   // 绝对兜底：即便季节表被改到极端，洞内平衡点也不低于此
+    shelterBonus: 5,        // 洞内挡风（在年均温之上再抬一档）
+    fireBonus: 25,          // 火塘旁局部升温（≈10℃）：中部严冬露天拢火刚好过危险线，北境仍致命
+    // 牛顿冷却 dT/dt = -k(T - Teq)
+    kBasePerSec: 0.000109,  // 裸奔冷却系数（s⁻¹）
+    clothesKCut: 0.7,       // 满保暖衣物把 k 降到 30%
+    shelterKFactor: 0.3,    // 洞内挡风 → 冷却慢 3.3 倍
+    fireKFactor: 0.5,       // 火塘旁 → 再慢一倍
+    // 仅 protect 档托管的体温安全区（sustain/harsh 不享受，见 AGENTS.md 铁律 6）
+    protectFloor: 40,
+    protectCeil: 85
+  },
+
   // ============ 一之三、猛犸灭绝阈值（P1 Level B：栖息地收缩 → K 值动态）============
   // 【考古锚点】1.2 万年前→现在的升温，猛犸草原栖息地约收缩 90%（F4）；冻原→森林→草原消失。
   //   设计铁律 K5：「栖息地收缩先于种群崩溃」——气候收缩自动抬高狩猎效率，不靠玩家杀光、也不靠系统硬塞。
@@ -74,6 +101,17 @@ const config = {
     ],
     minRatio: 0.1,             // 草原比例下限（不归零，否则承载量塌成 0）
     // 承载量 K 缩放：capacity = HERD_CAPACITY[kind] * grasslandRatio（在 fauna.tickLifecycle 每 tick 重算）
+
+    // —— R2: Lotka-Volterra 捕食项（人类=捕食者，猛犸=猎物）——
+    // 【为什么不用 pressure.human】那是个**只增不减的累计量**（编年史 / 灭绝归因用）。
+    //   拿它当"当前狩猎强度"会让繁殖压制永久锁死：停猎十年也不恢复，与 D1（灭绝速度由当前
+    //   强度决定）/ D2（压到 ≤8 头后停猎可恢复到 200–300）直接冲突。
+    //   ⇒ 真正进方程的是 recentHuman：**按半衰期衰减的近期狩猎强度**。
+    lv: {
+      alpha: 0.4,          // 捕食项强度：近期强度满值时繁殖率再降 40%
+      saturation: 120,     // 近期强度的饱和值（≈ 连续每月猎 60 头的稳态）
+      halfLifeDays: 30     // 半衰期（天）：停猎一个"月"压制减半 → 种群恢复得回来（D2）
+    },
 
     // —— 外来迁徙象群刷新（Level B-2，D2/D4 定版）——
     // 【考古锚点】F4 草原收缩 90% + K5「栖息地收缩先于种群崩溃」。新玩家涌入期用"远处冰川化了、几群猛犸往这边跑"
@@ -326,6 +364,18 @@ function smokeWoodNeeded(inputPortions, mode) {
   return Math.max(1, Math.ceil(n / cap * config.smoke.houseWoodPerBatch));
 }
 
+/**
+ * 摄氏 → 体温体感尺度（0..100，30=危险低温 / 55=正常 / 80=温暖）。
+ * 标定锚点全部来自 config.body，改平衡不用改代码。
+ * 【口径警告】life.temperature 与 temperatureByY 都已是体感尺度，**不要再对这个结果二次映射**。
+ * @param {number} tempC 摄氏度
+ */
+function tempCToLife(tempC) {
+  const b = config.body;
+  const c = Number(tempC) || 0;
+  return Math.max(0, Math.min(100, b.tempRefLife + (c - b.tempRefC) * b.tempPerC));
+}
+
 // ============ 调控自述（给运维/文档看，不给玩家看）============
 function describe() {
   const h = config.hunt;
@@ -347,6 +397,11 @@ function describe() {
     `熏房 house：容量 ${config.smoke.houseCapacity} 份 / ${config.smoke.housePersonSecPerPortion} 人·秒·份 → 满批 ${(config.smoke.houseCapacity * config.smoke.housePersonSecPerPortion / 3600).toFixed(0)} 人·小时；最少在场 ${config.smoke.houseMinTenders} 人；满批耗柴 ${config.smoke.houseWoodPerBatch} 根`,
     `转化 smoke.conversion = 熏沟 ${config.smoke.conversion.trench.in}:${config.smoke.conversion.trench.out}（鲜肉→半干肉，只脱水不失热量）` 
       + `；熏房 ${config.smoke.conversion.house.in}:${config.smoke.conversion.house.out}（鲜肉/半干肉→肉干，损耗 ≈50%）`,
+    `体温标定 body：${config.body.tempRefC}℃ → 体感 ${config.body.tempRefLife}（每 ℃ ${config.body.tempPerC} 点）；`
+      + ` 中部严冬露天 ${tempCToLife(-16).toFixed(0)} / 北境严冬露天 ${tempCToLife(-24).toFixed(0)} / 南境严冬露天 ${tempCToLife(-10).toFixed(0)}`
+      + `；洞内兜底 ${config.body.shelterFloorLife}，火塘 +${config.body.fireBonus}`,
+    `Lotka-Volterra 捕食项 lv：alpha=${config.extinction.lv.alpha} / 饱和 ${config.extinction.lv.saturation} / 半衰期 ${config.extinction.lv.halfLifeDays} 天`
+      + `（用**衰减的** recentHuman，不是只增不减的 pressure.human）`,
     `死因约束 death：自然死冷却 ${(config.death.naturalCooldownMs / 3600000).toFixed(1)}h / 恶意死限制 ${(config.death.maliciousCooldownMs / 3600000).toFixed(1)}h`
       + `；自绝判定 = 庇护区内守粮 ≥${config.death.neglectPortions} 份；惯犯判定 = ${config.death.repeatWindowMs / 3600000}h 内死 ${config.death.repeatDeathsInWindow} 次`,
     `【资源约束】无主资源一律不设归属 / 配额 / 账目（设计如此，见 AGENTS.md 第 7 条）`
@@ -370,6 +425,7 @@ module.exports = {
   smokeYield,
   smokeLaborSec,
   smokeWoodNeeded,
+  tempCToLife,
   rebirthCooldownMs,
   describe
 };

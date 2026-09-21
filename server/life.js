@@ -20,6 +20,8 @@
 //
 // v2：新增"24 小时仿真"——独立年龄/睡眠/生老病死，洞穴即生命锚点（inShelter 触发睡眠/健康规则）。
 
+const CFG = require('./config');   // 运营调控：体温标定（config.body）唯一入口
+
 // ============ 常量 ============
 // 每分钟流逝量（1:1 真实时间）
 const HUNGER_PER_MIN = 0.5;    // 约 200 分钟（3.3 小时）从饱腹到饥饿难忍
@@ -176,6 +178,26 @@ function ambientTempC(date, y) {
   const w = SEASON_GEO_WEIGHT[season] != null ? SEASON_GEO_WEIGHT[season] : 0.5;
   return Math.round((base + geoOffsetC(y) * w) * 10) / 10;
 }
+/**
+ * 洞内气温（摄氏）：真实洞穴恒温 ≈ 当地**年均温**（四季平均），与季节无关。
+ * 这是"庇护所"的物理根据——北境严冬洞里也冷，但绝不至于冻死（危险线 30 之上留余量）。
+ * @param {number} y 地图 y 坐标
+ */
+function caveTempC(y) {
+  let sum = 0;
+  for (const s of ['spring', 'summer', 'autumn', 'winter']) {
+    sum += (SEASON_TEMP_C[s] != null ? SEASON_TEMP_C[s] : 8)
+         + geoOffsetC(y) * (SEASON_GEO_WEIGHT[s] != null ? SEASON_GEO_WEIGHT[s] : 0.5);
+  }
+  return sum / 4;
+}
+
+/**
+ * 摄氏 → 体温体感尺度。走 config.body 的标定锚点（不在此处二次映射）。
+ * @param {number} tempC
+ */
+function tempCToLife(tempC) { return CFG.tempCToLife(tempC); }
+
 // 腐坏基准时长按"基准气温"标定（旧数值原样保留，向后兼容）
 const SPOIL_REF_TEMP_C = 10;
 // 零下 = 天然冷冻（微生物活动几乎停止）——真实世界里这就是"冻窖能存一冬"的物理开关。
@@ -476,37 +498,44 @@ function tickLife(life, deltaMs, opts = {}) {
 
   // —— 体温：牛顿冷却定律（P1 R1 物理模型）——
   // dT/dt = -k(T - T_equilibrium)，解析解 T(t+dt) = Teq + (T - Teq) × e^(-k×dt)
-  // T 在 [0..100] 尺度：30=危险低温, 55=正常, 80=温暖舒适
-  // Teq（平衡点）来自环境温度 + 火塘 + 洞内挡风
-  // k_base=0.000109/s（裸奔，-16℃冬天 → 2h 体温从 55 降到 30）
-  // insulationFactor: 衣物 fine=0.3, fair=0.5, rough=0.8；洞内再×0.3；有火再×0.5
+  // T 在 [0..100] **体感尺度**：30=危险低温, 55=正常, 80=温暖舒适
+  // Teq（平衡点）：露天=环境气温；洞内=当地年均温（洞穴恒温）+ 挡风；火塘旁再抬一档
+  //
+  // 【口径警告 · 别再踩】life.temperature 与 temperatureByY 都是**体感尺度**，
+  //   ambientTempC() 才是摄氏度。v0.7.0 曾把体感值当摄氏度代进 25 + C×2（等价 2×T_geo−35），
+  //   结果中部 -16℃ 严冬露天 24h 体温反而升到 75、南境升到 100，季节与庇护所双双失效。
+  //   换算一律走 tempCToLife()，锚点与冷却系数一律读 config.body。
   {
+    const B = CFG.config.body;
     const T_old = life.temperature ?? 55;
-    const envTempC = (typeof opts.envTempC === 'number') ? opts.envTempC : temperatureByY(opts.yCoord ?? 240) - 30;  // 用 y 坐标推断
+    const y = (typeof opts.yCoord === 'number') ? opts.yCoord : 240;
+    const nowMs = (typeof opts.now === 'number') ? opts.now : now;
+    // 环境气温（摄氏）：季节基准 + 按季节加权的地理偏移；洞内改用洞穴恒温
+    const envC = (typeof opts.envTempC === 'number') ? opts.envTempC : ambientTempC(nowMs, y);
     const clothesWarmth = (typeof opts.clothesWarmth === 'number') ? opts.clothesWarmth : 0;  // 默认裸奔
     const fireNear = !!opts.fireNear;
 
-    // 摄氏度 → life 体温尺度 [0..100]
-    const T_env = Math.max(0, Math.min(100, 25 + envTempC * 2));
-
-    // 平衡点：洞内挡风 +5，有火 +15（局部温暖）
-    let T_eq = T_env + (life.inShelter ? 5 : 0) + (fireNear ? 15 : 0);
-    T_eq = Math.max(0, Math.min(100, T_eq));
+    // 平衡点：洞内取"年均温 + 挡风"，且不低于兜底线（铁律：庇护所不能冻死人）
+    let T_env = life.inShelter
+      ? Math.max(tempCToLife(caveTempC(y)) + B.shelterBonus, B.shelterFloorLife)
+      : tempCToLife(envC);
+    if (fireNear) T_env += B.fireBonus;
+    T_env = Math.max(0, Math.min(100, T_env));
 
     // 冷却系数 k（秒⁻¹）：裸奔 0.000109/s，穿 fine 毛皮 ≈ 0.000033/s
-    const k_base = 0.000109;
-    const clothesFactor = 1 - (clothesWarmth / 100) * 0.7;  // fine(100) → 0.3, fair(70) → 0.51, rough(30) → 0.79
-    const shelterFactor = life.inShelter ? 0.3 : 1.0;
-    const fireFactor = fireNear ? 0.5 : 1.0;
+    const k_base = B.kBasePerSec;
+    const clothesFactor = 1 - (clothesWarmth / 100) * B.clothesKCut;  // fine(100) → 0.3, fair(70) → 0.51, rough(30) → 0.79
+    const shelterFactor = life.inShelter ? B.shelterKFactor : 1.0;
+    const fireFactor = fireNear ? B.fireKFactor : 1.0;
     const k = k_base * clothesFactor * shelterFactor * fireFactor;
 
     const dtSec = dt / 1000;
-    const T_new = T_eq + (T_old - T_eq) * Math.exp(-k * dtSec);
+    const T_new = T_env + (T_old - T_env) * Math.exp(-k * dtSec);
     life.temperature = Math.max(0, Math.min(100, Math.round(T_new)));
 
-    // 托管保护：protect 下体温不会掉出安全区（30-80）
+    // 托管保护：仅 protect 档（hosted === immune，见上方 policy 判定）下体温不脱出安全区
     if (hosted) {
-      life.temperature = Math.max(40, Math.min(85, life.temperature));
+      life.temperature = Math.max(B.protectFloor, Math.min(B.protectCeil, life.temperature));
     }
   }
 
@@ -1008,7 +1037,7 @@ function generateBriefing(life, { offlineMs = 0, isNewMember = false, name = '�
   else if (life.sleep < 30) suggestion = '族人困得睁不开眼，建议回洞穴火塘边歇息。';
   else if (life.fatigue > 70) suggestion = '族人疲惫不堪，建议减少移动，原地休息恢复体力。';
   else if (life.health < 30) suggestion = '族人气色极差，需立刻回洞休养、进食饮水。';
-  else if (life.temperature <= 30) suggestion = '北境寒风刺骨，建议前往中部或南境暂避严寒。';
+  else if (life.temperature <= 30) suggestion = '寒风刺骨，进洞或拢一堆火都好过些。';
   else if (life.illness) suggestion = '族人染了风寒，回洞避寒静养可慢慢好转。';
 
   const summary = changes.length
@@ -1113,6 +1142,8 @@ module.exports = {
   // 季节与气温（现代猎手冬储的基础；carcass/larder 依赖）
   seasonOf,
   ambientTempC,
+  caveTempC,
+  tempCToLife,
   geoOffsetC,
   spoilDurationMs,
   spoilFactorByTemp,

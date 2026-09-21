@@ -6007,10 +6007,13 @@ function tickDecay(now = Date.now()) {
         mammothPopDensity,           // [0,1] 越低越危险
         anyIrrecoverable,            // bool
         climateImpact,               // [0,1] 越高收缩越多
-        // Level C: humanImpact 直接读 state.global.pressure.human（已经 onHerdLoss 累加）
-        // normalize 上限 200 是经验值——杀 200 头（约 2 群猛犸）后就等于"杀尽"
-        humanImpact: fauna.state && fauna.state.global
-          ? Math.min(1, (fauna.state.global.pressure?.human || 0) / 200)
+        // Level C: humanImpact 喂给 hunter_pressure neuron 的 HUMAN_IMPACT dendrite。
+        // 【必须走 recentHuntingPressure】pressure.human 是只增不减的**累计量**——
+        //   拿它当"当前狩猎强度"会让这个 dendrite 一旦升高就永不回落，
+        //   与 D1（灭绝速度由当前强度决定）/ D2（停猎可恢复）冲突。
+        //   recentHuntingPressure 按 extinction.lv.halfLifeDays 衰减；饱和值同样读 config。
+        humanImpact: fauna.state && typeof fauna.recentHuntingPressure === 'function'
+          ? Math.min(1, fauna.recentHuntingPressure(nowMs) / (CONFIG.config.extinction.lv.saturation || 120))
           : 0,
       };
 

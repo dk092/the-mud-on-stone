@@ -119,7 +119,10 @@ const state = {
   global: {
     // 累计狩猎压力（human pressure）：每次 onHerdLoss 累加 killed × weight
     // weight 因猎杀模式不同：trap=1.0 / primitive=1.2 / target=1.5（正面猎雄象更狠）
-    pressure: { human: 0, climate: 0 },
+    // pressure.human：**累计量**（只增不减，供编年史 / 灭绝归因用）
+    // recentHuman   ：**近期强度**（按 lv.halfLifeDays 指数衰减，Lotka-Volterra 捕食项用）
+    //   两者必须并存——拿累计量当"当前强度"会让繁殖压制永久锁死，停猎也不恢复。
+    pressure: { human: 0, climate: 0, recentHuman: 0, humanAt: 0 },
     // 灭绝总览
     extinctAt: 0,              // 最后一个象群灭绝时间戳（全部猛犸 gone）
     extinctAttribution: null,  // { human: 45, climate: 55 } 百分比（只在全灭时生成）
@@ -236,7 +239,12 @@ function restore() {
     const data = JSON.parse(fs.readFileSync(FAUNA_FILE, 'utf8'));
     // P1 Level C：恢复 global（如果存档里有）
     if (data.global) {
-      state.global.pressure = { human: data.global.pressure?.human ?? 0, climate: data.global.pressure?.climate ?? 0 };
+      state.global.pressure = {
+        human: data.global.pressure?.human ?? 0,
+        climate: data.global.pressure?.climate ?? 0,
+        recentHuman: data.global.pressure?.recentHuman ?? 0,
+        humanAt: data.global.pressure?.humanAt ?? 0
+      };
       state.global.extinctAt = data.global.extinctAt || 0;
       state.global.extinctAttribution = data.global.extinctAttribution || null;
       state.global.totalMammothEver = data.global.totalMammothEver || 0;
@@ -678,6 +686,32 @@ function deriveStatus(h) {
   return 'dwindling';
 }
 
+/**
+ * **近期**狩猎强度（Lotka-Volterra 里的 H）：按半衰期指数衰减到指定时刻。
+ * 与 `pressure.human`（只增不减的累计量，供编年史 / 灭绝归因用）严格区分。
+ * 实现要点：衰减是**按 elapsed 闭式求值**的，所以调用顺序无关——离线补算先算哪群象都一样。
+ * @param {number} asOf 求值时刻（Date.now() 戳）
+ */
+function recentHuntingPressure(asOf) {
+  const p = state.global?.pressure;
+  if (!p) return 0;
+  const val = p.recentHuman || 0;
+  const last = p.humanAt || 0;
+  if (!last) return val;
+  const halfLifeMs = (CONFIG.config.extinction.lv.halfLifeDays || 30) * 24 * 3600 * 1000;
+  const elapsed = Math.max(0, (typeof asOf === 'number' ? asOf : Date.now()) - last);
+  return val * Math.pow(0.5, elapsed / halfLifeMs);
+}
+
+/** 往近期狩猎强度里加一次猎杀（先把旧值衰减到此刻，再叠加） */
+function addHuntingPressure(amount, asOf) {
+  const p = state.global.pressure;
+  const t = (typeof asOf === 'number') ? asOf : Date.now();
+  p.recentHuman = recentHuntingPressure(t) + amount;
+  p.humanAt = t;
+  return p.recentHuman;
+}
+
 function recordExtinction(h) {
   console.log(`[fauna] 象群「${h.name}」已灭绝（最后见于 ${new Date(h.goneAt).toISOString()}）`);
   // 社会后果：全服广播（把"象群被猎尽"变成公开的世界事件，不点名——无组队面板、靠社会约束）
@@ -825,16 +859,14 @@ function evaluateLifecycleStep(h, stepDate) {
 
       // —— R2: Lotka-Volterra 捕食者-猎物耦合（人类=捕食者，猛犸=猎物）——
       // 核心方程：dP/dt = r·P - α·P·H  → 繁殖率乘 (1 - α·humanImpact)
-      // humanImpact = pressure.human / 200（经验上限，归一化到 [0,1]）
-      // alpha = 0.4：人类压力满值时繁殖率再降 40%
-      // 设计逻辑：人类狩猎造成的种群密度下降 + K-选择曲线的结构破坏 = 双重打击
-      //   → 人类压力小时：rateMultiplier 主要受 K-选择控制（结构破坏）
-      //   → 人类压力大时：繁殖率被额外压（Lotka-Volterra 捕食项）
-      const humanPressure = (state.global?.pressure?.human || 0);
-      const humanImpact = Math.min(1, humanPressure / 200);
-      const LV_ALPHA = 0.4;
-      const lvMul = 1 - LV_ALPHA * humanImpact;  // 压力 0 → 1.0（无影响）；压力满 → 0.6（降 40%）
-      rateMultiplier *= Math.max(0, lvMul);       // 夹到 >= 0
+      // 【为什么用 recentHuman 而不是 pressure.human】后者是**只增不减的累计量**
+      //   （只在 onHerdLoss 里 +=，全仓无衰减），拿它当"当前狩猎强度"会让繁殖压制永久锁死：
+      //   停猎多久都不恢复，与 D1（灭绝速度由**当前**强度决定）/ D2（≤8 头可恢复）直接冲突。
+      //   ⇒ recentHuman 是按半衰期衰减的近期强度（见 recentHuntingPressure），停猎即回落。
+      const lv = CONFIG.config.extinction.lv;
+      const humanImpact = Math.min(1, recentHuntingPressure(stepDate) / lv.saturation);
+      const lvMul = 1 - lv.alpha * humanImpact;  // 强度 0 → 1.0（无影响）；满值 → 0.6（降 40%）
+      rateMultiplier *= Math.max(0, lvMul);      // 夹到 >= 0
 
       const baseRate = (stressed ? HERD_BIRTH_RATE.stressed : HERD_BIRTH_RATE.calm) * 2 * density;
       const rate = baseRate * rateMultiplier * vari;
@@ -990,7 +1022,9 @@ function onHerdLoss(herdId, n = 1, opts = {}) {
   if (killed > 0) {
     const modeWeight = mode === 'target' ? 1.5 : mode === 'primitive' ? 1.2 : 1.0;
     const tribeBoost = state.global.tribePolicy?.huntBoost ?? 1.0;
-    state.global.pressure.human += killed * modeWeight * tribeBoost;
+    const amount = killed * modeWeight * tribeBoost;
+    state.global.pressure.human += amount;              // 累计量：编年史 / 灭绝归因
+    addHuntingPressure(amount, opts.now);               // 近期强度：LV 捕食项（会衰减）
   }
 
   save();
@@ -2245,6 +2279,7 @@ module.exports = {
   // —— 象群生命周期（v0.4.8 起；v0.4.9 加年龄结构 + 性别；v0.7.0 加 K-选择恢复曲线）——
   tickLifecycle,
   evaluateLifecycleStep,
+  recentHuntingPressure,
   onHerdLoss,
   spawnMigrationHerds,
   herdHasCalves,
