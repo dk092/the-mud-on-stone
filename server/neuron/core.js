@@ -11,6 +11,7 @@
 
 const DENDRITES = require('./dendrites');
 const AXONS = require('./axons');
+const arbiter = require('./arbiter');
 const { SCHEMES } = require('./schemes');
 
 // ======================================================================
@@ -196,11 +197,14 @@ class NeuronGraph {
    * 统一推进一个时间步。
    * @param {number} dtSec  步长（秒）
    * @param {number} nowMs  当前时间戳
-   * @param {object} opts   { noise?: number, onFire?: (neuron, event) => void }
-   * @returns {Array<object>} 本轮触发的所有事件
+   * @param {object} opts   { noise?: number, onFire?: (neuron, event) => void, worldSignals?: object }
+   *                        worldSignals 传给 G1 仲裁层（night / herdNear / larderEmpty 等场景信号）
+   * @returns {Array<object>} 本轮触发的事件（G1 仲裁后，只有 winner 的 event 进来）
    */
   tick(dtSec, nowMs, opts = {}) {
-    const events = [];
+    // firingPairs: step 完、firing 了的 neuron + event 对，收集后统一仲裁
+    const firingPairs = [];
+
     for (const neuron of this.neurons.values()) {
       // B2 频率机制：每个 neuron 声明自己的最小 tick 间隔
       // 频率不够就跳过，给 decay 自己自然衰减（不会丢物理意义）
@@ -243,12 +247,31 @@ class NeuronGraph {
           shelterId: neuron.shelterId,
           playerId: neuron.playerId,
         };
-        events.push(event);
-        if (opts.onFire) opts.onFire(neuron, event);
+        firingPairs.push({ neuron, event });
       }
     }
+
+    // G1 需求仲裁层：多个 firing neuron 时，选 TOP 1 执行
+    // 规则：score = membrane × priorityBias(kind, worldSignals)；被抑制的 → cooldown += 5min + membrane × 0.8
+    const worldSignals = opts.worldSignals || {};
+    const { winner, suppressed } = arbiter.prioritize(firingPairs, worldSignals, nowMs);
+
+    // 只有 winner 的 event 进入返回数组
+    const events = [];
+    if (winner) {
+      events.push(winner.event);
+      if (opts.onFire) opts.onFire(winner.neuron, winner.event);
+    }
+
     // 清信号缓存（每个 tick 重新填）
     this._signals = {};
+
+    // suppressed 抑制期是 arbiter.prioritize 里直接改 neuron.cooldownMs / membrane 的
+    // 这里只做记录（console 级），不做额外动作
+    if (suppressed.length > 0) {
+      // 可加 debug：console.log(`[neuron arbiter] suppressed ${suppressed.length} neurons`);
+    }
+
     return events;
   }
 

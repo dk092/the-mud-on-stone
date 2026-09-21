@@ -5855,6 +5855,15 @@ function tickDecay(now = Date.now()) {
         defense,         // 【v0.7 P2 新增】给 camp_defense handler 用
         hostingPolicy: CONFIG.config.hosting.policy,
       };
+
+      // G1 仲裁层世界场景信号（v0.7）——给 arbiter.prioritize 用
+      deps.worldSignals = {
+        night: explore.isNight(),
+        herdNear: (fauna.state && fauna.state.herds || []).some(h => h && h.x != null),
+        hasFire: smoke.fires().length > 0,
+        seasonWinter: life.seasonOf(nowMs) === 'winter',
+        larderEmpty: !larder || Object.values(larder.state?.stores || {}).every(s => !s || s.count <= 0),
+      };
       // getFireSignals：给每个火塘守卫神经元喂信号
       const getFireSignals = (fire) => {
         let hostedNear = null, minD = Infinity;

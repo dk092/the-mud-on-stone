@@ -149,8 +149,8 @@ function tick(nowMs, deps, getFireSignals, getPlayerSignals, getCampSignals) {
     }
   }
 
-  // 3. 推进神经元
-  const events = graph.tick(dtSec, nowMs);
+  // 3. 推进神经元（G1 仲裁层：读 deps.worldSignals 传给 core.tick）
+  const events = graph.tick(dtSec, nowMs, { worldSignals: deps.worldSignals });
 
   // 4. 约束外壳处理（ctx 里注入 defense + hostedShelterPlayers 给 camp_defense handler 用）
   const ctx = { ...deps };
