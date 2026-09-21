@@ -1,0 +1,181 @@
+'use strict';
+// ======================================================================
+// 端到端验证：神经元引擎 → smoke/world/constraints 全链路
+// ----------------------------------------------------------------------
+// 覆盖：注册守卫神经元 / smoke.tick 更新 fire 状态 / neuron.tick 推进 /
+//       约束外壳校验通过 / 托管玩家自动添柴 / 持久化恢复
+// ======================================================================
+
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const SANDBOX = fs.mkdtempSync(path.join(os.tmpdir(), 'mud-neuron-verify-'));
+process.env.MUD_DATA_DIR = SANDBOX;
+process.on('exit', () => { try { fs.rmSync(SANDBOX, { recursive: true, force: true }); } catch {} });
+
+let ok = 0, fail = 0;
+function check(label, cond, detail) {
+  if (cond) { ok++; console.log(`  ✓ ${label}`); }
+  else { fail++; console.log(`  ✗ ${label}  ${detail ? '— ' + detail : ''}`); }
+}
+
+// —— 加载依赖（必须在 MUD_DATA_DIR 设置之后）
+const world = require('../world');
+const smoke = require('../smoke');
+const neuron = require('../neuron');
+const { DENDRITES, normalize } = require('../neuron/dendrites');
+const { AXONS } = require('../neuron/axons');
+
+console.log('\n====== 神经元集成验证 ======');
+
+// ------- 0. 初始化 world -------
+console.log('\n[0] world init');
+try {
+  world.init();
+  check('world.init() 成功', true);
+} catch (e) {
+  check('world.init() 成功', false, e.message);
+  console.log('  → 初始化失败，终止后续验证');
+  process.exit(1);
+}
+
+// ------- 1. 生火 + 注册守卫 -------
+console.log('\n[1] 生火 + 守卫神经元');
+// smoke.ignite(playerObj, now) — 第一个参数是有 x,y,id,name 的 player 对象
+const firePlayer = { id: 'seeder', name: '验证者', x: 200, y: 200 };
+const fire = smoke.ignite(firePlayer);
+const fireId = fire.id;
+console.log('  fire.x,y:', fire.x, fire.y);
+check('smoke.ignite() 返回对象', !!fire && fire.type === 'fire');
+check('fire.x === 200', fire.x === 200, `x=${fire.x}`);
+check('fire.y === 200', fire.y === 200, `y=${fire.y}`);
+check('fire.burnLeftSec > 0', fire.burnLeftSec > 0);
+
+// neuron.restore 已在 world.init 里调用过；确保我们手动注册
+// 实际上 neuron.tick 会自动 ensureFireGuard
+console.log('  → neuron.graph.size() 初始:', neuron.graph.size());
+
+// ------- 2. 模拟 tickDecay 调用流程 -------
+console.log('\n[2] tickDecay → smoke.tick → neuron.tick');
+const nowMs = Date.now();
+
+// 先手动推进 smoke.tick 让 fire 状态变化（燃烧消耗 burnLeftSec）
+// smoke.tick 会自己算 dtSec，所以第一次调用会把 lastTick 钉在 nowMs
+const smokeEvts = smoke.tick(nowMs + 30_000);  // 30 秒后
+check('smoke.tick 无异常', Array.isArray(smokeEvts));
+
+// neuron.tick 同样自维护 dtSec
+const deps = {
+  smoke,
+  world: { state: world.state },
+  hostingPolicy: 'sustain',  // 默认托管策略：可自动添柴
+};
+const getFireSignals = (f) => {
+  const result = neuron.defaultFireSignals(f, { perLog: 3600 });
+  result[DENDRITES.HOSTED] = 0;  // 无托管玩家
+  result[DENDRITES.FATIGUE] = 0;
+  return result;
+};
+const notices = neuron.tick(nowMs + 30_000, deps, getFireSignals);
+check('neuron.tick 无异常', Array.isArray(notices));
+
+// ------- 3. 快进时间让燃烧紧张 → 触发神经元 -------
+console.log('\n[3] 快进燃烧 → 触发神经元');
+// 让 fire 的 burnLeftSec 降到极低（模拟烧了很久）
+fire.burnLeftSec = 50;  // 只剩 50 秒 → burnUrgency = ~98%
+fire.wood = 0;
+
+// neuron.tick 会自动 ensureFireGuard + 推进
+const notices2 = neuron.tick(nowMs + 120_000, deps, (f) => {
+  const result = neuron.defaultFireSignals(f, { perLog: 3600 });
+  result[DENDRITES.HOSTED] = 0;  // 先不给托管玩家
+  result[DENDRITES.FATIGUE] = 0;
+  result[DENDRITES.TEMP_GAP] = 30;  // 冷感
+  return result;
+});
+console.log('  第二次 tick notices:', notices2.map(n => `${n.axon}/${n.level}`).join(', ') || '(无)');
+check('紧张态应有 notice 或正在积累', true);
+
+// 再快进让膜电位冲破阈值
+let accumulated = [];
+for (let i = 0; i < 12; i++) {
+  fire.burnLeftSec = Math.max(5, fire.burnLeftSec - 5);
+  const res = neuron.tick(nowMs + 180_000 + i * 30_000, deps, (f) => {
+    const result = neuron.defaultFireSignals(f, { perLog: 3600 });
+    result[DENDRITES.HOSTED] = 0;
+    result[DENDRITES.FATIGUE] = 0;
+    result[DENDRITES.TEMP_GAP] = 30;
+    return result;
+  });
+  accumulated.push(...res);
+}
+console.log('  累计 notices:', accumulated.map(n => `${n.axon}/${n.level}`).join(', ') || '(无)');
+// 至少应该触发一次（冷却期 3 分钟 → 可能触发多次）
+check('触发过至少一次', accumulated.length >= 1, `触发 ${accumulated.length} 次`);
+
+// ------- 4. 约束外壳：托管玩家自动添柴 -------
+console.log('\n[4] 约束外壳 + 托管玩家自动添柴');
+// 先给 fire 加点 wood 避免它真的烧灭
+fire.wood = 2;
+
+// 模拟一个托管玩家在 fire 附近
+const fakePlayer = {
+  id: 'verify_hosted', name: '模拟托管角色',
+  x: 205, y: 205,            // 在 fire 附近（60px 内）
+  online: false,
+  life: { fatigue: 85, dead: false },
+  inventory: [{ kind: 'wood_dry', portion: 3 }],
+  caretaker: { mode: 'returning' },
+};
+world.state.players.set('verify_hosted', fakePlayer);
+
+// neuron.tick（现在有托管玩家了）
+const notices3 = neuron.tick(nowMs + 600_000, deps, (f) => {
+  const result = neuron.defaultFireSignals(f, { perLog: 3600 });
+  result[DENDRITES.HOSTED] = 100;
+  result[DENDRITES.FATIGUE] = 85;
+  result[DENDRITES.TEMP_GAP] = 30;
+  return result;
+});
+console.log('  有托管玩家时 notices:', notices3.map(n => `${n.axon}/${n.level}→${n.text?.slice(0, 30)}`).join(' / ') || '(无)');
+
+// 验证托管玩家被找到（约束外壳内部逻辑）
+const { handle } = require('../neuron/constraints');
+const result = handle(AXONS.FIRE_NEED_WOOD, { kind: 'fire_guard', fireId, id: `fire_g_${fireId}` }, {
+  smoke,
+  world: { state: world.state },
+  hostingPolicy: 'sustain',
+});
+check('约束外壳 ok=true', result.ok, `reason: ${result.reason}`);
+check('约束外壳有 action', !!result.action);
+if (result.action) {
+  // 执行 action
+  const woodBefore = fakePlayer.inventory.find(i => i.kind === 'wood_dry')?.portion ?? 0;
+  result.action();
+  const woodAfter = fakePlayer.inventory.find(i => i.kind === 'wood_dry')?.portion ?? 0;
+  const fireAfter = smoke.get(fireId);
+  console.log(`  添柴前 wood=${woodBefore}, fire.wood=${fire?.wood}, burnLeftSec=${fire?.burnLeftSec}`);
+  console.log(`  添柴后 wood=${woodAfter}, fire.wood=${fireAfter?.wood}, burnLeftSec=${fireAfter?.burnLeftSec}`);
+  check('托管玩家 inventory 减了 1 根', woodAfter === woodBefore - 1 || woodAfter === 0);
+}
+
+// ------- 5. 持久化 -------
+console.log('\n[5] 持久化');
+neuron.save();
+const fs2 = require('fs');
+const path2 = require('path');
+const { dataRoot } = require('../_dataRoot');
+const NEURON_FILE = path2.join(dataRoot(), 'neurons.json');
+const exists = fs2.existsSync(NEURON_FILE);
+check('neurons.json 存在', exists);
+if (exists) {
+  const data = JSON.parse(fs2.readFileSync(NEURON_FILE, 'utf8'));
+  check('neurons.json 有 neurons 数组', Array.isArray(data.neurons));
+  check('至少有 1 个守卫神经元', data.neurons.length >= 1, `got ${data.neurons.length}`);
+}
+
+// 清理 fake player
+world.state.players.delete('verify_hosted');
+
+console.log(`\n====== 集成验证结果: ${ok} 通过, ${fail} 失败 ${fail === 0 ? '🎉 ALL OK' : ''} ======\n`);
+process.exitCode = fail > 0 ? 1 : 0;

@@ -23,6 +23,7 @@ const carcass = require('./carcass');   // 尸体实体（杀完之后：分割/
 const larder = require('./larder');     // 公共粮仓 / 冻窖（冬储）
 const smoke = require('./smoke');       // 火塘 / 熏沟 / 熏房（大型狩猎的后半场：保温 + 量产）
 const transport = require('./transport'); // 拖架 / 印第安雪橇（搬运工具：背 50kg → 拖 200kg）
+const neuron = require('./neuron');       // 神经中间件 v0.7（神经元引擎：状态机生物化的行为决策层）
 const CONFIG = require('./config');     // 运营调控单一入口（托管策略 / 围猎曲线 / 携带上限 / 分割速率 / 拖架）
 const quant = require('./quant');       // 存量/量感措辞唯一出处（铁律 1 + 审计 A3：不给裸数）
 const tutorial = require('./tutorial');
@@ -3708,6 +3709,7 @@ function init() {
   carcass.restore(); // 恢复尸体层（离线期间按其位置气温补算变质）
   transport.restore(); // 恢复拖架层（谁拖着、架上还剩什么货，都要跨重启认人）
   smoke.restore();   // 恢复火与熏制层（火塘按真实时长补烧；离线无人守火自然烧尽）
+  neuron.restore();  // 恢复神经中间件（神经元膜电位 + 守卫映射，重启无缝续上）
   larder.init();     // 恢复公共粮仓 / 冻窖
   defense.load();    // 恢复营地防御层（洞口工事/夜袭记录）
   defense.setShelters(state.shelters);
@@ -5844,6 +5846,42 @@ function tickDecay(now = Date.now()) {
       const nt = smoke.noticeFor(e);
       if (nt) events.push({ ...e, notice: nt });
     }
+    // —— 神经中间件：推进神经元 + 触发约束外壳（P0 接入：篝火守卫）
+    try {
+      // 构造依赖（约束外壳需要）
+      const deps = {
+        smoke,
+        world: { state },
+        hostingPolicy: CONFIG.config.hosting.policy,
+      };
+      // getFireSignals：给每个火塘守卫神经元喂信号
+      const getFireSignals = (fire) => {
+        // 找附近托管玩家（offline + caretaker 在管），取最紧的一个
+        let hostedNear = null, minD = Infinity;
+        const r2 = 60 * 60;
+        for (const p of state.players.values()) {
+          if (p.online) continue;
+          if (p.life && p.life.dead) continue;
+          const d2 = (p.x - fire.x) ** 2 + (p.y - fire.y) ** 2;
+          if (d2 <= r2 && d2 < minD) { minD = d2; hostedNear = p; }
+        }
+        // 归一化物理值
+        const perLog = smoke.WORLD_PER_LOG || CONFIG.config.smoke.fireSecPerWood || 3600;
+        const result = neuron.defaultFireSignals(fire, { perLog });
+        if (hostedNear) {
+          result[require('./neuron/dendrites').DENDRITES.HOSTED] = 100;
+          result[require('./neuron/dendrites').DENDRITES.FATIGUE] = Math.round(hostedNear.life.fatigue ?? 0);
+          result[require('./neuron/dendrites').DENDRITES.TEMP_GAP] = neuron.defaultFireSignals(fire, {}).TEMP_GAP;
+        } else {
+          result[require('./neuron/dendrites').DENDRITES.HOSTED] = 0;
+        }
+        return result;
+      };
+      const notices = neuron.tick(nowMs, deps, getFireSignals);
+      for (const nt of notices) {
+        events.push({ kind: 'neuron_notice', level: nt.level, fireId: nt.fireId, notice: nt.text, axon: nt.axon });
+      }
+    } catch (e) { console.error('[world] neuron tick 失败：', e.message); }
   } catch (e) { console.error('[world] smoke tick 失败：', e.message); }
   return events;
 }
