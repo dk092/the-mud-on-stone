@@ -331,10 +331,19 @@ setInterval(() => {
     world.applyTrackingEvent(ev);
     if (ev.player.socket) ev.player.socket.emit('world:scout', { title: '', lines: [ev.text] });
   }
-  // 陷阱施工（陷坑/落石）：按真实时间推进工序节点，推给施工者本人
+  // 陷阱施工（陷坑/落石/半成品洞）：按真实时间推进工序节点，推给施工者本人
   for (const ev of world.tickConstruction([...world.state.players.values()])) {
     world.applyConstructionEvent(ev);
+    if (ev.player && ev.player.__pendingShelterComplete) {
+      const sid = ev.player.__pendingShelterComplete;
+      ev.player.__pendingShelterComplete = null;
+      world.completeHalfBuiltShelter(sid);
+    }
     if (ev.player.socket) ev.player.socket.emit('world:scout', { title: ev.title || '', lines: ev.lines || [ev.text] });
+  }
+  // 半成品洞施工完成的全服广播（新据点开放）
+  for (const n of world.drainShelterNotices()) {
+    io.emit('world:notice', n);
   }
   // 陷坑修复（复用）：破损坑按真实时间推进修复工序，推给坑主本人
   for (const ev of world.tickTrapRepair([...world.state.players.values()])) {

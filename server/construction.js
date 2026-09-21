@@ -713,6 +713,155 @@ const SMOKE_HOUSE = {
   ]
 };
 
+// ---------------------------------------------------------------------------
+// 半成品洞施工（SHELTER_FINISH）· 把"半成品洞"开凿成真正的庇护所
+// ---------------------------------------------------------------------------
+// 为什么要有它：世界有 2 处半成品洞（西风荒洞 / 东南谷洞），主洞之外还有可拓的居所。
+// 它们在 map.json 里 half_built=true：不参与庇护区计算（不能归洞 / 不遭夜袭 / 不挡风），
+// 新玩家出生锚在它们旁边。玩家施工完成后，world 把该洞 halfBuilt 翻 false 并并入
+// state.shelters —— 从此它是一处真正的岩洞（归洞 / 存粮 / 御敌全生效）。
+// 考古依据：旧石器晚期确有"清理坍落、扩膛、支顶、封口，把天然浅洞改造成居址"的行为。
+// ---------------------------------------------------------------------------
+function shelterFinishJudge(player, ctx) {
+  const half = (ctx && ctx.halfBuiltShelters) || [];
+  if (!half.length) {
+    return {
+      ok: false,
+      member: '这附近没有待开凿的半成品洞——它们散落在荒原各处，走近了才会显出来。',
+      scout: ['【洞址观测】周遭无半成品洞记录。', '> 走近一处半成品洞再来「勘洞」。']
+    };
+  }
+  // 取离玩家最近、且在可施工范围内的半成品洞
+  let best = null, bestDist = Infinity;
+  for (const sh of half) {
+    if (typeof sh.width !== 'number' || sh.width <= 0) continue;
+    const dx = Math.max(sh.x - player.x, 0, player.x - (sh.x + sh.width));
+    const dy = Math.max(sh.y - player.y, 0, player.y - (sh.y + sh.height));
+    const d = Math.sqrt(dx * dx + dy * dy);
+    if (d < bestDist) { bestDist = d; best = sh; }
+  }
+  if (!best || bestDist > CAVE_NEAR_PX) {
+    return {
+      ok: false,
+      member: '离最近的半成品洞还远着——走到洞跟前，手能扒到碎石的位置再动手。',
+      scout: [
+        '【洞址观测】',
+        best ? `最近半成品洞「${best.name}」距你约 ${Math.round(bestDist)} 步，超出可施工范围。` : '无半成品洞在可施工范围内。',
+        '> 走近后再「勘洞」。'
+      ]
+    };
+  }
+  return {
+    ok: true,
+    shelterId: best.id,
+    member: `你蹲在「${best.name}」的洞口，扒开堵门的碎石——这洞原本只掏了个浅浅的壳子，坍落的碎屑把膛子填了大半。清干净、撑住顶、挡好风，它就能成一处真能安身的岩洞。`,
+    scout: [
+      '【洞址原始观测】',
+      `目标：${best.name}（半成品洞）`,
+      `洞口：约 X${Math.round(best.x)} Y${Math.round(best.y)}，宽 ${Math.round(best.width)} 步、深 ${Math.round(best.height)} 步`,
+      '现状：仅浅壳，碎石坍落填塞洞膛，顶壁未支护',
+      '> 可在此开凿为一处庇护所。'
+    ]
+  };
+}
+
+const SHELTER_FINISH = {
+  type: 'shelter_finish',
+  label: '半成品洞施工',
+  surveyCmd: '勘洞',
+  survey: { judge: shelterFinishJudge },
+  surveyTitle: '【勘洞】',
+  stages: [
+    // 0：定洞址（选址指令自动完成）
+    {
+      id: 'locate', name: '定洞址', instant: true, durationMs: 0, needs: {},
+      startMember: '', doneMember: '洞址定了——就是脚边这处浅壳。接下来一件件把它变成能住的洞。',
+      startScout: [], doneScout: ['【定洞址】半成品洞浅壳已认下，开凿顺序：清碎石 → 扩洞膛 → 支顶加固 → 封挡风墙 → 验收。']
+    },
+    // 1：清碎石（把坍落的碎石碎屑清出洞膛）
+    {
+      id: 'clear', name: '清碎石', instant: false, durationMs: 6 * 3600 * 1000,
+      needs: { fatigueMax: 85, nearHalfBuilt: true },
+      startMember: '你蹲在洞口，把坍落的碎石碎屑一把把扒出洞膛——这些松散的土石当初把浅壳填了大半，不掏空，连站人都转不开身。',
+      startScout: [
+        '【清碎石开工】',
+        '法：徒手与木铲清出坍落的碎石碎屑，运出洞外；',
+        '要：清到洞底见硬岩，留出可立可卧的膛子；',
+        '> 单人清运，跨半日。'
+      ],
+      milestones: [
+        { at: 0.5, member: '掏到一半，洞膛渐渐显出个能容身的形状，你抹了把汗，继续往外扒。', scout: ['【清碎石·半】洞膛已清出过半，底见硬岩；碎石堆在洞外一侧。'] }
+      ],
+      doneMember: '碎石清干净了，洞膛空了出来——原先塞满碎屑的浅壳，如今总算像个能待的地方。',
+      doneScout: ['【清碎石完成】洞膛清出，底见硬岩，碎石堆于洞外；可进入扩膛。']
+    },
+    // 2：扩洞膛（向里向外扩出可居空间）
+    {
+      id: 'expand', name: '扩洞膛', instant: false, durationMs: 8 * 3600 * 1000,
+      needs: { fatigueMax: 85, nearHalfBuilt: true },
+      startMember: '你顺着清出的膛子往里、往外扩——把口子开大些，把底子压平些，好让往后一家老小都能蜷得下、躺得开。',
+      startScout: [
+        '【扩洞膛开工】',
+        '法：向里掏深、向外展宽，底压平；',
+        '要：不伤主岩承力，壁面缓收分防落石；',
+        '> 单人扩挖，跨一日。'
+      ],
+      milestones: [
+        { at: 0.5, member: '洞膛扩出了一圈，你站进去试着转了个身——宽绰了些，背能靠上岩壁了。', scout: ['【扩洞膛·半】洞膛已扩出一圈，壁面缓收分，可容人转身靠壁。'] }
+      ],
+      doneMember: '洞膛扩好了，口子敞亮、底子平实——往后一家人挤在里头，也能各自蜷出一方地。',
+      doneScout: ['【扩洞膛完成】洞膛扩宽压平，壁缓收分；可居空间成形。']
+    },
+    // 3：支顶加固（用木杆撑住可能塌落的顶壁）
+    {
+      id: 'shore', name: '支顶加固', instant: false, durationMs: 5 * 3600 * 1000,
+      needs: { needsAxe: true, fatigueMax: 85, nearHalfBuilt: true },
+      startMember: '你用石斧削了几根硬木杆，斜斜撑在洞顶可能塌落的那几处——顶壁松了，不撑住，夜里一阵震动就能砸下来。',
+      startScout: [
+        '【支顶开工】',
+        '法：石斧削硬木杆，斜撑顶壁松动处；',
+        '要：杆脚垫石、顶实不晃，承得住落石；',
+        '> 约半日。'
+      ],
+      doneMember: '顶壁撑住了，几根木杆稳稳顶着——这下洞顶不再吊着碎岩，人睡在下头也踏实。',
+      doneScout: ['【支顶完成】木杆斜撑顶壁松动处，垫石顶实；落石风险解除。']
+    },
+    // 4：封挡风墙（用碎石与土坯在洞口垒一道挡风的矮墙）
+    {
+      id: 'wall', name: '封挡风墙', instant: false, durationMs: 4 * 3600 * 1000,
+      needs: { fatigueMax: 85, nearHalfBuilt: true },
+      startMember: '你把清出来的碎石再搬回来，掺着泥，在洞口垒起一道齐腰的矮墙——留个能钻进钻出的口子，风却灌不进来了。',
+      startScout: [
+        '【封墙开工】',
+        '法：碎石掺泥垒洞口矮墙，留出入口；',
+        '要：墙基压实、顶不悬空，挡风不挡人；',
+        '> 约一个多时辰。'
+      ],
+      doneMember: '挡风墙垒好了，矮矮一道围住洞口，只留个能钻的口——外头风再急，洞里也安稳。',
+      doneScout: ['【封墙完成】洞口矮墙垒就、留口，挡风成形；洞内避风条件达成。']
+    },
+    // 5：验收（instant）—— 完工事件交 world 把该洞 halfBuilt 翻 false
+    {
+      id: 'accept', name: '验收', instant: true, durationMs: 0, needs: {},
+      startMember: '你最后在洞里转了一圈，踩了踩底、推了推墙——',
+      startScout: ['【验收】复检洞膛、支顶、挡风墙与出入口的牢靠程度。'],
+      doneMember: '洞成了。这处原先的浅壳，如今清膛、扩壁、撑顶、挡风，成了一处真能安身的岩洞——往后族人能在此归洞、存粮、抵御夜里的野兽了。（已并入庇护所体系，全族可见。）',
+      doneScout: [
+        '【验收观测】',
+        '洞膛清扩、木杆支顶、矮墙挡风、出入口牢靠；',
+        '> 此半成品洞已开凿为真正的庇护所，并入庇护所体系（全族共享）。'
+      ]
+    }
+  ],
+  finishMember: '岩洞开了。你把脚边这处浅壳点化成了一处居址——从今往后，荒原上又多了一处能归的洞。',
+  finishScout: [
+    '【开凿记录】',
+    '清碎石、扩洞膛、支顶加固、封挡风墙四件齐备；',
+    '半成品洞已并入庇护所体系：可归洞、可存粮、可御夜袭。',
+    '> 此居址已刻入全族共享的荒原（非个人经验地图）。'
+  ]
+};
+
 // 注册全部工序表
 const TYPES = {
   big_pit: BIG_PIT,
@@ -720,12 +869,13 @@ const TYPES = {
   [BOULDER.type]: BOULDER,
   [CACHE_PIT.type]: CACHE_PIT,
   [SMOKE_TRENCH.type]: SMOKE_TRENCH,
-  [SMOKE_HOUSE.type]: SMOKE_HOUSE
+  [SMOKE_HOUSE.type]: SMOKE_HOUSE,
+  [SHELTER_FINISH.type]: SHELTER_FINISH
 };
 // 完工 mark 名称（陷阱与设施分开命名）
 const MARK_NAME = {
   big_pit: '猎象陷坑', boulder: '猎象滚石', deadfall: '落石陷阱', cache_pit: '冻窖',
-  smoke_trench: '熏沟', smoke_house: '熏房'
+  smoke_trench: '熏沟', smoke_house: '熏房', shelter_finish: '庇护所'
 };
 // 完工后登记为"熏制点"的设施类型
 const SMOKE_TYPES = new Set(['smoke_trench', 'smoke_house']);
@@ -818,6 +968,20 @@ function checkNeeds(player, st, ctx) {
   if (n.nearCave && hasResCtx && !nearCave(player, ctx)) {
     return '这地方四面透风，烟存不住——熏房得建在岩洞近旁的背风处。';
   }
+  // 须贴着自己认领的半成品洞（走远了洞不认你；无资源上下文时跳过，保证托管续作不被卡住）
+  if (n.nearHalfBuilt && hasResCtx) {
+    const sid = player.building && player.building.shelterId;
+    if (sid) {
+      const sh = (ctx.halfBuiltShelters || []).find(s => s.id === sid);
+      if (sh) {
+        const dx = Math.max(sh.x - player.x, 0, player.x - (sh.x + sh.width));
+        const dy = Math.max(sh.y - player.y, 0, player.y - (sh.y + sh.height));
+        if (Math.sqrt(dx * dx + dy * dy) > CAVE_NEAR_PX) {
+          return '你离要开凿的那处半成品洞太远了——回到洞跟前再接着干。';
+        }
+      }
+    }
+  }
   return null;
 }
 
@@ -907,6 +1071,13 @@ function finishBuilding(player, T, lines) {
     player.__pendingMark = mark;
     return;
   }
+  // 半成品洞施工完成：不造陷阱 / 不落私有 mark——通知 world 把该洞 halfBuilt 翻 false，
+  // 并入真实庇护所体系（归洞 / 存粮 / 御敌）。具体翻转在 world.completeHalfBuiltShelter 完成。
+  if (T.type === 'shelter_finish') {
+    player.__pendingShelterComplete = (player.building && player.building.shelterId) || null;
+    player.building = null;
+    return;
+  }
   // 共享物理层：坑位世界共享（用途私有）；owner 归属保留，普通玩家侦查不得暴露
   const tp = traps.addTrap({
     id: mark.id, type: T.type, name: mark.name,
@@ -964,7 +1135,8 @@ function makeSurveyHandler(type) {
     // 选址成功：建 building，跨过第 0 道（定址/择坡），指向第 1 道
     player.building = {
       type, stageIndex: 1, stageStartedAt: 0, startedAtStage: 0,
-      auto: false, planned: { surveyed: true }, fails: 0, mileIdx: 0
+      auto: false, planned: { surveyed: true }, fails: 0, mileIdx: 0,
+      shelterId: v.shelterId || null   // 半成品洞施工：记下认领的洞，完工时翻 halfBuilt
     };
     const st0 = T.stages[0];
     lines.push(...linesFor(player, st0.doneMember, st0.doneScout));

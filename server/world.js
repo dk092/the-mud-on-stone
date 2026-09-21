@@ -431,8 +431,25 @@ const state = {
 };
 
 // ============ 地图加载 ============
+// 已开凿完成的半成品洞 id（持久化到 .data/world/shelters_done.json，重启不丢）
+let completedShelters = new Set();
+const SHELTERS_DONE_FILE = path.join(dataRoot(), 'world', 'shelters_done.json');
+function loadCompletedShelters() {
+  try {
+    const data = JSON.parse(fs.readFileSync(SHELTERS_DONE_FILE, 'utf8'));
+    completedShelters = new Set(data.ids || []);
+  } catch { completedShelters = new Set(); }
+}
+function saveCompletedShelters() {
+  try {
+    fs.mkdirSync(path.dirname(SHELTERS_DONE_FILE), { recursive: true });
+    fs.writeFileSync(SHELTERS_DONE_FILE, JSON.stringify({ savedAt: Date.now(), ids: [...completedShelters] }, null, 2));
+  } catch (e) { console.error('[world] 保存已完成洞失败：', e.message); }
+}
+
 function loadMap() {
   try {
+    loadCompletedShelters();
     const raw = JSON.parse(fs.readFileSync(path.join(__dirname, 'map.json'), 'utf8'));
     // 世界尺寸：从 map.json 动态读取，全局唯一数据源
     WORLD_W = raw.pixelwidth || 800;
@@ -504,6 +521,10 @@ function loadMap() {
       };
       state.shelters.push(shelter);
     }
+    // 把"已开凿完成"的半成品洞翻成完整洞（持久化在 shelters_done.json）
+    for (const sh of state.shelters) {
+      if (completedShelters.has(sh.id)) { sh.halfBuilt = false; registerShelterStore(sh); }
+    }
     // 选主洞：优先 isPrimary=true；否则 has_hearth=true；否则第一个
     const primary = state.shelters.find(s => s.isPrimary)
       || state.shelters.find(s => s.env.hasHearth)
@@ -527,6 +548,35 @@ function loadMap() {
     console.error('[world] 地图加载失败：', e.message);
   }
 }
+
+// 半成品洞施工完成：把该洞 halfBuilt 翻 false 并并入庇护所体系
+const pendingShelterNotices = [];
+function registerShelterStore(sh) {
+  if (!sh || !sh.width) return;
+  // 每处完整洞各有一座公共仓（与主洞 larder_cave 互不冲突），可就近存粮
+  larder.ensureStore({
+    id: 'larder_cave_' + sh.id, kind: 'cave', name: sh.name + '·公共仓',
+    x: sh.x + sh.width / 2, y: sh.y + sh.height / 2
+  });
+}
+function completeHalfBuiltShelter(shelterId) {
+  const sh = state.shelters.find(s => s.id === shelterId);
+  if (!sh || !sh.halfBuilt) return false;
+  sh.halfBuilt = false;
+  completedShelters.add(sh.id);
+  saveCompletedShelters();
+  registerShelterStore(sh);
+  // 重新同步各依赖"完整洞"的子系统（它们按 halfBuilt 过滤）
+  caretaker.setShelters(state.shelters);
+  defense.setShelters(state.shelters);
+  pendingShelterNotices.push({
+    type: 'shelter_open',
+    text: `【新据点】${sh.name}被族人开凿成了真正的庇护所——从此可在此归洞、存粮、抵御夜里的野兽。`
+  });
+  console.log(`[world] 半成品洞「${sh.name}」施工完成，并入庇护所体系。`);
+  return true;
+}
+function drainShelterNotices() { return pendingShelterNotices.splice(0); }
 
 // 武器材料点：补进地图，供全族前往采集。
 // 河床卵石：河流冲积，天然取之不尽——一个河段足够上百人打造工具，不因玩家多而枯竭。
@@ -1666,9 +1716,14 @@ function command(playerId, text) {
   // ===== 陷阱施工（大型猎象陷坑 / 小型落石 / 滚石）：薄转发到 construction 模块 =====
   for (const [cmd, fn] of construction.COMMANDS) {
     if (raw === cmd) {
-      const r = fn(player, raw, { resources: state.resources, shelter: state.shelter, shelters: state.shelters.filter(s => !s.halfBuilt) });
+      const r = fn(player, raw, { resources: state.resources, shelter: state.shelter, shelters: state.shelters.filter(s => !s.halfBuilt), halfBuiltShelters: state.shelters.filter(s => s.halfBuilt) });
       if (r.__notMine) continue;
       if (!r.ok) return { ok: false, error: r.error };
+      if (player.__pendingShelterComplete) {
+        const sid = player.__pendingShelterComplete;
+        player.__pendingShelterComplete = null;
+        completeHalfBuiltShelter(sid);
+      }
       return { ok: true, action: 'scout', title: r.title || '【施工】', lines: r.lines, ...observe(playerId) };
     }
   }
@@ -5801,6 +5856,7 @@ module.exports = {
   getShelter: () => state.shelter,
   getShelters: () => state.shelters.filter(s => !s.halfBuilt),
   getHalfBuiltShelters: () => state.shelters.filter(s => s.halfBuilt),
+  completeHalfBuiltShelter, drainShelterNotices,
   nearestShelter, inCave, whichCave, shelterDist,
   enterWorld, leaveWorld, observe,
   command, confirmEvent, cancelTask,
