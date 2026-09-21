@@ -63,7 +63,7 @@
 | 陷阱与施工状态机 | ✅ 已实现 | `construction.js` 手动选址备料 + `托管 建陷阱` 续作；猛犸陷坑（塌壁分支）/ 落石陷阱（误触发分支）；`traps.js` 共享物理层，离线也触发，含 wounded/captured 捕获态 |
 | 一人一活身份层 | ✅ 已实现 | `identities.js`：localStorage token 认领身份、`livingCharacterId` 一时一活；活着不能新建，死后可重建且**不继承** marks |
 | 非即时濒死窗口 + 逝者名录 | ✅ 已实现 | `death.js`：health 见底不立死，按真实时间恶化、窗口内可救；耗尽长眠并入碑文（「逝者名录」可查） |
-| 新手教程 | ✅ 已实现 | `tutorial.js` 引导 |
+| 新手教程 | ✅ 已实现（v0.7 v2） | `tutorial.js` 引导；v2 改为**神经元驱动的 6 步教程**（按 neuron firing 推进，而非固定脚本），前端气泡样式见 `client/style.css` |
 | 驱赶（呐喊 / 投放滚石） | ✅ 已实现 | `world.js` 呐喊（30px 内 5 秒窗口多人叠加，强度上限 1.1）+ 投放滚石（强度 1.0）→ `fauna.triggerStampede`：兽群**远离声源**惊逃（玩家站哪一侧即决定把兽群往哪赶），并对坑边救援象群设置 `deterUntil` 逼退 |
 | 落坑判定 | ✅ 已实现 | `fauna.checkPitCollisions`：正面踏空 85% / 擦边踩塌 30%；命中后 `trapFromHerd` 从兽群分离出被困个体，陷坑触发即报废 |
 | 围困三阶段 + 象群救援 | ✅ 已实现 | 愤怒 6h → 疲惫 18h → 绝望 24h，`fauna.tickTrapped` 由 `index.js` 每分钟推进；象群进入 `rescuing` 模式推土填坑（`rescueProgress` 满则脱困），愤怒期有小概率自行挣脱 |
@@ -102,6 +102,9 @@
 | P1 Level B-2：外来象群刷新 + netPlayerGrowth 联动 | ✅ 已实现（v0.7.0 · 2026-09-21） | `ecology.js` 新增 `recordPlayerCount / netPlayerGrowth / peakPlayerGrowth`（玩家增长历史，每小时采样节流 + 持久化）；`fauna.spawnMigrationHerds()` 从南/东边缘生成"迁徙"象群（规模 8-18 头）；D4 门控 `netPlayerGrowth < peak × 0.5` → 停止刷新（净流入进低谷 = 地球承载力到头）；`tick()` 每 `intervalMin`(30) 分钟评估一次；`index.js` 每轮喂玩家计数。验证 `server/_verify/_verify_herd_migration.js`（全绿） |
 | **P1 Level C：全局压力 + 灭绝归因 + 新增 dendrite + exportForOffline** | ✅ 已实现（v0.7.0 · 2026-09-21） | `fauna.state.global` 汇总全部猛犸群 + 累计 `pressure.human / pressure.climate`；`onHerdLoss` 按 mode 权重累加（trap=1.0 / primitive=1.2 / target=1.5）；`evaluateLifecycleStep` 逐月累加气候压力 `(1-grasslandRatio)×(1-popDensity)`；全部 mammoth 群 gone 时生成 `extinctAttribution {human%, climate%}`；最终 world_event 叙事 notice（文案无数值化，metadata 挂 attribution 供线下运营）；`neuron/dendrites.js` 新增 `MAMMOTH_DENSITY / HUMAN_IMPACT / CLIMATE_IMPACT / IRRECOVERABLE`；`neuron/schemes.js` 新增 `hunter_pressure` 全局 neuron；`worldSignals.humanImpact` 直接读 pressure.human 真实值；`fauna.exportForOffline(opts)` 只读导出（summary / herds 不含 ages / extinction）。验证 `server/_verify/_verify_fauna_global_pressure.js`（24 断言全绿）。修复 Level A 遗留 typo：trap 模式 roundDiff 修正 `const`→`let` + 漏写 `=`。commit `7e1852a` |
 | A3 正面捕猎成年雄象 command 层接入 | ✅ 已实现（v0.7.0 · 2026-09-21） | `server/commands/hunt.js` 接 `onHerdLoss({mode:'target', band:'adult', sex:'male'})`；伤亡风险（成年雄象战斗力强、需要 8-12 人协作、可能反杀）；协作门槛；叙事文案（玩家自选 vs 托管 primitive vs 陷阱随机三种不同体验）。依赖 Level A 已落地 |
+| **P1 Level D：编年史集成 + neuron→notice 定向广播 + tribePolicy 钩子** | ✅ 已实现（v0.7.0 · 2026-09-21） | `chronicle.recordWorldEvent()` 世界事件编年史（灭绝自动归档 + metadata 挂 attribution）；`neuron_notice` 按 `global` 正确分发（**修复旧 bug**：原先定向 notice 也被全体广播）；`fauna.setTribePolicy({huntBoost})` L3 部落决策钩子（默认 `null` 不影响，`{huntBoost:0.3}` → 狩猎压力只计 30%，不持久化）；`exportForOffline` 修正 `herdsAlive` 只数 mammoth（此前把鹿也算进去了）。验证 `server/_verify/_verify_e2e_30days.js`（180 天快进）。commit `148286e` |
+| **物理模型：牛顿冷却体温 + Lotka-Volterra 捕食耦合** | ⚠️ 已实现（**含缺陷，见 §十七**） | `life.tickLife` 体温改解析解 `T(t)=Teq+(T0-Teq)·e^(-k·dt)`（衣物 / 洞内 / 火塘分别改 k 与 Teq）；`fauna.evaluateLifecycleStep` 繁殖率再乘 `(1-α·humanImpact)`（α=0.4）。**审评实证：北境洞内 24h 体温掉到 24（危险低温线 30）→ 在自己洞里会冻死**，详见 §十七。commit `4434a0b` |
+| **P1+ N1-N4 新神经元 + tick() 信号填充通用化** | ✅ 已实现（v0.7.0 · 2026-09-21） | `neuron/schemes.js` 新增 N1-N4 四条 neuron；`neuron/core.js`、`neuron/index.js` 的 `tick()` 信号填充通用化。commit `1b08ecf` |
 | G1 需求仲裁层 TRIBE_ORDER_BIAS 接口 | ⏳ 预留（等 L3 社会层） | `arbiter.js` 的 `priorityBias(kind, signals)` 加 `tribeOrder` 加权；L3 部落决策引擎未来推 `tribeOrder = { player_hunt: 0.3 }` → 自动影响 neuron firing 顺序。当前先留接口 |
 | L1/L2 完备化：新增 dendrite + 种群压力 neuron | ⏳ 待开发 | dendrite：`FIRST_SEED_TRY`（berry 偶然发芽 → 农耕起源触发点）/ `POPULATION_PRESSURE`（全局狩猎强度）/ `SEASONAL_SHIFT`（季节突变）；neuron：`seed_curious`（有 sprout 时 firing → 部落有人开始"试试能不能种"） |
 | L3 社会层：部落级决策引擎 | ⏳ 暂缓（等 L2 补满、玩家跑 3-6 月真实数据） | 部落集体行为决策（不是 neuron、不是 LLM）；线下组织→线上协同的技术载体；`TRIBE_ORDER_BIAS` 的生产者 |
@@ -601,6 +604,16 @@ LLM 要求输出严格 JSON `{zh, en}`；调用失败自动降级为基于真实
 
 - **A3 正面捕猎成年雄象（command 层）**：`server/commands/hunt.js` 新增指令 `猎雄 / 猎公象 / 正面捕猎 / 集体猎象 [成年雄象]` → `world.huntBullCmd`：领队须持石矛、近旁须有壮年公象、在场须满编（`config.hunt.bull.minParty`=8，满编 12）才敢正面拦下；成事走 `fauna.onHerdLoss({mode:'target', band:'adult', sex:'male'})` 抽走一头成年公象并原地落尸；成年公象 50% 反扑伤一人（D3：玩家自选目标、代价更高）。`world.huntModeFlavor(mode)` 统一三种猎杀模式的叙事（玩家自选 target / 托管 primitive / 陷阱随机 trap；trap 已接进落坑公告）。平衡量全走 `config.hunt.bull`。验证 `server/_verify/_verify_hunt_commands.js`（27 断言全绿）。
 
+- **P1 Level C（架构师 · `7e1852a`）**：`fauna.state.global` 全局压力汇总；`onHerdLoss` 按猎杀模式权重累加 `pressure.human`（trap 1.0 / primitive 1.2 / target 1.5）；`evaluateLifecycleStep` 逐月累加气候压力 `(1-grasslandRatio)×(1-popDensity)`；全部猛犸群 `gone` 时生成 `extinctAttribution {human%, climate%}`（归因只进 metadata 与线下运营，玩家侧只有叙事）；`neuron/dendrites.js` 新增 `MAMMOTH_DENSITY / HUMAN_IMPACT / CLIMATE_IMPACT / IRRECOVERABLE`；`schemes.js` 新增 `hunter_pressure` 全局 neuron；`fauna.exportForOffline(opts)` 只读导出。**顺带修复 Level A 遗留 bug**：trap 模式 `roundDiff` 的 `const`→`let` 与漏写的赋值。验证 `_verify_fauna_global_pressure.js`（24 断言）。
+
+- **P1 Level D（架构师 · `148286e`）**：`chronicle.recordWorldEvent()` 世界事件编年史（灭绝自动归档 + metadata 挂 attribution）；**修复旧 bug**——`neuron_notice` 原先不分 `global` 一律全体广播，现按 `global` / `shelterId` 正确分发；`fauna.setTribePolicy({huntBoost})` L3 部落决策钩子（不持久化，重启清零）；`exportForOffline` 的 `herdsAlive` 改为只数 mammoth；新增 `_verify_e2e_30days.js`（180 天快进）。
+
+- **物理模型升级（架构师 · `4434a0b`）**：`life.tickLife` 体温改牛顿冷却解析解 `T(t)=Teq+(T0-Teq)·e^(-k·dt)`（衣物 / 洞内 / 火塘分别改 k 与 Teq）；`fauna.evaluateLifecycleStep` 繁殖率再乘 `(1-α·humanImpact)`（Lotka-Volterra 捕食项）。⚠️ **审评发现两处缺陷，已登记 §十七**——洞内体温量纲错乱（北境洞内 24h 掉到 24，会冻死人）、LV 用累计压力导致繁殖压制不可逆。
+
+- **P1+ N1-N4 新神经元（架构师 · `1b08ecf`）**：`neuron/schemes.js` 新增 N1-N4 四条 neuron；`core.js` / `index.js` 的 `tick()` 信号填充通用化。
+
+- **新手引导 v2（架构师 · `a8d39e0`）**：`tutorial.js` 改为**神经元驱动的 6 步教程**（按 neuron firing 推进，非固定脚本），前端气泡样式进 `client/style.css`；验证 `_verify_tutorial_neuron.js`。
+
 - **史诗路线图**：`docs/00-服务器史诗/旧石器到农耕历史对照与史诗路线图-2026-09-21.md` — 真实考古时间线对照服务器设计，明确**猛犸灭绝=被迫农耕倒逼**是 2-3 年史诗的核心转折，补充**第四层：历史使命层**玩家需求（6 条新需求：H1 猛犸狩猎真实代价 / H2 被迫农耕临界点 / H3 第一个种籽谁发现 / H4 农历第一个守护者 / H5 有组织vs无组织分岔 / H6 提前结束旧时代评估线）。六幕史诗：狩猎时代→黄昏→灭绝→被迫转身→结绳记事→春秋之门（时代演进规则细节见 `02-时代规则/文明进化与时代更迭.md`）。
 
 ### v0.6.1 · 2026-09-20 · 地图扩容 2400×1488 + 7 岩洞体系（map.json · world · client）
@@ -880,13 +893,15 @@ TheMudOnStone/
 │   ├── config.js       # 平衡与运营调控唯一入口（config.describe() 打印全表）
 │   ├── death.js        # 非即时濒死窗口 + 叙事碑文
 │   ├── identities.js   # 一人一活身份层 + 逝者名录 + 死因约束
-│   ├── tutorial.js     # 新手教程
+│   ├── neuron/         # L2 神经中间件（v0.7）：core / dendrites / axons / schemes
+│   │                   #   / constraints / arbiter / index —— 六环生命回路
+│   ├── tutorial.js     # 新手教程（v0.7 v2：神经元驱动的 6 步引导）
 │   ├── chronicle.js    # 复盘→史记→四格漫画 异步流水线 + 归档
 │   ├── ai.js           # LLM 史记（可配置/模板降级）+ 文生图/SVG 占位
 │   ├── seed.js         # 固定测试角色「燧」
 │   ├── map.json        # 全局地图 2400×1488（Tiled 兼容；含 shelter 环境参数）
-│   ├── _verify/        # 可复现验证脚本 31 个（cd server && node _verify/_run_all.js）
-│   └── package.json    # 依赖声明（version 0.6.3）
+│   ├── _verify/        # 可复现验证脚本 42 个（cd server && node _verify/_run_all.js）
+│   └── package.json    # 依赖声明（version 0.7.0）
 ├── client/
 │   ├── index.html      # 文字终端主界面：角色建立 + 荒原记事 + 状态栏
 │   ├── chronicle.html  # 世界史册页（/chronicle）
@@ -971,7 +986,7 @@ euron/core.js / constraints.js | 行为决策（膜电位微分方程 → 触发
 | **约束外壳** | 
 euron/constraints.js | 终审（白名单+物理校验+托管策略） | 禁止绕开直接调用 smoke.feed() 等模块函数 |
 
-**唯一合法的副作用路径**：NeuronGraph.tick() → constraints.handle() → handle() 返回的 ction() → world.js 里才被调用。
+**唯一合法的副作用路径**：NeuronGraph.tick() → constraints.handle() → handle() 返回的 action() → world.js 里才被调用。
 
 ### 2. 频率机制（B2 已落地）
 
@@ -1010,10 +1025,81 @@ euron/constraints.js 里加 camp_defense 的 handler，再逐步把 defense.js �
 
 **新增神经元 checklist**：
 1. 在 schemes.js 加 kind 配置（weights/threshold/decay/cooldownMs/minIntervalMs）
-2. 在 dendrites.js 加需要的树突键 + 
-ormalize() case
-3. 在 xons.js 加轴突输出 + KIND_TO_AXONS 映射 + pickFor() case
+2. 在 dendrites.js 加需要的树突键 + normalize() case
+3. 在 axons.js 加轴突输出 + KIND_TO_AXONS 映射 + pickFor() case
 4. 在 constraints.js 加 handler 分支 + 托管策略分级
 5. 在 core.js 加工厂函数（makeNeuronFromScheme('new_kind', ...)）
 6. 在 world.js tickDecay 的 getFireSignals / getPlayerSignals 里喂信号
 7. 写 _verify_neuron_xxx.js 验证脚本（沙箱头）
+
+## 十七、已知缺陷与代码审评（2026-09-22）
+
+> 本节由模块开发 AI 对架构师 2026-09-21 的交付（`cd46945` / `7e1852a` / `4434a0b` / `1b08ecf` / `148286e` / `a8d39e0`）做交叉审评后登记。
+> 当前全量 `_verify` **42/42 全绿**——下列缺陷**均落在 verify 覆盖缺口里**，属于"跑绿但语义错"，不是跑绿就没事。
+
+### 🔴 P0-1 牛顿冷却体温：量纲错乱 → 北境洞内会冻死人
+
+- **位置**：`server/life.js` 的 `tickLife()`（commit `4434a0b`）。
+- **现象（实测，非推理）**：裸奔、无火，静置 24 小时（life 体温尺度：`30`=危险低温，`55`=正常，`80`=温暖舒适）
+
+  | 场景 | 2h | 8h | 24h | 判定 |
+  |---|---|---|---|---|
+  | 北境 **洞内** | 48 | 34 | **24** | ❌ 跌破危险低温线 30 → 在自己洞里失温致死 |
+  | 北境 露天 | 33 | 16 | 16 | 合理 |
+  | 中部 **洞内** | 60 | 70 | 76 | ❌ 中部是"凉爽"，应趋近 55 |
+  | 南境 **洞内** | 64 | 82 | 96 | ❌ 逼近满值 100 |
+
+- **根因**：`temperatureByY(y)` 返回的**已经是 life 体温尺度**（北境 25 / 中部 55 / 南境 80，见 `life.js:214`），
+  新代码却把它当"摄氏度"再映射一次：
+  `envTempC = temperatureByY(y) - 30` → `T_env = 25 + envTempC × 2`，等价于 **`T_env = 2×T_geo − 35`**。
+  于是 25→15、55→75、80→100（放大两倍再平移）；洞内只在此基础上 `+5`，**北境洞内平衡点仅 20**。
+- **为什么老代码没事**：改动前洞内是 `temperature = 55` 硬编码恒定（"洞内恒温"）。换成牛顿冷却后，
+  洞内变成"趋近环境温度"，而环境温度算错 → **庇护所不再庇护**。
+- **修复方案（两处）**：
+  1. `T_env` 直接取 `temperatureByY(opts.yCoord ?? 240)`，删掉 `- 30` 与 `25 + …×2` 这层转换；
+     若确实要接真实摄氏度，应改用 `ambientTempC()`（那才是摄氏度口径）。
+  2. **洞内兜底**：`inShelter` 时把平衡点抬到不低于 55——"洞 = 庇护所"是核心设计，不能让 Teq 拖着人走。
+- **配套**：补 `_verify_temperature_cave.js`（三区 × 洞内/露天 × 24h），堵住这个覆盖缺口。
+
+### 🟠 P0-2 Lotka-Volterra：把"累计量"当"当前捕食者数量" → 繁殖率永久不可逆
+
+- **位置**：`server/fauna.js` 的 `evaluateLifecycleStep()`（commit `4434a0b`）。
+- **现象**：`pressure.human` **只增不减**（`onHerdLoss` 里 `+= killed × modeWeight`，全仓无衰减/重置），
+  于是 `humanImpact = min(1, pressure.human / 200)` 单调爬到 1 后**永久锁死**，
+  繁殖率长期被钉在 ×0.6，**即使全服停猎也不恢复**。
+- **为什么错**：LV 方程 `dP/dt = rP − αPH` 里的 `H` 是**当前捕食者数量/捕食强度**，
+  不是历史累计猎杀数。用累计量当存量，等于把"曾经杀过"当成"一直在杀"。
+- **冲突的设计锚点**：P1 文档 **D2**（Wrangel ≤8 头仍能恢复到 200–300 头）与 **D1**（灭绝速度由**当前**狩猎强度决定）
+  都要求"停止狩猎 → 压力应回落"。本实现让恢复通道永久变窄。
+- **修复方案**：
+  1. 改用**滑动窗口的近期狩猎强度**（如近 30 天猎杀量 ÷ 天数），而不是累计值；
+  2. 或给 `pressure.human` 加**衰减项**（按月衰减，停猎即回落）。
+
+### 🟡 P1-3 平衡量硬编码（违反本项目铁律）
+
+- `fauna.js` 的 `LV_ALPHA = 0.4`、归一化分母 `200`；`life.js` 的 `k_base = 0.000109`、
+  衣物系数 `0.3 / 0.51 / 0.79`、洞内 `0.3`、火塘 `0.5`、平衡点加成 `+5 / +15` —— 全部写死在业务代码里。
+- 本项目铁律：**平衡参数一律进 `server/config.js`**（`config.describe()` 可打印全表），玩家数变了改数字、不重写代码。
+- 建议新增 `config.physics = { kBase, clothesFactor:{rough,fair,fine}, shelterFactor, fireFactor, eqShelterBonus, eqFireBonus }`
+  与 `config.predation = { alpha, pressureNorm, windowDays }`，并在 `describe()` 里输出。
+
+### 🟡 P1-4 托管体温未读 `hosting.policy`（违反铁律 6）
+
+- commit message 写"**protect 下**体温夹在 40–85 安全区"，但代码判断的是 `if (hosted)`（是否被托管），
+  **并没有读 `config.hosting.policy`** —— 即 `sustain` / `harsh` 下也吃同一套夹取。
+- 铁律 6：托管行为一律读 `hosting.policy`，不许在业务代码里写死。
+- 建议：`const pol = opts.policy || 'protect'`，仅 `pol === 'protect'` 时夹安全区。
+
+### 🟢 P2-5 卫生与遗留
+
+- `_tmp_hl.log` 遗留在**项目根**（`_verify_herd_lifecycle.js` 的输出被重定向到此）——违反 AGENTS.md §3.1，应删除。
+- `fauna.js` 的 `h.goneAt = Date.now()` 是裸真实时钟且落持久层；离线补算路径（`tickTrapped(now)` → `onHerdLoss`）
+  会写入真实时间而非模拟时间，与"时间戳必须可注入 `now`"的既有约定不一致（**遗留问题，非本次引入**）。
+- README §十六 checklist 曾因转义事故损坏（`normalize()` → `ormalize()`、`axons.js` → 含 BEL 控制字符的 `xons.js`），
+  本次已修复。教训重申：**写 Markdown 不要经由 shell 命令字符串**（反引号/转义序列会被吞，见项目记忆"环境坑"）。
+
+### 审评结论
+
+架构师这批交付的**架构方向是对的**——六环回路、全局压力归因、编年史集成、定向广播修复都成立。
+问题集中在两点：**没核对单位就替换了既有物理模型**（P0-1），以及**把累计量当成当前存量**（P0-2）。
+两者都属于"跑绿但语义错"，现有 42 个 verify 测不出来；建议按上述配套 verify 补测后再动线上。
