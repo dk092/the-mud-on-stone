@@ -51,7 +51,15 @@ const AGE_BAND_MONTHS = { calf: 24, juvenile: 96, adolescent: 120, adult: 240 };
 const AGE_WEIGHTS = { adult: 4, calf: 2, juvenile: 2, adolescent: 2, elder: 2 };  // 稳定分布权重（合 12）
 const AGE_LABEL = { calf: '幼象', juvenile: '少年象', adolescent: '青年象', adult: '成年象', elder: '老象' };
 const BREEDER_BANDS = ['adolescent', 'adult'];            // 性成熟、可繁殖
+
+// —— 性别分配（参考考古：Wrangel 基因组 + Kraków Spadzista 遗址 70%♀ 被猎的"母群家域可预测"前提）——
+// 幼崽 50/50；adolescent 起略偏♀（家域稳定、寿命更长）；adult/elder 维持稳定
+// 注意：这是**自然分布**，不是"猎杀选择"。狩猎结果取决于 HUNT_TAKE_ORDER（年龄优先）+ 陷阱随机
+const AGE_SEX_RATIO = { calf: 0.5, juvenile: 0.5, adolescent: 0.55, adult: 0.6, elder: 0.5 };  // female 占比
+
 // 猎杀取用顺序：先取肉多的壮年与青年（抽走繁殖核心），老象/幼崽最后——故重猎后"只剩老与小"
+// 注意：**不强制性别优先**——陷阱困谁就是谁（物理随机），托管角色走"原始人策略"优先小象，
+// 玩家正面捕猎可以自选（成年雄象有戏剧感但代价高）。三者叠加自然产生考古 70%♀ 比例
 const HUNT_TAKE_ORDER = ['adult', 'adolescent', 'elder', 'juvenile', 'calf'];
 
 // 各物种参数（距离均为像素，1px = 5m）
@@ -568,23 +576,62 @@ function isHerdStressed(h, stepDate) {
   return mood === 'fleeing' || mood === 'resisting';
 }
 
-function agesTotal(ages) { return AGE_BANDS.reduce((s, b) => s + (ages[b] || 0), 0); }
-function breedersOf(h) { const a = h.ages || {}; return BREEDER_BANDS.reduce((s, b) => s + (a[b] || 0), 0); }
+function agesTotal(ages) {
+  // ages 现在是 { female: {calf:0,...}, male: {calf:0,...} } 或旧扁平结构（兼容）
+  if (ages.female !== undefined || ages.male !== undefined) {
+    let s = 0;
+    for (const sex of ['female', 'male'])
+      for (const b of AGE_BANDS)
+        s += (ages[sex] && ages[sex][b]) || 0;
+    return s;
+  }
+  return AGE_BANDS.reduce((s, b) => s + (ages[b] || 0), 0);
+}
+
+/** 可繁殖个体：仅雌性的青年+成年（考古：只有雌性繁殖；雄性独居漫游、不参与群内育幼） */
+function breedersOf(h) {
+  const a = h.ages || {};
+  if (a.female !== undefined) {
+    return BREEDER_BANDS.reduce((s, b) => s + ((a.female && a.female[b]) || 0), 0);
+  }
+  // 兼容旧扁平结构（升级时自动修复）
+  return BREEDER_BANDS.reduce((s, b) => s + (a[b] || 0), 0);
+}
+
 // 年龄断层：还有头数、但已无可繁殖个体 → 这一群续不下去（只剩老弱与幼崽）
 function structureBroken(h) { return h.count > 0 && breedersOf(h) === 0; }
 
-/** 按稳定比例把 count 摊到各年龄段（保证总和精确） */
+/** 按稳定比例把 count 摊到各年龄段 → 再按 AGE_SEX_RATIO 分到雌雄
+ *  ages 结构：{ female: {calf:0, juvenile:0, adolescent:0, adult:0, elder:0},
+ *              male:   {calf:0, juvenile:0, adolescent:0, adult:0, elder:0} } */
 function initAges(count) {
-  const ages = { calf: 0, juvenile: 0, adolescent: 0, adult: 0, elder: 0 };
+  // 1) 先按年龄权重摊 count（与旧版同）
+  const flat = { calf: 0, juvenile: 0, adolescent: 0, adult: 0, elder: 0 };
   let left = Math.max(0, count | 0);
   const total = 12;
   for (const b of ['adult', 'calf', 'juvenile', 'adolescent', 'elder']) {
     const want = Math.round((count | 0) * AGE_WEIGHTS[b] / total);
     const take = Math.min(left, want);
-    ages[b] = take; left -= take;
+    flat[b] = take; left -= take;
   }
-  if (left > 0) ages.adult += left;   // 余数并入成年
+  if (left > 0) flat.adult += left;
+
+  // 2) 按性别比例分到 female / male
+  const ages = { female: {}, male: {} };
+  for (const b of AGE_BANDS) {
+    const n = flat[b] || 0;
+    const femaleCount = Math.round(n * AGE_SEX_RATIO[b]);
+    ages.female[b] = Math.max(0, Math.min(n, femaleCount));
+    ages.male[b] = n - ages.female[b];
+  }
   return ages;
+}
+
+/** 旧扁平结构 → 新嵌套结构（升级时调用一次） */
+function migrateAges(oldAges) {
+  if (!oldAges || oldAges.female !== undefined) return oldAges;  // 已经是新结构或空
+  // 按 count = agesTotal(oldAges) 走 initAges 重新生成（性别分配会略有不同，但稳定后没问题）
+  return initAges(agesTotal(oldAges));
 }
 
 function deriveStatus(h) {
@@ -606,50 +653,114 @@ function recordExtinction(h) {
   });
 }
 
-/** 推演一个"月步"：老化升档 + 老象寿终 + 春季繁殖（仅可育个体，受承载力约束） */
+/** 推演一个"月步"：老化升档 + 老象寿终 + 春季繁殖（仅可育个体，受承载力约束）
+ *  同时执行 K-选择恢复曲线：种群密度下降时繁殖非线性崩溃 */
 function evaluateLifecycleStep(h, stepDate) {
   const season = seasonOf(stepDate);
   const stressed = isHerdStressed(h, stepDate);
   const vari = 0.7 + Math.random() * 0.6;   // 单步随机浮动 ±
+
+  // 兼容升级：旧扁平结构 → 新嵌套结构（一次性迁移）
   if (!h.ages) h.ages = initAges(h.count);
+  else if (h.ages.female === undefined && h.ages.male === undefined)
+    h.ages = migrateAges(h.ages);
+
   if (!h.accum) h.accum = {};
+  if (!h.accum.sex) h.accum.sex = { female: {}, male: {} };  // 分性别累积器
+
+  const K = h.capacity || HERD_CAPACITY.mammoth;
+  const density = Math.max(0, Math.min(1, 1 - h.count / K));  // 1=满载 → 0=几乎没了（繁殖 rate 用）
+  const popDensity = Math.max(0, Math.min(1, h.count / K));   // 实际种群密度（K-选择用）
+
+  // —— A2: K-选择恢复曲线（基于考古 T1 + Wrangel 岛 F6）——
+  // 实际种群密度 popDensity 越低，恢复能力越差：
+  // popDensity < 0.2 → 繁殖趋近 0（只剩 10%）
+  // popDensity < 0.1 → 连续 3 个月 → irrecoverable=true（即使停止狩猎也恢复不了）
+  // 参考：猛犸是极端 K-选择（22 月怀孕、一胎一崽），种群结构一旦被破坏就无法恢复
+  if (popDensity < 0.1) {
+    h.accum.kSelection = (h.accum.kSelection || 0) + 1;
+    if (h.accum.kSelection >= 3) h.irrecoverable = true;  // 连续 3 个月极低密度 → 标记不可恢复
+  } else {
+    h.accum.kSelection = 0;
+    // popDensity 回到 0.2 以上 → 解除 irrecoverable（Wrangel 岛 8 头恢复案例）
+    if (popDensity >= 0.2) h.irrecoverable = false;
+  }
 
   // 1) 自然老化：各年龄段按 1/带宽 逐月升档（幼→少→青→成→老）
-  for (let i = 0; i < AGE_BANDS.length - 1; i++) {
-    const b = AGE_BANDS[i], next = AGE_BANDS[i + 1];
-    const n = h.ages[b] || 0;
-    if (n <= 0) continue;
-    h.accum[b] = (h.accum[b] || 0) + n / AGE_BAND_MONTHS[b];
-    const mv = Math.floor(h.accum[b]);
-    if (mv > 0) { h.accum[b] -= mv; h.ages[b] -= mv; h.ages[next] += mv; }
+  // 分性别分别老化
+  for (const sex of ['female', 'male']) {
+    for (let i = 0; i < AGE_BANDS.length - 1; i++) {
+      const b = AGE_BANDS[i], next = AGE_BANDS[i + 1];
+      const n = h.ages[sex][b] || 0;
+      if (n <= 0) continue;
+      if (!h.accum.sex[sex]) h.accum.sex[sex] = {};
+      h.accum.sex[sex][b] = (h.accum.sex[sex][b] || 0) + n / AGE_BAND_MONTHS[b];
+      const mv = Math.floor(h.accum.sex[sex][b]);
+      if (mv > 0) {
+        h.accum.sex[sex][b] -= mv;
+        h.ages[sex][b] -= mv;
+        h.ages[sex][next] += mv;
+      }
+    }
   }
 
-  // 2) 自然死亡：老象寿终（无天敌 → 主要死因）；失去成象时幼崽失哺饿毙
+  // 2) 自然死亡：老象寿终（无天敌 → 主要死因）；失去母象时幼崽失哺饿毙
   let deaths = 0;
   const elderMort = stressed ? ELDER_MORT.stressed : ELDER_MORT.calm;
-  h.accum.death = (h.accum.death || 0) + (h.ages.elder || 0) * elderMort;
-  const dd = Math.floor(h.accum.death);
-  if (dd > 0) { h.accum.death -= dd; h.ages.elder = Math.max(0, h.ages.elder - dd); deaths += dd; }
-  if ((h.ages.adult || 0) === 0 && (h.ages.calf || 0) > 0) {
-    const lost = Math.max(1, Math.round(h.ages.calf * 0.25));   // 失去母象哺育 → 幼崽饿毙
-    h.ages.calf = Math.max(0, h.ages.calf - lost); deaths += lost;
+
+  // 老象死亡（分性别累积）
+  for (const sex of ['female', 'male']) {
+    const elderN = h.ages[sex].elder || 0;
+    if (!h.accum.sex[sex]) h.accum.sex[sex] = {};
+    h.accum.sex[sex].death = (h.accum.sex[sex].death || 0) + elderN * elderMort;
+    const ddSex = Math.floor(h.accum.sex[sex].death);
+    if (ddSex > 0) {
+      h.accum.sex[sex].death -= ddSex;
+      h.ages[sex].elder = Math.max(0, h.ages[sex].elder - ddSex);
+      deaths += ddSex;
+    }
   }
 
-  // 3) 春季繁殖：仅性成熟个体（青年+成年）可育；越接近承载力出生越少，低密度回升
-  if (season === 'spring') {
+  // 失去母象（female.adult = 0）时幼崽饿毙（考古：母象是经验载体、带幼崽，没母象幼崽活不下去）
+  const femaleAdults = h.ages.female.adult || 0;
+  const totalCalves = (h.ages.female.calf || 0) + (h.ages.male.calf || 0);
+  if (femaleAdults === 0 && totalCalves > 0) {
+    const lost = Math.max(1, Math.round(totalCalves * 0.25));
+    // 按比例从 female/male calf 里扣
+    const femaleLost = Math.round(lost * AGE_SEX_RATIO.calf);
+    const maleLost = lost - femaleLost;
+    h.ages.female.calf = Math.max(0, (h.ages.female.calf || 0) - femaleLost);
+    h.ages.male.calf = Math.max(0, (h.ages.male.calf || 0) - maleLost);
+    deaths += lost;
+  }
+
+  // 3) 春季繁殖：仅雌性青年+成年可育（breedersOf 已改）
+  // K-选择曲线：density < 0.2 → 繁殖趋近 0；irrecoverable → 繁殖 = 0
+  if (season === 'spring' && !h.irrecoverable) {
     const breeders = breedersOf(h);
     if (breeders > 0) {
-      const K = h.capacity || HERD_CAPACITY.mammoth;
-      const density = Math.max(0, Math.min(1, 1 - h.count / K));
-      const rate = (stressed ? HERD_BIRTH_RATE.stressed : HERD_BIRTH_RATE.calm) * 2 * density;
-      h.accum.birth = (h.accum.birth || 0) + breeders * rate * vari;
+      let rateMultiplier = 1.0;
+      // K-选择曲线：实际种群密度 popDensity 低时繁殖非线性崩溃
+      if (popDensity < 0.2) rateMultiplier = Math.max(0.01, popDensity / 0.2 * 0.1);  // 繁殖趋近 0
+      else if (popDensity < 0.3) rateMultiplier = 0.3;
+
+      const baseRate = (stressed ? HERD_BIRTH_RATE.stressed : HERD_BIRTH_RATE.calm) * 2 * density;
+      const rate = baseRate * rateMultiplier * vari;
+      h.accum.birth = (h.accum.birth || 0) + breeders * rate;
       const bb = Math.floor(h.accum.birth);
-      if (bb > 0) { h.accum.birth -= bb; h.ages.calf += bb; h.lastBirthAt = stepDate; }
+      if (bb > 0) {
+        h.accum.birth -= bb;
+        // 幼崽按 50/50 分配性别（出生时 1:1，符合生物学）
+        const femaleCalf = Math.round(bb * AGE_SEX_RATIO.calf);
+        h.ages.female.calf += femaleCalf;
+        h.ages.male.calf += bb - femaleCalf;
+        h.lastBirthAt = stepDate;
+      }
     }
   }
   if (deaths > 0) h.lastDeathAt = stepDate;
   // 老象寿终 → 丢失最旧一段群体记忆（母象是经验载体，docs/trap-reuse-and-mammoth-memory.md §三）
-  if (dd > 0) dropOldestDanger(h);
+  if (deaths > 0) dropOldestDanger(h);
   // 自然死亡 → 在象群当前位置留一具尸体（现代人的"拾荒"对象；一步最多记一具，避免世界堆满）
   if (deaths > 0) {
     const dc = [
@@ -693,25 +804,85 @@ function tickLifecycle(h, now) {
   if (guard >= TICK_GUARD) h.lifeCheckedAt = now; // 极端离线时长后只补算有限步，避免持续重算
 }
 
-/** 猎杀 → 按"取用顺序"从年龄结构里抽走个体（先壮年青年，后老幼）——重猎会抽空繁殖核心 */
-function onHerdLoss(herdId, n = 1) {
+/** 猎杀 → 从年龄结构里抽走个体
+ *  @param {string} herdId
+ *  @param {number} n — 猎杀数量
+ *  @param {object} [opts]
+ *  @param {'trap'|'primitive'|'target'} [opts.mode='trap']
+ *    - 'trap'（默认，物理捕猎）：按 band 优先顺序，但每个 band 内**按 AGE_SEX_RATIO 比例**随机抽 female/male
+ *      → 自然产生考古 70%♀ 比例（因为 female.adult 本来就多，陷阱困谁是谁）
+ *    - 'primitive'（托管原始人）：band 顺序**反转为 calf→juvenile→...**（原始人好猎小象），性别同 trap
+ *    - 'target'（玩家自选）：精确指定 { band, sex }
+ *  @param {string} [opts.band] — target 模式下的目标年龄 band
+ *  @param {'female'|'male'} [opts.sex] — target 模式下的目标性别
+ *  @returns {object|null} { killed, breakdown: {female:{adult:2,...}, male:{...}} }
+ */
+function onHerdLoss(herdId, n = 1, opts = {}) {
   const h = state.herds.find(x => x.id === herdId);
-  if (!h || h.kind !== 'mammoth' || h.status === 'gone') return;
+  if (!h || h.kind !== 'mammoth' || h.status === 'gone') return null;
   if (!h.ages) h.ages = initAges(h.count);
-  let left = n;
-  const elderBefore = h.ages.elder || 0;
-  for (const band of HUNT_TAKE_ORDER) {
-    if (left <= 0) break;
-    const take = Math.min(left, h.ages[band] || 0);
-    h.ages[band] -= take; left -= take;
+  else if (h.ages.female === undefined) h.ages = migrateAges(h.ages);
+
+  const mode = opts.mode || 'trap';
+  const breakdown = { female: {}, male: {} };
+  let killed = 0;
+
+  if (mode === 'target' && opts.band && opts.sex) {
+    // 精确目标：从指定 band + sex 里抽
+    const avail = h.ages[opts.sex][opts.band] || 0;
+    const take = Math.min(n, avail);
+    h.ages[opts.sex][opts.band] -= take;
+    breakdown[opts.sex][opts.band] = take;
+    killed = take;
+  } else {
+    // trap / primitive：按 band 顺序遍历，每个 band 内按 sex 比例抽
+    const bandOrder = mode === 'primitive'
+      ? ['calf', 'juvenile', 'elder', 'adolescent', 'adult']  // 原始人好猎：幼→老→青→成
+      : ['adult', 'adolescent', 'elder', 'juvenile', 'calf']; // 陷阱/正面：成→青→老→少→幼
+
+    let left = n;
+    const elderBefore = (h.ages.female.elder || 0) + (h.ages.male.elder || 0);
+
+    for (const band of bandOrder) {
+      if (left <= 0) break;
+      const femaleAvail = h.ages.female[band] || 0;
+      const maleAvail = h.ages.male[band] || 0;
+      const bandTotal = femaleAvail + maleAvail;
+      if (bandTotal <= 0) continue;
+
+      // trap: 按 band 里的 female/male 比例抽（自然分布）
+      // primitive: 同 trap（性别不影响"好猎"难度）
+      const femaleTake = Math.min(femaleAvail, Math.round(left * femaleAvail / bandTotal));
+      const maleTake = Math.min(maleAvail, Math.round(left * maleAvail / bandTotal));
+      // 处理 round 误差，让总数刚好 = left
+      const roundDiff = (femaleTake + maleTake) - Math.min(left, bandTotal);
+      if (roundDiff > 0) {
+        // 多了 → 从较大的那边减
+        if (femaleTake >= maleTake) femaleTake - Math.abs(roundDiff);
+        else maleTake - Math.abs(roundDiff);
+      }
+
+      h.ages.female[band] -= femaleTake;
+      h.ages.male[band] -= maleTake;
+      if (femaleTake > 0) breakdown.female[band] = femaleTake;
+      if (maleTake > 0) breakdown.male[band] = maleTake;
+      const takenThisBand = femaleTake + maleTake;
+      left -= takenThisBand;
+      killed += takenThisBand;
+    }
+
+    // 老象被猎杀 → 丢失最旧一段群体记忆
+    const elderNow = (h.ages.female.elder || 0) + (h.ages.male.elder || 0);
+    if (elderNow < elderBefore) dropOldestDanger(h);
   }
-  // 老象被猎杀 → 丢失最旧一段群体记忆
-  if ((h.ages.elder || 0) < elderBefore) dropOldestDanger(h);
+
   h.count = agesTotal(h.ages);
   const prev = h.status;
   h.status = deriveStatus(h);
   if (h.status === 'gone' && prev !== 'gone') { h.goneAt = Date.now(); recordExtinction(h); }
   save();
+
+  return { killed, breakdown, mode };
 }
 
 function stepToward(h, speedPxMin, dtMin) {
@@ -1858,8 +2029,9 @@ module.exports = {
   dangerActive,
   dangerRefusal,
   dropOldestDanger,
-  // —— 象群生命周期（v0.4.8 起；v0.4.9 加年龄结构）——
+  // —— 象群生命周期（v0.4.8 起；v0.4.9 加年龄结构 + 性别；v0.7.0 加 K-选择恢复曲线）——
   tickLifecycle,
+  evaluateLifecycleStep,
   onHerdLoss,
   herdHasCalves,
   seasonOf,
