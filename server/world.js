@@ -3236,8 +3236,8 @@ function tickTasks() {
             discovery: {
               id: hit.id, name: hit.herd.name, subtype: 'herd',
               hint: fauna.sightHint(hit.herd),
-              // 围猎为多玩家协作玩法，本轮单人遭遇只能绕行或停下（下一轮文字化围猎接回）
-              choices: ['继续', '停止']
+              // 围猎为多玩家协作玩法；v0.6.5 起单人遭遇可「盯住兽群」接回围猎指令组（呐喊 / 投放滚石 / 刺杀）
+              choices: ['继续', '停止', '盯住兽群']
             }
           });
         }
@@ -3437,18 +3437,23 @@ function confirmEvent(playerId, choice, opts = {}) {
     return { ok: true, message: r.message, ...observe(playerId) };
   }
 
-  // 兽群遭遇：仅可继续/停止（围猎下一轮接回）
+  // 兽群遭遇：继续 / 停止 / 盯住兽群（v0.6.5 起把围猎指令组接回遭遇决断，见 README §十五 #3）
   if (player.pendingConfirm.herdId) {
     const h = fauna.state.herds.find(x => x.id === player.pendingConfirm.herdId);
+    const herdName = h ? h.name : '兽群';
     let message;
     if (choice === '停止') {
       player.task = null;
       message = '你伏低身体停在原地，不再逼近兽群。';
+    } else if (choice === '盯住兽群') {
+      // 接回围猎指令组：停下脚步、清空移动任务，玩家即可使用 呐喊 / 投放滚石 / 刺杀 等围猎指令
+      player.task = null;
+      message = `你压低身形停了下来，盯住了${herdName}。它们就在眼前——可以试着围猎了：喊一声把兽群惊动（呐喊），或找处高坡放滚石（投放滚石）；趁乱逼近，再刺杀收尾（刺杀）。若不想纠缠，只管走开便是。`;
     } else {
-      message = `你记下${h ? h.name : '兽群'}的方位与风向，放轻脚步继续前行。`;
+      message = `你记下${herdName}的方位与风向，放轻脚步继续前行。`;
     }
     player.pendingConfirm = null;
-    if (player.task && choice !== '停止') player.task.status = 'moving';
+    if (player.task && choice !== '停止' && choice !== '盯住兽群') player.task.status = 'moving';
     savePlayer(player);
     return { ok: true, message, ...observe(playerId) };
   }
