@@ -235,7 +235,7 @@ io.on('connection', (socket) => {
       for (const pe of result.pitEvents) {
         const notice = {
           type: 'pitfall',
-          text: `【轰隆巨响】${pe.herdName}中${pe.victimDescription || '一头'}${pe.impact === 'direct' ? '直直踩进了' : '脚下一滑，跌进了'}${pe.pitOwnerName}挖的陷坑！挣扎着、嘶吼着，却越陷越深。`,
+          text: `【轰隆巨响】${pe.herdName}中${pe.victimDescription || '一头'}${pe.impact === 'direct' ? '直直踩进了' : '脚下一滑，跌进了'}${pe.pitOwnerName}挖的陷坑！挣扎着、嘶吼着，却越陷越深。${pe.flavor || ''}`,
           pitId: pe.pitId,
           herdId: pe.herdId,
           ts: pe.timestamp

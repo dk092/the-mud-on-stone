@@ -111,7 +111,17 @@ const state = {
   springs: [], // 地图水源（spring），兽道饮水日程用
   pendingNotices: [], // 待广播的世界事件（如象群灭绝）；由 index.js 每轮 drainNotices 取走
   naturalDeaths: [],  // 自然死亡个体（老象寿终）——待落成尸体（供"拾荒"），由 index/world 取走
-  lastMigrationAt: 0  // 上次评估外来迁徙象群刷新时刻（Level B-2，30 分钟节流，非持久化）
+  lastMigrationAt: 0, // 上次评估外来迁徙象群刷新时刻（Level B-2，30 分钟节流，非持久化）
+  // —— P1 Level C：全局种群压力 + 灭绝归因（持久化）——
+  global: {
+    // 累计狩猎压力（human pressure）：每次 onHerdLoss 累加 killed × weight
+    // weight 因猎杀模式不同：trap=1.0 / primitive=1.2 / target=1.5（正面猎雄象更狠）
+    pressure: { human: 0, climate: 0 },
+    // 灭绝总览
+    extinctAt: 0,              // 最后一个象群灭绝时间戳（全部猛犸 gone）
+    extinctAttribution: null,  // { human: 45, climate: 55 } 百分比（只在全灭时生成）
+    totalMammothEver: 0,       // 历史上猛犸总量峰值（用来算归因的分母）
+  },
 };
 
 /** 取走并清空待广播事件（index.js 每轮调用 → 转 world:notice） */
@@ -200,7 +210,11 @@ function ensureDir() {
 function save() {
   try {
     ensureDir();
-    fs.writeFileSync(FAUNA_FILE, JSON.stringify({ savedAt: Date.now(), herds: state.herds }, null, 2));
+    fs.writeFileSync(FAUNA_FILE, JSON.stringify({
+      savedAt: Date.now(),
+      herds: state.herds,
+      global: state.global,  // P1 Level C：全局压力 + 灭绝归因
+    }, null, 2));
   } catch (e) {
     console.error('[fauna] 保存失败：', e.message);
   }
@@ -213,6 +227,13 @@ function restore() {
   }
   try {
     const data = JSON.parse(fs.readFileSync(FAUNA_FILE, 'utf8'));
+    // P1 Level C：恢复 global（如果存档里有）
+    if (data.global) {
+      state.global.pressure = { human: data.global.pressure?.human ?? 0, climate: data.global.pressure?.climate ?? 0 };
+      state.global.extinctAt = data.global.extinctAt || 0;
+      state.global.extinctAttribution = data.global.extinctAttribution || null;
+      state.global.totalMammothEver = data.global.totalMammothEver || 0;
+    }
     const saved = new Map((data.herds || []).map(h => [h.id, h]));
     for (const h of state.herds) {
       const s = saved.get(h.id);
@@ -658,6 +679,36 @@ function recordExtinction(h) {
     text: `【荒原】${h.name}的蹄印再没有更新——这一群象，从草场上消失了。`,
     ts: Date.now()
   });
+
+  // —— P1 Level C：灭绝归因 ——
+  // 只有**全部猛犸群都 gone** 时才生成（鹿群/deer 不算，它们不是这个物种灭绝事件的一部分）
+  const anyAlive = state.herds.some(x => x.kind === 'mammoth' && x.status !== 'gone');
+  if (!anyAlive) {
+    state.global.extinctAt = h.goneAt || Date.now();
+    const human = state.global.pressure.human || 0;
+    const climate = state.global.pressure.climate || 0;
+    const total = human + climate;
+    if (total > 0) {
+      // 归因百分比，四舍五入
+      const humanPct = Math.round(human / total * 100);
+      state.global.extinctAttribution = { human: humanPct, climate: 100 - humanPct };
+    } else {
+      // pressure 都是 0？那就各 50（兜底，不太可能出现）
+      state.global.extinctAttribution = { human: 50, climate: 50 };
+    }
+    // 一条最终的大 notice（无数值化，只给叙事）
+    const humanP = state.global.extinctAttribution.human;
+    const humanVerdict = humanP >= 70 ? '多半是因为人的猎火太盛'
+                      : humanP >= 40 ? '一半是因为人，一半是天越来越热'
+                      : humanP >= 20 ? '更多是天越来越热，但人的追猎推了最后一把'
+                      : '主要是天越来越热，像是很久很久以前那样';
+    state.pendingNotices.push({
+      type: 'world_event',
+      text: `【全服】荒原上的最后一群猛犸也消失了。它们的骨头散在草场上，${humanVerdict}。`,
+      ts: Date.now(),
+      attribution: state.global.extinctAttribution,  // 挂 metadata，但 notice 文案无数字
+    });
+  }
 }
 
 /** 推演一个"月步"：老化升档 + 老象寿终 + 春季繁殖（仅可育个体，受承载力约束）
@@ -789,6 +840,15 @@ function evaluateLifecycleStep(h, stepDate) {
   const prev = h.status;
   h.status = deriveStatus(h);
   if (h.status === 'gone' && prev !== 'gone') { h.goneAt = stepDate; recordExtinction(h); }
+
+  // —— P1 Level C：累加全局气候压力 ——
+  // 气候对种群的压力 = (1 - 当前栖息地收缩度) × (1 - 种群密度) × 月数权重
+  // 即：栖息地越收缩 + 种群越稀疏 → 气候压力越大
+  try {
+    const grasslandRatio = ecology.grasslandRatio(stepDate);
+    const climateContribution = (1 - grasslandRatio) * (1 - popDensity);
+    state.global.pressure.climate += climateContribution;
+  } catch (e) { /* ecology 可能还没初始化，跳过 */ }
 }
 
 /** 依赖期窗口内（lastBirthAt 距今 < CALF_WINDOW_MS）视为"群里有新生崽"，驱动叙事 */
@@ -861,14 +921,14 @@ function onHerdLoss(herdId, n = 1, opts = {}) {
 
       // trap: 按 band 里的 female/male 比例抽（自然分布）
       // primitive: 同 trap（性别不影响"好猎"难度）
-      const femaleTake = Math.min(femaleAvail, Math.round(left * femaleAvail / bandTotal));
-      const maleTake = Math.min(maleAvail, Math.round(left * maleAvail / bandTotal));
+      let femaleTake = Math.min(femaleAvail, Math.round(left * femaleAvail / bandTotal));
+      let maleTake = Math.min(maleAvail, Math.round(left * maleAvail / bandTotal));
       // 处理 round 误差，让总数刚好 = left
       const roundDiff = (femaleTake + maleTake) - Math.min(left, bandTotal);
       if (roundDiff > 0) {
-        // 多了 → 从较大的那边减
-        if (femaleTake >= maleTake) femaleTake - Math.abs(roundDiff);
-        else maleTake - Math.abs(roundDiff);
+        // 多了 → 从较大的那边减（修复 Level A 遗留 typo: femaleTake - x → femaleTake -= x）
+        if (femaleTake >= maleTake) femaleTake -= Math.abs(roundDiff);
+        else maleTake -= Math.abs(roundDiff);
       }
 
       h.ages.female[band] -= femaleTake;
@@ -889,6 +949,14 @@ function onHerdLoss(herdId, n = 1, opts = {}) {
   const prev = h.status;
   h.status = deriveStatus(h);
   if (h.status === 'gone' && prev !== 'gone') { h.goneAt = Date.now(); recordExtinction(h); }
+
+  // —— P1 Level C：累加全局人类狩猎压力 ——
+  // mode 权重：target=1.5（正面猎成年雄象，杀得最狠）/ primitive=1.2（托管原始人好猎小象，破坏繁殖层）/ trap=1.0（默认）
+  if (killed > 0) {
+    const modeWeight = mode === 'target' ? 1.5 : mode === 'primitive' ? 1.2 : 1.0;
+    state.global.pressure.human += killed * modeWeight;
+  }
+
   save();
 
   return { killed, breakdown, mode };
@@ -2159,6 +2227,56 @@ module.exports = {
   HERD_DEFAULT_COUNT,
   HERD_THRIVING,
   HERD_STABLE,
-  HERD_STRESSED
+  HERD_STRESSED,
+  // —— P1 Level C：线下运营只读导出接口 ——
+  exportForOffline,
 };
+
+/** P1 Level C：给线下运营活动用的**只读导出**（绝不反写服务器）
+ *  调用方（线下运营脚本 / 直播素材工具）可以传 { nowMs } 来拿快照
+ *  返回值里**没有任何物理修改能力**——纯数值快照
+ *  见 docs/00-服务器史诗/线下运营与社会历史意义-2026-09-21.md §七 */
+function exportForOffline(opts = {}) {
+  const nowMs = opts.nowMs || Date.now();
+  const herdsAlive = state.herds.filter(h => h.status !== 'gone');
+  const totalMammoth = herdsAlive.reduce((s, h) => s + h.count, 0);
+  let totalCapacity = 0;
+  try {
+    totalCapacity = state.herds.reduce((s, h) => s + (effectiveCapacity('mammoth', nowMs) || h.capacity || 12), 0);
+  } catch (e) { /* ecology 未 init 时 fallback */ }
+  const popDensity = totalCapacity > 0 ? totalMammoth / totalCapacity : 1;
+
+  // 只导出"摘要"，不导完整 ages 明细（防止线下运营手改）
+  const herdSnapshots = herdsAlive.map(h => ({
+    name: h.name,
+    count: h.count,
+    status: h.status,
+    stress: h.stressed ? true : false,
+    structureBroken: structureBroken(h),
+    irrecoverable: !!h.irrecoverable,
+    breeders: breedersOf(h),
+    lastBirthAt: h.lastBirthAt || 0,
+    lastDeathAt: h.lastDeathAt || 0,
+    lastRaidAt: h.lastRaidAt || 0,
+  }));
+
+  return {
+    exportedAt: nowMs,
+    summary: {
+      totalMammothAlive: totalMammoth,
+      totalHerdsAlive: herdsAlive.length,
+      totalHerdsEver: state.herds.length,
+      popDensity: Math.round(popDensity * 100),  // 整数百分比（无数值化——运营自己用，不给玩家）
+      // 全局压力（累计值，不是百分比）
+      humanPressure: Math.round(state.global.pressure.human),
+      climatePressure: Math.round(state.global.pressure.climate * 100) / 100,
+    },
+    herds: herdSnapshots,
+    extinction: {
+      extinctAt: state.global.extinctAt || 0,
+      attribution: state.global.extinctAttribution,  // null 表示还没全灭
+    },
+    naturalDeathsCount: state.naturalDeaths.length,
+  };
+}
 

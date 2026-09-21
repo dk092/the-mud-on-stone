@@ -51,6 +51,12 @@ const HANDLERS = [
       return w.spearKillCmd(pid, target);
     } },
 
+  // === 正面捕猎成年雄象（A3 · D3：玩家自选目标）===
+  { test: (raw) =>
+      raw === '猎雄' || raw === '猎公象' || raw === '猎成年雄象' || raw === '正面捕猎' ||
+      raw === '围猎雄象' || raw === '拦象' || raw.startsWith('集体猎象'),
+    run: (w, pid) => w.huntBullCmd(pid) },
+
   // === 尸体处理 ===
   { test: (raw) =>
       raw === '查看尸体' || raw === '看尸体' || raw === '查看尸骸' || raw === '看尸骸',

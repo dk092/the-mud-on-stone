@@ -106,7 +106,25 @@ const config = {
     minFactor: 0.06,    // 1 人独猎时的系数（≈6%）
     curve: 'smooth',    // 'linear'（线性）| 'smooth'（低人更难、满编陡增）
     fullBoost: 1.0,     // 满编时对基础概率的整体放大
-    driveRadiusPx: 40   // "在场参与"的判定半径（40px ≈ 200m）
+    driveRadiusPx: 40,  // "在场参与"的判定半径（40px ≈ 200m）
+
+    // —— 正面捕猎成年雄象（A3 · D3）——
+    // 【为什么单列】D3 定版：正面出击是"玩家自选目标"（专挑成年公象），与"陷阱随机（困谁是谁）"、
+    //   "托管原始人（留守族人照老法子代劳）"并列的第三条猎杀路径。代价更高：
+    //   公象战力强、会反扑，且需要比猎母群（4–6 人）多一倍的人手。
+    // 【一键调控】放宽/收紧正面猎雄只改这一块；enabled:false 可整体关掉这条路径。
+    bull: {
+      enabled: true,
+      minParty: 8,              // 正面拦壮年公象的最低在场人数（低于此：近乎送死）
+      fullParty: 12,            // 满编：成事系数满档
+      minFactor: 0.55,          // 8 人时的成事系数
+      fullFactor: 0.9,          // 12 人时的成事系数（不满 1，给"巨兽的反扑"留余地）
+      herdRadiusPx: 60,         // 多近才算"盯上了这群象"（60px ≈ 300m）
+      counterInjureChance: 0.5, // 成年公象反扑伤人的概率（D3：50% 反伤 1 人）
+      counterHealthLoss: 26,    // 反扑扣掉的生命
+      counterFatigueLoss: 16,   // 反扑额外消耗的体力
+      spearRoleBonus: 0.1       // 队列里有刺击组时对成事系数的加成
+    }
   },
 
   // ============ 三、携带与分割：处理能力的硬上限 ============
@@ -209,6 +227,30 @@ function partyFactor(n) {
 /** 参与围猎的人数是否"够格"（够格才有像样的机会） */
 function partyEnough(n) { return (Number(n) || 0) >= config.hunt.minParty; }
 
+// ============ 纯函数：正面猎雄人数系数（A3 · D3）============
+/**
+ * 正面拦成年公象：在场人数 → 成事系数（0~1）。
+ * 低于 minParty 直接返回 0（调用方据此拒绝，不给机会）；到 fullParty 满效；
+ * 队列里领队是刺击组时略加一档。
+ * @param {number} n 在场参与人数
+ * @param {boolean} [spearRole] 领队是否刺击组
+ * @returns {number}
+ */
+function bullPartyFactor(n, spearRole = false) {
+  const b = config.hunt.bull || {};
+  const lo = b.minParty != null ? b.minParty : 8;
+  const hi = b.fullParty != null ? b.fullParty : 12;
+  const fLo = b.minFactor != null ? b.minFactor : 0.55;
+  const fHi = b.fullFactor != null ? b.fullFactor : 0.9;
+  const bonus = spearRole ? (b.spearRoleBonus || 0) : 0;
+  const k = Math.max(1, Number(n) || 0);
+  if (k < lo) return 0;
+  if (k >= hi) return Math.min(1, fHi + bonus);
+  const t = (k - lo) / Math.max(1, hi - lo);       // 0..1
+  const shaped = t * t * (3 - 2 * t);              // smoothstep：低人更难、满编陡增
+  return Math.min(1, fLo + (fHi - fLo) * shaped + bonus);
+}
+
 /** 携带上限（份）——背运 */
 function carryPortions() { return config.carry.portions(); }
 
@@ -294,6 +336,7 @@ function describe() {
   return [
     `托管策略 hosting.policy = ${config.hosting.policy}`,
     `围猎曲线 hunt.curve = ${h.curve}（minParty=${h.minParty} / fullParty=${h.fullParty} / minFactor=${h.minFactor}）`,
+    `正面猎雄 hunt.bull：${h.bull.enabled ? '启用' : '已关闭'}（minParty=${h.bull.minParty} / fullParty=${h.bull.fullParty} / 反扑概率 ${h.bull.counterInjureChance}）`,
     ...rows,
     `携带上限 carry.maxKg = ${config.carry.maxKg} kg ≈ ${carryPortions()} 份（背运）`,
     `拖架 transport.maxKg = ${travoisKg()} kg ≈ ${travoisPortions()} 份；拖行 ${config.transport.speedMul}× 步速，疲劳 ${config.transport.fatigueMul}×（${transportEnabled() ? '启用' : '已关闭'}）`,
@@ -315,6 +358,7 @@ module.exports = {
   KG_PER_PORTION,
   partyFactor,
   partyEnough,
+  bullPartyFactor,
   carryPortions,
   transportEnabled,
   travoisKg,

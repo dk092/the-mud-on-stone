@@ -4800,6 +4800,7 @@ function checkHerdPitCollisions() {
         partyFactor: c.partyFactor,
         victimId: victim.id,
         victimDescription: victim.description,
+        flavor: huntModeFlavor('trap'),  // 陷阱是"困谁是谁"（D3 三模式叙事）
         timestamp: Date.now()
       };
       events.push(ev);
@@ -5171,6 +5172,122 @@ function spearKillCmd(playerId, target) {
     lines,
     ...observe(playerId)
   };
+}
+
+// ============ 正面捕猎成年雄象（A3 · D3：玩家自选目标）============
+// 与「陷阱随机（困谁是谁）」「托管原始人（族人照老法子代劳）」并列的第三条猎杀路径：
+// 一队人正面拦下壮年公象。代价更高——要八条以上汉子（比猎母群多一倍），公象会反扑伤人；
+// 好处是可以自己挑"象牙最壮的那头"（考古 D3：玩家有能力改变 70%♀ 的自然比例，但要付出代价）。
+
+/**
+ * 三种猎杀模式的叙事文案（D3）。杀的是同一头象，来路不同，读起来也该不同：
+ *   - 'target'    玩家自选：正面盯上公象
+ *   - 'primitive' 托管原始人：留守族人先挑好下手的
+ *   - 'trap'      陷阱随机：困谁是谁，由不得人挑
+ * @param {'target'|'primitive'|'trap'} mode
+ * @returns {string} 一句叙事（不含任何数值）
+ */
+function huntModeFlavor(mode) {
+  if (mode === 'target') return '你们挑上了象牙最壮的那头公象——它比同群高出半个身子，眼里没有惧色。';
+  if (mode === 'primitive') return '留守的族人没逞勇，先挑好下手的幼象，趁母象护崽时一并拿下。';
+  return '困住谁，从来由不得人挑。';
+}
+
+/**
+ * 正面捕猎成年雄象：一队人（≥hunt.bull.minParty）正面拦下壮年公象。
+ * 成功则走 onHerdLoss({mode:'target', band:'adult', sex:'male'}) 抽走一头成年公象并落尸；
+ * 无论成败，成年公象都可能反扑伤一人（D3：50%）。
+ */
+function huntBullCmd(playerId) {
+  const player = state.players.get(playerId);
+  if (player.task && player.task.status === 'moving') {
+    return { ok: false, error: '你还在赶路，先停下来再围上去。' };
+  }
+  const bcfg = CONFIG.config.hunt.bull || {};
+  if (bcfg.enabled === false) {
+    return { ok: false, error: '眼下这世道，还不敢正面去碰那样的巨兽。' };
+  }
+  // 手里得有石矛——空手拦公象跟送死没两样
+  const spear = (player.inventory || []).find(i => i && i.type === 'stone_spear');
+  if (!spear) {
+    return { ok: false, error: '你手里没有石矛——正面拦壮年公象，那是拿命去填。先打一把石矛再来。' };
+  }
+  // 找最近的猛犸群
+  let target = null, bestD = Infinity;
+  for (const h of fauna.state.herds) {
+    if (h.kind !== 'mammoth' || h.status === 'gone') continue;
+    const d = explore.distancePx(player.x, player.y, h.x, h.y);
+    if (d < bestD) { bestD = d; target = h; }
+  }
+  const herdR = bcfg.herdRadiusPx != null ? bcfg.herdRadiusPx : 60;
+  if (!target || bestD > herdR) {
+    return { ok: false, error: '四下没有近到能围的象群——先把它们拢住，或再靠近些。' };
+  }
+  // 有没有壮年公象（target 模式的猎物）
+  const bulls = (target.ages && target.ages.male && target.ages.male.adult) || 0;
+  if (bulls <= 0) {
+    return { ok: false, error: '这群里没见着够格的壮年公象——硬冲进去，伤的是自己人。' };
+  }
+  // 协作门槛：一个人正面对付不了公象
+  const partyN = huntPartyCount(target, null);
+  const minParty = bcfg.minParty != null ? bcfg.minParty : 8;
+  if (partyN < minParty) {
+    return { ok: false, error: '正面拦一头壮年公象，没八条汉子压不住——身边还凑不齐能搭手的人。先喊齐人再来。' };
+  }
+  life.refresh(player.life, { night: explore.isNight(), inShelter: inCave(player.x, player.y) });
+  const lines = [huntModeFlavor('target')];
+  const R = CONFIG.config.hunt.driveRadiusPx;
+  const mates = [...state.players.values()].filter(p => p.online && Math.hypot(p.x - target.x, p.y - target.y) <= R);
+  if (!mates.length) mates.push(player);
+
+  // 反扑判定：公象甩头横扫，随机伤一人（D3：50% 反伤）
+  const injureChance = bcfg.counterInjureChance != null ? bcfg.counterInjureChance : 0.5;
+  if (Math.random() < injureChance) {
+    const hurt = mates[Math.floor(Math.random() * mates.length)];
+    life.refresh(hurt.life, { night: explore.isNight(), inShelter: inCave(hurt.x, hurt.y) });
+    hurt.life.health = Math.max(0, hurt.life.health - (bcfg.counterHealthLoss != null ? bcfg.counterHealthLoss : 26));
+    life.addFatigue(hurt.life, bcfg.counterFatigueLoss != null ? bcfg.counterFatigueLoss : 16);
+    savePlayer(hurt);
+    const who = hurt.id === playerId ? '你' : hurt.name;
+    lines.push(`公象猛地一甩头，长鼻横扫过来——${who}被撞得连退几步，胸口一阵发闷。`);
+  }
+
+  // 成事判定
+  const factor = CONFIG.bullPartyFactor(partyN, player.huntRole === 'spear');
+  if (Math.random() > factor) {
+    lines.push('人墙才一合拢，它就红了眼，低着头硬冲出一条口子——你们没能拦下它，地上只留下几道深脚印。');
+    savePlayer(player);
+    return { ok: true, action: 'scout', title: '【围拦未成】', lines, ...observe(playerId) };
+  }
+
+  // 成功：走 onHerdLoss 接口抽走一头壮年公象（不直接改 ages）
+  const loss = fauna.onHerdLoss(target.id, 1, { mode: 'target', band: 'adult', sex: 'male' });
+  if (!loss || loss.killed <= 0) {
+    lines.push('你们逼了上去，它却趁乱钻进同群后面——到底没能当场按倒它。');
+    savePlayer(player);
+    return { ok: true, action: 'scout', title: '【围拦未成】', lines, ...observe(playerId) };
+  }
+  lines.push('几条石矛同时递上去——它轰然侧倒，扬起一片尘土。一头壮年公象，就这么撂在了荒原上。');
+  // 落尸：整头留在原地（回头再分割搬运）
+  carcass.spawn({
+    kind: 'mammoth',
+    x: target.x + (Math.random() * 8 - 4),
+    y: target.y + (Math.random() * 8 - 4),
+    desc: '一头倒毙的壮年公象',
+    herdId: target.id,
+    byName: player.name
+  });
+  // 生态：狩猎成功加压
+  try { ecology.onHuntSuccess(); } catch (e) {}
+  // 全族公告
+  const notice = {
+    type: 'hunt_success',
+    text: `【猎有所获】${player.name}带着族人正面拦下一头壮年公象——荒原上又少了一头庞然大物。`,
+    ts: Date.now(),
+    hunter: player.name
+  };
+  savePlayer(player);
+  return { ok: true, action: 'scout', title: '【猎雄得手】', lines, worldNotice: notice, ...observe(playerId) };
 }
 
 // ============ 尸处理与储藏（现代猎手：杀完之后才是重头戏）============
@@ -5890,9 +6007,11 @@ function tickDecay(now = Date.now()) {
         mammothPopDensity,           // [0,1] 越低越危险
         anyIrrecoverable,            // bool
         climateImpact,               // [0,1] 越高收缩越多
+        // Level C: humanImpact 直接读 state.global.pressure.human（已经 onHerdLoss 累加）
+        // normalize 上限 200 是经验值——杀 200 头（约 2 群猛犸）后就等于"杀尽"
         humanImpact: fauna.state && fauna.state.global
           ? Math.min(1, (fauna.state.global.pressure?.human || 0) / 200)
-          : 0,                        // Level C 会给 state.global.pressure.human 赋值，fallback 0
+          : 0,
       };
 
       // getGlobalSignals：喂给全局 hunter_pressure neuron 的 dendrite 原始值
@@ -6045,6 +6164,7 @@ module.exports = {
   inspectTravoisCmd, loadTravoisFromCarcassCmd, loadTravoisFromBagCmd, unloadTravoisCmd, detachTravoisCmd, attachTravoisCmd,
   // hunt group handlers（供 commands/hunt.js lazy require 委托）
   releaseBoulderCmd, huntRoleCmd, teamCmd, shoutCmd, confrontHerdCmd, checkPitCmd, spearKillCmd,
+  huntBullCmd, huntModeFlavor,
   inspectCarcassCmd, butcherCmd, flayHideCmd, scrapeFatCmd, stripSinewCmd, scavengeCmd,
   CHARGE_CHOICE,
   // craft group handlers（供 commands/craft.js lazy require 委托）
