@@ -1,4 +1,4 @@
-# The Mud on Stone｜石上泥痕
+﻿# The Mud on Stone｜石上泥痕
 
 > 史前绝境生存 · 文字多人在线表演 MUD
 
@@ -561,6 +561,54 @@ LLM 要求输出严格 JSON `{zh, en}`；调用失败自动降级为基于真实
 ---
 
 ## 十三、开发日志（Changelog）
+
+
+### v0.7.13 · 2026-09-22 · construction/trap_repair `linesFor` 接 scoutGate 分流
+
+> **来源**：S6 收尾第三步——CRAFTS 已接 scoutGate（v0.7.12），construction/trap_repair 还只是按 role 分；两者都已在 finishBuilding / trap_repair 完工时 `markMade`（v0.7.12），craftState 已攒好，只差 linesFor 分流。
+
+- **核心改动**：`construction.js` / `trap_repair.js` 的 `linesFor(player, member, scout)` 从
+  `isScout(player) ? scout : member` 改成——
+  ① scout 角色 → 永远 scout（铁律 3 双档不变）；
+  ② member 角色 → `learn.passesScoutGate(player, key)` 才给 member 简化指导，否则也给 scout 原始观测。
+- **craftKey**：construction 读 `player.building.type`（big_pit / deadfall / boulder / cache_pit / smoke_trench / smoke_house / shelter_finish）；
+  trap_repair 硬编码 `'repair:trap'`。
+- **影响范围**：construction 所有 7 种类型 × 多道 stage（每道 start/done/fail/finish）自动分流；trap_repair 3 道 stage 自动分流。
+- **验证**：`_verify_construction`（deadfall 完工）+ `_verify_trap_repair`（repair:trap 完工）各补 `learn.madeCountOf >= 1` 断言；58/58 ALL PASS。
+
+### v0.7.12 · 2026-09-22 · 学习系统 S6 收尾
+
+> **来源**：设计稿 §八 落地排序 **S6**——学习系统最后三块拼图：scoutGate 门控、construction/trap_repair 进 craftState、caretaker §4.9 肉干边界。
+
+**A. scoutGateState 门**（`server/learn.js` + `server/world.js`）
+
+- **三态**：`config.learn.scoutGateState` 控制"member 角色看工艺指导的门槛"：
+  - `'learned'`（缺省）：会过 1 次 ⇒ 可看简化指导；
+  - `'skilled'`：会过 2 次才给；
+  - `'unlearned'`（关门）：不管会不会，一律给简化指导。
+- **分流点**：`world.startCraft` —— member 且 `passesScoutGate` 走 `startMember`（简化指导），否则走 `startScout`（原始观测）；scout 角色永远 startScout（铁律 3）。
+- **craftKey**：CRAFTS 的 key（stone_axe / dried_meat / stone_ball 等）。
+- **验证**：`_verify/_verify_scoutGate.js`（10 组断言覆盖三态、跨 craft、不遗忘、scout 不越权）。
+
+**B. construction / trap_repair 完工进 craftState**
+
+- `construction.finishBuilding`（7 种类型完工）+ `trap_repair`（试机关收尾）各加 `learn.markMade(player, key, Date.now())`。
+- markMade **单调递增、不遗忘**（写入 `player.craftState[key].madeCount`），为 scoutGate 门攒数据。
+- 与 permit.grant **解耦**：permit 离线许可和 craftState 是两套独立机制（permit 管离线能不能做，craftState 管会不会看指导）。
+
+**C. caretaker §4.9 肉干边界 + generateBriefing 清理**
+
+- **肉干边界**：`caretaker.start` 按有没有肉干分档敢走多远——没肉干只敢去 confirmed + 近旁；有肉干敢去 suspected + 远处（`MAX_SEEK_NO_RATIONS_PX=300` vs `MAX_SEEK_WITH_RATIONS_PX=600`）。
+- **generateBriefing 清理**：删掉 ADVANCED_EVENTS 虚构事件（"高级托管"不该凭空造事件，应该如实陈述"这段时间没发生什么"）。
+
+### v0.7.11 · 2026-09-22 · 学习系统 S5 狩猎侧托管补齐（离合项三件）
+
+> **来源**：设计稿 §八 落地排序 **S5**——permit.CLUTCH（离合项）：狩猎侧三件事永不获得离线许可，因为它们需要现场判断。
+
+- **permit.CLUTCH**：维护陷阱 / 搬运石球 / 战利品分配——grant() 收到这些 key 直接 no-op、hasPermit 离线恒 false。
+- **判据**：`repair:trap` 踩"在线专属"硬约束（手动修坑 + 试机关判断能不能复用）；搬运石球需要现场指挥；战利品分配需要协商。
+- **落点**：`server/permit.js` 新增 `CLUTCH` Set；`trap_repair.tickRepairs` 对离线未许可者把阶段退回"开工未动工"（进度不白送）。
+- **验证**：`_verify_trap_repair.js` §6 重写为双向断言（离线零推进 + 离合硬约束绕过离线许可）。
 
 ### v0.7.10 · 2026-09-22 · 收口 N6（玩家可见阿拉伯数字）+ 学习系统 S4（**离线许可**）
 
