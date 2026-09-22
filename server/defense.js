@@ -80,6 +80,14 @@ function distToRect(px, py, r) {
 // shelters 由 world 注入（避免 require world）：
 let SHELTERS = [];
 function setShelters(list) { SHELTERS = list || []; }
+/**
+ * 读回当前注入的 shelters。
+ * 【为什么必须有】neuron/index.js 的 `ensureCampDefenseNeurons` 与 world.js 的 `getCampSignals`
+ *   都依赖 `deps.defense.getShelters()`；本函数在 0a4ccd0 引入调用时**被漏实现**，
+ *   于是 camp_defense / shelter_repair / medical_treat 三个 neuron 在生产里**从未注册**
+ *   （`deps.defense.getShelters` 为 undefined，整个分支静默跳过）。2026-09-22 标定时发现，回归见 [2b]。
+ */
+function getShelters() { return SHELTERS; }
 function findNearbyShelter(x, y, rangePx = NEAR_PX) {
   let best = null, bestD = Infinity;
   for (const s of SHELTERS) {
@@ -466,7 +474,7 @@ function stealFromLarder(x, y, n, now = Date.now()) {
 
 module.exports = {
   dispatch, tickNight, resolveRaid,
-  setShelters, findNearbyShelter, fortFor, meatAttraction,
+  setShelters, getShelters, findNearbyShelter, fortFor, meatAttraction,
   load, save,
   FILE: DEFENSE_FILE
 };

@@ -79,6 +79,31 @@ const getFireSignals = (f) => {
 const notices = neuron.tick(nowMs + 30_000, deps, getFireSignals);
 check('neuron.tick 无异常', Array.isArray(notices));
 
+// ------- 2b. 生产形态：world.tickDecay 的 neuron tick 不许失败 -------
+// 【为什么单独测这一条】world.tickDecay 把整个 neuron tick 包在 try/catch 里**只打 console.error**，
+//   于是"喂线写错"会让 **整个 neuron 系统每轮静默失败、所有 neuron 全灭**，而所有断言照样绿。
+//   典型：把 life **模块**的 ambientTempC 写成 p.life（状态对象）的方法 ——
+//   局部 `const life = p.life` 遮蔽了模块级 `life`，抛 TypeError 被吞掉。2026-09-22 靠这条抓出。
+//   ⇒ 所以必须**跑生产入口** world.tickDecay 并捕获 console.error，而不是只调 neuron.tick。
+console.log('\n[2b] 生产形态：world.tickDecay 的 neuron tick 不许失败');
+{
+  const captured = [];
+  const origErr = console.error;
+  console.error = (...a) => { captured.push(a.map(String).join(' ')); };
+  let threw = null;
+  try {
+    for (let i = 1; i <= 3; i++) world.tickDecay(nowMs + 30_000 + i * 60_000);
+  } catch (e) { threw = e; }
+  console.error = origErr;
+  const fails = captured.filter(s => s.includes('neuron tick 失败') || s.includes('smoke tick 失败'));
+  check('world.tickDecay 未抛异常', !threw, threw ? threw.message : '');
+  check('world.tickDecay 的 neuron tick 未失败（喂线正确）', fails.length === 0, fails[0] || '');
+  // 反向证据：ensure* 若中途抛错就注册不完；camp_defense 在了说明 tick 完整走通
+  const kinds = new Set(Array.from(neuron.graph.neurons.values()).map(n => n.kind));
+  check('完整性证据：camp_defense 已注册（ensure* 走完，tick 没半途抛错）',
+    kinds.has('camp_defense'), `kinds=${Array.from(kinds).join(',')}`);
+}
+
 // ------- 3. 快进时间让燃烧紧张 → 触发神经元 -------
 console.log('\n[3] 快进燃烧 → 触发神经元');
 // 让 fire 的 burnLeftSec 降到极低（模拟烧了很久）

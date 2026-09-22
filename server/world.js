@@ -6149,7 +6149,11 @@ function tickDecay(now = Date.now()) {
       const getPlayerSignals = (playerId) => {
         const p = state.players.get(playerId);
         if (!p) return {};
-        const life = p.life || {};
+        // 【血泪】此处**不要**声明名为 `life` 的局部变量 —— 它会遮蔽模块级的
+        //   `const life = require('./life')`。`ambientTempC` 是 life **模块**的导出函数，
+        //   不是 life 状态对象（p.life）的方法；写成 p.life.ambientTempC(...) 会抛 TypeError，
+        //   并被 world.tickDecay 的 try/catch 吞掉 ⇒ **整个 neuron tick 每轮静默失败**
+        //   （所有 neuron 全灭），而全部 verify 断言照样绿。2026-09-22 踩过，见 [2b] 回归。
         // 最近 spring / berry / herd 距离（用 state.resources + fauna.state.herds）
         let springDist = 1000, berryNear = false, herdNear = false;
         for (const r of state.resources) {
@@ -6183,6 +6187,7 @@ function tickDecay(now = Date.now()) {
         // ⚠️ 曾误传 life.temperature —— 那是 life 体感尺度（0℃ ≈ 48、托管时被 life 设为 55），
         //   代进 (t+30)/70×100 后，"零下二十度"只算中等、"托管"直接算最热
         //   ⇒ "冷"永远进不来，player_warmth 的 TEMP_ENV 抑制项长期失真。
+        // 注意 `life` 这里必须解析到**模块**（本函数不得有同名局部变量，见上方血泪注释）。
         const tempEnv = life.ambientTempC(nowMs, p.y);
         const sig = neuron.defaultPlayerSignals(p, {
           springDist, berryNear, herdNear, isNight: isNightNow, world: { state },
