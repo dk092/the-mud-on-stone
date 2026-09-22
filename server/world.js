@@ -26,6 +26,7 @@ const transport = require('./transport'); // 拖架 / 印第安雪橇（搬运�
 const neuron = require('./neuron');       // 神经中间件 v0.7（神经元引擎：状态机生物化的行为决策层）
 const CONFIG = require('./config');     // 运营调控单一入口（托管策略 / 围猎曲线 / 携带上限 / 分割速率 / 拖架）
 const quant = require('./quant');       // 存量/量感措辞唯一出处（铁律 1 + 审计 A3：不给裸数）
+const learn = require('./learn');       // 学习/教学（S1：状态机 + 面对面传授；只依赖 config/explore，无环）
 const tutorial = require('./tutorial');
 const { SEED_PLAYER } = require('./seed');
 const { dataRoot } = require('./_dataRoot');
@@ -713,6 +714,8 @@ function savePlayer(player) {
     building: player.building || null,
     craft: player.craft || null,
     manualCraft: player.manualCraft || null,
+    // 学习状态机（S1 §4.1）：谁在哪道工序上做成过几次——**只增不减、不遗忘**
+    craftState: player.craftState || {},
     // 割肉时刻（v0.5.1）：分割按真实时间限速，故须跨重启保留
     carveAt: player.carveAt || 0,
     tutorial: player.tutorial || null,
@@ -955,6 +958,7 @@ function enterWorld(socket, { playerId, name, role, token } = {}) {
       building: saved.building || null,
       craft: saved.craft || null,
       manualCraft: saved.manualCraft || null,
+      craftState: saved.craftState || {},   // 学习状态机（老存档缺省空）
       carveAt: saved.carveAt || 0,   // 割肉限速的起点（1:1 真实时间；离线期间照样在攒额度）
       tutorial: saved.tutorial || null,
       caretaker: null,
@@ -1052,6 +1056,7 @@ function enterWorld(socket, { playerId, name, role, token } = {}) {
       inventory: [],
       building: null,
       craft: null,
+      craftState: {},   // 学习状态机（§4.1）：{ [工序]: { madeCount, lastMadeAt, lastTaughtAt, taughtBy } }
       tutorial: null, // 由 enterWorld 返回后再初始化（确保角色已存入 state）
       caretaker: null,
       offlineSince: null,
@@ -1099,6 +1104,8 @@ function leaveWorld(playerId) {
   player.socket = null;
   player.pendingConfirm = null;
   player.lastSeen = Date.now();
+  // 【学习系统 S1】人一走，教学会话就该散（会话只在"同坐标 + 同时在线"下成立，§4.2）
+  learn.onLeave(player);
   player.offlineSince = Date.now();
   player.offlineSnapshot = life.snapshot(player.life);
   caretaker.start(player);
@@ -1906,6 +1913,12 @@ const HELP_TEXT = [
   '松架 / 放下拖架 —— 解下肩索，把拖架撂在原地（谁都能再拖走）',
   '拉起 / 挂肩索 —— 把脚边撂着的拖架挂上肩，拖着走（拖行更慢、更费体力）',
   '查看拖架 / 看拖架 —— 看架上载了多少、杆子吃不吃得住',
+  '【传授 · 面对面学艺】',
+  '教 <工序> 给 <角色> —— 你亲手做一遍给他看（自己得先做成过；教谁就得站在谁跟前，现场还得有料）',
+  '观摩 —— 学习者看清一遍门道（光看不作数）',
+  '试做 <工序> —— 学习者自己动手做一遍；做成了才算真会（托管跑成的也算）',
+  '停止教学 —— 收手；学习者敲则退出这一场',
+  '提示：手艺只能当面学——隔着荒原，本事传不过去。',
   '帮助 —— 显示本指南',
   '提示：食物有荣枯周期，兽群会迁徙，入夜后有洞狼；你不记录，世界不会替你记住。'
 ].join('\n');
@@ -2023,6 +2036,15 @@ const HELP_MENU = [
       { keys: ['卸下', '下货'], desc: '把架上的货卸进近旁仓（窖）' },
       { keys: ['拉起', '挂肩索'], desc: '把脚边撂着的拖架挂上肩拖着走（更慢、更费体力）' },
       { keys: ['查看拖架'], desc: '看架上载了多少、杆子吃不吃得住' }
+    ]
+  },
+  {
+    group: '📖 传授 · 面对面学艺',
+    commands: [
+      { keys: ['教 石斧 给 阿禾'], desc: '你亲手做一遍给他看（自己得先做成过；必须同处一地、现场有料）' },
+      { keys: ['观摩'], desc: '学习者看清一遍门道（光看不作数）' },
+      { keys: ['试做 石斧'], desc: '学习者自己动手做一遍，做成了才算真会（托管跑成的也算）' },
+      { keys: ['停止教学'], desc: '收手；学习者敲则退出这一场' }
     ]
   },
   {
@@ -3822,6 +3844,7 @@ function loadAllPlayers() {
       saved.materials.rope = saved.materials.rope || 0;
       caretaker.start(saved);
     }
+    saved.craftState = saved.craftState || {};   // 学习状态机：老存档缺省空（在线/离线都要补）
     freezeWorkDuringOffline(saved, offlineMs); // 不论上线/离线，停机期间进度冻结
     state.players.set(saved.id, saved);
     loaded++;
@@ -4036,6 +4059,11 @@ function craftDriedMeat(playerId)  { return startCraft(playerId, 'dried_meat'); 
 function advanceCraft(player, now, events) {
   const c = player.craft;
   const cfg = CRAFTS[c.type];
+  // 【学习系统 S1】教学乘子：试做时由 learn.tryDo 挂在 c.failMul 上（**只看学习者状态**，无人数项，§1.7）。
+  //   非教学的托管打制没有这个字段 ⇒ ×1，与旧行为逐位一致。
+  const failMul = c.failMul != null ? c.failMul : 1;
+  // 熟练后工序内体力损耗小幅降低（§4.1）；未熟练 = ×1
+  const skillFat = learn.isSkilled(player, c.type) ? (CONFIG.config.learn.skilledFatigueMul || 1) : 1;
   // 兼容：如果 craft 没有显式 stages 但有 manualSteps（如 tann_hide/cloak_hide/leggings_hide），
   // 托管模式自动按 manualSteps 等分生成伪 stages，每步 at = i/n
   if (!cfg.stages && cfg.manualSteps && cfg.manualSteps.length) {
@@ -4050,19 +4078,19 @@ function advanceCraft(player, now, events) {
   if (!cfg.stages) {
     // 既无 stages 也无 manualSteps → 到点直接完工，不分阶段
     const progress = Math.min(1, (now - c.startedAt) / c.durationMs);
-    life.addFatigue(player.life, 0.01);
+    life.addFatigue(player.life, 0.01 * skillFat);
     player.life.inShelter = inCave(player.x, player.y);
     if (progress >= 1) finishCraft(player, now, events, { ok: true });
     return;
   }
   const progress = Math.min(1, (now - c.startedAt) / c.durationMs);
   // 坐着挥锤，比走路省力：缓慢积劳
-  life.addFatigue(player.life, 0.01);
+  life.addFatigue(player.life, 0.01 * skillFat);
   player.life.inShelter = inCave(player.x, player.y);
 
   while (c.stage < cfg.stages.length && progress >= cfg.stages[c.stage].at) {
     const st = cfg.stages[c.stage];
-    if (Math.random() < cfg.failChance) {
+    if (Math.random() < cfg.failChance * failMul) {
       c.failures += 1;
       player.materials = player.materials || { pebble: 0, flint: 0, wood: 0, rope: 0 };
       // 该工序返工用料：默认卵石+燧石（石斧旧行为），石矛按 st.redo 声明
@@ -4109,6 +4137,9 @@ function finishCraft(player, now, events, result) {
       player.inventory.push(item);
     }
   }
+  // 【学习系统 S1】亲手做成 ⇒ 记一次（**本模块唯一的写入点**，§4.1）；托管跑完也算"他做成的"。
+  //   失败（result.ok=false，如续不上料）不计——没做成就不算会。
+  if (result.ok) learn.markMade(player, c.type, now, c.taughtBy || null);
   const finishInfo = craftFinishLines(player, result, quality);
   player.craft = null;
   savePlayer(player);
@@ -4370,6 +4401,8 @@ function dispatchManualCraft(playerId, raw) {
       player.inventory = player.inventory || [];
       player.inventory.push(item);
     }
+    // 【学习系统 S1】分步打制走到最终步 ⇒ 同样记一次"亲手做成"（与 finishCraft 同一条口径）
+    learn.markMade(player, craftType, Date.now());
     player.manualCraft = null;
     savePlayer(player);
     return { ok: true, action: 'scout', ...finishInfo, ...observe(playerId) };
@@ -6338,6 +6371,7 @@ module.exports = {
   CHARGE_CHOICE,
   // craft group handlers（供 commands/craft.js lazy require 委托）
   harvest, fishAt, searchBush, twistRope, startCraft, craftStoneAxe, craftStoneSpear, craftDriedMeat,
+  CRAFTS,   // 工序表（学习系统 learn.js 用来解析工序名 / 查"现场备料"）
   dispatchManualCraft, eatFromBag, startCraftFromHosting,
   gatherMaterial, filterWater,
   // scout group handlers（供 commands/scout.js lazy require 委托）
