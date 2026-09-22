@@ -94,4 +94,32 @@ function carveWord(portions) {
   return '好大一堆';
 }
 
-module.exports = { fillWord, bagWord, fuelWord, fireWord, ageWord, batchWord, carveWord };
+/**
+ * 枝头野果余量（"这丛还剩多少可采"）。
+ * 采点是**世界里的东西**，看得见、摸得着，所以给量感；但**不给数**——
+ * 一旦报出"还剩 8 份"，采集就变成了对着数字刷资源。
+ * 返回的是**可跟在"丛中…"后面的短句**，两处调用（成熟标牌 / 采完回话）共用一套词。
+ */
+function plantWord(stock) {
+  const n = Number(stock) || 0;
+  if (n <= 0) return '果实已被采尽';
+  if (n <= 2) return '零星还挂着几颗';
+  if (n <= 6) return '还挂着一些';
+  if (n <= 15) return '还挂着不少';
+  return '果实压得枝条低垂';
+}
+
+/**
+ * **小块状**取出物的量词（兽脂 / 骨髓这类小东西）。
+ * 与 carveWord 分开：肉是"摞/堆"，脂是"块/坨"，混用会读成怪话。
+ */
+function pieceWord(n) {
+  const k = Number(n) || 0;
+  if (k <= 0) return '一星半点';
+  if (k <= 1) return '一小块';
+  if (k <= 4) return '两三块';
+  if (k <= 10) return '一小包';
+  return '好大一坨';
+}
+
+module.exports = { fillWord, bagWord, fuelWord, fireWord, ageWord, batchWord, carveWord, plantWord, pieceWord };

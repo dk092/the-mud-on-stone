@@ -359,7 +359,7 @@ const CRAFTS = {
     manualSteps: [
       { cmd: '清理兽皮，剔除残肉', prereq: null, hint: '用石片把皮上的残肉刮干净', done: '你用石片把皮上的残肉一点点刮干净——灰白色的筋膜露出来了。', failLine: '刮破了！石片划透了皮，多了一道裂口——后面拉扯要小心。' },
       { cmd: '用石片刮除皮内侧筋膜', prereq: '清理兽皮，剔除残肉', hint: '刮干净内侧筋膜，不然鞣出来硬', done: '你翻过皮，石片顺着纹理把内侧筋膜刮净——皮变得薄而均匀。', failLine: '刮狠了，皮被刮薄了一层——做不了大斗篷，只能裁小块。' },
-      { cmd: '涂抹兽脂揉搓皮面', prereq: '用石片刮除皮内侧筋膜', hint: '取 1 份兽脂，先涂内侧再涂外侧', done: '你把兽脂抹在掌心，顺着皮面来回揉搓——油慢慢渗进去，皮变深变润。', failLine: '脂抹多了，沾了一手，浪费了半份。' },
+      { cmd: '涂抹兽脂揉搓皮面', prereq: '用石片刮除皮内侧筋膜', hint: '取一小块兽脂，先涂内侧再涂外侧', done: '你把兽脂抹在掌心，顺着皮面来回揉搓——油慢慢渗进去，皮变深变润。', failLine: '脂抹多了，沾了一手，浪费了半份。' },
       { cmd: '反复拉扯皮张，软化兽皮', prereq: '涂抹兽脂揉搓皮面', hint: '左右手各扯一头，反复拉长，每拉一段停一停', done: '你把皮绷在两膝之间，反复拉扯——一开始硬得像板，拉到第 17 次，终于软了。', failLine: '扯狠了，皮被撕出一道口子——做斗篷不影响，但做裹腿就差一块。' },
       { cmd: '岩洞悬挂晾晒兽皮', prereq: '反复拉扯皮张，软化兽皮', hint: '挂在岩洞通风处，别晒露天', done: '你把皮挂在岩洞通风处——半柱香后取下来，软而不塌，润而不油。鞣成了！' }
     ]
@@ -756,7 +756,7 @@ function describeFoodState(res) {
   }
   switch (s) {
     case 'growing':  return { state: 'growing', label: '青果缀枝，尚不可食', canHarvest: false };
-    case 'ripe':     return { state: 'ripe', label: `果实饱满，约 ${res.stock} 份可采`, canHarvest: true };
+    case 'ripe':     return { state: 'ripe', label: `果实饱满，丛中${quant.plantWord(res.stock)}`, canHarvest: true };
     case 'eaten':    return { state: 'eaten', label: '被野兔啃食殆尽，地上有粪便与果柄', canHarvest: false };
     case 'rotten':   return { state: 'rotten', label: '浆果腐烂落地，散发酸甜腐味', canHarvest: false };
     case 'depleted': return { state: 'depleted', label: '已被采摘一空', canHarvest: false };
@@ -2019,7 +2019,7 @@ const HELP_MENU = [
       { keys: ['分工 退出'], desc: '从围猎活计里退出来' },
       { keys: ['队伍', '分工情况'], desc: '看看现场有谁、各自领了什么活' },
       { keys: ['造拖架'], desc: '两根削直长杆 + 皮绳捆成 A 字框（需石斧）' },
-      { keys: ['上架 5份'], desc: '从近旁尸体上割肉直接码上皮兜' },
+      { keys: ['上架 [份数]'], desc: '从近旁尸体上割肉直接码上皮兜（不加数目就装满能装的部分）' },
       { keys: ['卸下', '下货'], desc: '把架上的货卸进近旁仓（窖）' },
       { keys: ['拉起', '挂肩索'], desc: '把脚边撂着的拖架挂上肩拖着走（更慢、更费体力）' },
       { keys: ['查看拖架'], desc: '看架上载了多少、杆子吃不吃得住' }
@@ -2103,7 +2103,7 @@ function harvest(playerId, opts = {}) {
     saveResources();
   }
   savePlayer(player);
-  const leftover = exhausted ? '丛中果实已被采尽。' : `丛中还剩约 ${target.stock} 份。`;
+  const leftover = exhausted ? '丛中果实已被采尽。' : `丛中${quant.plantWord(target.stock)}。`;
   const lead = stored
     ? `你从「${target.name}」采了一份野果，没当场吃，用树叶包好收进了皮囊。`
     : `你从「${target.name}」采了一份${eaten.food.label}。${eaten.text}`;
@@ -3978,7 +3978,9 @@ function startCraft(playerId, craftType) {
     const have = freshOf().reduce((s, i) => s + i.portions, 0);
     if (have < src.portions) {
       const label = FOOD_LABEL[src.kind] || src.kind;
-      return { ok: false, error: `熏${cfg.label}得先有 ${src.portions} 份新鲜${label}——你身上只凑得出 ${have} 份。先「割肉」拿些回来。` };
+      const haveWord = have > 0 ? `你身上只凑得出${quant.bagWord(have)}` : '你身上一块都没有';
+      // 不报"要 6 份、你只有 2 份"这类数字（铁律 1）：给量感，够不够自己掂量
+      return { ok: false, error: `熏${cfg.label}得先备足新鲜${label}——${quant.bagWord(src.portions)}才够，${haveWord}。先「割肉」拿些回来。` };
     }
   }
   // 开工：先扣所用材料，再扣体力
@@ -5473,7 +5475,7 @@ function scrapeFatCmd(playerId) {
     },
     feedback(c, n) {
       return [ `你用石片顺着肉缝刮——一片片黄色的软脂剥下来，抹进掌心。`,
-        `这一下刮出了 ${n} 份兽脂。鞣制兽皮必备，别浪费。` ];
+        `这一下刮出了${quant.pieceWord(n)}兽脂。鞣制兽皮必备，别浪费。` ];
     }
   });
 }
@@ -5918,7 +5920,7 @@ function loadTravoisFromBagCmd(playerId) {
     const put = transport.addLoad(t, it.kind, it.label, it.portions, kpp, it.storedAt);
     if (put.loaded > 0) {
       moved += put.loaded;
-      bits.push(`${it.label} ${put.loaded} 份`);
+      bits.push(it.label);   // 只报"挪了什么"，不报挪了多少份（铁律 1；量感由「查看拖架」的几成给）
       if (put.loaded >= it.portions) {
         const idx = player.inventory.indexOf(it);
         if (idx >= 0) player.inventory.splice(idx, 1);
