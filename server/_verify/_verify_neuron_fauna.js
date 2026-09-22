@@ -50,53 +50,65 @@ let graph, neuron;
 // 场景 A/B/C: 统一把 minIntervalMs 设为 0（让每次 tick 都 step，方便测试膜电位累积）
 // 真实世界的 minIntervalMs=10min 是世界级 tick 间隔控制的，neuron 自身应该能响应每次 tick
 
+// 【率模型下的测试要点（2026-09-22）】与旧 RK4 有两处不同，必须照**生产形态**写：
+//   ① NeuronGraph.tick 每轮末尾清空信号缓存 ⇒ 必须**每轮重新填**（world.js 就是每 tick 重建）。
+//      旧引擎"填一次跑 600 轮"能过，是因为它 1 秒就把膜电位冲到 drive 量级；
+//   ② 率模型的 decay 是时间常数 τ=1/decay（hunter_pressure τ=500s）⇒
+//      要越过 threshold 靠的是**持续驱动 + 时间**，短步长小循环不再够用。
+//   故这里用生产频率（10min/tick = 600s）跑，每轮重填信号。
+function runHunterScenario(neuronId, sigs, maxTicks, dtSec = 600) {
+  for (let i = 0; i < maxTicks; i++) {
+    for (const [k, v] of Object.entries(sigs)) graph.setSignal(neuronId, k, v);
+    const out = graph.tick(dtSec, Date.now() + i * dtSec * 1000, { worldSignals: {} });
+    if (out.some(e => e.neuronId === neuronId)) return i;
+  }
+  return -1;
+}
+
 // 场景 A: 正常（density=1.0, climate=0.1, human=0.1）→ 不该 firing
+//   drive = 0.3*10 + 0.3*10 = 6 ⇒ E_inf ≈ 9.5 < 50 ⇒ 跑多少轮都不触发
 graph = new NeuronGraph();
 const nA = makeHunterPressureNeuron('hp_test_a');
 nA.minIntervalMs = 0; nA.cooldownMs = 0;  // 测试用：跳过频率/冷却
 graph.add(nA);
-graph.setSignal('hp_test_a', DENDRITES.MAMMOTH_DENSITY, normalize(DENDRITES.MAMMOTH_DENSITY, 1.0));
-graph.setSignal('hp_test_a', DENDRITES.HUMAN_IMPACT, normalize(DENDRITES.HUMAN_IMPACT, 0.1));
-graph.setSignal('hp_test_a', DENDRITES.CLIMATE_IMPACT, normalize(DENDRITES.CLIMATE_IMPACT, 0.1));
-graph.setSignal('hp_test_a', DENDRITES.IRRECOVERABLE, 0);
-// dtSec=1, 300 tick × 1s = 5 分钟累积 → membrane 应该只有 ~30 左右
-let hpFiredA = false;
-for (let i = 0; i < 300; i++) {
-  const evs = graph.tick(1, Date.now() + i * 1000, { worldSignals: {} });
-  if (evs.some(e => e.neuronId === 'hp_test_a')) { hpFiredA = true; break; }
-}
-check(!hpFiredA, `场景 A 正常（低紧张信号）→ 5min 累积后膜电位达不到 threshold=50`);
+check(runHunterScenario('hp_test_a', {
+  [DENDRITES.MAMMOTH_DENSITY]: normalize(DENDRITES.MAMMOTH_DENSITY, 1.0),
+  [DENDRITES.HUMAN_IMPACT]:    normalize(DENDRITES.HUMAN_IMPACT, 0.1),
+  [DENDRITES.CLIMATE_IMPACT]:  normalize(DENDRITES.CLIMATE_IMPACT, 0.1),
+  [DENDRITES.IRRECOVERABLE]:   0,
+}, 5) === -1, `场景 A 正常（低紧张信号）→ 生产频率连跑 5 轮仍达不到 threshold=50`);
 
 // 场景 B: 紧张（density=0.2, climate=0.7, human=0.6）→ 应该 firing
+//   drive = 0.4*80+0.3*60+0.3*70 = 71 ⇒ E_inf ≈ 81 ⇒ 首轮即越过 50
 graph = new NeuronGraph();
 const nB = makeHunterPressureNeuron('hp_test_b');
 nB.minIntervalMs = 0; nB.cooldownMs = 0;
 graph.add(nB);
-graph.setSignal('hp_test_b', DENDRITES.MAMMOTH_DENSITY, normalize(DENDRITES.MAMMOTH_DENSITY, 0.2)); // 80
-graph.setSignal('hp_test_b', DENDRITES.HUMAN_IMPACT, normalize(DENDRITES.HUMAN_IMPACT, 0.6));        // 60
-graph.setSignal('hp_test_b', DENDRITES.CLIMATE_IMPACT, normalize(DENDRITES.CLIMATE_IMPACT, 0.7));  // 70
-let hpFired = false;
-for (let i = 0; i < 600; i++) {
-  const evs = graph.tick(1, Date.now() + i * 1000, { worldSignals: {} });
-  if (evs.some(e => e.neuronId === 'hp_test_b')) { hpFired = true; break; }
+{
+  const tB = runHunterScenario('hp_test_b', {
+    [DENDRITES.MAMMOTH_DENSITY]: normalize(DENDRITES.MAMMOTH_DENSITY, 0.2),  // 80
+    [DENDRITES.HUMAN_IMPACT]:    normalize(DENDRITES.HUMAN_IMPACT, 0.6),     // 60
+    [DENDRITES.CLIMATE_IMPACT]:  normalize(DENDRITES.CLIMATE_IMPACT, 0.7),   // 70
+    [DENDRITES.IRRECOVERABLE]:   0,
+  }, 5);
+  check(tB >= 0, `场景 B 紧张（drive≈71）→ 第 ${tB + 1} 轮（生产 10min/tick）firing`);
 }
-check(hpFired, `场景 B 紧张（drive≈71/秒）→ 10min 内应该 firing`);
 
-// 场景 C: IRRECOVERABLE=true → 单独一个强 dendrite 就能驱动 firing
+// 场景 C: IRRECOVERABLE=true → 单个强 dendrite 也能驱动 firing
+//   drive = 0.4*50 + 0.8*100 = 100 ⇒ E_inf ≈ 92 ⇒ 首轮即越过 50
 graph = new NeuronGraph();
 const nC = makeHunterPressureNeuron('hp_test_c');
 nC.minIntervalMs = 0; nC.cooldownMs = 0;
 graph.add(nC);
-graph.setSignal('hp_test_c', DENDRITES.MAMMOTH_DENSITY, 50);
-graph.setSignal('hp_test_c', DENDRITES.HUMAN_IMPACT, 0);
-graph.setSignal('hp_test_c', DENDRITES.CLIMATE_IMPACT, 0);
-graph.setSignal('hp_test_c', DENDRITES.IRRECOVERABLE, 100); // 权重 +0.8 = 80 drive
-let hpFiredC = false;
-for (let i = 0; i < 100; i++) {
-  const evs = graph.tick(1, Date.now() + i * 1000, { worldSignals: {} });
-  if (evs.some(e => e.neuronId === 'hp_test_c')) { hpFiredC = true; break; }
+{
+  const tC = runHunterScenario('hp_test_c', {
+    [DENDRITES.MAMMOTH_DENSITY]: 50,
+    [DENDRITES.HUMAN_IMPACT]:    0,
+    [DENDRITES.CLIMATE_IMPACT]:  0,
+    [DENDRITES.IRRECOVERABLE]:   100,   // 权重 +0.8
+  }, 5);
+  check(tC >= 0, `场景 C irrecoverable=100（drive≈100）→ 第 ${tC + 1} 轮 firing`);
 }
-check(hpFiredC, `场景 C irrecoverable=100 → drive=80/s → 100s 内快速 firing`);
 
 // ========== 3. arbiter TRIBE_ORDER_BIAS 接口 ==========
 console.log('\n--- 3. arbiter TRIBE_ORDER_BIAS 接口 ---');

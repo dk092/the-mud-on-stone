@@ -301,6 +301,10 @@ function defaultPlayerSignals(player, opts = {}) {
     // —— player_health 用
     [DENDRITES.ILLNESS]:      illness,
     [DENDRITES.WOUNDED]:      wounded,
+    // 【2026-09-22 修】健康度此前**从未被喂过** ⇒ player_health(-0.4) /
+    //   medical_treat(-0.3) 的 HEALTH 权重恒为 0（死权重，"健康差要养伤"从未生效）。
+    //   normalize(HEALTH) 现输出需求度 = 100 − life.health（见 dendrites.js）。
+    [DENDRITES.HEALTH]:       normalize(DENDRITES.HEALTH, life.health ?? 100),
   };
 }
 

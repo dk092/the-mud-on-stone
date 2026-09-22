@@ -90,19 +90,27 @@ function normalize(key, raw, ctx = {}) {
       return clamp0100(((raw ?? 0) + 30) / 70 * 100);
     }
     case DENDRITES.TEMP_GAP: {
-      // 温差（BODY - ENV 或绝对值），越大越需要火
-      const body = ctx.body ?? 50;
-      const env  = raw ?? 10;
-      const gap = Math.max(0, body / 2.5 - (env + 30));  // 简化版
-      return clamp0100(gap * 2);
+      // 冷痛强度：环境**摄氏**温度越低越强。26℃ 起感、−16℃ 满标度（≈ 1 点 / 0.42℃）。
+      // 【2026-09-22 修】旧式 gap = body/2.5 − (env+30)：量程窄（−15℃ 以下才非零）、
+      //   且依赖调用方传 ctx.body —— 而 world.js 从未给 fire_guard 传 tempGap，
+      //   ⇒ 该权重在生产里**恒为 0（空转）**，"冷才要火"这一条从来没生效过。
+      //   现改为只吃"环境摄氏温度"一个输入，量程覆盖真实严冬（北境 −24℃）。
+      const envC = raw ?? 26;
+      return clamp0100((26 - envC) / 42 * 100);
     }
     case DENDRITES.FIRE_WARM:
       return raw ? 80 : 0;
     // ---- 玩家 ----
     case DENDRITES.FATIGUE:
+      return clamp0100(raw ?? 0);  // 疲劳度本身就"越累越大"，无需翻正
     case DENDRITES.SLEEP:
     case DENDRITES.HEALTH:
-      return clamp0100(raw ?? 0);  // 都已是 [0,100]
+      // 【语义翻正（N1 同类，2026-09-22 A 方案标定发现）】输出"需求度" = 100 − 满足度/健康度。
+      //   旧式是"满足度 + **负权**"：负权只能抑制、**不能驱动** ⇒
+      //   "睡得少"与"健康差"最多把驱动压回 0，永远不会变正；
+      //   真正的驱动力只好靠 NIGHT / FATIGUE / ILLNESS 等伴随信号代为表达。
+      //   翻正后配正权，"缺"本身就有驱动力（与 HUNGER / THIRST 完全同一修法）。
+      return clamp0100(100 - (raw ?? 0));
     case DENDRITES.HUNGER:
     case DENDRITES.THIRST:
       // 语义翻正：dendrite 输出"需求度" = 100 − 饱腹度/润泽度（越大越饿/越渴）。

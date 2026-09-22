@@ -6126,7 +6126,16 @@ function tickDecay(now = Date.now()) {
           if (d2 <= r2 && d2 < minD) { minD = d2; hostedNear = p; }
         }
         const perLog = CONFIG.config.smoke.fireSecPerWood || 3600;
-        const result = neuron.defaultFireSignals(fire, { perLog });
+        // 冷痛强度：火塘所在地的**摄氏**环境温度。
+        // ⚠️ 此前 world.js 从未给火塘喂 tempGap ⇒ defaultFireSignals 的 opts.tempGap 落到 0，
+        //   于是 fire_guard 里权重最大的正项（TEMP_GAP 0.5）在生产里一直空转 ——
+        //   "天冷更该添柴"这条规则从来没生效过。
+        const Dd = require('./neuron/dendrites');
+        const fireTempC = life.ambientTempC(nowMs, fire.y);
+        const result = neuron.defaultFireSignals(fire, {
+          perLog,
+          tempGap: Dd.normalize(Dd.DENDRITES.TEMP_GAP, fireTempC),
+        });
         if (hostedNear) {
           result[require('./neuron/dendrites').DENDRITES.HOSTED] = 100;
           result[require('./neuron/dendrites').DENDRITES.FATIGUE] = Math.round(hostedNear.life.fatigue ?? 0);
@@ -6170,8 +6179,11 @@ function tickDecay(now = Date.now()) {
         // 近火：用 smoke.nearby 查
         const warmR = CONFIG.config.smoke.fireWarmRadiusPx || 80;
         const fireNear = !!smoke.nearby(p.x, p.y, warmR, ['fire', 'house']);
-        // 环境温度：life.temperature（托管中会被 life 设为 55，和洞内温度一致）
-        const tempEnv = life.temperature ?? 55;
+        // 环境温度：**必须传摄氏度**（normalize(TEMP_ENV) 期望 [−30,40]）。
+        // ⚠️ 曾误传 life.temperature —— 那是 life 体感尺度（0℃ ≈ 48、托管时被 life 设为 55），
+        //   代进 (t+30)/70×100 后，"零下二十度"只算中等、"托管"直接算最热
+        //   ⇒ "冷"永远进不来，player_warmth 的 TEMP_ENV 抑制项长期失真。
+        const tempEnv = life.ambientTempC(nowMs, p.y);
         const sig = neuron.defaultPlayerSignals(p, {
           springDist, berryNear, herdNear, isNight: isNightNow, world: { state },
           clothesWarmth, fireNear, tempEnv,
@@ -6179,6 +6191,8 @@ function tickDecay(now = Date.now()) {
         // —— L1/L2 完备化（2026-09-22）：换季突变 + 近旁的芽（seed_curious 的输入）——
         const D = require('./neuron/dendrites').DENDRITES;
         sig[D.SEASONAL_SHIFT] = Math.round(seasonalShiftAt(p.y, nowMs) * 100);
+        // 冷痛强度（fire_guard / player_warmth 的正驱动）：同一个摄氏环境温度再喂一份
+        sig[D.TEMP_GAP] = require('./neuron/dendrites').normalize(D.TEMP_GAP, tempEnv);
         const nearSprouts = (ecology && typeof ecology.sproutsNear === 'function')
           ? ecology.sproutsNear(p.x, p.y,
               (CONFIG.config.seed && CONFIG.config.seed.noticeRadiusPx) || 120, nowMs)

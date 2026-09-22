@@ -182,7 +182,7 @@ if (exists) {
 // 【判据】同一份 drive、同样的墙钟时长 —— 不同 minIntervalMs 的 neuron 必须积出同样的膜电位。
 console.log('\n[6] N3b：跳过的 tick 时间要攒起来');
 const { NeuronGraph: NG, Neuron: NN } = require('../neuron/core');
-// 权重 0.03 × 信号 10 = drive 0.30，低于 0.325 门槛（不 firing）；
+// 权重 0.03 × 信号 10 = drive 0.30，低于率模型门槛 atanh(65/100)×1.05 = 0.81（不 firing）；
 // 信号取 10 而不是更小，是为了避开**休眠**：信号与膜电位都 < 10 时 neuron 会休眠，
 // 休眠期只做 0.98 衰减、不积分（core.js 里有意的省 CPU 近似），会污染本段判据。
 const mkProbe = (id, minIntervalMs) => new NN({
@@ -200,13 +200,18 @@ for (let m = 1; m <= 120; m++) {               // 120 分钟墙钟
   gN3b.setSignal('n3b_slow', 'X', 10);
   gN3b.tick(60, t);
 }
-// 解析解：E = (0.30/0.005)(1 − e^(−0.005×7200)) ≈ 60
-console.log(`  每分钟 step: ${pFast.membrane.toFixed(3)} / 15 分钟 step: ${pSlow.membrane.toFixed(3)}（解析解 ≈ 60）`);
+// 解析解（率模型）：E → E_inf = 100·tanh(drive / driveScale)
+//   drive = 0.03×10 = 0.30；driveScale = 正权和 0.03 × 35 = 1.05 ⇒ E_inf ≈ 27.8
+//   【与旧 RK4 的区别】旧式稳态是 drive/decay = 60（并靠夹断封顶）；
+//   本段真正要证的不变量是"**两种频率积出的膜电位一致**"（N3b 修复的核心），
+//   期望值只作标尺，故直接按公式算，不写死魔数。
+const expectE = 100 * Math.tanh(0.30 / (0.03 * 35));
+console.log(`  每分钟 step: ${pFast.membrane.toFixed(3)} / 15 分钟 step: ${pSlow.membrane.toFixed(3)}（E_inf ≈ ${expectE.toFixed(2)}）`);
 check('两种频率积出同样的膜电位（差 < 0.1）',
   Math.abs(pFast.membrane - pSlow.membrane) < 0.1,
   `fast=${pFast.membrane.toFixed(3)}, slow=${pSlow.membrane.toFixed(3)}`);
-check('15 分钟级实到解析解 60（修复前只有 ≈54.6，积分时间被砍到 1/15）',
-  Math.abs(pSlow.membrane - 60) < 0.5, `got ${pSlow.membrane.toFixed(3)}`);
+check(`15 分钟级实到 E_inf（修复前积分时间被砍到 1/15，只有它的 ~1/15）`,
+  Math.abs(pSlow.membrane - expectE) < 0.2, `got ${pSlow.membrane.toFixed(3)}（期望 ${expectE.toFixed(2)}）`);
 // pendingDtSec 的语义是"已攒起来、但还没攒满一个 minIntervalMs 的余量"，
 // 所以末态通常不为 0 —— 这是频率机制的正常状态（攒着，等攒满再 step），上限就是 minIntervalMs。
 check('pendingDtSec 是"未满一个间隔的余量"（0 < 余量 ≤ 900s）',

@@ -3,10 +3,29 @@
 // 神经中间件 · 核心引擎（v0.7 神经元版）
 // ----------------------------------------------------------------------
 // 设计意图：用神经动力学微分方程替代离散 if-else 做行为决策。
-//   - 每个神经元有膜电位 E（[0..100]），随时间衰减、被树突输入驱动上升
+//   - 每个神经元有膜电位 E（[0..100]），被树突输入驱动、随时间回落
 //   - 超过轴突阈值 θ → 触发事件 → 由约束外壳处理
-//   - 用 RK4 四阶龙格-库塔积分，保证数值稳定（避免欧拉法在长时间差下漂移）
 //   - 纯确定性：给定初始值 + 时间推进 + 输入 = 唯一结果
+//
+// 【A 方案 · 率模型（2026-09-22）】原式 dE/dt = drive − E·decay 有一处致命的量纲错配：
+//   drive 量级 10~150，而 decay 只有 0.002~0.008 ⇒ 稳态 drive/decay 高达数千、被夹在 100，
+//   于是"是否触发"退化成"drive 是否 > 0"，阈值与 strength 双双失去意义（N3a）。
+//   新式（标准率模型）：
+//     E_inf = 100 · tanh(drive / driveScale)        目标膜电位：有界、光滑、单调
+//     dE/dt = (E_inf − E) / τ,  τ = 1/decay         一阶趋近；decay 语义 = 时间常数
+//     精确解 E(t+dt) = E_inf + (E − E_inf)·exp(−dt·decay)
+//   ⇒ 一次 exp 取代 RK4 的 dt/5 秒子步循环：O(1)、无步长误差；膜电位天然落在 [0,100] 内
+//     （不再是"积累到几千再夹断"），末尾夹紧只作数值安全网。
+//   展开与实测见 docs/03-神经中间件/神经元引擎已知的动力学退化-2026-09-22.md。
+//
+// 【门控 vs 驱动（2026-09-22，A 方案标定的连带修复）】
+//   标定率模型时暴露：线性 drive 把**前提条件**当成了**驱动力**。反例 ——
+//   water_seeker 只喂 HOSTED=100（一个"不渴的被托管者"）也能把膜电位推到 74 → 触发找水；
+//   trap_setter 只喂 HOSTED=100（"没有兽群的托管者"）推到 67 → 触发设陷阱。
+//   根因：weights 是"驱动力"（越大越想），而 HOSTED / HERD_NEARBY 这类其实是"许可条件"
+//   （满足才**允许**产生这个念头）。把它们相加会让"许可"本身变成"需求"。
+//   ⇒ 新增独立字段 gates：{ dendriteKey: 最小门限 }。任一门未开 ⇒ 目标电位回静息（念头消退）。
+//   与 weights 的算术关系：targetMembrane 先判门，门开才算 tanh 饱和驱动。
 // ======================================================================
 
 const DENDRITES = require('./dendrites');
@@ -37,9 +56,21 @@ class Neuron {
     this.id = cfg.id;
     this.kind = cfg.kind;
     this.weights = cfg.weights || {};
+    // 门控（前提条件）：{ dendriteKey: 最小门限 }。任一项低于门限 ⇒ 本念头不可能 firing。
+    // 与 weights 的语义分工：weights = 驱动力（越大越想）；gates = 前提条件（满足才允许）。
+    // 缺省 {} ⇒ 无门控（向后兼容：老存档/老 scheme 行为不变）。
+    this.gates = cfg.gates || {};
     this.threshold = cfg.threshold ?? 70;
-    this.decay = cfg.decay ?? 0.01;
+    this.decay = cfg.decay ?? 0.01;        // = 1/时间常数（秒），E 趋近目标电位的速度
     this.restPotential = cfg.restPotential ?? 0;
+    // 【率模型的标度（A 方案）】drive → 目标膜电位的映射尺度：
+    //   E_inf = 100·tanh(drive / driveScale)，driveScale 就是"饱和点"（drive 等于它时到 76%）。
+    // 未显式配置时按「正权重之和 × driveScaleFactor」自动标定 —— 理由见 config.neuron 的注释。
+    this.driveScale = cfg.driveScale ?? Math.max(
+      0.5,
+      Object.values(this.weights).filter(w => w > 0).reduce((a, b) => a + b, 0)
+        * (CFG.config.neuron?.driveScaleFactor ?? 35)
+    );
     this.cooldownMs = cfg.cooldownMs ?? 300_000;
     // B2 频率机制：每个 neuron 声明自己的最小 tick 间隔
     // tickDecay 每 60s 调一次 NeuronGraph.tick()，interval 不够就跳过
@@ -84,22 +115,52 @@ class Neuron {
     return nowMs - this.lastStepAt < this.minIntervalMs;
   }
 
+  /** 驱动 = Σ w_i × 信号_i（线性、未饱和）；信号已归一化到 [0,100] */
+  driveOf(signals) {
+    let drive = 0;
+    for (const [k, w] of Object.entries(this.weights)) {
+      drive += w * (signals[k] ?? 0);
+    }
+    return drive;
+  }
+
   /**
-   * 动力学方程：dE/dt = Σ w_i × d_i - E × decay
+   * 门控判定：本念头的**前提条件**是否成立。
+   * gates = { dendriteKey: 最小门限 }；任一项 < 门限 ⇒ 返回 false。
+   * 【为什么必须与 drive 分开】"许可"（托管中 / 附近有兽群 / 洞口有肉）不是"需求"。
+   *   混进线性 drive 会让"许可"单独唤起行为（"一个不渴的被托管者去喝水"）。
+   */
+  gateOpen(signals) {
+    for (const k of Object.keys(this.gates)) {
+      if ((signals[k] ?? 0) < this.gates[k]) return false;
+    }
+    return true;
+  }
+
+  /**
+   * 目标膜电位（率模型稳态）：drive 过 tanh 饱和后落到 (−100, 100)。
+   * 【为什么必须饱和】不饱和时 drive 可以任意大，阈值就只是"drive 的一个零头"，
+   *   真正决定"该不该触发"的变成权重之和、而不是信号强弱（N3a）。
+   *   饱和之后，"只有一项非零"最多把 E_inf 推到 100·tanh(100·wᵢ/driveScale)，通常够不到阈值。
+   * 【门控优先】门未开 ⇒ 目标电位 = 静息（念头没有前提，自然消退）。
+   */
+  targetMembrane(signals) {
+    if (!this.gateOpen(signals)) return this.restPotential;
+    return 100 * Math.tanh(this.driveOf(signals) / this.driveScale);
+  }
+
+  /**
+   * 动力学方程：dE/dt = (E_inf − E) × decay
    * @param {object} signals { dendriteKey: number } 当前所有树突值（已归一化到 [0,100]）
    * @returns {number} 导数值（每秒）
    */
   derivative(signals) {
-    let drive = 0;
-    for (const [k, w] of Object.entries(this.weights)) {
-      const v = signals[k] ?? 0;
-      drive += w * v;
-    }
-    return drive - this.membrane * this.decay;
+    return (this.targetMembrane(signals) - this.membrane) * this.decay;
   }
 
   /**
-   * 用 RK4 推进一个时间步。
+   * 推进一个时间步（率模型精确解，O(1)）
+   *   E(t+dt) = E_inf + (E − E_inf)·exp(−dt·decay)
    * @param {number} dtSec  步长（秒）
    * @param {object} signals 当前树突值
    * @param {object} opts   { noise?: number } 随机扰动幅度（默认 0）
@@ -109,29 +170,14 @@ class Neuron {
     // 文明门禁：这念头本时代还不存在 ⇒ 膜电位恒为 0（不是"压低"，是"没有这个念头"）
     if (this.isDormant()) { this.membrane = 0; return; }
     const noise = opts.noise ?? 0;
-    const e0 = this.membrane;
-
-    // dtSec 可能不小：N3b 修正后，攒过几次的 neuron 会一次补上整段间隔（量级 = minIntervalMs）。
-    // signals 在步长内视为不变，靠下面 5 秒子步分段积分保证精度。
-    const subStepMs = 5_000; // 5 秒一个子步，保证精度
-    const steps = Math.max(1, Math.ceil((dtSec * 1000) / subStepMs));
-    const sub = (dtSec * 1000) / steps / 1000;
-
-    let E = e0;
-    for (let i = 0; i < steps; i++) {
-      // 微小扰动（可选）
-      const perturb = noise > 0 ? (Math.random() * noise - noise / 2) : 0;
-
-      // RK4 四阶
-      const k1 = this._rawDeriv(E + perturb, signals);
-      const k2 = this._rawDeriv(E + sub / 2 * k1 + perturb, signals);
-      const k3 = this._rawDeriv(E + sub / 2 * k2 + perturb, signals);
-      const k4 = this._rawDeriv(E + sub * k3 + perturb, signals);
-      E = E + (sub / 6) * (k1 + 2 * k2 + 2 * k3 + k4);
-    }
-
-    // 夹紧 [0, 100]
-    this.membrane = Math.max(0, Math.min(100, E));
+    const e0 = noise > 0
+      ? this.membrane + (Math.random() * noise - noise / 2)
+      : this.membrane;
+    const eInf = this.targetMembrane(signals);
+    // 闭式解：无论 dtSec 多大（N3b 修正后会攒到 minIntervalMs 量级）都精确、无漂移，
+    // 不必再切分子步 —— 这也是将来上千个 neuron 还能每 tick 推得动的前提。
+    const E = eInf + (e0 - eInf) * Math.exp(-dtSec * this.decay);
+    this.membrane = Math.max(0, Math.min(100, E));   // 数值安全网（率模型下 E 已在 [0,100] 内）
   }
 
   /** 推进后记录时间戳（B2 频率机制用） */
@@ -139,13 +185,9 @@ class Neuron {
     this.lastStepAt = nowMs;
   }
 
-  /** 内部：不计扰动的纯导数 */
+  /** 内部：不计扰动的纯导数（率模型；保留旧名以兼容既有调用与验证脚本） */
   _rawDeriv(E, signals) {
-    let drive = 0;
-    for (const [k, w] of Object.entries(this.weights)) {
-      drive += w * (signals[k] ?? 0);
-    }
-    return drive - E * this.decay;
+    return (this.targetMembrane(signals) - E) * this.decay;
   }
 
   /**
@@ -159,8 +201,12 @@ class Neuron {
     if (this.lastFireAt && nowMs - this.lastFireAt < this.cooldownMs) return null;
     this.lastFireAt = nowMs;
     this.totalFired++;
-    // strength = 超阈值的幅度（让约束外壳可以区分"紧急"vs"一般"）
-    const strength = Math.min(100, this.membrane - this.threshold + 10);
+    // strength = 超阈值的**相对**幅度（让约束外壳区分"紧急"vs"一般"）。
+    // 【A 方案改动】旧式 max(0, E − θ + 10) 的上限是 110 − θ（θ=65 ⇒ 上限 45），
+    //   于是"危急档要 85"这类分档永远不可达（N3a 的另一半）。改成按可用余量归一化：
+    //   E = θ → 0；E = 100 → 100。⇒ 分档重新可达、且随信号强弱有区分度。
+    const span = Math.max(1, 100 - this.threshold);
+    const strength = Math.max(0, Math.min(100, (this.membrane - this.threshold) / span * 100));
     return { strength };
   }
 
@@ -170,8 +216,10 @@ class Neuron {
       id: this.id,
       kind: this.kind,
       weights: this.weights,
+      gates: this.gates,
       threshold: this.threshold,
       decay: this.decay,
+      driveScale: this.driveScale,
       restPotential: this.restPotential,
       cooldownMs: this.cooldownMs,
       minIntervalMs: this.minIntervalMs,

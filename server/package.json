@@ -1,6 +1,6 @@
 {
   "name": "the-mud-on-stone",
-  "version": "0.7.4",
+  "version": "0.7.5",
   "description": "The Mud on Stone｜石上泥痕 - 史前绝境生存·文字多人在线表演MUD",
   "main": "index.js",
   "scripts": {

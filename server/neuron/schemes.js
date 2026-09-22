@@ -18,16 +18,20 @@ const { DENDRITES } = require('./dendrites');
 const SCHEMES = {
 
   // ============ fire_guard 篝火守卫 ============
-  // 场景 A（紧张）: drive = -0.3*15 + 0.25*92 + 0.5*12 - 0.2*80 + 0.2*0 = 8.5 → 正驱动
-  // 场景 B（舒适）: drive = -0.3*80 + 0.25*30 + 0.5*10 - 0.2*20 + 0.2*0 = -15.5 → 负驱动
-  // 场景 C（托管+紧张）: drive = -0.3*15 + 0.25*92 + 0.5*20 - 0.2*90 + 0.2*100 = 46 → 强正驱动
+  // 【A 方案（率模型）下的语义】E_inf = 100·tanh(drive / driveScale)，driveScale = 正权和(0.95)×35 = 33.25。
+  //   threshold 65 ⇔ 目标电位要 ≥ 65 ⇔ 单项 drive ≥ 约 25.8 才够（不再是"0.325 就触发"）。
+  // 标定依据（2026-09-22 实测）：
+  //   火要灭了（BURN_URGENCY=100）单项 → E_inf 78 → 触发（弱档）
+  //   极冷（TEMP_GAP=100）单项        → E_inf 87 → 触发（警告档）
+  //   只是托管（HOSTED=100）单项      → E_inf 42 → **静默**（"能代劳"不等于"需要火"）
+  //   五项全满                        → E_inf 99 → st98 → 危急档 ✓
   fire_guard: {
     weights: {
       [DENDRITES.WOOD_LEFT]:    -0.3,    // 柴多 → 安心 → 驱动负
-      [DENDRITES.BURN_URGENCY]: +0.25,   // 燃烧紧张度高 → 驱动正
-      [DENDRITES.TEMP_GAP]:     +0.5,    // 冷痛感 → 需要火 → 驱动正
+      [DENDRITES.BURN_URGENCY]: +0.35,   // 燃烧紧张度高 → 驱动正（"火要灭了"必须能单独触发）
+      [DENDRITES.TEMP_GAP]:     +0.45,   // 冷痛感 → 需要火 → 驱动正
       [DENDRITES.FATIGUE]:      -0.2,    // 累 → 抑制（别频繁喊他）
-      [DENDRITES.HOSTED]:       +0.2,    // 托管中 → 可以自动添柴
+      [DENDRITES.HOSTED]:       +0.15,   // 托管中 → 可以自动添柴（调制项，不该单独触发）
     },
     threshold: 65,
     decay: 0.005,         // ⚠️ 关键调整：原 0.02 太大 → 紧张感一次 tick 就冲 100
@@ -43,7 +47,12 @@ const SCHEMES = {
       [DENDRITES.THIRST]:       +0.4,    // 口渴 → 强驱动
       [DENDRITES.SPRING_DIST]:  -0.3,    // 距泉眼远 → 弱驱动（知道得跑一趟）
       [DENDRITES.IN_SHELTER]:   -0.5,    // 在洞内（洞里通常有近水源）→ 抑制
-      [DENDRITES.HOSTED]:       +0.2,    // 托管中 → 自动去喝
+      [DENDRITES.HOSTED]:       +0.2,    // 托管中 → 自动去喝（**调制项**：不是需求，故另配门控）
+    },
+    // 前提条件：不渴就不该去找水。"被托管"本身不是需求（A 方案标定发现：
+    // 只喂 HOSTED=100 会推到 E74 → 误触发）。
+    gates: {
+      [DENDRITES.THIRST]: 1,
     },
     threshold: 70,
     decay: 0.004,           // 15 分钟 tick 一次，0.004 → 紧张感积累慢但持久
@@ -72,7 +81,7 @@ const SCHEMES = {
   // 睡眠满足度低 + 夜间 + 在洞内 → 驱动正；白天 → 驱动负
   player_sleep: {
     weights: {
-      [DENDRITES.SLEEP]:        -0.3,    // 睡眠满足度越低 → 越需要睡（反向权重）
+      [DENDRITES.SLEEP]:        +0.3,    // 睡眠**需求度**=100−满足度（越大越缺）→ 正驱动（N1 同类翻正）
       [DENDRITES.NIGHT]:        +0.4,    // 夜间 → 驱动正（是睡觉时间）
       [DENDRITES.IN_SHELTER]:   +0.4,    // 在洞内 → 安全可以睡
       [DENDRITES.FATIGUE]:      +0.3,    // 累 → 驱动正
@@ -85,23 +94,22 @@ const SCHEMES = {
   },
 
   // ============ player_warmth 保暖 ============
-  // 冷感累积 → 驱动正；保暖/在洞/近火 → 驱动负
-  // 典型：TEMP_ENV=30(冷), IN_SHELTER=0, FIRE_NEAR=0, CLOTHES_WARMTH=0, HOSTED=100
-  // drive = -0.5*30 + 0.4*0 + 0.4*0 + 0.3*0 + 0.2*100 = +5 → 温和驱动（托管角色会找火）
-  // 极端：TEMP_ENV=10(冻), IN_SHELTER=0, FIRE_NEAR=0, CLOTHES_WARMTH=0, HOSTED=0
-  // drive = -0.5*10 + 0 + 0 + 0 + 0 = +5 → 在线玩家自己能感觉冷
-  // 舒适：TEMP_ENV=50, IN_SHELTER=100, FIRE_NEAR=100, CLOTHES_WARMTH=70
-  // drive = -0.5*50 + 0.4*100 + 0.4*100 + 0.3*70 + 0.1*0 = -25+40+40+21 = +76 → 不对
-  //   修正：IN_SHELTER / FIRE_NEAR 是"已经有了保暖手段"，应该抑制驱动 → 权重改负
-  // drive = -0.5*50 + (-0.4)*100 + (-0.4)*100 + (-0.3)*70 + 0.1*0 = -25-40-40-21 = -126 → 正确（舒适→不触发）
+  // 【A 方案重标定（2026-09-22）】主驱动改为 **TEMP_GAP（冷痛强度）**。
+  //   原实现的正驱动只有 FATIGUE(0.2) 与 HOSTED(0.1) —— 即"冷"要靠"累"和"托管"来表达；
+  //   再加上 TEMP_ENV 信号曾被误喂 life 体感尺度（见 world.js 的注释），
+  //   实测后果是"疲劳单独满标度"就能触发找火（st89），而"真冷"反而推不动。
+  // 现语义：TEMP_GAP（冷痛）→ 需要保暖；洞内 / 近火 / 衣物 → 已经暖了 → 抑制；托管 → 可代劳。
+  // 标定依据（2026-09-22 实测）：冷（TEMP_GAP=100）→ E_inf 98 → st95（高档）；
+  //   只是累 → E_inf 37 → 静默；只是托管 → E_inf 20 → 静默；暖和（洞内+近火+厚衣）→ 深度负驱动。
   player_warmth: {
     weights: {
-      [DENDRITES.TEMP_ENV]:       -0.5,   // 环境温度越低 → 冷感越强 → 驱动越正（温度反向）
-      [DENDRITES.IN_SHELTER]:     -0.4,   // 在洞内=已经保暖 → 抑制驱动（反向）
-      [DENDRITES.FIRE_NEAR]:      -0.4,   // 近火=已经暖 → 抑制驱动
-      [DENDRITES.CLOTHES_WARMTH]: -0.3,   // 衣物越暖 → 抑制驱动
-      [DENDRITES.FATIGUE]:        +0.2,   // 累了对温度更敏感
-      [DENDRITES.HOSTED]:         +0.1,   // 托管中可以自动找火/进洞
+      [DENDRITES.TEMP_GAP]:       +0.45,  // 冷痛强度 → 需要火/进洞/加衣（主驱动）
+      [DENDRITES.TEMP_ENV]:       -0.5,   // 环境越暖 → 越不需要（冷时值小、热时值大）
+      [DENDRITES.IN_SHELTER]:     -0.4,   // 在洞内 = 已经保暖 → 抑制
+      [DENDRITES.FIRE_NEAR]:      -0.4,   // 近火 = 已经暖 → 抑制
+      [DENDRITES.CLOTHES_WARMTH]: -0.3,   // 衣物越暖 → 抑制
+      [DENDRITES.FATIGUE]:        +0.08,  // 累了对温度更敏感（调制项，降权：不该单独触发）
+      [DENDRITES.HOSTED]:         +0.05,  // 托管中可以自动找火/进洞（调制项）
     },
     threshold: 60,
     decay: 0.008,         // 冷感比睡眠累积快（人在冷里熬不了几小时）
@@ -110,16 +118,21 @@ const SCHEMES = {
   },
 
   // ============ player_health 健康 ============
-  // 健康是综合指标：饿+渴+病+伤 → 驱动正
-  // 典型：HEALTH=50, HUNGER=60, THIRST=70, ILLNESS=0, WOUNDED=0, IN_SHELTER=100
-  // drive = -0.4*50 + 0.2*60 + 0.2*70 + 0.3*0 + 0.3*0 + 0.3*100 = -20+12+14+0+0+30 = +36 → 温和
-  // 病重：HEALTH=20, HUNGER=80, THIRST=80, ILLNESS=100, WOUNDED=0, IN_SHELTER=0
-  // drive = -0.4*20 + 0.2*80 + 0.2*80 + 0.3*100 + 0.3*0 + 0.3*0 = -8+16+16+30+0+0 = +54 → 强驱动
+  // 健康是综合指标：健康需求度(低健康) + 饿 + 渴 + 病 + 伤 → 驱动正。
+  // 【A 方案重标定 + N1 同类翻正（2026-09-22）】
+  //   ① HEALTH 现为**需求度** = 100−life.health，配 +0.4 正权。
+  //      旧式 -0.4×健康度有两个问题：负权只能抑制不能驱动；且该信号**从未被喂**
+  //      （defaultPlayerSignals 漏发）⇒ 是死权重，"健康差要养伤"从未生效。
+  //   ② driveScale = 正权和 1.6 × 35 = 56。
+  // 场景（信号均为 0~100，HUNGER/THIRST/HEALTH 皆已翻正为需求度）：
+  //   康健：health100→需求0, 饿0, 渴0, 无病无伤 → drive 0 → 静默 ✓
+  //   尚可：health50→需求50, 饿60, 渴70, 在洞内100 → drive=20+12+14+10=56 → E_inf76 → 触发(弱)
+  //   病重：health20→需求80, 饿80, 渴80, 病100 → drive=32+16+16+30=94 → E_inf93 → 触发(强)
   player_health: {
     weights: {
-      [DENDRITES.HEALTH]:     -0.4,    // 健康越低 → 驱动越正（反向权重）
-      [DENDRITES.HUNGER]:     +0.2,    // 饥饿伤健康
-      [DENDRITES.THIRST]:     +0.2,    // 口渴伤健康
+      [DENDRITES.HEALTH]:     +0.4,    // 健康**需求度**（越大越差）→ 驱动正
+      [DENDRITES.HUNGER]:     +0.2,    // 饥饿（需求度）伤健康
+      [DENDRITES.THIRST]:     +0.2,    // 口渴（需求度）伤健康
       [DENDRITES.ILLNESS]:    +0.3,    // 染病 → 强驱动
       [DENDRITES.WOUNDED]:    +0.3,    // 濒死窗口 → 强驱动
       [DENDRITES.IN_SHELTER]: +0.1,    // 在洞里+驱动（安全养伤）
@@ -250,6 +263,11 @@ const SCHEMES = {
       [DENDRITES.FATIGUE]:      -0.25,   // 累了别乱跑设陷阱
       [DENDRITES.IN_SHELTER]:   -0.1,    // 在洞内先待着
     },
+    // 前提条件：附近没有兽群就无从设陷阱。HOSTED 只是"托管可代劳"的调制项，
+    // 不能代替兽群成为需求（A 方案标定发现：只喂 HOSTED=100 会推到 E67 → 误触发）。
+    gates: {
+      [DENDRITES.HERD_NEARBY]: 1,
+    },
     threshold: 65,
     decay: 0.004,
     cooldownMs: 30 * 60_000,     // 30 分钟冷却（陷阱不是高频操作）
@@ -269,6 +287,10 @@ const SCHEMES = {
       [DENDRITES.IN_SHELTER]:    +0.2,    // 在洞内方便操作
       [DENDRITES.HOSTED]:        +0.2,    // 托管自动处理
       [DENDRITES.FATIGUE]:       -0.4,    // 累了别处理（熏制需要盯）
+    },
+    // 前提条件：洞口没有肉/尸体就无从加工（语义显式化，虽当前权重下本就不会误触发）
+    gates: {
+      [DENDRITES.MEAT_ATTRACT]: 1,
     },
     threshold: 60,
     decay: 0.005,
@@ -307,7 +329,7 @@ const SCHEMES = {
     weights: {
       [DENDRITES.WOUNDED]:      +0.5,    // 有濒死窗口族人 → 强驱动
       [DENDRITES.ILLNESS]:      +0.4,    // 有染病族人 → 强驱动
-      [DENDRITES.HEALTH]:       -0.3,    // 自己健康越低（HEALTH 反向）→ 越需要先养伤
+      [DENDRITES.HEALTH]:       +0.3,    // 自己健康**需求度**（越大越差）→ 越需要先养伤（N1 同类翻正）
       [DENDRITES.IN_SHELTER]:   +0.2,    // 在洞内方便处理
       [DENDRITES.HOSTED]:       +0.25,   // 托管自动处理
     },

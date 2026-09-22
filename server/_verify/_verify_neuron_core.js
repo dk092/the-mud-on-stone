@@ -1,8 +1,20 @@
 'use strict';
+// —— 隔离：MUD_DATA_DIR 指向临时沙箱（必须在 require 之前设定），与真实 .data 完全隔离 ——
+const _vdFs = require('fs');
+const _vdOs = require('os');
+const _vdPath = require('path');
+const SANDBOX = _vdFs.mkdtempSync(_vdPath.join(_vdOs.tmpdir(), 'mud-verify-'));
+process.env.MUD_DATA_DIR = SANDBOX;
+process.on('exit', () => { try { _vdFs.rmSync(SANDBOX, { recursive: true, force: true }); } catch {} });
+
 // ======================================================================
 // 验证脚本：神经元核心引擎
 // ----------------------------------------------------------------------
-// 覆盖：Neuron 膜电位演化、RK4 精度、触发/冷却、确定性、归一化、篝火守卫
+// 覆盖：树突归一化、率模型膜电位演化（tanh 饱和 + 一阶精确积分）、触发/冷却、
+//       确定性、门控（gates）、强度生成端归一化、等效门槛、篝火守卫。
+// 【2026-09-22 A 方案】原 RK4 版断言已按率模型重写 —— 时间语义变了：
+//   decay 不再是"损失率"而是"时间常数(1/τ)"，短步长下 E 只走一小段，
+//   必须用 ≥ 数个 τ 的步长才能观察到饱和（旧的 10s/3s/5s 断言不再成立）。
 // ======================================================================
 
 let ok = 0, fail = 0;
@@ -14,6 +26,8 @@ function check(label, cond, detail) {
 const { Neuron, NeuronGraph, makeFireGuardNeuron } = require('../neuron/core');
 const { DENDRITES, normalize } = require('../neuron/dendrites');
 const { AXONS, pickFor } = require('../neuron/axons');
+const { SCHEMES } = require('../neuron/schemes');
+const { defaultPlayerSignals } = require('../neuron/index');
 
 console.log('\n====== 神经元核心验证 ======');
 
@@ -29,39 +43,46 @@ check('IN_SHELTER true → 100', normalize(DENDRITES.IN_SHELTER, true) === 100);
 check('IN_SHELTER false → 0', normalize(DENDRITES.IN_SHELTER, false) === 0);
 
 // ------- 2. 基本神经元 -------
-console.log('\n[2] 膜电位演化 (无输入，仅衰减)');
+console.log('\n[2] 膜电位演化 (无输入，仅回落)');
 const n1 = new Neuron({
   id: 'test1', kind: 'fire_guard',
-  weights: { [DENDRITES.WOOD_LEFT]: 0 },  // 无驱动
+  weights: { [DENDRITES.WOOD_LEFT]: 0 },  // 无驱动 ⇒ 目标电位 = 0
   threshold: 70, decay: 0.02, restPotential: 0, cooldownMs: 0,
   membrane: 50,
 });
-// 100 秒后 E ≈ 50 * exp(-0.02*100) = 50 * 0.135 ≈ 6.76
+// 目标电位 0，一阶趋近：E(t) = 0 + 50·exp(-0.02·100) = 50·0.1353 ≈ 6.76
 n1.step(100, {});
-check('100s 衰减到 ≈ 6-7', n1.membrane > 5 && n1.membrane < 9, `got ${n1.membrane.toFixed(2)}`);
+check('100s 回落到 ≈ 6-7', n1.membrane > 5 && n1.membrane < 9, `got ${n1.membrane.toFixed(2)}`);
 
-console.log('\n[3] 驱动 + 衰减');
+console.log('\n[3] 驱动 → 目标电位（率模型：tanh 饱和 + 一阶趋近）');
 const n2 = new Neuron({
-  id: 'test2', kind: 'fire_guard',
+  id: 'test2', kind: 'k',
   weights: { [DENDRITES.FATIGUE]: 0.5 },
   threshold: 70, decay: 0.01, cooldownMs: 0,
   membrane: 0,
 });
-n2.step(10, { [DENDRITES.FATIGUE]: 50 });  // 疲劳 50，权重 0.5 → 25/s 驱动
-// 平衡：E*0.01 = 0.5*50 = 25 → E=2500，但夹紧到 100
-check('10s 内 E 被拉到 ≥ 90', n2.membrane >= 90, `got ${n2.membrane.toFixed(2)}`);
+// driveScale 自动标定 = 正权和 0.5 × 35 = 17.5；信号 50 ⇒ drive 25
+// E_inf = 100·tanh(25 / 17.5) = 100·tanh(1.4286) ≈ 89.1
+check('driveScale 自动标定 = 0.5 × 35 = 17.5', Math.abs(n2.driveScale - 17.5) < 1e-9, `got ${n2.driveScale}`);
+n2.step(10, { [DENDRITES.FATIGUE]: 50 });   // 10s 只是 τ=100s 的 1/10
+check('10s 只走一小段（≈ 8.5，不再是旧式的"秒冲 100"）',
+  n2.membrane > 7 && n2.membrane < 10, `got ${n2.membrane.toFixed(2)}`);
+n2.step(5000, { [DENDRITES.FATIGUE]: 50 }); // 数个 τ ⇒ 收敛
+check('长积分收敛到 E_inf ≈ 89.1（有界饱和，而非夹断在 100）',
+  Math.abs(n2.membrane - 89.1) < 0.5, `got ${n2.membrane.toFixed(2)}`);
 
 console.log('\n[4] 触发 & 冷却');
-// 直接用 Neuron.step + checkFire 两步调用
 const n3b = new Neuron({
-  id: 'test3b', kind: 'fire_guard',
+  id: 'test3b', kind: 'k',
   weights: { [DENDRITES.FATIGUE]: 2.0 },
   threshold: 70, decay: 0.005, cooldownMs: 5000,
   membrane: 0,
 });
-n3b.step(3, { [DENDRITES.FATIGUE]: 50 });
+// driveScale = 2.0×35 = 70；信号 50 ⇒ drive 100 ⇒ E_inf = 100·tanh(100/70) ≈ 89.1
+// 越过 threshold 70 需 dt ≳ 308s
+n3b.step(400, { [DENDRITES.FATIGUE]: 50 });
 const f1 = n3b.checkFire(1_000_000);
-check('3s 触发', f1 !== null);
+check('400s 后越过 70 触发', f1 !== null, `膜电位 ${n3b.membrane.toFixed(2)}`);
 n3b.step(1, { [DENDRITES.FATIGUE]: 50 });
 const f2 = n3b.checkFire(1_000_001);
 check('冷却内不触发', f2 === null);
@@ -82,7 +103,7 @@ const g = new NeuronGraph();
 const neuronX = new Neuron({ id: 'X', kind: 'fire_guard', weights: { [DENDRITES.HUNGER]: 3.0 }, threshold: 60, decay: 0.01, cooldownMs: 0, membrane: 0 });
 g.add(neuronX);
 g.setSignal('X', DENDRITES.HUNGER, 50);
-const events = g.tick(5, 1_000_000);
+const events = g.tick(300, 1_000_000);
 check('Graph.tick 触发事件', events.length === 1 && events[0].axon !== null, events.length ? events[0].axon : '无事件');
 
 console.log('\n[7] pickFor 等级选择');
@@ -91,7 +112,7 @@ check('fire_guard strength 70 → FIRE_OUT_WARNING', pickFor('fire_guard', 70) =
 check('fire_guard strength 90 → FIRE_CRITICAL', pickFor('fire_guard', 90) === AXONS.FIRE_CRITICAL);
 
 console.log('\n[8] makeFireGuardNeuron 完整模拟');
-// 场景：玩家在篝火旁，柴堆 3 根，当前燃烧 300 秒（=8.3%剩余 → 紧张度 91.7%），疲劳 80
+// 场景：玩家在篝火旁，柴堆 3 根，当前燃烧 300 秒（剩余 8.3% → 紧张度 91.7%），极冷，疲劳 80
 const fg = makeFireGuardNeuron('fire_g_1', 'fire_x');
 const signals = {
   [DENDRITES.WOOD_LEFT]:    normalize(DENDRITES.WOOD_LEFT, 3),
@@ -111,60 +132,101 @@ console.log('  再 300s 后膜电位:', fg.membrane.toFixed(2));
 const fired = fg.checkFire(1_000_000);
 check('紧张态 → 触发', fired !== null, fired ? '' : `膜电位 ${fg.membrane.toFixed(2)}`);
 if (fired) {
-  check('触发级别合理', 
+  check('触发级别合理',
     [AXONS.FIRE_NEED_WOOD, AXONS.FIRE_OUT_WARNING, AXONS.FIRE_CRITICAL].includes(pickFor('fire_guard', fired.strength)),
     pickFor('fire_guard', fired.strength));
 }
 
-// ------- 9. 生成端：strength 上限（N3a 事实记录 + 变更哨兵）-------
+// ------- 9. 生成端：strength 按可用余量归一化 ⇒ 分档可达（A 方案修 N3a）-------
 // 【为什么要在这里断言】上面的 [7] 是拿**人造 strength**（50/70/90）直测 pickFor 映射表，
-// 恰好绕过"strength 生成端到底能不能取到这些值"。这个 bug 藏了一整版没人发现。
-// 【N3a 是什么】膜电位被夹紧在 100 ⇒ strength = min(100, 膜电位 − threshold + 10) 封顶 = 110 − threshold。
-// fire_guard 上限 45，而 axon 要求 60(警告)/85(危急) ⇒ 那两档**永久不可达**。
-// 【本段是事实记录】断言的是"当前引擎事实"。将来若把 drive 改成饱和驱动（修 N3a），
-// strength 会突破 45，本段会变红 —— 那时按新标定更新这里，这就是它的价值。
-console.log('\n[9] strength 生成端：上限 = 110 − threshold（N3a）');
+//   恰好绕过"strength 生成端到底能不能取到这些值"。这个 bug 藏了一整版没人发现。
+// 【N3a 旧况】膜电位夹紧在 100 ⇒ strength = min(100, 膜电位 − θ + 10) 封顶 = 110 − θ，
+//   fire_guard 上限 45，而 axon 要求 60(警告)/85(危急) ⇒ 那两档**永久不可达**。
+// 【A 方案】strength = (E − θ) / (100 − θ) × 100 ⇒ E→100 时 →100，分档全部可达。
+console.log('\n[9] strength 生成端：按可用余量归一化（A 方案修 N3a）');
 const fgTop = makeFireGuardNeuron('fire_g_probe', 'fire_probe');
-fgTop.step(600, {
+const topSignals = {
   [DENDRITES.WOOD_LEFT]:    0,     // 柴尽了
   [DENDRITES.BURN_URGENCY]: 100,   // 火要灭
   [DENDRITES.TEMP_GAP]:     100,   // 极冷
   [DENDRITES.FATIGUE]:      0,
-  [DENDRITES.HOSTED]:       100,   // 托管中（会有人去添柴）
-});
+  [DENDRITES.HOSTED]:       0,
+};
+// 生产里 fire_guard 每 5 分钟一步；连跑 3 步（15 分钟）让 E → E_inf ≈ 98
+for (let i = 0; i < 3; i++) fgTop.step(300, topSignals);
 const topFire = fgTop.checkFire(1_000_000);
+console.log(`  极紧张 15 分钟后膜电位: ${fgTop.membrane.toFixed(1)}`);
 check('极紧张态确实 firing', topFire !== null, `膜电位 ${fgTop.membrane.toFixed(1)}`);
-check('膜电位被夹在 100（decay 极小的直接后果）', fgTop.membrane === 100, `got ${fgTop.membrane}`);
-check('fire_guard strength 上限 = 110 − 65 = 45',
-  !!topFire && topFire.strength === 45, topFire ? `got ${topFire.strength}` : '未触发');
+check('strength 突破旧的 110 − θ = 45 上限（归一化生效）',
+  !!topFire && topFire.strength > 45, topFire ? `got ${topFire.strength.toFixed(1)}` : '未触发');
 check('⇒ 最轻档 FIRE_NEED_WOOD 可达',
-  pickFor('fire_guard', topFire.strength) === AXONS.FIRE_NEED_WOOD);
-check('⇒ 警告档 FIRE_OUT_WARNING（需 60）不可达（N3a 已知缺陷）',
-  pickFor('fire_guard', topFire.strength) !== AXONS.FIRE_OUT_WARNING);
-check('⇒ 危急档 FIRE_CRITICAL（需 85）不可达（N3a 已知缺陷）',
-  pickFor('fire_guard', topFire.strength) !== AXONS.FIRE_CRITICAL);
+  !!topFire && pickFor('fire_guard', topFire.strength) !== null);
+check('⇒ 警告档 FIRE_OUT_WARNING（需 60）可达',
+  !!topFire && topFire.strength >= 60, topFire ? `st=${topFire.strength.toFixed(1)}` : '未触发');
+check('⇒ 危急档 FIRE_CRITICAL（需 85）可达（旧 N3a 下不可达）',
+  !!topFire && pickFor('fire_guard', topFire.strength) === AXONS.FIRE_CRITICAL,
+  topFire ? `pickFor(${topFire.strength.toFixed(1)}) = ${pickFor('fire_guard', topFire.strength)}` : '未触发');
 
-// ------- 10. 生成端：等效驱动阈 = threshold × decay（N3a）-------
-// 膜电位稳态 = drive / decay。阈值只要求稳态越过它 ⇒ 真正的门槛落在 **drive** 上：
-//   firing ⟺ drive ≥ threshold × decay（drive = Σ w_i × 信号_i，信号是 0~100 标度）
-// fire_guard：65 × 0.005 = 0.325 —— 满标度的 0.33%，几乎等于"有驱动就触发"。
-// ⇒ 这才是"除唯一主驱动外不能配第二个正权重"那条纪律的算术来源。
-console.log('\n[10] 生成端：等效驱动阈 = threshold × decay（N3a）');
-check('fire_guard 等效驱动阈 = 65 × 0.005 = 0.325', Math.abs(65 * 0.005 - 0.325) < 1e-9);
-const thrLow = new Neuron({
-  id: 'thr_low', kind: 'k', weights: { X: 1.0 },
+// ------- 10. 生成端：等效门槛 = atanh(θ/100) × driveScale（A 方案）-------
+// 率模型下 E 有界于 (−100,100)，firing 需 E 持续 ≥ θ ⇒ 真正的门槛落在 **drive** 上：
+//   firing ⟺ drive ≥ atanh(θ/100) × driveScale
+// fire_guard：atanh(0.65) × 33.25 = 25.8（旧 RK4 式下是 θ×decay = 0.325，几乎"有驱动就触发"）。
+console.log('\n[10] 生成端：等效门槛 = atanh(θ/100) × driveScale（A 方案）');
+const need = Math.atanh(65 / 100) * 33.25;
+check('fire_guard 等效门槛 ≈ 25.8', Math.abs(need - 25.8) < 0.3, `got ${need.toFixed(2)}`);
+const mkK = () => new Neuron({
+  id: 'k', kind: 'k', weights: { X: 1.0 }, driveScale: 33.25,
   threshold: 65, decay: 0.005, cooldownMs: 0, membrane: 0,
 });
-for (let i = 0; i < 200; i++) thrLow.step(60, { X: 0.30 });   // drive 0.30 < 0.325
-check('drive 0.30（低于门槛）跑 200 分钟仍不 firing',
-  thrLow.checkFire(1_000_000) === null, `膜电位 ${thrLow.membrane.toFixed(2)}`);
-const thrHigh = new Neuron({
-  id: 'thr_high', kind: 'k', weights: { X: 1.0 },
+const thrLow = mkK();
+for (let i = 0; i < 200; i++) thrLow.step(60, { X: 24 });   // drive 24 < 25.8
+check(`drive 24（低于门槛 ${need.toFixed(1)}）跑 200 分钟仍不 firing`,
+  thrLow.checkFire(1_000_000) === null, `E=${thrLow.membrane.toFixed(2)}`);
+const thrHigh = mkK();
+for (let i = 0; i < 200; i++) thrHigh.step(60, { X: 28 });  // drive 28 > 25.8
+check(`drive 28（高于门槛 ${need.toFixed(1)}）会 firing`,
+  thrHigh.checkFire(1_000_000) !== null, `E=${thrHigh.membrane.toFixed(2)}`);
+
+// ------- 11. 门控（gates）：前提不成立 ⇒ 不可能 firing -------
+// 【为什么】线性 drive 会把"许可"（托管中/附近有兽群/洞口有肉）当成"需求"，
+//   ⇒ "一个不渴的被托管者"也会去喝水（A 方案标定实测 E74）。
+//   gates 把前提条件从 drive 里拆出来：任一门未开 ⇒ 目标电位回静息。
+console.log('\n[11] 门控（gates）');
+const mkGate = () => new Neuron({
+  id: 'gate', kind: 'k',
+  weights: { [DENDRITES.HERD_NEARBY]: +0.5, [DENDRITES.HOSTED]: +0.2 },
+  gates: { [DENDRITES.HERD_NEARBY]: 1 },
   threshold: 65, decay: 0.005, cooldownMs: 0, membrane: 0,
 });
-for (let i = 0; i < 200; i++) thrHigh.step(60, { X: 0.40 });   // drive 0.40 > 0.325
-check('drive 0.40（高于门槛）会 firing',
-  thrHigh.checkFire(1_000_000) !== null, `膜电位 ${thrHigh.membrane.toFixed(2)}`);
+const gateClosed = mkGate();
+gateClosed.step(3000, { [DENDRITES.HERD_NEARBY]: 0, [DENDRITES.HOSTED]: 100 });
+check('门控输入 0 < 门限 ⇒ 目标电位归静息、不触发',
+  gateClosed.checkFire(1_000_000) === null && gateClosed.membrane < 1, `E=${gateClosed.membrane.toFixed(2)}`);
+const gateOpen = mkGate();
+gateOpen.step(3000, { [DENDRITES.HERD_NEARBY]: 100, [DENDRITES.HOSTED]: 100 });
+check('门控开启 + 主驱动满 ⇒ 触发',
+  gateOpen.checkFire(1_000_000) !== null, `E=${gateOpen.membrane.toFixed(2)}`);
+check('schemes.water_seeker 配了 THIRST 门控（不渴不找水）',
+  !!SCHEMES.water_seeker.gates && SCHEMES.water_seeker.gates[DENDRITES.THIRST] >= 1);
+check('schemes.trap_setter 配了 HERD_NEARBY 门控（没兽群不设陷阱）',
+  !!SCHEMES.trap_setter.gates && SCHEMES.trap_setter.gates[DENDRITES.HERD_NEARBY] >= 1);
+check('schemes.meat_process 配了 MEAT_ATTRACT 门控（无肉不加工）',
+  !!SCHEMES.meat_process.gates && SCHEMES.meat_process.gates[DENDRITES.MEAT_ATTRACT] >= 1);
+
+// ------- 12. N1 同类翻正：SLEEP / HEALTH 输出"需求度" -------
+// 【为什么】负权只能抑制、不能驱动 ⇒ "睡得少 / 健康差"本身推不动。
+//   翻正为 100 − 满足度，配正权（与 HUNGER/THIRST 同一修法）。
+console.log('\n[12] N1 同类翻正：SLEEP / HEALTH 需求度');
+check('normalize(SLEEP, 100) → 0（睡饱了没需求）', normalize(DENDRITES.SLEEP, 100) === 0);
+check('normalize(SLEEP, 20) → 80（缺觉）', normalize(DENDRITES.SLEEP, 20) === 80);
+check('normalize(HEALTH, 100) → 0（健康没需求）', normalize(DENDRITES.HEALTH, 100) === 0);
+check('normalize(HEALTH, 20) → 80（健康差需求高）', normalize(DENDRITES.HEALTH, 20) === 80);
+check('schemes.player_sleep.SLEEP 权重为正（否则只抑制不驱动）',
+  SCHEMES.player_sleep.weights[DENDRITES.SLEEP] > 0);
+check('schemes.player_health.HEALTH 权重为正',
+  SCHEMES.player_health.weights[DENDRITES.HEALTH] > 0);
+check('defaultPlayerSignals 会喂 HEALTH（此前漏发 ⇒ 死权重）',
+  DENDRITES.HEALTH in defaultPlayerSignals({}, {}));
 
 console.log(`\n====== 结果: ${ok} 通过, ${fail} 失败 ${fail === 0 ? '🎉 ALL OK' : ''} ======\n`);
 process.exitCode = fail > 0 ? 1 : 0;

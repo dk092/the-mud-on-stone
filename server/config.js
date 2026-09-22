@@ -318,6 +318,19 @@ const config = {
     maxDrops: 40,              // 未发芽的籽上限
     // 叙事可见半径（px）：站这么近才"看得见有芽"
     noticeRadiusPx: 120
+  },
+
+  // ============ 神经中间件 · 引擎结构参数（2026-09-22 · A 方案率模型）============
+  // 这些数值决定"什么时候该 firing"，属平衡量 ⇒ 按 AGENTS.md §1 放 config，运营改一行即可调。
+  neuron: {
+    // 【率模型】E_inf = 100 × tanh(drive / driveScale)，其中 drive = Σ 权重 × 信号（信号已归一化到 [0,100]）
+    //   driveScale 是"饱和点"：drive = driveScale 时目标膜电位 ≈ 76（tanh(1) ≈ 0.762）。
+    // 【自动标定】schemes 未显式给 driveScale 时，取「正权重之和 × driveScaleFactor」：
+    //   含义 = **所有正项同时满标度（各 100）时 drive = 100·Σw⁺ ≈ 2.9 × driveScale ⇒ E_inf ≈ 99，
+    //   最高分档可达**；而"只有一项非零、且该信号只到中低档"时 drive 远够不到阈值 ⇒ 不 firing。
+    //   ⇒ 这从机制上治好了"任何单个非零正权重都能触发"（N3a 主体），不再依赖人肉审查权重。
+    // 【调法】想更敏感就调小（更易触发），想更迟钝就调大。
+    driveScaleFactor: 35
   }
 };
 
