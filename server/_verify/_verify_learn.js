@@ -7,17 +7,18 @@ const SANDBOX = _vdFs.mkdtempSync(_vdPath.join(_vdOs.tmpdir(), 'mud-verify-'));
 process.env.MUD_DATA_DIR = SANDBOX;
 process.on('exit', () => { try { _vdFs.rmSync(SANDBOX, { recursive: true, force: true }); } catch {} });
 
-// _verify_learn.js —— 学习系统 S1（状态机 + 面对面传授）独立验证
+// _verify_learn.js —— 学习系统 S1（状态机 + 面对面传授）+ S2（三类中断）独立验证
 // ----------------------------------------------------------------------
-// 设计稿：docs/01-核心系统/技能习得与一对多教学-2026-09-22.md（S1）
+// 设计稿：docs/01-核心系统/技能习得与一对多教学-2026-09-22.md（S1 / S2）
 // 这套脚本断言的是**命门关系**，不是"函数没报错"：
 //   ① 状态机：madeCount 0/1/2+ ⇒ 未会/会了/熟练；**单调递增、不遗忘**；落盘可回读
 //   ② §3.6 传递层：**异地 / 离线 / 已比你熟**的学习者一律被拒（= 防隔屏转手）
 //   ③ §4.1 **观摩不涨到"会了"**（只记"看过"，不记"做成"）
 //   ④ §4.2 **各自独立**：试做委托真工序引擎；**完工才**记一次"亲手做成"
-//   ⑤ §4.2 **一对一的收益 > 一对多人均**（一对一乘子 = ×1；人越多越易崩）
-//   ⑥ 源码/接口层：**不存在任何"设置 / 授予状态"的对外入口**；markMade 只在完工处收口
-//   ⑦ 铁律 1：全部回话**无阿拉伯数字、无裸"份"**
+//   ⑤ §1.7 **同场人数不影响成败**（无人数上限、无收益衰减；一对一与多人场乘子逐位一致）
+//   ⑥ §4.2 第 5 条「中断」（S2）：施教者**累垮 / 兽群突袭 / 火灭**都会让这一场散掉
+//   ⑦ 源码/接口层：**不存在任何"设置 / 授予状态"的对外入口**；markMade 只在完工处收口
+//   ⑧ 铁律 1：全部回话**无阿拉伯数字、无裸"份"**
 //
 // 【踩过的坑（写给后来者）】把 Math.random 钉成常量再 `enterWorld` ⇒ `generatePlayerId()` 对每个
 //   新角色返回**同一个 id** ⇒ `state.players.set(id, …)` 互相覆盖，所有"造出来的人"其实是同一个对象。
@@ -349,7 +350,121 @@ console.log('=== 8. 【用户定案】不设人数上限、也不做收益衰减
 }
 
 // ======================================================================
-console.log('=== 9. 源码 / 接口层：不存在任何"设置 / 授予状态"的对外入口 ===');
+console.log('=== 9. S2 三类中断：施教者累垮 / 兽群突袭 / 火灭（§4.2 第 5 条）===');
+{
+  const SMOKE = require('../smoke');
+  const FBREAK = CONFIG.config.learn.teacherFatigueBreak;
+
+  // —— 9a 施教者累垮：当场散场，理由说的是"撑不住" —— //
+  {
+    const T = at(), L = at();
+    learn.markMade(T, 'stone_axe', FAKE);
+    world.command(T.id, `教 石斧 给 ${L.name}`);
+    world.command(L.id, '观摩');
+    ok('（前置）开场正常：两边会话都在', !!T.teaching && !!L.learning);
+    T.life.fatigue = FBREAK;                       // 施教者撑不住了
+    const r = world.command(L.id, '试做 石斧');
+    ok('施教者累垮 ⇒ 试做被拒', !!(r && r.ok === false), r && r.error);
+    ok('理由是"撑不住"，不是"走开了"（措辞分得清）', !!(r && /撑不住/.test(r.error || '')), r && r.error);
+    ok('这一场已经散掉（两边都清场）', T.teaching === null && L.learning === null);
+    noDigitsNoPortions('累垮回话无数字、无裸份', r);
+  }
+
+  // —— 9b 累垮的人开不了新场（同一条线的"开场版"）—— //
+  {
+    const T = at(), L = at();
+    learn.markMade(T, 'stone_axe', FAKE);
+    T.life.fatigue = FBREAK;
+    const r = world.command(T.id, `教 石斧 给 ${L.name}`);
+    ok('累垮的施教者开不了新场', !!(r && r.ok === false && /歇口气/.test(r.error || '')), r && r.error);
+    ok('被拒时不落会话（两边都是空的）', T.teaching === null && L.learning === null);
+  }
+
+  // —— 9c 兽群突袭：洞口响动 / 夜遇洞狼；**资源发现不算** —— //
+  {
+    for (const [label, pc] of [['洞口响动', { type: 'raid', shelterId: 'sh_x' }], ['夜遇洞狼', { type: 'wolf' }]]) {
+      const T = at(), L = at();
+      learn.markMade(T, 'stone_axe', FAKE);
+      world.command(T.id, `教 石斧 给 ${L.name}`);
+      world.command(L.id, '观摩');
+      T.pendingConfirm = { ...pc };
+      const r = world.command(L.id, '试做 石斧');
+      ok(`兽群突袭 · ${label} ⇒ 这一场散了`, !!(r && r.ok === false && /响动|人心/.test(r.error || '')), r && r.error);
+      ok(`兽群突袭 · ${label} ⇒ 两边清场`, T.teaching === null && L.learning === null);
+    }
+    // 反面：pendingConfirm 也可能是"路上看见一丛浆果"——那不算突袭
+    const T = at(), L = at();
+    learn.markMade(T, 'stone_axe', FAKE);
+    world.command(T.id, `教 石斧 给 ${L.name}`);
+    world.command(L.id, '观摩');
+    T.pendingConfirm = { resourceId: 'res_x' };
+    ok('（反面）资源发现不算突袭：断因仍为空', learn.breakReason(T, L) === null);
+    const r0 = world.command(L.id, '试做 石斧');
+    ok('（反面）资源发现时试做照常开工', !!(r0 && r0.ok === true) && !!L.craft, r0 && r0.error);
+  }
+
+  // —— 9d 火灭：**只对"开场时就在火塘边"的场子生效** —— //
+  {
+    const T = at(), L = at();
+    learn.markMade(T, 'stone_axe', FAKE);
+    const fire = SMOKE.ignite(T, FAKE);            // 施教者脚下生一堆火
+    const r0 = world.command(T.id, `教 石斧 给 ${L.name}`);
+    ok('火塘边开场：teaching 记下 fireAtStart=true',
+      !!(r0 && r0.ok === true) && !!T.teaching && T.teaching.fireAtStart === true, r0 && r0.error);
+    world.command(L.id, '观摩');
+    fire.burnLeftSec = 0; fire.wood = 0;           // 火灭了
+    const r = world.command(L.id, '试做 石斧');
+    ok('火灭 ⇒ 试做被拒', !!(r && r.ok === false && /火塘灭了/.test(r.error || '')), r && r.error);
+    ok('火灭 ⇒ 两边清场', T.teaching === null && L.learning === null);
+
+    // 反面：本就没火的露天场子，**不受**火灭影响（§1.7：不给玩家加无谓干扰）
+    const T2 = at(1200, 1200), L2 = at(1200, 1200);
+    learn.markMade(T2, 'stone_axe', FAKE);
+    const r2 = world.command(T2.id, `教 石斧 给 ${L2.name}`);
+    ok('（反面）露天开场：fireAtStart=false',
+      !!(r2 && r2.ok === true) && !!T2.teaching && T2.teaching.fireAtStart === false, r2 && r2.error);
+    ok('（反面）露天场子断因恒为空（火不火与它无关）', learn.breakReason(T2, L2) === null);
+  }
+
+  // —— 9e 主动扫描：tickSessions 不等玩家再敲指令，当场解散并捎话 —— //
+  {
+    const T = at(), L = at();
+    learn.markMade(T, 'stone_axe', FAKE);
+    world.command(T.id, `教 石斧 给 ${L.name}`);
+    T.life.fatigue = FBREAK;
+    const evs = [];
+    learn.tickSessions(evs);
+    ok('tickSessions 当场解散（不等下一次指令）', T.teaching === null && L.learning === null);
+    const toL = evs.find(e => e.type === 'learn' && e.player === L);
+    const toT = evs.find(e => e.type === 'learn' && e.player === T);
+    ok('给学习者捎了话（scout 面板形状：title + lines）',
+      !!toL && !!toL.title && Array.isArray(toL.lines) && toL.lines.length > 0);
+    ok('给施教者捎了话（整场散尽时，别还当自己在教）', !!toT);
+    const text = evs.map(e => [e.title, ...((e.lines) || [])].join(' ')).join(' ');
+    ok('捎的话里没有阿拉伯数字（铁律 1）', !/[0-9]/.test(text), text.slice(0, 120));
+    const evs2 = [];
+    learn.tickSessions(evs2);
+    ok('再扫一遍不重复捎话（幂等）', evs2.length === 0, 'events=' + evs2.length);
+  }
+
+  // —— 9f 未完成的"试做"作废；**已得状态保留** —— //
+  {
+    const T = at(), L = at();
+    learn.markMade(T, 'stone_axe', FAKE);
+    world.command(T.id, `教 石斧 给 ${L.name}`);
+    world.command(L.id, '观摩');
+    const r = world.command(L.id, '试做 石斧');
+    ok('（前置）试做已开工', !!(r && r.ok === true) && !!L.craft, r && r.error);
+    const madeBefore = learn.madeCountOf(L, 'stone_axe');
+    T.pendingConfirm = { type: 'wolf' };           // 狼来了
+    learn.tickSessions([]);
+    ok('未完成的试做作废（手上那件没了）', L.craft === null);
+    ok('已得状态保留（madeCount 不变）', learn.madeCountOf(L, 'stone_axe') === madeBefore);
+  }
+}
+
+// ======================================================================
+console.log('=== 10. 源码 / 接口层：不存在任何"设置 / 授予状态"的对外入口 ===');
 {
   const serverDir = _vdPath.join(__dirname, '..');
   const exported = Object.keys(learn);

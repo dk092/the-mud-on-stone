@@ -3222,6 +3222,8 @@ function taskView(t) {
 function tickTasks() {
   const now = Date.now();
   const events = [];
+  // S2 学习中断（§4.2 第 5 条）：前提不成立（人走开 / 施教者累垮 / 兽群突袭 / 火灭）的会话当场解散并捎话
+  learn.tickSessions(events);
   for (const player of state.players.values()) {
     // 打制石器托管推进（与移动任务独立，离线也由 tick 走完）
     if (player.craft) advanceCraft(player, now, events);

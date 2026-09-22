@@ -332,6 +332,10 @@ setInterval(() => {
       sock.emit('world:scout', { title: e.title, lines: e.lines });
       world.appendLog(e.player.id, 'online', (e.title || '') + ' ' + (e.lines || []).join(' / '));
       if (e.report) sock.emit('world:report', { ...e.report, life: e.life, marks: e.marks });
+    } else if (e.type === 'learn') {
+      // 学习中断（S2）：这一场散了（人走开 / 施教者累垮 / 兽群突袭 / 火灭）
+      sock.emit('world:scout', { title: e.title, lines: e.lines });
+      world.appendLog(e.player.id, 'online', (e.title || '') + ' ' + (e.lines || []).join(' / '));
     }
   }
   // 离线角色托管推进（归洞/补给/休息，1:1 真实时间）

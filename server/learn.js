@@ -13,6 +13,8 @@
 //   ③ §4.2「教学 = 面对面」——施教者须**已会** + **同坐标** + **同时在线**；
 //      观摩后**各自独立**试做、互不影响。异地 / 离线 / 已比你熟的，一律**不能**被收为学习者
 //      （这三条拒绝分支就是"防隔屏转手"的落点）。
+//   ④ §4.2 第 5 条「中断」（S2）——施教者**累垮** / **兽群突袭** / **火灭** 都会让这一场散掉；
+//      同一条线还管着"开场"（累垮了的教不了）。见 §六之二。
 //
 // 【不做什么】① 不接神经元（§3.8：学什么是玩家意向，不是角色的内在冲动）；
 //   ② 不做记录物、不做"工序文本"这类可直接复制能力的载体（§4.7）；
@@ -24,6 +26,7 @@
 
 const CONFIG = require('./config');
 const explore = require('./explore');
+const smoke = require('./smoke');   // 火塘状态 —— "围火学艺，火灭即散"的判据来源（叶子依赖，不成环）
 
 // —— 延迟取 world，避免与 world.js 的顶层 require 形成循环依赖（world 顶层 require 本模块）——
 let _world = null;
@@ -199,6 +202,116 @@ function sessionAlive(teacher, learner) {
   return sameSpot(teacher, learner);
 }
 
+// ============ 六之二、会话中断（S2 · §4.2 第 5 条）============
+// 设计稿 §4.2：施教者离开 / `停止教学` / 施教者**疲劳到阈值** / **兽群突袭** / 添柴类教学中**火灭**。
+// 【形状】一律做成**前提检查**（纯函数、无副作用）：前提不成立 ⇒ 会话**不可能**继续。
+//   "同坐标 + 同时在线"本来就是这个形状（见 sessionAlive），S2 只是把另外三条补进来。
+// 【为什么还要 tickSessions】纯粹为了**当场告知**——否则玩家得等下一次敲指令才知道这场散了。
+//   即使不调它，语义也不变（每条指令都会重校验）⇒ 它**不是**状态的来源，只是"提前打扫 + 捎个话"。
+// 【口径】断因只用于**选文案**；玩家文案里**不出现数字、不出现"疲劳值/阈值"**（铁律 1）。
+
+/** 正被野兽盯上？（洞口响动 raid / 夜遇洞狼 wolf）。**资源发现类的 pendingConfirm 不算** */
+function alerted(p) {
+  const c = p && p.pendingConfirm;
+  return !!(c && (c.type === 'raid' || c.type === 'wolf'));
+}
+
+/** 脚下近处有没有**点着的**火塘（"就在火塘边"） */
+function fireAtSpot(x, y) {
+  const r = cfgL().fireNearPx != null ? cfgL().fireNearPx : 40;
+  try { return !!smoke.litFireNear(x, y, r); } catch { return false; }
+}
+
+/**
+ * 会话是否被 S2 三类中断（**纯检查**，不改任何东西）。返回 null = 仍然成立。
+ *   ① fatigue —— 施教者累垮了（教是体力活，撑不住就得停）
+ *   ② raid    —— 兽群突袭（洞口响动 / 夜遇洞狼）：人心一乱，教不下去
+ *   ③ fire    —— **开场时就围着火塘**的，火灭了就散场（本就没火的场子不受影响，§1.7）
+ */
+function breakReason(teacher, learner) {
+  if (!teacher || !learner) return 'gone';
+  const fMax = cfgL().teacherFatigueBreak != null ? cfgL().teacherFatigueBreak : 85;
+  if (teacher.life && (teacher.life.fatigue | 0) >= fMax) return 'fatigue';
+  if (alerted(teacher) || alerted(learner)) return 'raid';
+  const t = teacher.teaching;
+  if (t && t.fireAtStart && !fireAtSpot(teacher.x, teacher.y)) return 'fire';
+  return null;
+}
+
+/** 断因 → 学习者收到的一句交代（只说处境与身体，不出现数字） */
+const BREAK_LEARNER = {
+  gone:    '教你的人已经走开了，这一场散了。',
+  fatigue: '教你的那位撑不住了，扶着膝盖直喘——这一场只好先散。',
+  raid:    '外头忽然起了响动，人心一乱，这一场教不下去了。',
+  fire:    '火塘灭了，烟气一断，这一场也就散了。'
+};
+/** 断因 → 施教者收到的一句交代 */
+const BREAK_TEACHER = {
+  gone:    '跟你学的人已经走开了，这一场少了一个。',
+  fatigue: '你撑不住了，扶着膝盖直喘——这一场只好先散。',
+  raid:    '外头忽然起了响动，人心一乱，这一场教不下去了。',
+  fire:    '火塘灭了，烟气一断，这一场也就散了。'
+};
+
+/**
+ * 拆掉一场里的一对（施教者 ↔ 这一个学习者）。
+ * - 学习者退出这一场；**正在进行的"试做"作废**（设计稿：已得状态保留、未完成作废）
+ * - 名单空了 ⇒ 整场收掉
+ * ⚠️ 只清 `craft.taughtBy` 标记的那一件 = "这次教学下开的那件"，别的活计不动。
+ */
+function dissolveOne(teacher, learner, reason) {
+  const t = teacher && teacher.teaching;
+  if (t && Array.isArray(t.learnerIds)) {
+    const gone = learner ? learner.id : null;
+    // 顺带清掉"已经不在世上"的陈旧 id —— 否则每轮 tick 都会重复处理同一个死 id
+    t.learnerIds = t.learnerIds.filter(x => x !== gone && W().state.players.has(x));
+    if (!t.learnerIds.length) teacher.teaching = null;
+    save(teacher);
+  }
+  if (!learner) return reason;
+  learner.learning = null;
+  if (learner.craft && learner.craft.taughtBy) learner.craft = null;
+  save(learner);
+  return reason;
+}
+
+/**
+ * （每 5 秒由 `world.tickTasks` 调用）扫一遍活跃会话，被中断的**当场解散并捎个话**。
+ * 只通知**学习者**：施教者就在原地（人走没走他看得见，会话也挂在他手上），不必重复打扰。
+ * @param {Array} events world.tickTasks 的事件数组（形状 {player, type, title, lines}）
+ */
+function tickSessions(events) {
+  const w = W();
+  for (const teacher of w.state.players.values()) {
+    const t = teacher.teaching;
+    if (!t || !Array.isArray(t.learnerIds) || !t.learnerIds.length) continue;
+    for (const lid of [...t.learnerIds]) {
+      const learner = w.state.players.get(lid);
+      let why;
+      if (!learner) why = 'gone';
+      else if (!sessionAlive(teacher, learner)) why = 'gone';   // 走开 / 离线 / 对不上号
+      else why = breakReason(teacher, learner);                 // S2 三类
+      if (!why) continue;
+      dissolveOne(teacher, learner, why);
+      if (learner && learner.socket) {
+        events.push({
+          player: learner, type: 'learn',
+          title: '【这一场散了】',
+          lines: [BREAK_LEARNER[why] || BREAK_LEARNER.gone]
+        });
+      }
+      // 整场散尽 ⇒ 也给施教者捎一句（他手上没场子了，别还当自己在教）
+      if (!teacher.teaching && teacher.socket) {
+        events.push({
+          player: teacher, type: 'learn',
+          title: '【这一场散了】',
+          lines: [BREAK_TEACHER[why] || BREAK_TEACHER.gone]
+        });
+      }
+    }
+  }
+}
+
 /**
  * `教 <工序> 给 <角色>[,<角色>…]` —— 施教者发起的唯一入口。
  * 前置（任一不满足即拒，理由叙事化）：施教者已会 / 人到场 / 示范物资齐 / 学习者同坐标同时在线且未比你熟。
@@ -218,6 +331,9 @@ function teach(teacherId, craftRaw, namesRaw) {
 
   // 施教者资格：必须亲手做成过（§4.1 门槛）
   if (!knows(teacher, craftKey)) return reject(`你自己还没亲手做成过${cfg.label}，教不了别人。`);
+  // S2：累垮了就教不动（与"教到一半累垮"是同一条线，只是发生在开场）
+  const fMax = cfgL().teacherFatigueBreak != null ? cfgL().teacherFatigueBreak : 85;
+  if (teacher.life && (teacher.life.fatigue | 0) >= fMax) return reject('你自己都累得手发抖了，先歇口气再教。');
   if (teacher.teaching) return reject('你手上还教着一场，先「停止教学」再开新场。');
 
   // 示范物资齐：现场就得有什么（§4.2 / §4.7）——这也是"必须到场"的物理理由
@@ -250,7 +366,11 @@ function teach(teacherId, craftRaw, namesRaw) {
   }
 
   const now = Date.now();
-  teacher.teaching = { craftKey, learnerIds: learners.map(l => l.id), startedAt: now };
+  // fireAtStart：开场时近处有没有明火 —— 有 ⇒ 此后**火灭即散场**（S2 三类中断之三）
+  teacher.teaching = {
+    craftKey, learnerIds: learners.map(l => l.id), startedAt: now,
+    fireAtStart: fireAtSpot(teacher.x, teacher.y)
+  };
   for (const lp of learners) lp.learning = { teacherId: teacher.id, craftKey, observed: false, startedAt: now };
   save(teacher); learners.forEach(save);
 
@@ -273,6 +393,9 @@ function observe(learnerId) {
     learner.learning = null; save(learner);
     return reject('教你的人已经走开了，这一场散了。');
   }
+  // S2 三类中断：施教者累垮 / 兽群突袭 / 火灭 —— 前提没了，这一场就散了
+  const whyObs = breakReason(teacher, learner);
+  if (whyObs) { dissolveOne(teacher, learner, whyObs); return reject(BREAK_LEARNER[whyObs] || BREAK_LEARNER.gone); }
   if (l.observed) return reject('你已经看过了——别光看，自己动手才作数。');
   const cfg = (w.CRAFTS || {})[l.craftKey];
   l.observed = true;
@@ -299,6 +422,9 @@ function tryDo(learnerId, craftRaw) {
     learner.learning = null; save(learner);
     return reject('教你的人已经走开了，这一场散了。');
   }
+  // S2 三类中断：施教者累垮 / 兽群突袭 / 火灭 —— 前提没了，这一场就散了
+  const whyTry = breakReason(teacher, learner);
+  if (whyTry) { dissolveOne(teacher, learner, whyTry); return reject(BREAK_LEARNER[whyTry] || BREAK_LEARNER.gone); }
   if (!l.observed) return reject('先站在旁边看一遍，再自己动手——敲「观摩」。');
   const craftKey = resolveCraft(craftRaw);
   if (!craftKey) return reject(`没听说过「${String(craftRaw).trim()}」这样活计。`);
@@ -393,6 +519,8 @@ module.exports = {
   resolveCraft, shortName,
   // 教学（唯一入口）
   teach, observe, tryDo, stopTeaching, onLeave,
+  // S2 会话中断（§4.2 第 5 条）：纯检查 + 提前打扫
+  breakReason, tickSessions, dissolveOne, alerted, fireAtSpot, BREAK_LEARNER, BREAK_TEACHER,
   // 供验证用的纯检查
   sessionAlive, demoReady
 };
