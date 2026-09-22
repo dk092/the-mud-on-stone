@@ -1099,35 +1099,14 @@ function generateBriefing(life, { offlineMs = 0, isNewMember = false, name = '�
     ? `离线 ${duration}，${changes.join('；')}。`
     : `离线 ${duration}，族人状态无明显变化。`;
 
-  // ===== 高级托管：肉食储备解锁的额外事件 =====
-  // （仅当 advanced=true 且 offlineMs ≥ 2h 才出现——离线太短没意义）
+  // ===== 高级托管（肉食储备解锁的"更详细简报"，但**不再虚构事件**）=====
+  // 【为什么删掉 ADVANCED_EVENTS】v0.7.12（S6）——之前的 7 类"高级托管事件"（远足侦查 / 陷阱翻新 /
+  //   兽迹复盘 / 工艺接续 / 战利品整理）**只往 timeline 里插叙事行、没有任何状态改动**，属于"说了没做"。
+  //   按 §4.9 末尾登记的决议：要么实装要么删掉。S5 已经让 repair:trap / haul:stone_ball /
+  //   butcher:allocate 成为**玩家在线离合项**，caretaker 不会去做它们（也不能做——那是玩家在线托管的）；
+  //   远足侦查/兽迹复盘/战利品整理没有对应模块。**所以删掉虚构事件，只保留 hostingLevel 三档的标题区分**——
+  //   timeline 里的事件全来自离线期间的真实 lifeLog（caretaker 的 seek/饮水/采食/累垮/兽袭）。
   const hostingLevel = advanced ? 'premium' : (offlineMs >= 3600000 ? 'basic' : 'minimal');
-  if (advanced && offlineMs >= 7200000) {
-    // 随机选 2~3 个高级托管事件插入 timeline
-    const ADVANCED_EVENTS = [
-      { type: 'explore', text: '系统远足侦查：发现西侧河谷新水源一处，标记入私人地图。' },
-      { type: 'explore', text: '系统远足侦查：突破近点果林范围，记录南侧灌木丛两大片资源富集区。' },
-      { type: 'trap',    text: '系统陷阱翻新：原有落石机关全部修缮加固，清除草木遮挡、土层松动。' },
-      { type: 'trap',    text: '系统陷阱翻新：老旧陷坑重新修整坑壁、夯实土层、插桩伪装——状态回满。' },
-      { type: 'hunt',    text: '系统兽迹复盘：按昼夜时段刷新小型兽类出没规律，标记往后几日的狩猎窗口期。' },
-      { type: 'craft',   text: '系统工艺接续：空闲时段持续推进石器精加工 / 兽皮鞣制，无疲劳透支。' },
-      { type: 'gear',    text: '系统战利品整理：历史捕猎兽皮清理残肉杂质，兽脂 / 兽筋分类独立收纳，物料归置得整整齐齐。' }
-    ];
-    // 随机抽 2 个不重复
-    const picks = [];
-    const pool = ADVANCED_EVENTS.slice();
-    for (let i = 0; i < 2 && pool.length; i++) {
-      const idx = Math.floor(Math.random() * pool.length);
-      picks.push(pool.splice(idx, 1)[0]);
-    }
-    for (const ev of picks) {
-      timeline.splice(timeline.length - 1, 0, {
-        time: formatTime(now - Math.random() * offlineMs), // 随机撒在离线期间
-        type: ev.type, text: `【高级托管·肉食增益】${ev.text}`
-      });
-    }
-    changes.push('系统执行了远足侦查、陷阱翻新、战利品整理等进阶托管');
-  }
 
   return {
     status: 'ready',
@@ -1136,9 +1115,7 @@ function generateBriefing(life, { offlineMs = 0, isNewMember = false, name = '�
     title: `「${name}」的生存日志 · ${hostingLevel === 'premium' ? '高级托管简报' : hostingLevel === 'basic' ? '回归简报' : '简短回归'}`,
     offlineDuration: duration,
     timeline,
-    summary: hostingLevel === 'premium'
-      ? `${summary} 本次为肉食增益高级托管，额外执行了远足侦查 / 陷阱翻新 / 战利品整理等进阶任务。`
-      : summary,
+    summary,   // ← 不再往 summary 里塞"额外执行了 xxx 进阶任务"（诚实：真发生啥就说啥）
     suggestion
   };
 }

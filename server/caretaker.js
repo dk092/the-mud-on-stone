@@ -24,6 +24,11 @@ let CAVE_AREA = { x: 1100, y: 1240, width: 130, height: 150 };
 // 真实步速：4km/h = 1.111 m/s ÷ 5(px/m) ≈ 0.222 px/s
 const PX_PER_SEC = explore.WALK_SPEED_MPS / explore.PX_PER_METER;
 
+// §4.9 兜底生存能力边界："没有远足能力（没有肉干）则可能会饿死"
+const MAX_SEEK_NO_RATIONS_PX = 300;   // 没肉干只敢去 ≤150m（≈5min 单程）——近旁
+const MAX_SEEK_WITH_RATIONS_PX = 600; // 有肉干敢去 ≤300m（≈10min 单程）——远足
+const MEAT_KIND_RATIONS = new Set(['dried_meat', 'half_dried']);   // 能当远足口粮的（鲜肉不耐放，不算）
+
 // 补给触发阈值（预留足够往返余量）与吃到饱的停止线
 const THIRST_TRIGGER = 35;
 const HUNGER_TRIGGER = 35;
@@ -117,13 +122,22 @@ function modeText(mode) {
 }
 
 /**
- * 从"已确认经验地图"中挑选补给目标
- * 水 → 最近的已记录泉眼；食物 → 最近的一丛"成熟且有余量"的已记录浆果
- * 没有记录过就返回 null（忍着，非致死）
+ * 从经验地图中挑选补给目标
+ * 水 → 最近的泉眼；食物 → 最近的"成熟且有余量"的浆果
+ * §4.9 边界：没肉干 → 只从 confirmed 挑 + 近旁（≤300px）；有肉干 → confirmed+suspected + 允许远足（≤600px）
+ * 没有合格目标 → 返回 null（忍着，非致死）
  */
-function pickTarget(player, ctx, type) {
+function pickTarget(player, ctx, type, opts = {}) {
+  const hasRations = opts.hasRations || false;
+  const maxDist = hasRations ? MAX_SEEK_WITH_RATIONS_PX : MAX_SEEK_NO_RATIONS_PX;
+  // 候选池：先 confirmed，再（若有肉干）suspected
+  const candidates = [...(player.marks.confirmed || [])];
+  if (hasRations) {
+    candidates.push(...(player.marks.suspected || []));
+  }
+
   let best = null, bestD = Infinity;
-  for (const m of player.marks.confirmed) {
+  for (const m of candidates) {
     const res = ctx.resources.find(r => r.id === m.id);
     if (!res) continue;
     if (type === 'water' && res.subtype !== 'spring') continue;
@@ -132,6 +146,7 @@ function pickTarget(player, ctx, type) {
       if (!res.lifeCycle || res.lifeCycle.state !== 'ripe' || res.stock <= 0) continue;
     }
     const d = explore.distancePx(player.x, player.y, res.x + 8, res.y + 8);
+    if (d > maxDist) continue;
     if (d < bestD) { bestD = d; best = res; }
   }
   return best;
@@ -170,19 +185,22 @@ function step(player, dtMs, ctx) {
     c.lastCheck += dtMs;
     if (c.lastCheck < CHECK_INTERVAL_MS) return;
     c.lastCheck = 0;
+    // §4.9：有肉干 = 远足能力（敢走更远 + 敢去 suspected 的目标）
+    const inv = player.inventory || [];
+    const hasRations = inv.some(i => i && i.type === 'food' && MEAT_KIND_RATIONS.has(i.kind) && (i.portions || 0) > 0);
     if (player.life.thirst < THIRST_TRIGGER) {
-      const t = pickTarget(player, ctx, 'water');
+      const t = pickTarget(player, ctx, 'water', { hasRations });
       if (t) {
         c.mode = 'seek'; c.seekType = 'water'; c.targetId = t.id; c.warned = false;
-        log(player, 'event', `渴意难忍，独自出洞，前往记忆中的「${t.name}」饮水。`);
+        log(player, 'event', `渴意难忍${hasRations ? '，腰间挂着肉干敢走远' : ''}，独自出洞，前往${hasRations && (player.marks.suspected || []).some(m => m.id === t.id) ? '传闻中的' : '记忆中的'}「${t.name}」饮水。`);
         return;
       }
     }
     if (player.life.hunger < HUNGER_TRIGGER) {
-      const t = pickTarget(player, ctx, 'food');
+      const t = pickTarget(player, ctx, 'food', { hasRations });
       if (t) {
         c.mode = 'seek'; c.seekType = 'food'; c.targetId = t.id; c.warned = false;
-        log(player, 'event', `饥肠辘辘，独自出洞，前往记忆中的「${t.name}」采食。`);
+        log(player, 'event', `饥肠辘辘${hasRations ? '，腰间挂着肉干敢走远' : ''}，独自出洞，前往${hasRations && (player.marks.suspected || []).some(m => m.id === t.id) ? '传闻中的' : '记忆中的'}「${t.name}」采食。`);
         return;
       }
     }

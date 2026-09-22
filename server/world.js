@@ -4155,7 +4155,11 @@ function startCraft(playerId, craftType) {
     failures: 0
   };
   savePlayer(player);
-  const lines = player.role === 'scout' ? cfg.startScout : cfg.startMember;
+  // S6 scoutGateState 门（config.learn.scoutGateState 默认 'learned'）：
+  //  未会者 → 一律 startScout（不给 startMember 的工序指导——铁律 8 认知边界）；
+  //  会了 + member → startMember（给指导）；会了 + scout → 还是 startScout（原始观测）
+  const known = learn.passesScoutGate(player, craftType);
+  const lines = (known && player.role !== 'scout') ? cfg.startMember : cfg.startScout;
   return { ok: true, action: 'scout', title: `【打制${cfg.label}】`, lines, ...observe(playerId) };
 }
 
@@ -4260,14 +4264,16 @@ function finishCraft(player, now, events, result) {
 }
 
 // ---- 双档文案（member 直白叙事；scout 给工艺原始观测，无数值加成）----
+//   S6 scoutGateState 门：未会者一律 stageScout（不给进度指导），会了才按 role 分
 function craftStageLines(player, st) {
   const cfg = CRAFTS[player.craft.type];
-  const isScout = player.role === 'scout';
-  const map = isScout ? cfg.stageScout : cfg.stageMember;
+  const known = learn.passesScoutGate(player, player.craft.type);
+  const useMember = known && player.role !== 'scout';
+  const map = useMember ? cfg.stageMember : cfg.stageScout;
   // 优先查显式 stageMember/stageScout map，其次用 manualStep.done 文案，最后才通用 fallback
   const text = (map && map[st.name])
     || (st.lines && st.lines[0])
-    || (isScout ? `【工序】${st.name}。` : `你正做：${st.name}。`);
+    || (useMember ? `你正做：${st.name}。` : `【工序】${st.name}。`);
   return { title: `【打制${cfg.label}】`, lines: [text] };
 }
 function craftFailureLines(player, st) {

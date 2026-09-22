@@ -74,6 +74,30 @@ function knows(player, craftKey) { return madeCountOf(player, craftKey) >= LEARN
 function isSkilled(player, craftKey) { return madeCountOf(player, craftKey) >= SKILLED_AT; }
 
 /**
+ * S6 scoutGateState 门：把 config.learn.scoutGateState（状态名字符串）映射成"所需 madeCount 数值"。
+ * 含义：角色亲手做成 ≥ 这个值，才算"能看懂工序指导"（startMember/stageMember）；
+ *      否则一律只给原始观测（startScout/stageScout）。
+ *   - 'unlearned' → 0（关门：所有人都能看到指导，等于禁用此门）
+ *   - 'learned'  → LEARNED_AT（默认：亲手做成 ≥1 次才算会看）
+ *   - 'skilled'  → SKILLED_AT（严：要熟练才能看）
+ *   - 其他值     → 默认 'learned'
+ * 用法示例（world.startCraft 分流）：
+ *   const gateAt = learn.scoutGateMadeRequired();
+ *   const known = learn.madeCountOf(player, craftType) >= gateAt;
+ *   const lines = (known && player.role !== 'scout') ? cfg.startMember : cfg.startScout;
+ */
+function scoutGateMadeRequired() {
+  const s = (cfgL().scoutGateState || 'learned').toLowerCase();
+  if (s === 'skilled')  return SKILLED_AT;
+  if (s === 'unlearned') return 0;   // 0 = 任何人都过，等于关掉此门
+  return LEARNED_AT;   // 默认 'learned'
+}
+/** 方便的封装：角色对某门手艺能不能过 scout 门（看到 startMember/stageMember） */
+function passesScoutGate(player, craftKey) {
+  return madeCountOf(player, craftKey) >= scoutGateMadeRequired();
+}
+
+/**
  * 记一次"亲手做成"——**本模块唯一的写入点**。
  * 只应由 CRAFTS 引擎完工时调用（world.finishCraft / dispatchManualCraft 最终步）。
  * 单调递增：本文件**不提供**对应的减少/遗忘函数（§4.1 不遗忘）。
@@ -580,6 +604,8 @@ module.exports = {
   // 状态机
   stateOf, stateOfCount, madeCountOf, knows, isSkilled, markMade, entryOf,
   LEARNED_AT, SKILLED_AT,
+  // S6 scoutGateState 门（§四验收要点：未会者看不到工序指导）
+  scoutGateMadeRequired, passesScoutGate,
   // 机制乘子（供 advanceCraft / 验证）——只按学习者状态，无人数据（§1.7）
   stateFailMul,
   // 工序名解析
