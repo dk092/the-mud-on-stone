@@ -33,6 +33,7 @@ const fauna = require('./fauna'); // 兽道信息（无环：fauna 不 require c
 const smoke = require('./smoke'); // 火塘/熏制点（无环：smoke 只 require config/life/_dataRoot）
 const CONFIG = require('./config'); // 熏制平衡量（容量/半径/人数门槛）
 const permit = require('./permit'); // 离线许可（S4 §3.7：线上无门槛 / 线下需许可；无环：permit 只依赖 config + 延迟 learn）
+const learn = require('./learn');   // 学习系统（S6：markMade 让 construction 完工进 craftState，为 scoutGate 门铺路；无环：learn 只依赖 config + explore）
 
 const FATIGUE_START = 6;          // 每道工序开工一次性耗疲劳（疲劳量 0~100，非毫秒）
 const FATIGUE_TICK = 0.05;        // 施工中每 5s tick 缓积疲劳
@@ -1042,6 +1043,11 @@ function finishBuilding(player, T, lines) {
   //   放在最前：本函数下面几条支路（冻窖 / 熏制点 / 半成品洞）都各自 `return`，放后面会漏。
   //   离线完成不解锁 —— 那道门写在 permit.grant 里（§3.7 第 5 条：未解锁项离线本该中止，不存在"离线做完"）。
   permit.grant(player, permit.constructionKeyOf(T.type));
+  // 【S6】同样：亲手做成一次 ⇒ 进 craftState（markMade 单调递增）。
+  //   为 scoutGateState 门铺路——未来 construction 的 linesFor 也会从 role 分流改成
+  //   "先 craftState 判会不会，再 role 分"（目前还没接，先把 craftState 攒好）。
+  //   不区分在线/离线：离线本来就被 permit 中止（§3.7 第 5 条），不存在"离线做完"。
+  learn.markMade(player, T.type, Date.now());
   const mark = {
     id: `${T.type === 'cache_pit' ? 'cache' : T.type === 'smoke_trench' ? 'trench' : T.type === 'smoke_house' ? 'house' : 'trap'}_${player.id}_${Date.now()}`,
     type: 'landmark',

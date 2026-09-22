@@ -25,6 +25,7 @@ const traps = require('./traps');
 const explore = require('./explore');
 const life = require('./life');
 const permit = require('./permit');   // 离线许可（S4 §3.7：线上无门槛 / 线下需许可；无环）
+const learn = require('./learn');     // 学习系统（S6：markMade 进 craftState；无环：learn 只依赖 config+explore）
 
 const NEAR_PX = 20;              // 必须走回坑边才能动工（同 trapTrigger CHECK_NEAR_PX）
 const FATIGUE_MAX = 85;          // 累得站不稳就干不了重活
@@ -160,6 +161,8 @@ function repairDispatch(player, raw) {
     // 【S4 §3.7 第 4 条 b】在线把"破损→修复→复用"整个来回跑通一次 ⇒ 解锁 `repair:trap`
     //   （离线完成不解锁——那道门写在 permit.grant 里）
     permit.grant(player, permit.REPAIR_TRAP);
+    // 【S6】同样：亲手完成一次完整复坑 ⇒ craftState 记一次（scoutGate 未来铺路；目前 trap_repair 还没改 linesFor）
+    learn.markMade(player, 'repair:trap', Date.now());
     const st = STAGES[3];
     return { ok: true, title: '【试机关】', lines: linesFor(player, st.startMember, st.startScout) };
   }
