@@ -159,13 +159,13 @@ function generateVisibleReport(x, y, elements, regions, opts = {}) {
   // 天色（昼夜：真实钟点）
   if (opts.night) {
     tactical.push(opts.shelter
-      ? '天色：夜。火塘的余烬映亮洞壁，你能看清约四十步内的东西。'
-      : '天色：夜。天暗下来，除了星光什么都看不真切（约二十步）。');
+      ? '夜色浓稠，但火塘余烬映亮洞壁，十来步内能看清东西。'
+      : '夜色浓稠，除了星光什么都看不真切。');
     survival.push(opts.shelter
-      ? '洞内相对安全；若必须出门，尽量结伴并留着火种。'
+      ? '洞里还安全些；真要出去，得结伴，火种别灭。'
       : '入夜后走远路极容易迷路，洞狼也会在黑暗中窥伺。');
   } else {
-    tactical.push('天色：天光大亮，视野约五十步。');
+    tactical.push('天光大亮，远处的轮廓都能看清。');
   }
 
   // 地形研判（分区字段：elevation / water / landmark_density）
@@ -174,26 +174,26 @@ function generateVisibleReport(x, y, elements, regions, opts = {}) {
     const tag = region.properties?.tag || region.tag || region.name;
     tactical.push(`所在区域：${tag}`);
     if (region.type === 'region_north') {
-      survival.push('北境冻土高原，气温低，注意保暖。');
+      survival.push('北边的地冻得硬，风像刀子。多拢点草往腰里塞。');
     } else if (region.type === 'region_mid') {
-      survival.push('中部荒原过渡带，地势相对平缓。');
+      survival.push('这里地势平，跑起来顺。');
     } else if (region.type === 'region_south') {
-      survival.push('南境白山黑水，水资源相对丰富。');
+      survival.push('南边山青水多，渴不着。');
     }
     // 分区属性驱动的生存提示（map.json regions.properties）
     const props = region.properties || {};
     const water = props.water?.value || props.water;
-    if (water === 'sparse') survival.push('这里水源稀少，见到水洼不要浪费。');
-    if (water === 'rich') survival.push('水草丰茂处常有鱼汛，也有别的动物来饮水。');
+    if (water === 'sparse') survival.push('这一片水少，见着水洼别急着泼。');
+    if (water === 'rich') survival.push('草肥水多的地方鱼多，不过来喝水的不止鱼。');
   }
 
   // 地势判断
   if (y < 160) {
     tactical.push('地势：北高南低，你位于高地');
-    survival.push('从高处往低洼处走，更容易找到水源。');
+    survival.push('往下走准能找着水，这是爹教的。');
   } else if (y > 320) {
     tactical.push('地势：低洼地带');
-    survival.push('低洼处容易积水，注意脚下是否有渗水。');
+    survival.push('这地方容易积水，脚底下说不定有渗的。');
   } else {
     tactical.push('地势：中部缓坡');
   }
@@ -217,62 +217,62 @@ function generateVisibleReport(x, y, elements, regions, opts = {}) {
     switch (elType) {
       case 'spring':
         if (dist <= rangePx * 1.5) {
-          tactical.push(`方位 ${dirName}，约 ${distMeters}m：发现泉眼，水声清晰。`);
-          survival.push('找到水源了！可以直接饮水补充润泽度。');
+          tactical.push(`${dirName}方，水声清晰——泉眼就在不远。`);
+          survival.push('找着水了——伏下去先解渴再说。');
         } else {
-          tactical.push(`方位 ${dirName}：隐约听到水流声。`);
-          survival.push('听到水声说明附近有水源，朝那个方向走。');
+          tactical.push(`${dirName}方隐约有水流声。`);
+          survival.push('有水响，跟着声儿走。');
         }
         break;
       case 'berry':
         if (dist <= rangePx * 1.5) {
-          tactical.push(`方位 ${dirName}，约 ${distMeters}m：浆果丛，果实可见。`);
-          survival.push('浆果可以充饥，但吃多了会腹泻。');
+          tactical.push(`${dirName}方灌木丛里，果实隐约可见。`);
+          survival.push('这玩意儿能垫肚子，不过上次吃多了拉了两天。');
         } else {
-          tactical.push(`方位 ${dirName}：植被颜色偏深，可能有浆果。`);
-          survival.push('植被茂密、颜色深的地方往往有浆果或水源。');
+          tactical.push(`${dirName}方植被颜色偏深。`);
+          survival.push('草密色深的地方，不是有果就是有水。');
         }
         break;
       case 'flint':
         if (dist <= rangePx * 1.5) {
-          tactical.push(`方位 ${dirName}，约 ${distMeters}m：灰白色碎石矿脉。`);
-          survival.push('敲击能划出火星的是燧石，可用来取火和打制石器。');
+          tactical.push(`${dirName}方有灰白色碎石，像是矿脉。`);
+          survival.push('能敲出火星的石头是燧石——取火、打家伙全靠它。');
         } else {
-          tactical.push(`方位 ${dirName}：地面碎石较多。`);
-          survival.push('碎石多的地方可能有燧石，捡几块敲敲看。');
+          tactical.push(`${dirName}方地面碎石较多。`);
+          survival.push('碎石多的地方兴许藏燧石，捡两块敲敲。');
         }
         break;
       case 'wood':
         if (dist <= rangePx * 1.5) {
-          tactical.push(`方位 ${dirName}，约 ${distMeters}m：枯木堆。`);
-          survival.push('干柴是过冬和取火的重要物资。');
+          tactical.push(`${dirName}方有枯木堆。`);
+          survival.push('枯木头是过冬的家底，别嫌沉。');
         }
         break;
       case 'bush': {
         const night = opts.night;
         if (night && Math.random() < 0.4) {
-          tactical.push(`方位 ${dirName}：灌木丛里有窸窸窣窣的响动。`);
-          survival.push('夜间灌木里的响动多半是小动物，也可能是别的——走近前先扔块石头试试。');
+          tactical.push(`${dirName}方灌木丛里有窸窸窣窣的响动。`);
+          survival.push('夜里灌木里的动静——多半是小动物，也可能是别的。走近前先扔块石头试试。');
         } else {
-          tactical.push(`方位 ${dirName}：灌木丛。`);
-          survival.push('灌木丛可能藏有雪兔或獾，可以"搜索"碰碰运气。');
+          tactical.push(`${dirName}方有一片灌木丛。`);
+          survival.push('灌木底下说不定躲着兔子或獾——蹲下来扒扒看。');
         }
         break;
       }
       case 'fish':
-        tactical.push(`方位 ${dirName}，约 ${distMeters}m：水边有鱼群翻动的银光。`);
-        survival.push('可以"捕鱼"——暖水潭和河湾回水处的鱼最多，但鱼群受惊后要等很久才回来。');
+        tactical.push(`${dirName}方水边有鱼群翻动的银光。`);
+        survival.push('回水湾的鱼多，手伸进水里别动——不过惊着了鱼要等老半天才能回来。');
         break;
       case 'rock':
-        tactical.push(`方位 ${dirName}：岩石。`);
-        survival.push('大岩石背风处可以暂时躲避寒流。');
+        tactical.push(`${dirName}方有大块岩石。`);
+        survival.push('大石头背面挡风，先蹲会儿。');
         break;
       case 'pit':
         if (el.state === 'armed') {
-          tactical.push(`方位 ${dirName}：已布设的陷阱。`);
+          tactical.push(`${dirName}方是已布设的陷阱。`);
         } else {
-          tactical.push(`方位 ${dirName}：天然凹地。`);
-          survival.push('凹地可以改造为陷阱。');
+          tactical.push(`${dirName}方有一个天然凹地。`);
+          survival.push('这坑挺规整，往里边插几根削尖的木橛子就能当陷阱。');
         }
         break;
     }
@@ -281,7 +281,7 @@ function generateVisibleReport(x, y, elements, regions, opts = {}) {
   // 如果可视范围内什么都没有
   if (nearby.length === 0) {
     tactical.push('视野内无明显地标，地势开阔。');
-    survival.push('开阔地带视野好，但也容易暴露自己。');
+    survival.push('看得远，但也容易被看见——别直愣愣站着。');
   }
 
   return { tactical, survival };
@@ -414,14 +414,14 @@ function pointToSegmentDistance(px, py, x1, y1, x2, y2) {
 function describeDiscovery(el) {
   const elType = el.subtype || el.type;
   const typeMap = {
-    spring: { name: '泉眼', hint: '可以饮水补充润泽度。' },
-    berry: { name: '浆果丛', hint: '可以采集浆果充饥。' },
-    flint: { name: '燧石矿脉', hint: '可以采集燧石打制石器。' },
-    wood: { name: '枯木堆', hint: '可以拾取柴火。' },
-    bush: { name: '灌木丛', hint: '可以搜索小动物或挡风。' },
-    fish: { name: '鱼汛', hint: '水边有鱼群翻动，可以捕鱼。' },
-    rock: { name: '岩石', hint: '背风处可暂避。' },
-    pit: { name: '凹地/陷阱', hint: el.state === 'armed' ? '已布设的陷阱。' : '可改造为陷阱。' }
+    spring: { name: '泉眼', hint: '有泉水。先蹲下来喝几口。' },
+    berry: { name: '浆果丛', hint: '灌木丛里有果实，摘几个垫垫肚子。' },
+    flint: { name: '燧石矿脉', hint: '碎石里有燧石，敲两块下来。' },
+    wood: { name: '枯木堆', hint: '干木头，扛几根回去烧火。' },
+    bush: { name: '灌木丛', hint: '灌木底下可能藏着东西，蹲下来扒扒。' },
+    fish: { name: '鱼汛', hint: '水边有鱼群。静静蹲下来伸手试试。' },
+    rock: { name: '岩石', hint: '大石头背面挡风。' },
+    pit: { name: '凹地/陷阱', hint: el.state === 'armed' ? '这是咱们的陷阱，绕着走。' : '这坑挺规整，能插木橛子。' }
   };
   const info = typeMap[elType] || { name: el.name || '未知', hint: '' };
   return { name: info.name, hint: info.hint, type: elType, id: el.id };

@@ -1393,29 +1393,29 @@ function describeNearby(x, y) {
     if (h.kind === 'mammoth') {
       // 绝群：兽道还在，象群不见了——只剩踪迹叙事
       if (h.status === 'gone') {
-        if (d <= cfg.sign) tactical.push(`方位${dir}：那条宽宽的兽道还压在冻土上，蹄印却都是旧年的——象群不见了，只剩空荡的草场与风。`);
+        if (d <= cfg.sign) tactical.push(`${dir}方：那条宽宽的兽道还压在冻土上，蹄印却都是旧年的——象群不见了，只剩空荡的草场与风。`);
         continue;
       }
       const mood = ecology.getMood();
       if (d <= cfg.sight) {
-        tactical.push(`方位${dir}，约 ${meters}m：${h.name}（${h.sizeText}）。${MAMMOTH_MOOD_SIGHT[mood]}`);
+        tactical.push(`${dir}方：${h.name}（${h.sizeText}）。${MAMMOTH_MOOD_SIGHT[mood]}`);
         if (herdHasCalves(h, Date.now())) tactical.push(`几头小象在母象腿间跌跌撞撞，用长鼻子拱着妈妈的肚子，还不大会走。`);
         if (h.ages && h.ages.elder > 0) tactical.push(`队尾拖着几头步履迟缓的老象，象牙磨得发钝。`);
         if (structureBroken(h)) tactical.push(`细看之下，群里竟没有一头壮年的成象——只剩老象与幼崽，这一群怕是续不下去了。`);
-        if (mood === 'calm') survival.push('围猎巨兽需多名族人协作配合，单人近群无异于送死。');
-        if (mood === 'alert') survival.push('象群警觉时惊扰更难奏效，贸然动手代价惨重。');
-        if (mood === 'resisting') survival.push('公牙正在示威——退开，活下来才有下一次围猎。');
-        if (mood === 'fleeing') survival.push('象群正在迁徙，尾随也许能找到它们的新草场。');
+        if (mood === 'calm') survival.push('象这玩意儿得一伙人上，单人凑过去等于送肉。');
+        if (mood === 'alert') survival.push('象群警觉了——别搞事，惊扰之后更难。');
+        if (mood === 'resisting') survival.push('公牙正在示威——退开，活下来才有下一次。');
+        if (mood === 'fleeing') survival.push('象群正在走，跟着也许能找到它们的新草场。');
       } else if (d <= cfg.sound) {
-        tactical.push(`方位${dir}：顺风传来低沉的象鸣与胃部隆隆声，间或有树枝折断的脆响。`);
+        tactical.push(`${dir}方：顺风传来低沉的象鸣与胃部隆隆声，间或有树枝折断的脆响。`);
         if (herdHasCalves(h, Date.now())) tactical.push(`象鸣里夹着小象尖细的吱吱声——群里有今年春天落地的崽。`);
-        survival.push('巨兽在附近活动，逆风接近才不易被嗅出。');
+        survival.push('象鼻子灵得很，顺风别凑上去。');
       } else if (d <= cfg.sign) {
-        tactical.push(`方位${dir}：一道宽阔的兽道，碗大的蹄印与象粪通向${dir}方。`);
+        tactical.push(`${dir}方：一道宽阔的兽道，碗大的蹄印与象粪通向${dir}方。`);
         if (herdHasCalves(h, Date.now())) tactical.push(`兽道旁还有一圈圈小巧的蹄印，比成象的小一半——是今年新生的崽跟着走的。`);
         if (h.status === 'dwindling' || h.status === 'stressed') tactical.push(`草场上新踩出的蹄印比从前稀了，粪也少了——这群象怕是一年不如一年。`);
         if (structureBroken(h)) tactical.push(`蹄印里再没有壮年象那碗口大的深坑，尽是小的与浅的——能领头、能生育的，都不在了。`);
-        survival.push('新鲜象粪尚有余温说明群走得不远；沿兽道追踪需要耐心。');
+        survival.push('粪还热着——群没走远。跟着兽道慢慢摸。');
       }
     }
 
@@ -1424,12 +1424,12 @@ function describeNearby(x, y) {
         const scene = h.mode === 'fleeing'
           ? '鹿群正惊跃奔逃，白色的臀斑在枯草丛间一闪一闪。'
           : '一小群鹿正低头啃食苔藓，雄鹿偶抬头竖耳，警惕地望向四周。';
-        tactical.push(`方位${dir}，约 ${meters}m：${h.name}。${scene}`);
-        if (h.mode !== 'fleeing') survival.push('鹿极警觉，靠近要压低身形、借灌木掩护。');
+        tactical.push(`${dir}方：${h.name}。${scene}`);
+        if (h.mode !== 'fleeing') survival.push('鹿耳朵尖着，蹲下来靠灌木挡着走。');
       } else if (d <= cfg.sound) {
-        tactical.push(`方位${dir}：几声短促的鹿鸣，接着是枯枝被踩断的轻响。`);
+        tactical.push(`${dir}方：几声短促的鹿鸣，接着是枯枝被踩断的轻响。`);
       } else if (d <= cfg.sign) {
-        tactical.push(`方位${dir}：地上有羊齿状的小鹿蹄印，混着黑色鹿粪。`);
+        tactical.push(`${dir}方：地上有羊齿状的小鹿蹄印，混着黑色鹿粪。`);
       }
     }
 
@@ -1438,12 +1438,12 @@ function describeNearby(x, y) {
         const scene = h.mode === 'fleeing'
           ? '披毛犀群正笨重地转身奔逃，厚皮在枯草间挤撞出沉闷的响动。'
           : '几头披毛犀正低头啃食苔藓，鼻上双角随头部的动作一沉一抬，并不怎么警觉。';
-        tactical.push(`方位${dir}，约 ${meters}m：${h.name}。${scene}`);
+        tactical.push(`${dir}方：${h.name}。${scene}`);
         if (h.mode !== 'fleeing') survival.push('披毛犀皮厚角利，近身极危险；但它们好像从不为旧事惊慌，惊过也不绕道。');
       } else if (d <= cfg.sound) {
-        tactical.push(`方位${dir}：粗重的鼻息与枯枝被踩断的咔嚓声，间或一声低沉的哼鸣。`);
+        tactical.push(`${dir}方：粗重的鼻息与枯枝被踩断的咔嚓声，间或一声低沉的哼鸣。`);
       } else if (d <= cfg.sign) {
-        tactical.push(`方位${dir}：地上有碗口大的三趾犀蹄印，深陷进冻土，旁边还蹭落了几撮厚毛。`);
+        tactical.push(`${dir}方：地上有碗口大的三趾犀蹄印，深陷进冻土，旁边还蹭落了几撮厚毛。`);
       }
     }
   }

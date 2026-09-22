@@ -1240,7 +1240,7 @@ function observe(playerId) {
         desc: lm.desc, foodState: null, recordedAt: Date.now()
       });
       const recognized = confirmSuspected(player, lm.id);
-      report.tactical.push(`方位 ${explore.angleToDirection(Math.atan2(lm.y + 8 - player.y, lm.x + 8 - player.x) * 180 / Math.PI)}：你来到了「${lm.name}」。${lm.desc || ''}`);
+      report.tactical.push(`${explore.angleToDirection(Math.atan2(lm.y + 8 - player.y, lm.x + 8 - player.x) * 180 / Math.PI)}方：你来到了「${lm.name}」。${lm.desc || ''}`);
       if (recognized) report.survival.push(recognized);
       savePlayer(player);
     }
@@ -1254,10 +1254,10 @@ function observe(playerId) {
       const info = describeFoodState(res);
       if (info.label) {
         const dir = explore.angleToDirection(Math.atan2(res.y + 8 - player.y, res.x + 8 - player.x) * 180 / Math.PI);
-        report.tactical.push(`方位 ${dir}：${res.name}——${info.label}。`);
-        if (info.state === 'ripe') report.survival.push('成熟浆果可立即采食；再拖可能被野兔啃光或烂掉。');
-        if (info.state === 'eaten') report.survival.push('野兔粪便新鲜，说明附近有野兔活动——也是猎物线索。');
-        if (info.state === 'active' && res.subtype === 'fish') report.survival.push('正是下手的时机——退潮前用"捕鱼"试试。');
+        report.tactical.push(`${dir}方：${res.name}——${info.label}。`);
+        if (info.state === 'ripe') report.survival.push('这浆果熟得正好，再不摘兔子就先下嘴了。');
+        if (info.state === 'eaten') report.survival.push('地上的兔子粪还潮着——有兔，说不定能抓着。');
+        if (info.state === 'active' && res.subtype === 'fish') report.survival.push('这波鱼正好下手，悄悄蹲下来伸手试试。');
       }
       const mark = player.marks.confirmed.find(m => m.id === res.id);
       if (mark && mark.foodState !== res.lifeCycle.state) {
@@ -1271,9 +1271,8 @@ function observe(playerId) {
   for (const other of state.players.values()) {
     if (other.id === player.id) continue;
     const d = explore.distancePx(player.x, player.y, other.x, other.y);
-    const dMeters = Math.round(d * explore.PX_PER_METER);
     if (d <= 10) {
-      report.tactical.push(`附近有一个人类：${other.name}（${roleName(other.role)}），距约 ${dMeters}m。`);
+      report.tactical.push(`不远处有族人 ${other.name}（${roleName(other.role)}）。`);
     } else if (d <= 40) {
       report.tactical.push(`地上有新鲜的人类足迹，通向${other.x > player.x ? '东' : '西'}侧。`);
     }
@@ -1289,7 +1288,7 @@ function observe(playerId) {
     const sh = state.shelter;
     const dCave = shelterDist(player.x, player.y, sh);
     if (inCave(player.x, player.y)) {
-      report.tactical.push(`你身在「${sh.name}」深处——${sh.desc} 洞内火塘噼啪，无风无失温，可安心休整恢复体力。`);
+      report.tactical.push(`你身在「${sh.name}」深处——${sh.desc} 洞内火塘噼啪，无风无失温，可安心休整缓口气。`);
     } else if (dCave <= rangePx) {
       report.tactical.push(`不远处是「${sh.name}」——${sh.desc}`);
     }
