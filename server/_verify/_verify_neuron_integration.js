@@ -175,6 +175,44 @@ if (exists) {
   check('至少有 1 个守卫神经元', data.neurons.length >= 1, `got ${data.neurons.length}`);
 }
 
+// ------- 6. N3b：被跳过的 tick 时间不丢（B2 频率机制）-------
+// 【问题】shouldSkip 跳过的 tick 若不把时间攒起来，实际积分时间只剩墙钟的 dtSec/minIntervalMs：
+//   fire_guard(5 分钟) 只有 1/5，15 分钟级的 neuron（找水/睡眠/健康）只有 1/15。
+//   后果：等效驱动阈随 minIntervalMs 浮动，同一份权重配在不同频率上表现完全不同。
+// 【判据】同一份 drive、同样的墙钟时长 —— 不同 minIntervalMs 的 neuron 必须积出同样的膜电位。
+console.log('\n[6] N3b：跳过的 tick 时间要攒起来');
+const { NeuronGraph: NG, Neuron: NN } = require('../neuron/core');
+// 权重 0.03 × 信号 10 = drive 0.30，低于 0.325 门槛（不 firing）；
+// 信号取 10 而不是更小，是为了避开**休眠**：信号与膜电位都 < 10 时 neuron 会休眠，
+// 休眠期只做 0.98 衰减、不积分（core.js 里有意的省 CPU 近似），会污染本段判据。
+const mkProbe = (id, minIntervalMs) => new NN({
+  id, kind: 'k', weights: { X: 0.03 },
+  threshold: 65, decay: 0.005, cooldownMs: 0, minIntervalMs, membrane: 0,
+});
+const pFast = mkProbe('n3b_fast', 60_000);     // 每分钟都 step（从不跳）
+const pSlow = mkProbe('n3b_slow', 900_000);    // 15 分钟才 step 一次（生产里 find-water/睡眠就是）
+const gN3b = new NG();
+gN3b.add(pFast); gN3b.add(pSlow);
+const tBase = 10_000_000;
+for (let m = 1; m <= 120; m++) {               // 120 分钟墙钟
+  const t = tBase + m * 60_000;
+  gN3b.setSignal('n3b_fast', 'X', 10);         // drive = 0.03×10 = 0.30 —— 低于 0.325 门槛，只观察膜电位
+  gN3b.setSignal('n3b_slow', 'X', 10);
+  gN3b.tick(60, t);
+}
+// 解析解：E = (0.30/0.005)(1 − e^(−0.005×7200)) ≈ 60
+console.log(`  每分钟 step: ${pFast.membrane.toFixed(3)} / 15 分钟 step: ${pSlow.membrane.toFixed(3)}（解析解 ≈ 60）`);
+check('两种频率积出同样的膜电位（差 < 0.1）',
+  Math.abs(pFast.membrane - pSlow.membrane) < 0.1,
+  `fast=${pFast.membrane.toFixed(3)}, slow=${pSlow.membrane.toFixed(3)}`);
+check('15 分钟级实到解析解 60（修复前只有 ≈54.6，积分时间被砍到 1/15）',
+  Math.abs(pSlow.membrane - 60) < 0.5, `got ${pSlow.membrane.toFixed(3)}`);
+// pendingDtSec 的语义是"已攒起来、但还没攒满一个 minIntervalMs 的余量"，
+// 所以末态通常不为 0 —— 这是频率机制的正常状态（攒着，等攒满再 step），上限就是 minIntervalMs。
+check('pendingDtSec 是"未满一个间隔的余量"（0 < 余量 ≤ 900s）',
+  pSlow.pendingDtSec > 0 && pSlow.pendingDtSec <= 900, `got ${pSlow.pendingDtSec}`);
+check('余量按 60s 整 tick 累积', pSlow.pendingDtSec % 60 === 0, `got ${pSlow.pendingDtSec}`);
+
 // 清理 fake player
 world.state.players.delete('verify_hosted');
 

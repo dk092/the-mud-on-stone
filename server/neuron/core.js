@@ -45,6 +45,12 @@ class Neuron {
     // tickDecay 每 60s 调一次 NeuronGraph.tick()，interval 不够就跳过
     this.minIntervalMs = cfg.minIntervalMs ?? 60_000;  // 默认 1 分钟
     this.lastStepAt = cfg.lastStepAt ?? null;
+    // N3b 修正（2026-09-22）：被频率机制跳过的 tick，时间不能凭空丢掉。
+    //   每跳过一次就把本轮的 dtSec 攒进这里，下次真正 step 时一起积分。
+    //   不修的话实际积分时间 = 墙钟 × (dtSec / minIntervalMs)：fire_guard 只有 1/5、
+    //   15 分钟级的 neuron 只有 1/15 ⇒ 等效驱动阈随 minIntervalMs 浮动，
+    //   同一份权重配在不同频率上表现完全不同（假 bug 温床）。
+    this.pendingDtSec = cfg.pendingDtSec ?? 0;
     this.hibernated = cfg.hibernated ?? false;     // 休眠状态：膜电位低+信号低→进入
     this.lastHibernateAt = cfg.lastHibernateAt ?? null;
     // 状态
@@ -105,8 +111,8 @@ class Neuron {
     const noise = opts.noise ?? 0;
     const e0 = this.membrane;
 
-    // 为了 RK4 简单，我们假设 dtSec 很小（<60s），signals 在步长内不变。
-    // 若信号变化剧烈，可以每 10s 分一小段积分（下面做了分段）
+    // dtSec 可能不小：N3b 修正后，攒过几次的 neuron 会一次补上整段间隔（量级 = minIntervalMs）。
+    // signals 在步长内视为不变，靠下面 5 秒子步分段积分保证精度。
     const subStepMs = 5_000; // 5 秒一个子步，保证精度
     const steps = Math.max(1, Math.ceil((dtSec * 1000) / subStepMs));
     const sub = (dtSec * 1000) / steps / 1000;
@@ -169,6 +175,7 @@ class Neuron {
       restPotential: this.restPotential,
       cooldownMs: this.cooldownMs,
       minIntervalMs: this.minIntervalMs,
+      pendingDtSec: this.pendingDtSec,
       membrane: this.membrane,
       lastFireAt: this.lastFireAt,
       lastStepAt: this.lastStepAt,
@@ -224,8 +231,13 @@ class NeuronGraph {
 
     for (const neuron of this.neurons.values()) {
       // B2 频率机制：每个 neuron 声明自己的最小 tick 间隔
-      // 频率不够就跳过，给 decay 自己自然衰减（不会丢物理意义）
-      if (neuron.shouldSkip(nowMs)) continue;
+      // 频率不够就跳过本轮 step —— 但**时间要攒起来**（N3b 修正 2026-09-22）：
+      // 白白丢掉 dtSec 会让积分时间缩水成墙钟的 dtSec/minIntervalMs，
+      // 于是"阈值"实际含义随频率浮动。
+      if (neuron.shouldSkip(nowMs)) {
+        neuron.pendingDtSec = (neuron.pendingDtSec || 0) + dtSec;
+        continue;
+      }
       // 文明门禁：这个念头在当前文明阶段**还不存在于任何人的脑子里** ⇒ 膜电位归零、完全不推进。
       //   （与"休眠"不同：休眠是省 CPU、信号来了会醒；门禁是语义上不存在，只有文明阶段推进才会醒）
       if (neuron.isDormant()) { neuron.membrane = 0; continue; }
@@ -242,6 +254,9 @@ class NeuronGraph {
           neuron.markStepped(nowMs);
         } else {
           neuron.membrane *= 0.98;       // 休眠期轻微衰减
+          // 注意：休眠期**不**累积 pendingDtSec（与上面的 B2 频率跳过不同）——
+          // 能休眠就说明信号近乎静止（全 < 10），这段死时间没有值得补算的物理量，
+          // 补了反而会让它醒来时用当前信号去回溯积分一大段，语义更错。
           continue;                       // 跳过 step
         }
       } else if (neuron.membrane < 10 && maxSignal < 10) {
@@ -251,7 +266,10 @@ class NeuronGraph {
       }
 
       neuron.markStepped(nowMs);
-      neuron.step(dtSec, signals, opts);
+      // N3b：把这段被跳过的 tick 时间一并补上（攒够了才 step 一次）
+      const effDtSec = dtSec + (neuron.pendingDtSec || 0);
+      neuron.pendingDtSec = 0;
+      neuron.step(effDtSec, signals, opts);
       const fired = neuron.checkFire(nowMs);
       if (fired) {
         const axon = AXONS.pickFor(neuron.kind, fired.strength);

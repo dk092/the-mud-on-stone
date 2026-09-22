@@ -116,5 +116,55 @@ if (fired) {
     pickFor('fire_guard', fired.strength));
 }
 
+// ------- 9. 生成端：strength 上限（N3a 事实记录 + 变更哨兵）-------
+// 【为什么要在这里断言】上面的 [7] 是拿**人造 strength**（50/70/90）直测 pickFor 映射表，
+// 恰好绕过"strength 生成端到底能不能取到这些值"。这个 bug 藏了一整版没人发现。
+// 【N3a 是什么】膜电位被夹紧在 100 ⇒ strength = min(100, 膜电位 − threshold + 10) 封顶 = 110 − threshold。
+// fire_guard 上限 45，而 axon 要求 60(警告)/85(危急) ⇒ 那两档**永久不可达**。
+// 【本段是事实记录】断言的是"当前引擎事实"。将来若把 drive 改成饱和驱动（修 N3a），
+// strength 会突破 45，本段会变红 —— 那时按新标定更新这里，这就是它的价值。
+console.log('\n[9] strength 生成端：上限 = 110 − threshold（N3a）');
+const fgTop = makeFireGuardNeuron('fire_g_probe', 'fire_probe');
+fgTop.step(600, {
+  [DENDRITES.WOOD_LEFT]:    0,     // 柴尽了
+  [DENDRITES.BURN_URGENCY]: 100,   // 火要灭
+  [DENDRITES.TEMP_GAP]:     100,   // 极冷
+  [DENDRITES.FATIGUE]:      0,
+  [DENDRITES.HOSTED]:       100,   // 托管中（会有人去添柴）
+});
+const topFire = fgTop.checkFire(1_000_000);
+check('极紧张态确实 firing', topFire !== null, `膜电位 ${fgTop.membrane.toFixed(1)}`);
+check('膜电位被夹在 100（decay 极小的直接后果）', fgTop.membrane === 100, `got ${fgTop.membrane}`);
+check('fire_guard strength 上限 = 110 − 65 = 45',
+  !!topFire && topFire.strength === 45, topFire ? `got ${topFire.strength}` : '未触发');
+check('⇒ 最轻档 FIRE_NEED_WOOD 可达',
+  pickFor('fire_guard', topFire.strength) === AXONS.FIRE_NEED_WOOD);
+check('⇒ 警告档 FIRE_OUT_WARNING（需 60）不可达（N3a 已知缺陷）',
+  pickFor('fire_guard', topFire.strength) !== AXONS.FIRE_OUT_WARNING);
+check('⇒ 危急档 FIRE_CRITICAL（需 85）不可达（N3a 已知缺陷）',
+  pickFor('fire_guard', topFire.strength) !== AXONS.FIRE_CRITICAL);
+
+// ------- 10. 生成端：等效驱动阈 = threshold × decay（N3a）-------
+// 膜电位稳态 = drive / decay。阈值只要求稳态越过它 ⇒ 真正的门槛落在 **drive** 上：
+//   firing ⟺ drive ≥ threshold × decay（drive = Σ w_i × 信号_i，信号是 0~100 标度）
+// fire_guard：65 × 0.005 = 0.325 —— 满标度的 0.33%，几乎等于"有驱动就触发"。
+// ⇒ 这才是"除唯一主驱动外不能配第二个正权重"那条纪律的算术来源。
+console.log('\n[10] 生成端：等效驱动阈 = threshold × decay（N3a）');
+check('fire_guard 等效驱动阈 = 65 × 0.005 = 0.325', Math.abs(65 * 0.005 - 0.325) < 1e-9);
+const thrLow = new Neuron({
+  id: 'thr_low', kind: 'k', weights: { X: 1.0 },
+  threshold: 65, decay: 0.005, cooldownMs: 0, membrane: 0,
+});
+for (let i = 0; i < 200; i++) thrLow.step(60, { X: 0.30 });   // drive 0.30 < 0.325
+check('drive 0.30（低于门槛）跑 200 分钟仍不 firing',
+  thrLow.checkFire(1_000_000) === null, `膜电位 ${thrLow.membrane.toFixed(2)}`);
+const thrHigh = new Neuron({
+  id: 'thr_high', kind: 'k', weights: { X: 1.0 },
+  threshold: 65, decay: 0.005, cooldownMs: 0, membrane: 0,
+});
+for (let i = 0; i < 200; i++) thrHigh.step(60, { X: 0.40 });   // drive 0.40 > 0.325
+check('drive 0.40（高于门槛）会 firing',
+  thrHigh.checkFire(1_000_000) !== null, `膜电位 ${thrHigh.membrane.toFixed(2)}`);
+
 console.log(`\n====== 结果: ${ok} 通过, ${fail} 失败 ${fail === 0 ? '🎉 ALL OK' : ''} ======\n`);
 process.exitCode = fail > 0 ? 1 : 0;
