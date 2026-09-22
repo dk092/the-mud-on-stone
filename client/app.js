@@ -180,19 +180,33 @@ function termAdd(html, cls = '') {
   while (els.terminal.children.length > 200) els.terminal.removeChild(els.terminal.firstChild);
 }
 
+/** 把 HTML 文本里的裸数字包成 dim-num（视觉弱化，突出体感词） */
+function dimNums(str) {
+  if (!str) return str;
+  return str.replace(/\b(\d+(?:\.\d+)?(?:月|日|时|刻|步|里|米|分钟|时辰|根|块|头|份))?\b/g, (m) =>
+    /^\d+$/.test(m) ? `<span class="dim-num">${m}</span>` : m  // 纯数字弱化，带单位的不动（"约二十步"里没阿拉伯数字）
+  );
+}
+
 function renderReport(report) {
   if (!report) return;
-  const tactical = (report.tactical || []).map(t => `<li>${esc(t)}</li>`).join('');
-  const survival = (report.survival || []).map(s => `<li>${esc(s)}</li>`).join('');
+  const tactical = report.tactical || [];
+  const survival = report.survival || [];
   const div = document.createElement('div');
-  div.className = 'term-report';
-  div.innerHTML = `
-    <div class="tr-title">【战术研判】</div>
-    <ul class="tr-list">${tactical || '<li>无异常。</li>'}</ul>
-    <div class="tr-title survival">【生存经验】</div>
-    <ul class="tr-list survival">${survival || '<li>环境稳定。</li>'}</ul>`;
+  div.className = 'term-narrative';
+  let html = '';
+  if (tactical.length) {
+    // 观察事实：合并成一段自然叙事
+    html += `<div class="narr-title">你环顾四周——</div>`;
+    html += `<p class="narr-observe">${tactical.map(t => dimNums(esc(t))).join('；')}。</p>`;
+  }
+  if (survival.length) {
+    // 生存经验：单独一段，语气更像"隐约觉得"
+    html += `<p class="narr-warn">${survival.map(s => dimNums(esc(s))).join(' ')}。</p>`;
+  }
+  div.innerHTML = html || '<p class="narr-empty">周围没什么异常。</p>';
   const wrap = document.createElement('div');
-  wrap.className = 'term-line report';
+  wrap.className = 'term-line narr';
   wrap.innerHTML = `<span class="term-time">${nowTime()}</span>`;
   wrap.appendChild(div);
   els.terminal.appendChild(wrap);

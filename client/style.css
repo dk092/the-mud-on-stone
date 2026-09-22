@@ -930,24 +930,40 @@ select {
 .term-line.death { color: #C8763E; border-left: 2px solid #6E3B2E; padding-left: 6px; }
 .term-line.death .death { color: #E6B8A0; font-weight: bold; }
 
-.term-report {
+/* 叙事面板：观察事实 + 环境提醒 */
+.term-narrative {
   margin: 4px 0;
   padding: 8px 10px;
-  background: rgba(232, 184, 96, 0.06);
-  border-left: 2px solid rgba(232, 184, 96, 0.4);
+  background: rgba(232, 184, 96, 0.04);
+  border-left: 2px solid rgba(232, 184, 96, 0.3);
   border-radius: 0 4px 4px 0;
+  line-height: 1.7;
 }
-
-.tr-title {
+.narr-title {
   color: var(--color-accent);
   font-weight: bold;
   font-size: 12px;
-  margin-top: 4px;
+  margin-bottom: 4px;
 }
-.tr-title.survival { color: var(--color-ok); }
-.tr-list { list-style: none; margin: 2px 0 4px; padding: 0; }
-.tr-list li { padding: 1px 0; }
-.tr-list.survival li { color: var(--color-ok); font-style: italic; }
+.narr-observe {
+  margin: 2px 0 4px;
+  color: var(--color-text);
+  font-style: normal;
+}
+.narr-warn {
+  margin: 2px 0 0;
+  color: #a89882;
+  font-style: italic;
+  font-size: 12px;
+}
+.narr-empty { color: var(--color-text-dim); font-style: italic; margin: 0; }
+
+/* 裸数字视觉弱化 */
+.dim-num {
+  color: var(--color-text-dim);
+  font-size: 0.9em;
+  font-variant-numeric: tabular-nums;
+}
 
 .help-text {
   white-space: pre-wrap;
