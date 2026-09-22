@@ -122,4 +122,22 @@ function pieceWord(n) {
   return '好大一坨';
 }
 
-module.exports = { fillWord, bagWord, fuelWord, fireWord, ageWord, batchWord, carveWord, plantWord, pieceWord };
+/**
+ * **小数目 → 汉字**（1–99）。给"物料清单"用，如「两块卵石、三块燧石」。
+ *
+ * 为什么单列一条：`startCraft` / `dispatchManualCraft` 的缺料提示曾直接写 `${need} 块卵石`，
+ * 出的是阿拉伯数字——铁律 1 禁的是**体感数值**（伤势 / 概率 / 攻击力 / 血条），
+ * **物料清单不算体感数值**（那是自己捡回来的实物，看得见摸得着），
+ * 但它照样**不该写成阿拉伯数字**：数目小、写汉字才像人话，也与"裸份"同一条审美。
+ * 超过 99 退回阿拉伯数字（正常工序不会出现；出现了说明调用点该自查）。
+ */
+function cnNum(n) {
+  const v = Number(n) || 0;
+  if (v < 0 || v > 99) return String(v);
+  const D = ['零', '一', '二', '三', '四', '五', '六', '七', '八', '九'];
+  if (v < 10) return D[v];
+  const t = Math.floor(v / 10), o = v % 10;
+  return (t === 1 ? '' : D[t]) + '十' + (o ? D[o] : '');
+}
+
+module.exports = { fillWord, bagWord, fuelWord, fireWord, ageWord, batchWord, carveWord, plantWord, pieceWord, cnNum };

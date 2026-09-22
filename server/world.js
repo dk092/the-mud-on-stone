@@ -1917,6 +1917,7 @@ const HELP_TEXT = [
   '教 <工序> 给 <角色> —— 你亲手做一遍给他看（自己得先做成过；教谁就得站在谁跟前，现场还得有料）',
   '观摩 —— 学习者看清一遍门道（光看不作数）',
   '试做 <工序> —— 学习者自己动手做一遍；做成了才算真会（托管跑成的也算）',
+  '练 <工序> —— 自己一个人练手（得先前做过一次；没人纠错，手底下更容易走样）',
   '停止教学 —— 收手；学习者敲则退出这一场',
   '提示：手艺只能当面学——隔着荒原，本事传不过去。',
   '帮助 —— 显示本指南',
@@ -2044,6 +2045,7 @@ const HELP_MENU = [
       { keys: ['教 石斧 给 阿禾'], desc: '你亲手做一遍给他看（自己得先做成过；必须同处一地、现场有料）' },
       { keys: ['观摩'], desc: '学习者看清一遍门道（光看不作数）' },
       { keys: ['试做 石斧'], desc: '学习者自己动手做一遍，做成了才算真会（托管跑成的也算）' },
+      { keys: ['练 石斧'], desc: '自己一个人练手（得先前做过一次；没人纠错，手底下更容易走样）' },
       { keys: ['停止教学'], desc: '收手；学习者敲则退出这一场' }
     ]
   },
@@ -3923,6 +3925,10 @@ function gatherMaterial(playerId, kind) {
   return { ok: true, action: 'scout', title, lines: [text], ...observe(playerId) };
 }
 
+// 物料 → 量词短语（**唯一出处**）：原先 `startCraft` 与 `dispatchManualCraft` 各写了一份，
+//   "登记一处 ≠ 改一处"——文案整治时就漏掉了一份。现统一到这里。
+const MATERIAL_LABEL = { pebble: '块卵石', flint: '块燧石', wood: '根直木柄', rope: '条皮绳', bark: '块树皮纤维', fat: '份兽脂', sinew: '条兽筋' };
+
 // ============ 打制石器（托管等待，1:1 真实工时）============
 // 统一入口：开工扣料扣体力，工序节点按概率崩裂废品，崩了真实再耗料；
 // 完工按崩的次数给 quality（0崩=fine / 1=fair / 2+=rough）。
@@ -3946,7 +3952,7 @@ function startCraft(playerId, craftType) {
   const m = player.materials;
   // 通用用料：按 cfg 的 pebbleNeed/flintNeed/woodNeed/ropeNeed/barkNeed/fatNeed/sinewNeed 统一检查与扣减
   const NEED_KEYS = ['pebble', 'flint', 'wood', 'rope', 'bark', 'fat', 'sinew'];
-  const NEED_LABEL = { pebble: '块卵石', flint: '块燧石', wood: '根直木柄', rope: '条皮绳', bark: '块树皮纤维', fat: '份兽脂', sinew: '条兽筋' };
+  const NEED_LABEL = MATERIAL_LABEL;                  // 唯一出处见本文件 MATERIAL_LABEL
   const NEED_HINT = {
     pebble: '去河边浅滩捡，圆石头磨得趁手，取之不尽',
     flint: '去岩壁露头敲，贝壳状断口的那种才打得了刃',
@@ -3976,11 +3982,11 @@ function startCraft(playerId, craftType) {
     }
   }
   const needOf = (k) => cfg[k + 'Need'] || 0;
-  const needStr = NEED_KEYS.filter(k => needOf(k) > 0).map(k => `${needOf(k)} ${NEED_LABEL[k]}`).join('、');
+  const needStr = NEED_KEYS.filter(k => needOf(k) > 0).map(k => `${quant.cnNum(needOf(k))} ${NEED_LABEL[k]}`).join('、');
   const miss = [];
   for (const k of NEED_KEYS) {
     const need = needOf(k);
-    if (need > 0 && (m[k] || 0) < need) miss.push(`还差 ${need - (m[k] || 0)} ${NEED_LABEL[k]}——${NEED_HINT[k]}。`);
+    if (need > 0 && (m[k] || 0) < need) miss.push(`还差 ${quant.cnNum(need - (m[k] || 0))} ${NEED_LABEL[k]}——${NEED_HINT[k]}。`);
   }
   // inventoryNeed：从 inventory 拿原料（如 raw_hide / tanned_hide），开工时扣
   if (cfg.inventoryNeed) {
@@ -3988,12 +3994,12 @@ function startCraft(playerId, craftType) {
     for (const req of cfg.inventoryNeed) {
       const have = inv.filter(i => i.type === req.type && (!req.kind || i.kind === req.kind)).length;
       if (have < req.count) {
-        const want = `${req.count} 张${req.kind === 'raw_hide' ? '生兽皮' : req.kind === 'tanned_hide' ? '鞣制软皮' : (req.kind || req.type)}`;
+        const want = `${quant.cnNum(req.count)} 张${req.kind === 'raw_hide' ? '生兽皮' : req.kind === 'tanned_hide' ? '鞣制软皮' : (req.kind || req.type)}`;
         miss.push(`还差 ${want}。`);
       }
     }
   }
-  if (miss.length) return { ok: false, error: `打${cfg.label}要 ${needStr}${cfg.inventoryNeed ? '、' + cfg.inventoryNeed.map(r => `${r.count} 张${r.kind === 'raw_hide' ? '生兽皮' : r.kind === 'tanned_hide' ? '鞣制软皮' : (r.kind || r.type)}`).join('、') : ''}。` + miss.join('') };
+  if (miss.length) return { ok: false, error: `打${cfg.label}要 ${needStr}${cfg.inventoryNeed ? '、' + cfg.inventoryNeed.map(r => `${quant.cnNum(r.count)} 张${r.kind === 'raw_hide' ? '生兽皮' : r.kind === 'tanned_hide' ? '鞣制软皮' : (r.kind || r.type)}`).join('、') : ''}。` + miss.join('') };
   // 从皮囊取料的加工（如熏肉干）：原料不是石器材料，而是身上的吃食——必须先备足新鲜货
   if (cfg.fromBag) {
     const src = cfg.fromBag;
@@ -4168,7 +4174,7 @@ function craftFailureLines(player, st) {
   const f = cfg.fail && cfg.fail[st.name];
   if (f) return { title: f.title || '【出岔子了】', lines: [isScout ? f.scout : f.member] };
   const redoText = st.redo && Object.keys(st.redo).length
-    ? `返工补耗：${Object.entries(st.redo).map(([k,v])=>`${v}${k}`).join('、')}。`
+    ? `返工补耗：${Object.entries(st.redo).map(([k,v])=>`${quant.cnNum(v)} ${MATERIAL_LABEL[k] || k}`).join('、')}。`
     : '材料损失，需补料。';
   const text = isScout
     ? `【废品记录】${st.name}：操作失当，此步作废。${redoText}`
@@ -4243,7 +4249,7 @@ function dispatchManualCraft(playerId, raw) {
   }
 
   const mc = player.manualCraft;
-  const NEED_LABEL = { pebble: '块卵石', flint: '块燧石', wood: '根直木柄', rope: '条皮绳', bark: '块树皮纤维', fat: '份兽脂', sinew: '条兽筋' };
+  const NEED_LABEL = MATERIAL_LABEL;                  // 唯一出处见本文件 MATERIAL_LABEL
   const redo = step.redo || {};
   const isRetry = (mc.failedStep === raw);  // 是否在重敲一个崩过的步骤
 
@@ -4280,7 +4286,7 @@ function dispatchManualCraft(playerId, raw) {
   const miss = [];
   if (isRetry) {
     for (const [k, v] of Object.entries(redo)) {
-      if ((m[k] || 0) < v) miss.push(`${v} ${NEED_LABEL[k] || k}`);
+      if ((m[k] || 0) < v) miss.push(`${quant.cnNum(v)} ${NEED_LABEL[k] || k}`);
     }
     if (miss.length) {
       return { ok: false, action: 'error',
@@ -4299,7 +4305,7 @@ function dispatchManualCraft(playerId, raw) {
       const NEED_KEYS = ['pebble', 'flint', 'wood', 'rope', 'bark', 'fat', 'sinew'];
       for (const k of NEED_KEYS) {
         const need = cfg[k + 'Need'] || 0;
-        if (need > 0 && (m[k] || 0) < need) miss.push(`${need} ${NEED_LABEL[k] || k}`);
+        if (need > 0 && (m[k] || 0) < need) miss.push(`${quant.cnNum(need)} ${NEED_LABEL[k] || k}`);
       }
       // inventoryNeed 检查（生皮/鞣皮等）
       if (cfg.inventoryNeed) {
@@ -4307,7 +4313,7 @@ function dispatchManualCraft(playerId, raw) {
         for (const req of cfg.inventoryNeed) {
           const have = inv.filter(i => i.type === req.type && (!req.kind || i.kind === req.kind)).length;
           if (have < req.count) {
-            const want = `${req.count} 张${req.kind === 'raw_hide' ? '生兽皮' : req.kind === 'tanned_hide' ? '鞣制软皮' : (req.kind || req.type)}`;
+            const want = `${quant.cnNum(req.count)} 张${req.kind === 'raw_hide' ? '生兽皮' : req.kind === 'tanned_hide' ? '鞣制软皮' : (req.kind || req.type)}`;
             miss.push(want);
           }
         }
@@ -4364,7 +4370,7 @@ function dispatchManualCraft(playerId, raw) {
 
   if (fail) {
     const redoInfo = Object.keys(redo).length
-      ? `（又耗 ${Object.entries(redo).map(([k,v])=>`${v} ${NEED_LABEL[k]||k}`).join('、')}）`
+      ? `（又耗 ${Object.entries(redo).map(([k,v])=>`${quant.cnNum(v)} ${NEED_LABEL[k]||k}`).join('、')}）`
       : '';
     const text = player.role === 'scout'
       ? `【废品记录】${raw}：崩裂。重新来过${redoInfo}。`
@@ -4539,7 +4545,7 @@ function listCraftCommands(playerId) {
     lines.push(`== 当前打制：${cfg.label}（分步模式）==`);
     cfg.manualSteps.forEach((s, i) => {
       const marker = done.indexOf(s.cmd) >= 0 ? '✔' : '·';
-      const extra = (s.finalStep || s.finalStage) ? '  ← 完工' : (s.redo ? `（崩了重敲耗 ${Object.entries(s.redo).map(([k,v])=>`${v}${k}`).join(',')}）` : '');
+      const extra = (s.finalStep || s.finalStage) ? '  ← 完工' : (s.redo ? `（崩了重敲耗 ${Object.entries(s.redo).map(([k,v])=>`${quant.cnNum(v)} ${MATERIAL_LABEL[k] || k}`).join('、')}）` : '');
       lines.push(`${marker} ${s.cmd}${extra}`);
     });
   } else {

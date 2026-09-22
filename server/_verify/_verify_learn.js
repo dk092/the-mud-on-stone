@@ -7,9 +7,9 @@ const SANDBOX = _vdFs.mkdtempSync(_vdPath.join(_vdOs.tmpdir(), 'mud-verify-'));
 process.env.MUD_DATA_DIR = SANDBOX;
 process.on('exit', () => { try { _vdFs.rmSync(SANDBOX, { recursive: true, force: true }); } catch {} });
 
-// _verify_learn.js —— 学习系统 S1（状态机 + 面对面传授）+ S2（三类中断）独立验证
+// _verify_learn.js —— 学习系统 S1（状态机 + 面对面传授）+ S2（中断）+ S3（异步练习）独立验证
 // ----------------------------------------------------------------------
-// 设计稿：docs/01-核心系统/技能习得与一对多教学-2026-09-22.md（S1 / S2）
+// 设计稿：docs/01-核心系统/技能习得与一对多教学-2026-09-22.md（S1 / S2 / S3）
 // 这套脚本断言的是**命门关系**，不是"函数没报错"：
 //   ① 状态机：madeCount 0/1/2+ ⇒ 未会/会了/熟练；**单调递增、不遗忘**；落盘可回读
 //   ② §3.6 传递层：**异地 / 离线 / 已比你熟**的学习者一律被拒（= 防隔屏转手）
@@ -17,8 +17,9 @@ process.on('exit', () => { try { _vdFs.rmSync(SANDBOX, { recursive: true, force:
 //   ④ §4.2 **各自独立**：试做委托真工序引擎；**完工才**记一次"亲手做成"
 //   ⑤ §1.7 **同场人数不影响成败**（无人数上限、无收益衰减；一对一与多人场乘子逐位一致）
 //   ⑥ §4.2 第 5 条「中断」（S2）：施教者**累垮 / 兽群突袭 / 火灭**都会让这一场散掉
-//   ⑦ 源码/接口层：**不存在任何"设置 / 授予状态"的对外入口**；markMade 只在完工处收口
-//   ⑧ 铁律 1：全部回话**无阿拉伯数字、无裸"份"**
+//   ⑦ §4.3 **异步练习 `练`**（S3）：**未会者必被拒**（命门）；复用托管引擎；离线也走
+//   ⑧ 源码/接口层：**不存在任何"设置 / 授予状态"的对外入口**；markMade 只在完工处收口
+//   ⑨ 铁律 1：全部回话**无阿拉伯数字、无裸"份"**
 //
 // 【踩过的坑（写给后来者）】把 Math.random 钉成常量再 `enterWorld` ⇒ `generatePlayerId()` 对每个
 //   新角色返回**同一个 id** ⇒ `state.players.set(id, …)` 互相覆盖，所有"造出来的人"其实是同一个对象。
@@ -220,6 +221,9 @@ console.log('=== 4. 试做 · 前置 + 独立判定 + 完工才记数 ===');
   L.materials = { pebble: 0, flint: 0, wood: 0, rope: 0, bark: 0, fat: 0, sinew: 0 };
   r = world.command(L.id, '试做 石斧');
   ok('试做缺料被拒（委托 startCraft 挡）', r && r.ok === false && !L.craft, r && r.error);
+  // N5 收口：缺料提示里**不许出现阿拉伯数字**（铁律 1）；物料量走 quant.cnNum 的汉字数
+  ok('缺料回话无阿拉伯数字（N5 收口：物料量走 quant.cnNum）',
+    !/[0-9]/.test((r && r.error) || ''), r && r.error);
 
   // 4d 给齐 → 开工；快进完工 ⇒ 会了，且记下施教者
   L.materials = { pebble: 5, flint: 5, wood: 0, rope: 0, bark: 0, fat: 0, sinew: 0 };
@@ -464,7 +468,128 @@ console.log('=== 9. S2 三类中断：施教者累垮 / 兽群突袭 / 火灭（
 }
 
 // ======================================================================
-console.log('=== 10. 源码 / 接口层：不存在任何"设置 / 授予状态"的对外入口 ===');
+console.log('=== 10. S3 异步练习 `练 <工序>`：硬前提"会了"，复用托管（§4.3）===');
+{
+  const PFAIL = CONFIG.config.learn.practiceFailMul;
+  const mulOf = (st) => (CONFIG.config.learn.stateFailMul || {})[st];
+  const SAFE_RAND = 0.99;        // 钉住随机数 ⇒ 怎么打都不崩（远大于 failChance × failMul）
+
+  // —— 10a ★命门：未会者 `练` 必被拒（且不留痕）—— //
+  {
+    const U = at();
+    const r = world.command(U.id, '练 石斧');
+    ok('★命门：未会者 `练 石斧` 被拒', !!(r && r.ok === false), r && r.error);
+    ok('★命门：理由是"还没亲手做成过"（不是"没听说过"）',
+      !!(r && /亲手做成/.test(r.error || '')), r && r.error);
+    ok('★命门：被拒时不留痕（没开工、状态仍空）',
+      U.craft === null && U.manualCraft === null && !learn.knows(U, 'stone_axe'));
+    noDigitsNoPortions('命门回话无数字、无裸份', r);
+  }
+
+  // —— 10b 会了的人可以练：走上托管引擎，且带**叠乘**乘子 —— //
+  {
+    const P = at();
+    learn.markMade(P, 'stone_axe', FAKE);          // "当着面教 + 自己亲手做成过一次"的结果
+    const r = world.command(P.id, '练 石斧');
+    ok('会了的人 `练 石斧` 开工（走上了托管引擎）', !!(r && r.ok === true) && !!P.craft, r && r.error);
+    const expect = mulOf('learned') * PFAIL;
+    ok('乘子 = 状态乘子 × 练习乘子（**叠乘**）',
+      !!P.craft && Math.abs(P.craft.failMul - expect) < 1e-9, P.craft && `${P.craft.failMul} vs ${expect}`);
+    ok('练 比 当面试做 更易崩（无人纠错：practiceFailMul>1）',
+      PFAIL > 1 && expect > mulOf('learned'));
+    ok('标记 practice=true（这一件是独自练的）', !!P.craft && P.craft.practice === true);
+    ok('`练` 不需要教学会话（learning / teaching 都空）', P.learning === null && P.teaching === null);
+    ok('回话是 scout 面板（title + lines）',
+      !!(r && r.title) && Array.isArray(r.lines) && r.lines.length > 0);
+    noDigitsNoPortions('练开工回话无数字、无裸份', r);
+  }
+
+  // —— 10c 熟练者练起来更稳：状态乘子仍进判定 —— //
+  {
+    const S = at();
+    learn.markMade(S, 'stone_axe', FAKE);
+    learn.markMade(S, 'stone_axe', FAKE);          // 熟练
+    const r = world.command(S.id, '练 石斧');
+    ok('（前置）熟练者 `练` 开成', !!(r && r.ok === true) && !!S.craft, r && r.error);
+    const expS = mulOf('skilled') * PFAIL, expL = mulOf('learned') * PFAIL;
+    ok('熟练者的练习乘子**低于**会了的人（状态没被练习绕开）',
+      !!S.craft && Math.abs(S.craft.failMul - expS) < 1e-9 && expS < expL,
+      S.craft && `${S.craft.failMul} vs ${expL}`);
+  }
+
+  // —— 10d 练成的照样算数：完工记一次"亲手做成"（1 → 2 ⇒ 熟练）—— //
+  {
+    const D = at();
+    learn.markMade(D, 'stone_axe', FAKE);
+    world.command(D.id, '练 石斧');
+    const before = learn.madeCountOf(D, 'stone_axe');
+    pin(SAFE_RAND);
+    runToDone(D);
+    unpin();
+    ok('练完 ⇒ 记一次"亲手做成"（练的也算数）', learn.madeCountOf(D, 'stone_axe') === before + 1);
+    ok('练第二次 ⇒ 熟练（"做过两次就算熟练"）', learn.isSkilled(D, 'stone_axe'));
+    ok('练完手上那件清空、成品入行囊',
+      D.craft === null && (D.inventory || []).some(i => i.type === 'stone_axe'));
+  }
+
+  // —— 10e 离线也继续（§4.3）：`练` 自身就满足 §3.7 的离线许可 ⇒ 离线照走 —— //
+  {
+    const F = at();
+    learn.markMade(F, 'stone_axe', FAKE);
+    world.command(F.id, '练 石斧');
+    ok('（前置）练已开工', !!F.craft);
+    const c0 = learn.madeCountOf(F, 'stone_axe');
+    F.online = false;                              // 人下地了
+    pin(SAFE_RAND);
+    runToDone(F);
+    unpin();
+    ok('人不在，`练` 照旧走完（§4.3「离线也继续」）',
+      F.craft === null && learn.madeCountOf(F, 'stone_axe') === c0 + 1);
+  }
+
+  // —— 10f 手上正忙 / 已在学 ⇒ 被拒（不叠开第二条路）—— //
+  {
+    const B = at();
+    learn.markMade(B, 'stone_axe', FAKE);
+    world.command(B.id, '练 石斧');
+    const r2 = world.command(B.id, '练 石斧');
+    ok('手上还练着一件 ⇒ 再敲被拒（不叠开）', !!(r2 && r2.ok === false), r2 && r2.error);
+    ok('被拒时原来那件仍在跑（没被冲掉）', !!B.craft && B.craft.type === 'stone_axe');
+  }
+  {
+    const L = at(), T = at();
+    learn.markMade(T, 'stone_axe', FAKE);
+    learn.markMade(L, 'stone_axe', FAKE);
+    world.command(T.id, `教 石斧 给 ${L.name}`);
+    const r = world.command(L.id, '练 石斧');
+    ok('正跟着人学 ⇒ `练` 被拒（先把这一场走完）',
+      !!(r && r.ok === false && /走完/.test(r.error || '')), r && r.error);
+  }
+
+  // —— 10g 不认识的工序名 ⇒ 被拒 —— //
+  {
+    const X = at();
+    learn.markMade(X, 'stone_axe', FAKE);
+    const r = world.command(X.id, '练 木头自行车');
+    ok('`练 <不存在的工序>` 被拒', !!(r && r.ok === false), r && r.error);
+    ok('未知工序被拒时不留痕', X.craft === null);
+    noDigitsNoPortions('未知工序回话无数字、无裸份', r);
+  }
+
+  // —— 10h 会了但缺料 ⇒ 被拒，且提示里没有阿拉伯数字（N5 收口）—— //
+  {
+    const M = at();
+    learn.markMade(M, 'stone_axe', FAKE);
+    M.materials = { pebble: 0, flint: 0, wood: 0, rope: 0, bark: 0, fat: 0, sinew: 0 };
+    const r = world.command(M.id, '练 石斧');
+    ok('会了但缺料 ⇒ `练` 被拒（由真工序引擎挡）', !!(r && r.ok === false) && M.craft === null, r && r.error);
+    ok('缺料回话无阿拉伯数字（物料量走 quant.cnNum）',
+      !/[0-9]/.test((r && r.error) || ''), r && r.error);
+  }
+}
+
+// ======================================================================
+console.log('=== 11. 源码 / 接口层：不存在任何"设置 / 授予状态"的对外入口 ===');
 {
   const serverDir = _vdPath.join(__dirname, '..');
   const exported = Object.keys(learn);
@@ -495,6 +620,11 @@ console.log('=== 10. 源码 / 接口层：不存在任何"设置 / 授予状态"
   // 不做记录物 / 不做"工序文本"载体（§4.7）：不导出任何"导入工序"的接口
   ok('learn 导出面里没有"导入 / 读写工序文本"的接口',
     !exported.some(k => /import|read.*craft|load.*craft|file/i.test(k)));
+
+  // S3：`练` 在命令层只是个字头，工序实现仍然只有 CRAFTS 引擎一条路
+  ok('commands/learn.js 有 `练` 字头且委托 learn.practice（命令层不实现工序）',
+    /练/.test(cmdLearnSrc) && /learn\.practice\(/.test(cmdLearnSrc));
+  ok('learn.js 的 `练` 委托 world.startCraft（自己不实现工序）', /w\.startCraft\(/.test(learnSrc));
 }
 
 console.log(fails === 0 ? '\nRESULT: ALL OK' : `\nRESULT: ${fails} FAILED`);

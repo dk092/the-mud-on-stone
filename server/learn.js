@@ -1,4 +1,5 @@
-// learn.js —— 学习系统 S1：状态机（craftState）+ 面对面传授（教 / 观摩 / 试做 / 停止教学）
+// learn.js —— 学习系统 S1 状态机（craftState）＋ S2 会话中断 ＋ S3 异步练习
+//   指令：教 / 观摩 / 试做 / 停止教学（面对面传授）＋ 练（异步练习，前置"会了"）
 //
 // 【为什么单列一个模块】设计稿 docs/01-核心系统/技能习得与一对多教学-2026-09-22.md 的落地排序 S1。
 //   它只有两层：一条**规则层**（谁做过、做过几次）+ 一条**传递层**（只能当面教）。
@@ -15,6 +16,9 @@
 //      （这三条拒绝分支就是"防隔屏转手"的落点）。
 //   ④ §4.2 第 5 条「中断」（S2）——施教者**累垮** / **兽群突袭** / **火灭** 都会让这一场散掉；
 //      同一条线还管着"开场"（累垮了的教不了）。见 §六之二。
+//   ⑤ §4.3「异步练习 `练 <工序>`」（S3）——**硬前提 = 状态 ≥ 会了**：
+//      没被当面教过、自己也没做成过的角色**不能 `练`**；`练` 只是"会了之后"的自动化，
+//      **不是学会的捷径**（§3.6 同一条红线的另一个视角）。见 §七。
 //
 // 【不做什么】① 不接神经元（§3.8：学什么是玩家意向，不是角色的内在冲动）；
 //   ② 不做记录物、不做"工序文本"这类可直接复制能力的载体（§4.7）；
@@ -452,6 +456,69 @@ function tryDo(learnerId, craftRaw) {
   };
 }
 
+// ============ 七、异步练习 `练 <工序>`（S3 · §4.3）============
+/**
+ * `练 <工序>` —— 独自练手。**复用托管引擎**：开工后由 CRAFTS 按 1:1 真实时间推进
+ * （`world.tickTasks` 对 `player.craft` 不分在线离线，一样走），本函数只**把门**与**挂乘子**。
+ *
+ * **硬前提：状态 ≥ 会了**（§4.3）。"会了"只有一条路——当面 `教` + 亲手做成。
+ *   ⇒ 托管 / 练习是"会了之后"的自动化，**不是学会的捷径**。
+ *   ⇒ 未会者想学，只能当面求人 `教`，或自己一步步手动试（`world.dispatchManualCraft`）。
+ *
+ * 【离线也继续，且永远合规（S4 记）】§3.7 的离线许可是"状态 ≥ 会了 **或** 在线跑完过一次"——
+ *   而 `练` 本身就把前者满足掉了，故**无需额外许可**，S4 的许可门不该拦它。
+ *
+ * 【乘子为什么叠乘】练是**无人纠错**：手底下走样了也没人喊停，比有人看着时更容易崩。
+ *   故 failMul = stateFailMul(自己的状态) × practiceFailMul，**两项都只看这个人自己**（§1.7：无人数据）。
+ */
+function practice(playerId, craftRaw) {
+  const w = W();
+  if (cfgL().enabled === false) return reject('这条路眼下走不通。');
+  const player = w.state.players.get(playerId);
+  if (!player) return reject('你还没到这片荒原上。');
+
+  const craftKey = resolveCraft(craftRaw);
+  if (!craftKey) return reject(`没听说过「${String(craftRaw).trim()}」这样活计。`);
+  const cfg = (w.CRAFTS || {})[craftKey];
+  if (!cfg) return reject('这门活计还不在世上。');
+  if (cfg.eraGate && !CONFIG.eraUnlocked(cfg.eraGate)) return reject('这门手艺不是这个年月能想到的。');
+
+  // ★ 命门（§3.6 / §4.3）：没当面学过、自己也没做成过 ⇒ **不能练**
+  //   这条是"文本可以传，能力不能传"的落点之一：知道指令语法 ≠ 会做。
+  if (!knows(player, craftKey)) {
+    return reject(`你还没亲手做成过${cfg.label}——一个人闷头练，练不出门道。先找会的人当面教你一场。`);
+  }
+  // 别与"当面学"打架：正跟着人学，就把这一场走完
+  if (player.learning) return reject('你正跟着人学，先把手头这场走完。');
+  // 手上已有活计 ⇒ 不叠开第二条（startCraft 遇到已在打的会回"打制中"状态面板，
+  //   那是**状态播报**而非拒绝，故这里必须自己挡一道，否则同一件会被叠开两次）
+  if (player.craft) {
+    return reject(`你手上正做着${(w.CRAFTS && w.CRAFTS[player.craft.type] ? w.CRAFTS[player.craft.type].label : '一件活计')}——先让它走完，或者敲「停止」再做。`);
+  }
+  if (player.manualCraft) return reject('你手头还有分步做到一半的活计，先收尾。');
+
+  // 委托真实工序引擎开工（扣料 / 门槛 / 崩裂都归它；这里只挂乘子）
+  const r = w.startCraft(playerId, craftKey);
+  if (!r || r.ok !== true || !player.craft) return r || reject('这会儿动不了手。');
+
+  // 无人纠错 ⇒ 更易崩裂；与自己的状态乘子**叠乘**（两项都不含人数项，§1.7）
+  player.craft.failMul = stateFailMul(player, craftKey)
+    * (cfgL().practiceFailMul != null ? cfgL().practiceFailMul : 1);
+  player.craft.practice = true;   // 标记"这一件是独自练的"（供 S4 判许可 / 验证用；本身不影响成败）
+  save(player);
+
+  return {
+    ok: true, action: 'scout',
+    title: `【练${cfg.label}】`,
+    lines: [
+      `你独自蹲在背风处，把${cfg.label}从起手到收尾又走了一遍——身边没人看着，手底下走样了也没人喊停。`,
+      ...(r.lines || []),
+      '（敲「停止」可以收手；这活计会照着真实时辰自己走完。）'
+    ],
+    ...w.observe(playerId)
+  };
+}
+
 /** `停止教学` —— 施教者收场；若学习者自己敲，则退出这一场。 */
 function stopTeaching(playerId) {
   const w = W();
@@ -519,6 +586,8 @@ module.exports = {
   resolveCraft, shortName,
   // 教学（唯一入口）
   teach, observe, tryDo, stopTeaching, onLeave,
+  // S3 异步练习（§4.3）：硬前提"会了"，复用托管引擎
+  practice,
   // S2 会话中断（§4.2 第 5 条）：纯检查 + 提前打扫
   breakReason, tickSessions, dissolveOne, alerted, fireAtSpot, BREAK_LEARNER, BREAK_TEACHER,
   // 供验证用的纯检查
