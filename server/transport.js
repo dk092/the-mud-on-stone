@@ -92,6 +92,9 @@ function restore() {
       ownerId: t.ownerId || null,
       ownerName: t.ownerName || '无名者',
       attachedTo: t.attachedTo || null,
+      lastTakenBy: t.lastTakenBy || null,
+      lastTakenAt: t.lastTakenAt || null,
+      lastTakenFrom: t.lastTakenFrom || null,
       load: Array.isArray(t.load) ? t.load : [],
       quality: t.quality || null,
       builtAt: t.builtAt || Date.now(),
@@ -150,11 +153,33 @@ function attach(player, t) {
   if (!t) return { ok: false, error: '你脚边没有能拖的架子。' };
   const holding = attachedOf(player.id);
   if (holding && holding.id !== t.id) holding.attachedTo = null;
+  // 叙事：主人留下的架子被别人拖走 —— 只记"谁拖走 + 何时 + 从哪儿"，不锁、不给真名（AGENTS.md 第7条：无归属锁）
+  if (t.ownerId && t.ownerId !== player.id) {
+    t.lastTakenBy = player.id;
+    t.lastTakenAt = Date.now();
+    t.lastTakenFrom = { x: t.x, y: t.y };   // 拖走前的位置 = 拖痕起点
+  }
   t.attachedTo = player.id;
   t.x = Math.round(player.x);
   t.y = Math.round(player.y);
   save();
   return { ok: true, travois: t };
+}
+
+/**
+ * 被别人拖走后的叙事（只主人查看时返回）。无真名、无数字、不暗示任何锁。
+ * @param {object} t 拖架
+ * @param {object} viewer 查看者
+ */
+function describeTaken(t, viewer) {
+  if (!t || !viewer) return [];
+  if (t.ownerId !== viewer.id) return [];                 // 只有主人才看见
+  if (!t.lastTakenBy || t.lastTakenBy === t.ownerId) return [];
+  const from = t.lastTakenFrom || { x: t.x, y: t.y };
+  const moved = Math.hypot(t.x - from.x, t.y - from.y) > 4;
+  const dir = bearing(from.x, from.y, t);                 // 拖走的方向（相对拖痕起点）
+  const trail = moved ? `往${dir}去了` : '就在近旁散开';
+  return [`你记得这架拖架撂在这儿——如今只剩下两道拖痕${trail}，架子已经不在了。`];
 }
 
 /** 解下肩索，撂在原地 */
@@ -297,5 +322,5 @@ module.exports = {
   get, byOwner, attachedOf, nearbyIdle,
   craft, attach, detach, syncPos,
   addLoad, takeOldest, takeAll, loadSummary,
-  describe, loadFeedback, bearing
+  describe, describeTaken, loadFeedback, bearing
 };

@@ -2142,6 +2142,29 @@ function updateAwareness(now = Date.now(), players = []) {
   if (changed) save();
 }
 
+/**
+ * 单人试探逼近：把象群姿态往前推一档（更警觉），但不触发真冲、不削减数量、不开围猎。
+ * 逼近的代价是"象更警觉"——可能招来佯攻（warning），但 probe 本身只推一档、封顶 warning。
+ * 大型狩猎的协作门槛（config.hunt.minParty=4）是铁律，单人只能试探，不能独自围猎。
+ * @param {string} herdId
+ * @param {{now?:number}} [opts]
+ */
+function probeHerd(herdId, opts = {}) {
+  const h = state.herds.find(x => x.id === herdId);
+  if (!h || h.kind !== 'mammoth' || h.status === 'gone') return { ok: false };
+  const now = opts.now || Date.now();
+  if (!h.posture) { h.posture = 'unaware'; h.postureAt = now; }
+  const i = POSTURE_ORDER.indexOf(h.posture);
+  const cap = POSTURE_ORDER.indexOf('warning');   // 封顶 warning（佯攻），不直达 charging（真冲）
+  const stepped = Math.min(i + 1, cap);
+  if (stepped !== i) {
+    h.posture = POSTURE_ORDER[stepped];
+    h.postureAt = now;
+    save();
+  }
+  return { ok: true, posture: h.posture, advanced: stepped !== i };
+}
+
 /** 象群当前姿态的可观察信号（双档：scout 看细节，member 给直白判断） */
 function describePosture(h, role = 'member') {
   // 容错：既可传兽群对象，也可直接传姿态名（如 'warning'）——传字符串时不得改动任何状态
@@ -2264,6 +2287,7 @@ module.exports = {
   attemptSpear,
   // —— 象群对人的姿态阶梯 ——
   updateAwareness,
+  probeHerd,
   describePosture,
   resolveCharge,
   noticeRange,

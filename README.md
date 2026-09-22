@@ -580,7 +580,20 @@ LLM 要求输出严格 JSON `{zh, en}`；调用失败自动降级为基于真实
 - **验证**：新增 `_verify_cognitive_boundary.js`（**47 条断言**：门禁 dormant / 只评估不翻档 / pending 回落清零 /
   历史可追溯 / 感染文案无现代词且是 event / 败血终态净恶化与对照组 / 死因 illness / 新伤不带感染）；
   `_verify_neuron_l1l2.js` 里"有芽就 firing"的断言改写成**两态**（石器时代沉默 / stage 2 才 firing）。
-  全套 **46 个 `_verify` 全绿**，11 个改动文件 `node --check` 通过。
+- **M1 打制工艺独立验证（`_verify_crafting.js`，32 断言）**：断言不变量而非"函数没报错"——
+  材料链增量扣对料 / 半成品保留（中断不退体力）/ 断线可续（restore 后进度不丢）/ 崩刃返工（耗料不退、缺料无产物）/
+  打制链终点 `石斧→石矛` 缺料拒绝且文案无数字。零业务改动。
+- **M2 拖架被拖走的叙事可见性（B2 一半，不做归属锁）**：`transport.attach` 在他人拖走主人拖架时记
+  `lastTakenBy/lastTakenAt/lastTakenFrom`；主人 `查看` 拖架返回"只剩两道拖痕往×去了"的叙事（**无真名、无数字**，
+  合知识私有 + 铁律 1）；`_verify_travois_notice.js`（15 断言）断言"他人仍拖得动"（防顺手加锁）。
+- **M3 单人遭遇接回「试探逼近」**：`world.js` 兽群遭遇 choices 加 `试探逼近`，调 `fauna.probeHerd` 把象群姿态沿阶梯
+  前推一档（封顶 `warning`，**不**触发猎杀 / 不减 count / 不落坑）；`_verify_encounter_probe.js`（12 断言）断言
+  逼近不猎杀、文案无数字。设计冻结：单人只可"试探逼近"不可独自围猎（`config.hunt.minParty=4` 铁律）。
+- **N1 修复 · HUNGER/THIRST dendrite 语义翻正**：`neuron/dendrites.js` 的 `normalize()` 把 `HUNGER/THIRST`
+  从"原样透传饱腹度"改为输出**需求度 = 100 − 饱腹度/润泽度**；`food_gather`/`water_seeker` 的 `+0.4` 正权现在才表示
+  "越饿越该去"（此前是"越饱越想去"）。`_verify_neuron_l1l2.js` 新增 §9 回归（7 断言：dendrite 翻正 + `饿着 drive 40 > 吃饱 0`）。
+  所有既有 neuron verify 不受影响。
+  全套 **49 个 `_verify` 全绿**（46 + crafting / travois_notice / encounter_probe 三件），改动文件 `node --check` 通过。
 
 ### v0.6.3 · 2026-09-20~21 · 冲突 / 医疗 / 维修三组指令 · 陷阱复用 · 猛犸记忆 · 营地防御（commands/ · fauna · traps · defense）
 
@@ -945,7 +958,7 @@ TheMudOnStone/
 │   ├── ai.js           # LLM 史记（可配置/模板降级）+ 文生图/SVG 占位
 │   ├── seed.js         # 固定测试角色「燧」
 │   ├── map.json        # 全局地图 2400×1488（Tiled 兼容；含 shelter 环境参数）
-│   ├── _verify/        # 可复现验证脚本 46 个（cd server && node _verify/_run_all.js）
+│   ├── _verify/        # 可复现验证脚本 49 个（cd server && node _verify/_run_all.js）
 │   └── package.json    # 依赖声明（version 0.7.0）
 ├── client/
 │   ├── index.html      # 文字终端主界面：角色建立 + 荒原记事 + 状态栏

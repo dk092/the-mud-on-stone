@@ -197,6 +197,36 @@ neuron.init();
 neuron.ensurePlayerCareNeurons('p_verify_1');
 ok('ensurePlayerCareNeurons 会挂上 seed_curious', !!neuron.graph.get('seed_curi_p_verify_1'));
 
+console.log('=== 9. N1 回归：HUNGER/THIRST dendrite 语义翻正（越饱越不觅食）===');
+// 【N1 · 2026-09-22】此前 normalize(HUNGER, life.hunger) 把"饱腹度"原样透传，
+//   food_gather/water_seeker 配 +0.4 正权后变成"越饱越想去觅食/找水"。翻正后 dendrite 输出
+//   "需求度"=100−饱腹度。关键不变量：**同一个方案，玩家饿着时 drive 必须 > 吃饱时**。
+const N1schemes = require('../neuron/schemes');
+const wFood = N1schemes.SCHEMES.food_gather.weights;
+const wWater = N1schemes.SCHEMES.water_seeker.weights;
+// 其余信号全部取 0（berry/herd/shelter/hosted/fatigue 在 raw=0 都归一化到 0），
+// 只让 HUNGER / THIRST 一项随"饱腹度/润泽度"变化，从而隔离出饥饿项的净效应。
+const N1sig = (fullnessHunger, fullnessThirst) => ({
+  [DENDRITES.HUNGER]: normalize(DENDRITES.HUNGER, fullnessHunger),
+  [DENDRITES.THIRST]: normalize(DENDRITES.THIRST, fullnessThirst),
+  [DENDRITES.BERRY_NEARBY]: 0, [DENDRITES.HERD_NEARBY]: 0,
+  [DENDRITES.IN_SHELTER]: 0, [DENDRITES.HOSTED]: 0,
+  [DENDRITES.FATIGUE]: 0, [DENDRITES.SPRING_DIST]: 0,
+});
+ok('N1-dendrite：饱腹度 100 → 需求度 0', normalize(DENDRITES.HUNGER, 100) === 0);
+ok('N1-dendrite：饱腹度 0 → 需求度 100', normalize(DENDRITES.HUNGER, 0) === 100);
+ok('N1-dendrite：润泽度 100 → 需求度 0', normalize(DENDRITES.THIRST, 100) === 0);
+ok('N1-dendrite：润泽度 0 → 需求度 100', normalize(DENDRITES.THIRST, 0) === 100);
+const dFoodFull = drive(wFood, N1sig(100, 100));   // 吃饱喝足
+const dFoodHungry = drive(wFood, N1sig(0, 100));   // 饿着、喝足
+const dWaterFull = drive(wWater, N1sig(100, 100)); // 吃饱喝足
+const dWaterThirsty = drive(wWater, N1sig(100, 0)); // 渴着、吃饱
+ok('N1-food：饿着比吃饱 drive 高（核心不变量）', dFoodHungry > dFoodFull,
+  `hungry=${dFoodHungry.toFixed(1)} full=${dFoodFull.toFixed(1)}`);
+ok('N1-food：吃饱时饥饿项不制造虚假觅食欲', dFoodFull === 0, dFoodFull.toFixed(2));
+ok('N1-water：渴着比喝足 drive 高（同语义）', dWaterThirsty > dWaterFull,
+  `thirsty=${dWaterThirsty.toFixed(1)} full=${dWaterFull.toFixed(1)}`);
+
 S.sproutChance = origChance;
 console.log(fails === 0 ? 'RESULT: ALL OK' : `RESULT: ${fails} FAILED`);
 if (fails) process.exitCode = 1;

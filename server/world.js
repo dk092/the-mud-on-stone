@@ -3269,8 +3269,8 @@ function tickTasks() {
             discovery: {
               id: hit.id, name: hit.herd.name, subtype: 'herd',
               hint: fauna.sightHint(hit.herd),
-              // 围猎为多玩家协作玩法，本轮单人遭遇只能绕行或停下（下一轮文字化围猎接回）
-              choices: ['继续', '停止']
+              // 围猎为多玩家协作玩法，单人只能绕行/停下，或"试探逼近"推高象群警觉（不围猎）
+              choices: ['继续', '停止', '试探逼近']
             }
           });
         }
@@ -3470,13 +3470,18 @@ function confirmEvent(playerId, choice, opts = {}) {
     return { ok: true, message: r.message, ...observe(playerId) };
   }
 
-  // 兽群遭遇：仅可继续/停止（围猎下一轮接回）
+  // 兽群遭遇：单人可继续/停止/试探逼近（围猎下一轮接回；minParty=4 铁律，单人不围猎）
   if (player.pendingConfirm.herdId) {
     const h = fauna.state.herds.find(x => x.id === player.pendingConfirm.herdId);
     let message;
     if (choice === '停止') {
       player.task = null;
       message = '你伏低身体停在原地，不再逼近兽群。';
+    } else if (choice === '试探逼近') {
+      // 单人试探：仅推高象群警觉（姿态前推一档），不围猎、不削减数量、不触发落坑
+      if (h) fauna.probeHerd(h.id, { now });
+      const react = h ? fauna.describePosture(h).lines.join('') : '';
+      message = '你压低身形，试探着往前凑了凑。' + react;
     } else {
       message = `你记下${h ? h.name : '兽群'}的方位与风向，放轻脚步继续前行。`;
     }
@@ -5783,7 +5788,7 @@ function inspectSmokeCmd(playerId) {
 /** 造拖架（走 startCraft 的托管工序；完工时落在脚下并自动挂上肩索） */
 function craftTravois(playerId) { return startCraft(playerId, 'travois'); }
 
-/** 查看拖架：优先看自己拖着的，其次看脚边没人拖的 */
+/** 查看拖架：优先看自己拖着的，其次看脚边没人拖的；若是自己的架子被别人拖走了，给一句拖痕叙事 */
 function inspectTravoisCmd(playerId) {
   const player = state.players.get(playerId);
   const mine = transport.attachedOf(playerId);
@@ -5792,8 +5797,18 @@ function inspectTravoisCmd(playerId) {
       lines: transport.describe(mine, player, { attached: true }), ...observe(playerId) };
   }
   const idle = transport.nearbyIdle(player.x, player.y, 20);
+  if (idle) {
+    return { ok: true, action: 'scout', title: '【拖架】',
+      lines: transport.describe(idle, player, { attached: false }), ...observe(playerId) };
+  }
+  // 主人查看：自己的拖架被别人拖走了（无锁、无真名、无数字）——只给"拖痕往哪去了"
+  const owned = transport.byOwner(playerId);
+  if (owned && owned.lastTakenBy && owned.lastTakenBy !== playerId) {
+    return { ok: true, action: 'scout', title: '【拖架】',
+      lines: transport.describeTaken(owned, player), ...observe(playerId) };
+  }
   return { ok: true, action: 'scout', title: '【拖架】',
-    lines: transport.describe(idle, player, { attached: false }), ...observe(playerId) };
+    lines: ['你身边没有拖架，肩上也没拖着。'], ...observe(playerId) };
 }
 
 /** 从尸体**直接割肉上架**：省掉"先塞满背包、到了仓口再倒出来"这一趟 */

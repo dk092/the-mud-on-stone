@@ -19,8 +19,8 @@ const DENDRITES = {
   // —— 玩家状态（角色级）
   FATIGUE:          'fatigue',           // 疲劳度 [0..100]
   SLEEP:            'sleep',             // 睡眠满足度 [0..100]
-  HUNGER:           'hunger',            // 饱腹度 [0..100]
-  THIRST:           'thirst',            // 润泽度 [0..100]
+  HUNGER:           'hunger',            // 需求度（=100−饱腹度，越大越饿）[0..100]
+  THIRST:           'thirst',            // 需求度（=100−润泽度，越大越渴）[0..100]
   IN_SHELTER:       'in_shelter',        // 是否在洞内（0/1）
   HOSTED:           'hosted',            // 是否托管中（0/1）
   HEALTH:           'health',            // 健康 [0..100]
@@ -101,10 +101,14 @@ function normalize(key, raw, ctx = {}) {
     // ---- 玩家 ----
     case DENDRITES.FATIGUE:
     case DENDRITES.SLEEP:
-    case DENDRITES.HUNGER:
-    case DENDRITES.THIRST:
     case DENDRITES.HEALTH:
       return clamp0100(raw ?? 0);  // 都已是 [0,100]
+    case DENDRITES.HUNGER:
+    case DENDRITES.THIRST:
+      // 语义翻正：dendrite 输出"需求度" = 100 − 饱腹度/润泽度（越大越饿/越渴）。
+      // 此前喂的是 life.hunger（饱腹度），导致 food_gather/water_seeker 配 +0.4 正权后
+      // "越饱越想去觅食"（N1）。翻正后 +0.4 正权才表示"越饿越该去"。
+      return clamp0100(100 - (raw ?? 0));
     case DENDRITES.IN_SHELTER:
     case DENDRITES.HOSTED:
     case DENDRITES.FIRE_NEAR:
