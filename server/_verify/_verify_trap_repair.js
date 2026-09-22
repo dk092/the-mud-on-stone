@@ -12,6 +12,7 @@ process.on('exit', () => { try { _vdFs.rmSync(_vdSandbox, { recursive: true, for
 // 修复四道指令按序推进、跳序/重复被拒、扰动累加、共享层与私有 mark 同步。
 const world = require('../world');
 const traps = require('../traps');
+const learn = require('../learn');
 world.init();
 
 const fakeSocket = { data: {}, emit() {} };
@@ -128,6 +129,8 @@ console.log('== 4. 修复工序：跳序被拒、按序推进（真实时间快�
   assert(t.disturbance === dBefore + 1, '试机关扰动 +1（=' + t.disturbance + '）');
   const mk = mp.marks.confirmed.find(m => m.id === pitId);
   assert(mk && mk.trapState === 'armed', '私有 mark 同步回 armed');
+  assert(learn.madeCountOf(mp, 'repair:trap') >= 1,
+    'repair:trap 完工 → markMade 进 craftState（madeCount ≥ 1）');
   // 复用后检查陷阱回到完好文案
   const c = world.command(mp.id, '检查陷阱');
   assert(/坑完好/.test(c.title || ''), '复用后检查陷阱：完好');

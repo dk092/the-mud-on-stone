@@ -32,7 +32,10 @@ const FATIGUE_MAX = 85;          // 累得站不稳就干不了重活
 
 const isScout = (p) => !!(p && p.role === 'scout');
 function linesFor(player, member, scout) {
-  return isScout(player) ? scout.slice() : [member];
+  if (isScout(player)) return scout.slice();          // 铁律 3：scout 永远原始观测
+  // member：先 craftState 判会不会（scoutGate），不会也给原始观测
+  if (learn.passesScoutGate(player, 'repair:trap')) return [member];
+  return scout.slice();
 }
 
 // ---------------------------------------------------------------------------

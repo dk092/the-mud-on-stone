@@ -9,6 +9,7 @@ process.on('exit', () => { try { _vdFs.rmSync(_vdSandbox, { recursive: true, for
 
 // _verify_construction.js - 陷阱施工链路验证（原 _tmp_construction_test.js 提升）
 const world = require('../world');
+const learn = require('../learn');
 world.init();
 Math.random = () => 1; // 确定性：fail = rand<chance，取 1 表示"永远成功"（走成功链路）
 const fakeSocket = { data: {}, emit() {} };
@@ -88,6 +89,8 @@ console.log('  重设后完工文案:', t2.lines[t2.lines.length - 1]);
 assert(q.building === null, '重设后试机关成功 → 完工');
 assert(q.marks.confirmed.some(m => m.type === 'landmark' && m.name === '落石陷阱'),
   '落石陷阱 mark 已写入该玩家私有地图（指令路径直接 push）');
+assert(learn.madeCountOf(q, 'deadfall') >= 1,
+  'deadfall 完工 → markMade 进 craftState（madeCount ≥ 1）');
 
 console.log('\nRESULT: ' + (fail === 0 ? 'ALL OK ✅' : fail + ' FAILED'));
 process.exit(fail === 0 ? 0 : 1);
