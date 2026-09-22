@@ -32,6 +32,7 @@ const traps = require('./traps'); // 全局共享陷阱层（无环：traps 只 
 const fauna = require('./fauna'); // 兽道信息（无环：fauna 不 require construction/world）
 const smoke = require('./smoke'); // 火塘/熏制点（无环：smoke 只 require config/life/_dataRoot）
 const CONFIG = require('./config'); // 熏制平衡量（容量/半径/人数门槛）
+const permit = require('./permit'); // 离线许可（S4 §3.7：线上无门槛 / 线下需许可；无环：permit 只依赖 config + 延迟 learn）
 
 const FATIGUE_START = 6;          // 每道工序开工一次性耗疲劳（疲劳量 0~100，非毫秒）
 const FATIGUE_TICK = 0.05;        // 施工中每 5s tick 缓积疲劳
@@ -1037,6 +1038,10 @@ function advance(player, T, ctx, lines) {
 // 成坑：收尾叙事 + 写私有地图 mark（指令路径与 tick 路径都靠这里直接落 mark）
 function finishBuilding(player, T, lines) {
   lines.push(...linesFor(player, T.finishMember, T.finishScout));
+  // 【S4 §3.7 第 4 条 b】在线把**整个工程**完整做完过一次 ⇒ 解锁 `construction:<type>`。
+  //   放在最前：本函数下面几条支路（冻窖 / 熏制点 / 半成品洞）都各自 `return`，放后面会漏。
+  //   离线完成不解锁 —— 那道门写在 permit.grant 里（§3.7 第 5 条：未解锁项离线本该中止，不存在"离线做完"）。
+  permit.grant(player, permit.constructionKeyOf(T.type));
   const mark = {
     id: `${T.type === 'cache_pit' ? 'cache' : T.type === 'smoke_trench' ? 'trench' : T.type === 'smoke_house' ? 'house' : 'trap'}_${player.id}_${Date.now()}`,
     type: 'landmark',
@@ -1214,6 +1219,9 @@ function tickConstruction(players) {
   for (const p of players) {
     const b = p.building;
     if (!b) continue;
+    // 【S4 §3.7】"线下托管需许可"：离线角色手上未解锁的工程不推进。
+    //   正常路径在 leaveWorld 就中止了（`player.building = null`）；这里兜的是"没走 leaveWorld 就变离线"的边角路径。
+    if (!p.online && !permit.hasPermit(p, permit.constructionKeyOf(b.type))) continue;
     const T = TYPES[b.type];
     if (!T) continue;
     life.addFatigue(p.life, FATIGUE_TICK);
@@ -1320,7 +1328,7 @@ function releaseBoulder(player, ctx) {
     scout: [
       '【滚石释放】',
       '触发：抽楔成功，支台倾塌，巨石失稳',
-      `滚落方向：${direction}，初速约 0，加速度沿坡向`,
+      `滚落方向：${direction}，初速近乎为零，加速度沿坡向`,
       '动能：随坡长持续累积，撞击声与震动可达数十丈外',
       '> 滚石已离位，冲向坡下。'
     ]

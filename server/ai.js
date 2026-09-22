@@ -33,6 +33,7 @@ function llmEnabled() {
 async function callLlmChronicle(replay, expeditionNo) {
   const memberLine = replay.members
     .map(m => `${m.name}（${m.kind === 'bot' ? 'AI' : '玩家'}·${m.roleName}）`).join('、');
+  // digit-ok: 内部 LLM prompt（编年史生成用），不发给玩家
   const userPrompt = `你是旧石器时代岩画文明的编年史官。根据以下围猎对局复盘数据，撰写一篇编年体史记。
 要求：
 1. 克制、写实、无华丽修饰，贴合远古岩画叙事质感，不出现现代词汇；
@@ -99,6 +100,7 @@ function templateChronicle(replay, expeditionNo) {
   const leaders = roleOf('leader');
   const minutes = replay.durationSec != null ? Math.max(1, Math.round(replay.durationSec / 60)) : null;
 
+  // digit-ok: 编年史归档正文（模板降级通道）——非实时玩家回话；体例本就是"纪年 / 人数 / 历时"的史记报告
   const zhParts = [];
   zhParts.push(`【纪年：39000BP，荒原第${expeditionNo}次远征】`);
   zhParts.push(`${replay.memberCount} 人小队 ${names.join('、')}，于凛冬踏入蒙古至吉林冻土荒原，寻 ${replay.herd.size} 头猛犸象群而求生。`);

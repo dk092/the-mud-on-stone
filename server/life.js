@@ -1109,9 +1109,9 @@ function generateBriefing(life, { offlineMs = 0, isNewMember = false, name = '�
       { type: 'explore', text: '系统远足侦查：突破近点果林范围，记录南侧灌木丛两大片资源富集区。' },
       { type: 'trap',    text: '系统陷阱翻新：原有落石机关全部修缮加固，清除草木遮挡、土层松动。' },
       { type: 'trap',    text: '系统陷阱翻新：老旧陷坑重新修整坑壁、夯实土层、插桩伪装——状态回满。' },
-      { type: 'hunt',    text: '系统兽迹复盘：每 12 小时刷新一次小型兽类出没时段，标记未来 48 小时狩猎窗口期。' },
+      { type: 'hunt',    text: '系统兽迹复盘：按昼夜时段刷新小型兽类出没规律，标记往后几日的狩猎窗口期。' },
       { type: 'craft',   text: '系统工艺接续：空闲时段持续推进石器精加工 / 兽皮鞣制，无疲劳透支。' },
-      { type: 'gear',    text: '系统战利品整理：历史捕猎兽皮清理残肉杂质，兽脂 / 兽筋分类独立收纳，物料规整度 100%。' }
+      { type: 'gear',    text: '系统战利品整理：历史捕猎兽皮清理残肉杂质，兽脂 / 兽筋分类独立收纳，物料归置得整整齐齐。' }
     ];
     // 随机抽 2 个不重复
     const picks = [];
@@ -1169,6 +1169,11 @@ module.exports = {
   describeStage,
   describeSleep,
   describeHealth,
+  // 【N6】分段描述（"不暴露数值"的那一套）——world 的面板必须走这里，别再自建档位
+  describeHunger,
+  describeThirst,
+  describeFatigue,
+  describeTemperature,
   deathText,
   // 常量供测试
   HUNGER_PER_MIN,

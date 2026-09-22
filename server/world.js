@@ -27,6 +27,7 @@ const neuron = require('./neuron');       // 神经中间件 v0.7（神经元引
 const CONFIG = require('./config');     // 运营调控单一入口（托管策略 / 围猎曲线 / 携带上限 / 分割速率 / 拖架）
 const quant = require('./quant');       // 存量/量感措辞唯一出处（铁律 1 + 审计 A3：不给裸数）
 const learn = require('./learn');       // 学习/教学（S1：状态机 + 面对面传授；只依赖 config/explore，无环）
+const permit = require('./permit');     // 离线许可（S4：线上无门槛 / 线下需许可；只依赖 config + 延迟 learn，无环）
 const tutorial = require('./tutorial');
 const { SEED_PLAYER } = require('./seed');
 const { dataRoot } = require('./_dataRoot');
@@ -110,7 +111,7 @@ const CRAFTS = {
     stages: [ { at: 0.50, name: '打出台面' } ],
     edge: { fine: '刃口平直，可用来削木、剥皮', fair: '能用，刃口略有崩', rough: '凑合能用，刃口参差' },
     startMember: [ '你捡起一块趁手的卵石，蹲在河边准备打一片能用的刮削石。', '先挑块圆些的握在左手当砧，另一块攥在右手里——第一下敲下去，得打出一块能用的石片。' ],
-    startScout: [ '【石片打制记录】', '原料：圆卵石一枚。工艺：硬锤直接砸台面，剥下石片毛坯；边缘轻敲修刃。工时约 15~40 分钟。——开工。' ],
+    startScout: [ '【石片打制记录】', '原料：圆卵石一枚。工艺：硬锤直接砸台面，剥下石片毛坯；边缘轻敲修刃。工时约 15~40 分钟。——开工。' ], // digit-ok: scout 双档工序原始记录（铁律 3：只给原始观测）
     stageScout: { '打出台面': '【工序】锤击剥片。沿脊线下打，剥下一片可用石片——厚薄适中，断口成贝壳状。' },
     stageMember: { '打出台面': '一锤下去，卵石裂成两半——你剥下一块薄而锋利的石片毛坯。' },
     // 分步手动指令（craft_commands.md §二）
@@ -130,7 +131,7 @@ const CRAFTS = {
     stages: [ { at: 0.55, name: '琢圆' } ],
     edge: { fine: '圆润规整，滚起来不歪', fair: '基本圆，略有棱角', rough: '圆得勉强，滚起来会拐' },
     startMember: [ '你挑了一块圆些的卵石，反复琢它，要磨成个能用的石球——扔出去驱赶象群，或是滚石陷阱的配重。' ],
-    startScout: [ '【石球打制记录】', '原料：圆形卵石。工序：反复琢击修圆，把棱角敲掉。工时约 1 小时。——开工。' ],
+    startScout: [ '【石球打制记录】', '原料：圆形卵石。工序：反复琢击修圆，把棱角敲掉。工时约 1 小时。——开工。' ], // digit-ok: scout 双档工序原始记录（铁律 3）
     stageScout: { '琢圆': '【工序】琢击修圆。反复锤击，把棱角打掉，石球趋近规整球形。' },
     stageMember: { '琢圆': '你一手握石、一手挥锤，反复琢击——棱角一个个被敲掉，石头越来越圆。' },
     manualSteps: [
@@ -361,7 +362,7 @@ const CRAFTS = {
       { cmd: '清理兽皮，剔除残肉', prereq: null, hint: '用石片把皮上的残肉刮干净', done: '你用石片把皮上的残肉一点点刮干净——灰白色的筋膜露出来了。', failLine: '刮破了！石片划透了皮，多了一道裂口——后面拉扯要小心。' },
       { cmd: '用石片刮除皮内侧筋膜', prereq: '清理兽皮，剔除残肉', hint: '刮干净内侧筋膜，不然鞣出来硬', done: '你翻过皮，石片顺着纹理把内侧筋膜刮净——皮变得薄而均匀。', failLine: '刮狠了，皮被刮薄了一层——做不了大斗篷，只能裁小块。' },
       { cmd: '涂抹兽脂揉搓皮面', prereq: '用石片刮除皮内侧筋膜', hint: '取一小块兽脂，先涂内侧再涂外侧', done: '你把兽脂抹在掌心，顺着皮面来回揉搓——油慢慢渗进去，皮变深变润。', failLine: '脂抹多了，沾了一手，浪费了半份。' },
-      { cmd: '反复拉扯皮张，软化兽皮', prereq: '涂抹兽脂揉搓皮面', hint: '左右手各扯一头，反复拉长，每拉一段停一停', done: '你把皮绷在两膝之间，反复拉扯——一开始硬得像板，拉到第 17 次，终于软了。', failLine: '扯狠了，皮被撕出一道口子——做斗篷不影响，但做裹腿就差一块。' },
+      { cmd: '反复拉扯皮张，软化兽皮', prereq: '涂抹兽脂揉搓皮面', hint: '左右手各扯一头，反复拉长，每拉一段停一停', done: '你把皮绷在两膝之间，反复拉扯——一开始硬得像板，扯到后来手都酸了，忽然就软了下来。', failLine: '扯狠了，皮被撕出一道口子——做斗篷不影响，但做裹腿就差一块。' },
       { cmd: '岩洞悬挂晾晒兽皮', prereq: '反复拉扯皮张，软化兽皮', hint: '挂在岩洞通风处，别晒露天', done: '你把皮挂在岩洞通风处——半柱香后取下来，软而不塌，润而不油。鞣成了！' }
     ]
   },
@@ -716,6 +717,8 @@ function savePlayer(player) {
     manualCraft: player.manualCraft || null,
     // 学习状态机（S1 §4.1）：谁在哪道工序上做成过几次——**只增不减、不遗忘**
     craftState: player.craftState || {},
+    // 离线许可（S4 §3.7）：哪些可托管项被授权"一个人离线接着干"——**只增不减、不回收**
+    offlinePermit: player.offlinePermit || {},
     // 割肉时刻（v0.5.1）：分割按真实时间限速，故须跨重启保留
     carveAt: player.carveAt || 0,
     tutorial: player.tutorial || null,
@@ -959,6 +962,7 @@ function enterWorld(socket, { playerId, name, role, token } = {}) {
       craft: saved.craft || null,
       manualCraft: saved.manualCraft || null,
       craftState: saved.craftState || {},   // 学习状态机（老存档缺省空）
+      offlinePermit: saved.offlinePermit || {},   // 离线许可（S4；老存档缺省空 = 全未解锁）
       carveAt: saved.carveAt || 0,   // 割肉限速的起点（1:1 真实时间；离线期间照样在攒额度）
       tutorial: saved.tutorial || null,
       caretaker: null,
@@ -967,6 +971,9 @@ function enterWorld(socket, { playerId, name, role, token } = {}) {
       pendingNotices: []
     };
     state.players.set(player.id, player);
+    // 【S4 §3.7 第 5 条】兜底回归：存档里带来的"未解锁活计"一律中止——与 leaveWorld 同一条口径。
+    //   （正常路径下 leaveWorld 已清过；这里兜的是"停机期间被人为改过存档 / 老存档"这类边角。）
+    permit.suspendUnpermitted(player, (text) => life.recordLifeEvent(player.life, 'event', text));
   } else {
     // 身份一人一活校验：带 token 新建时，若该身份仍指着一个活角色 → 拒绝新建
     if (token) {
@@ -1057,6 +1064,7 @@ function enterWorld(socket, { playerId, name, role, token } = {}) {
       building: null,
       craft: null,
       craftState: {},   // 学习状态机（§4.1）：{ [工序]: { madeCount, lastMadeAt, lastTaughtAt, taughtBy } }
+      offlinePermit: {}, // 离线许可（S4 §3.7）：{ [可托管项]: true }，默认全未解锁
       tutorial: null, // 由 enterWorld 返回后再初始化（确保角色已存入 state）
       caretaker: null,
       offlineSince: null,
@@ -1108,6 +1116,11 @@ function leaveWorld(playerId) {
   learn.onLeave(player);
   player.offlineSince = Date.now();
   player.offlineSnapshot = life.snapshot(player.life);
+  // 【学习系统 S4 §3.7 第 5 条】离线许可：**未解锁的玩家指派活计，人一走即中止**（未完成作废）。
+  //   已解锁的不动 —— 留给下面的 caretaker 接着推进，那才是"线下托管"本身。
+  //   ⚠️ 顺序要紧：必须在 caretaker.start 之前 —— 它的 `finish_task` 分支判的是 `player.task` 在不在，
+  //      先中止再启动，它才会正确地转成"归洞 / 休息"，而不是接着跑一趟本该撂下的路。
+  permit.suspendUnpermitted(player, (text) => life.recordLifeEvent(player.life, 'event', text));
   caretaker.start(player);
   savePlayer(player);
   return player;
@@ -1837,7 +1850,7 @@ function command(playerId, text) {
 const HELP_TEXT = [
   '【可用指令】',
   '观察 —— 查看周围的地形、水源、食物、足迹（夜间视野收窄，篝火旁变远）',
-  '向东 走 1小时 托管 目的 找水 —— 按真实速度自动赶路（方向：东/南/西/北/东南等）',
+  '向东 走 1小时 托管 目的 找水 —— 按真实速度自动赶路（方向：东/南/西/北/东南等）', // digit-ok: 指令语法示例（玩家照打的格式，非体感数值）
   '采集 —— 采食附近成熟浆果',
   '捕鱼 —— 在南境河湾/暖水潭捕鱼（鱼群受惊后会散去一段时间）',
   '搜索 —— 搜索附近灌木，碰碰雪兔或獾的运气（有概率扑空）',
@@ -1854,8 +1867,8 @@ const HELP_TEXT = [
   '敲燧石 —— 到山体岩壁敲燧石，打石刃用（露头有限）',
   '削木柄 / 取木柄 / 捡枯枝 —— 到枯木丛折一根顺直枝干做矛柄',
   '搓皮绳 —— 消耗背包里一份兽肉，把皮筋搓成细皮绳（绑石矛用）',
-  '制作石斧 —— 2 块卵石 + 3 块燧石，打制约半天（托管等待，崩了会废品重来）',
-  '制作石矛 —— 2 块燧石 + 1 根直木柄 + 1 条皮绳（背包先有石斧才开工），打制约四五个时辰（最后火堆慢烤，绑松/烤焦会重来）',
+  '制作石斧 —— 两块卵石 + 三块燧石，打制约半天（托管等待，崩了会废品重来）',
+  '制作石矛 —— 两块燧石 + 一根直木柄 + 一条皮绳（背包先有石斧才开工），打制约四五个时辰（最后火堆慢烤，绑松/烤焦会重来）',
   '背包 / 行囊 —— 查看腰间别着什么、怀里揣着几份肉和野果',
   '采集收着 / 带上鱼 / 存一份 —— 采到的肉果先收进背包不当场吃（不带这几个字，照旧当场吃掉）',
   '吃肉 / 吃野果 / 进食 —— 从背包里取出一份吃了',
@@ -1969,15 +1982,15 @@ const HELP_MENU = [
       { keys: ['敲燧石'], desc: '到岩壁敲燧石，打石刃用（露头有限）' },
       { keys: ['削木柄', '取木柄', '捡枯枝'], desc: '到枯木丛折一根顺直枝干做矛柄' },
       { keys: ['搓皮绳'], desc: '消耗背包里一份兽肉，搓成细皮绳（绑石矛用）' },
-      { keys: ['制作石斧'], desc: '2卵石 + 3燧石，打制约半天（托管等待）' },
-      { keys: ['制作石矛'], desc: '2燧石 + 1直木柄 + 1皮绳（需先有石斧），制约四五个时辰' },
+      { keys: ['制作石斧'], desc: '两块卵石 + 三块燧石，打制约半天（托管等待）' },
+      { keys: ['制作石矛'], desc: '两块燧石 + 一根直木柄 + 一条皮绳（需先有石斧），制约四五个时辰' },
       { keys: ['造拖架'], desc: '两根削直长杆 + 皮绳捆成 A 字框（需石斧，约两个半时辰）' },
       { keys: ['剥皮', '剥离兽皮'], desc: '从附近尸体上剥下整张生兽皮（需石片/石斧/石矛）' },
       { keys: ['刮脂', '刮取兽脂'], desc: '从附近尸体上刮下皮肉间的黄色软脂（鞣制用）' },
       { keys: ['剥筋', '剥离兽筋'], desc: '从附近尸体后肢/脊椎附近剥下半透明长筋（缝制用）' },
-      { keys: ['鞣制软皮', '鞣皮'], desc: '岩洞环境：生兽皮 + 兽脂 → 鞣制软皮（约 5 小时，分步/托管均可）' },
-      { keys: ['做斗篷', '缝制斗篷'], desc: '岩洞环境：鞣制软皮 + 兽筋 → 兽皮斗篷（约 2.5 小时）' },
-      { keys: ['做裹腿', '缝制裹腿'], desc: '岩洞环境：鞣制软皮 + 兽筋 → 兽皮裹腿（约 1.5 小时）' }
+      { keys: ['鞣制软皮', '鞣皮'], desc: '岩洞环境：生兽皮 + 兽脂 → 鞣制软皮（约两个半时辰，分步/托管均可）' },
+      { keys: ['做斗篷', '缝制斗篷'], desc: '岩洞环境：鞣制软皮 + 兽筋 → 兽皮斗篷（约一个多时辰）' },
+      { keys: ['做裹腿', '缝制裹腿'], desc: '岩洞环境：鞣制软皮 + 兽筋 → 兽皮裹腿（约大半个时辰）' }
     ]
   },
   {
@@ -2020,7 +2033,7 @@ const HELP_MENU = [
   {
     group: '🚶 移动 · 赶路',
     commands: [
-      { keys: ['向东 走 1小时'], desc: '按真实速度自动赶路：方向（东/南/西/北/东南等）+ 时长（分钟/小时/天）' },
+      { keys: ['向东 走 1小时'], desc: '按真实速度自动赶路：方向（东/南/西/北/东南等）+ 时长（分钟/小时/天）' }, // digit-ok: 指令语法示例（玩家照打的格式）
       { keys: ['托管 目的 找水'], desc: '托管加目的：路上顺便找水/找吃/找兽群' },
       { keys: ['停止', '取消'], desc: '取消正在进行的托管行动' }
     ]
@@ -2672,18 +2685,21 @@ function drinkWater(playerId) {
 function viewLifeStatus(playerId) {
   const player = state.players.get(playerId);
   const l = player.life;
-  const fatigue = Math.round(l.fatigue || 0);
-  const hunger = Math.round(l.hunger || 0);
-  const health = Math.round(l.health || 100);
-  const temp = l.hypothermic ? '体温偏低' : (l.fever ? '身上发热' : '体温正常');
+  // 【N6】分段描述的唯一出处是 `life.describeLife`（life.js「像带婴儿一样，只给感受描述，让玩家自己判断」）。
+  //   本面板曾自己另写一套档位，既绕开了那套词、又把**饥饿档位写反了**——
+  //   `life.hunger` 是**饱腹度**（越大越饱），旧代码 `hunger < 30 ? '饱腹'` ⇒ 饱汉被报成"饿了，该吃"。
+  //   ⇒ 一律改走 describeLife，别再在 world 里自建档位。
+  const d = life.describeLife(l);
+  const temp = l.hypothermic ? '手脚冰凉，体温偏低' : (l.fever ? '身上发烫' : '体温如常');
   const lines = [
-    `💪 疲劳：${fatigue}（${fatigue < 30 ? '良好' : fatigue < 60 ? '中度疲劳' : fatigue < 85 ? '重度疲劳，该歇了' : '胳膊抬不起来'}）`,
-    `🍖 饥饿：${hunger}（${hunger < 30 ? '饱腹' : hunger < 60 ? '轻度饥饿' : hunger < 85 ? '饿了，该吃' : '快晕了，赶紧吃'}）`,
-    `❤️ 生命体征：${life.describeHealth(health)}`,
+    `💪 疲劳：${d.fatigue}`,
+    `🍖 饱腹：${d.hunger}`,
+    `🥤 口干：${d.thirst}`,
+    `❤️ 生命体征：${d.health}`,
     `🌡️ 体温：${temp}`,
   ];
   if (l.illness) lines.push('⚠️ 有病在身');
-  if (l.sleepDrops && l.sleepDrops > 0) lines.push(`💤 困意累积：${l.sleepDrops}（继续熬夜会晕）`);
+  if (l.sleepDrops && l.sleepDrops > 0) lines.push('💤 困意一层层压上来——再熬下去就该栽倒了');
   return { ok: true, action: 'scout', title: '【当前状态】', lines, ...observe(playerId) };
 }
 
@@ -2705,20 +2721,23 @@ function listHostingTasks(playerId) {
   const lines = [];
   if (player.craft) {
     const cfg = CRAFTS[player.craft.type];
-    lines.push(`🔨 托管中：${cfg.label}（${Math.round(((Date.now() - player.craft.startedAt) / player.craft.durationMs) * 100)}%）`);
+    // 【N6】不报「已走 37%」（进度不是"世界里的量"，它替玩家判断还要等多久）；改给处境词
+    const r = Math.min(1, (Date.now() - player.craft.startedAt) / player.craft.durationMs);
+    lines.push(`🔨 托管中：${cfg.label}（${quant.progressWord(r)}）`);
   }
   if (player.manualCraft) {
     const cfg = CRAFTS[player.manualCraft.craftType];
-    const done = player.manualCraft.doneSteps.length;
-    const total = cfg.manualSteps.length;
-    lines.push(`✋ 分步中：${cfg.label}（已完成 ${done}/${total} 步）`);
+    const done = player.manualCraft.doneSteps;
+    // 【N6】不报「已完成 2/4 步」；改说"做到哪一步了"——信息量更大，也更像人话
+    const last = done[done.length - 1];
+    lines.push(last ? `✋ 分步中：${cfg.label}（做到「${last}」了）` : `✋ 分步中：${cfg.label}（还没下第一步）`);
   }
   const inv = (player.inventory || []).filter(i => i.type && i.edge);
   if (inv.length) {
     lines.push(`📦 行囊半成品：${inv.map(i => `${i.quality === 'rough' ? '粗' : i.quality === 'fair' ? '尚' : '精'}·${i.type}`).join('、')}`);
   }
   if (!lines.length) lines.push('你手头没活在跑，干干净净。');
-  lines.push('（托管会 1:1 真实时间推进，离线也在走）');
+  lines.push('（托管按真实时辰推进，离线也在走）');
   return { ok: true, action: 'scout', title: '【托管任务列表】', lines, ...observe(playerId) };
 }
 
@@ -2768,7 +2787,7 @@ function startCraftFromHosting(playerId, raw) {
   // 特殊："晾晒兽皮" → 鞣制（轻量提示，暂不对应具体 CRAFT）
   if (hint.includes('兽皮') || hint.includes('晾晒')) {
     return { ok: true, action: 'scout', title: '【兽皮晾晒托管】',
-      lines: [ '你把生皮挂在岩洞通风处，让它慢慢晾干。1:1 真实时间下，鞣制需至少 6 小时。',
+      lines: [ '你把生皮挂在岩洞通风处，让它慢慢晾干。真实时辰里，鞣制得花上大半天工夫。',
         '（兽皮鞣制分步指令将在下一版本上线；当前阶段可托管"半成品工序"续跑。）' ], ...observe(playerId) };
   }
   return startCraft(playerId, type);
@@ -2895,7 +2914,7 @@ function scoutSurvey(playerId) {
     `所在：${region}（海拔按地势约 ${Math.round(420 - player.y * 0.5)}m）`,
     `坡度：${slope}°`,
     `土层：${soil}`,
-    `最近水源：${nearWater ? `约 ${nearSpringM}m` : '300m 内未见水源'}`,
+    `最近水源：${nearWater ? `约 ${nearSpringM}m` : '300m 内未见水源'}`, // digit-ok: scout 双档原始观测（铁律 3：给读数、结论自拼）
     `地势：${valley ? '低洼谷地，易汇水' : '坡上或高台，不易存水'}`,
     `背风：北侧地势较高，冬季北风可挡`,
     '— 原始地形数据，是否设阱需结合土层、坡度、水源、兽道自行判断 —'
@@ -2928,7 +2947,7 @@ function scoutTrack(playerId) {
   const isMammoth = nearest.kind === 'mammoth';
   const hoursAgo = Math.round(2 + detRand(nearest.x * 0.13 + nearest.y * 0.31 + h) * 14);
   const lines = isVeteranScout(player) ? [
-    `蹄印宽度：${isMammoth ? '约 36cm' : '约 8cm'}`,
+    `蹄印宽度：${isMammoth ? '约 36cm' : '约 8cm'}`, // digit-ok: scout 双档原始观测（铁律 3：蹄印实测尺寸）
     isMammoth ? '蹄印宽大深陷，步幅宽，伴数头大小不一的蹄印' : '蹄印窄小，成群浅痕',
     `痕迹时间：约 ${hoursAgo} 小时前`,
     `方向：${dirName}，直线约 ${Math.round(nearestM)}m；地面保存良好`
@@ -3025,8 +3044,8 @@ function scoutWind(playerId) {
   const smellTo = wind === '北风' ? '向南' : wind === '西北风' ? '向东南' : wind === '西风' ? '向东' : '向北';
   const lines = isVeteranScout(player) ? [
     `风向：${wind}，弱风`,
-    `你的气息${smellTo}飘散，最大传播约 300 米`,
-    `若目标在${smellTo}方向，350m 内会嗅到你；逆风靠近则安全`
+    `你的气息${smellTo}飘散，最大传播约 300 米`, // digit-ok: scout 双档原始观测（铁律 3：气味传播半径）
+    `若目标在${smellTo}方向，350m 内会嗅到你；逆风靠近则安全` // digit-ok: scout 双档原始观测（铁律 3）
   ] : [`现在刮${wind}。如果你朝${smellTo}方向靠近猎物，气味容易被察觉。`];
   return { ok: true, action: 'scout', title: isVeteranScout(player) ? '【风向环境面板】' : '【风向】', lines, ...observe(playerId) };
 }
@@ -3039,7 +3058,7 @@ function scoutStealth(playerId, arg) {
   const lines = isVeteranScout(player) ? [
     '状态：已压低身形，缓慢移动',
     `地形遮蔽：${detRand(player.x) > 0.5 ? '有灌丛，遮蔽中等' : '开阔地，遮蔽弱'}`,
-    '自身暴露半径约 28 米；奔跑会骤升至 110 米',
+    '自身暴露半径约 28 米；奔跑会骤升至 110 米', // digit-ok: scout 双档原始观测（铁律 3：暴露半径）
     '体力持续消耗，不宜久行'
   ] : ['你压低身体，放轻脚步，小心地移动。'];
   // 顺带观测附近象群如何评估你（姿态层是双档的，这里只补一段）
@@ -3227,15 +3246,26 @@ function tickTasks() {
   // S2 学习中断（§4.2 第 5 条）：前提不成立（人走开 / 施教者累垮 / 兽群突袭 / 火灭）的会话当场解散并捎话
   learn.tickSessions(events);
   for (const player of state.players.values()) {
-    // 打制石器托管推进（与移动任务独立，离线也由 tick 走完）
-    if (player.craft) advanceCraft(player, now, events);
-    // 生火工序推进：到点点燃柴堆（在线/离线都走完）
-    if (player.fireTask) completeFireTask(player, now, events);
+    // 【S4 §3.7】"线下托管需许可"：离线角色手上**未解锁**的活计一律**不推进**。
+    //   它们本该在 `leaveWorld` 就被中止（正常路径在那儿），这里兜的是"没走 leaveWorld 就变离线"的边角路径。
+    //   在线一律放行 —— **线上托管无门槛**（有人看着，允许试错）。豁免项（caretaker 兜底 / 火堆自动补燃）
+    //   根本不经过本函数里的这几个字段，见 permit.js 的 EXEMPT。
+    const offlineP = !player.online;
+    // 打制石器托管推进（与移动任务独立）
+    if (player.craft && (!offlineP || permit.hasPermit(player, permit.craftKeyOf(player.craft.type)))) {
+      advanceCraft(player, now, events);
+    }
+    // 生火工序推进：到点点燃柴堆
+    if (player.fireTask && (!offlineP || permit.hasPermit(player, permit.FIRE))) {
+      completeFireTask(player, now, events);
+    }
     // 生兽皮腐败：不管玩家在做什么、在线与否，都在走倒计时
     tickHideSpoilage(player, now, events);
     const task = player.task;
     if (!task || task.status !== 'moving') continue;
     const offline = !player.online;
+    // 【S4 §3.7】未解锁的赶路：离线不推进（正常路径在下线时就已中止；这里兜边角路径）
+    if (offline && !permit.hasPermit(player, permit.TRAVEL)) continue;
     const elapsed = now - task.startedAt;
     const progress = Math.min(1, elapsed / task.durationMs);
 
@@ -3311,6 +3341,8 @@ function tickTasks() {
       player.task = null;
       appendPathMark(player);
       if (task.dragging) { transport.syncPos(player); transport.save(); }  // 抵达：拖架落在身边并落盘
+      // 【S4 §3.7 第 4 条 b】"在线完整跑完过一次"⇒ 解锁该可托管项（**离线跑完不算**——这道门写在 permit.grant 内部）
+      permit.grant(player, permit.TRAVEL);
       if (offline) {
         // 留下的托管任务执行完毕 → 归洞
         caretaker.onTaskDone(player);
@@ -3846,9 +3878,14 @@ function loadAllPlayers() {
       saved.materials = saved.materials || { pebble: 0, flint: 0, wood: 0, rope: 0 };
       saved.materials.wood = saved.materials.wood || 0;
       saved.materials.rope = saved.materials.rope || 0;
+      // 【S4 §3.7 第 5 条】重启后仍是离线的角色：未解锁的玩家指派活计一律中止。
+      //   ⚠️ 与 leaveWorld 同序：必须先中止、再 caretaker.start（它按 player.task 在不在决定去留）。
+      //   兜的是"老存档 / 停机前没走 leaveWorld"的边角；正常路径下 leaveWorld 早已清过。
+      permit.suspendUnpermitted(saved, (text) => life.recordLifeEvent(saved.life, 'event', text));
       caretaker.start(saved);
     }
     saved.craftState = saved.craftState || {};   // 学习状态机：老存档缺省空（在线/离线都要补）
+    saved.offlinePermit = saved.offlinePermit || {};   // 离线许可（S4）：老存档缺省空 = 全未解锁
     freezeWorkDuringOffline(saved, offlineMs); // 不论上线/离线，停机期间进度冻结
     state.players.set(saved.id, saved);
     loaded++;
@@ -4148,6 +4185,8 @@ function finishCraft(player, now, events, result) {
   // 【学习系统 S1】亲手做成 ⇒ 记一次（**本模块唯一的写入点**，§4.1）；托管跑完也算"他做成的"。
   //   失败（result.ok=false，如续不上料）不计——没做成就不算会。
   if (result.ok) learn.markMade(player, c.type, now, c.taughtBy || null);
+  // 【S4 §3.7 第 4 条 b】在线完整跑完过一次 ⇒ 解锁 `craft:<type>`（离线完成不解锁，门在 permit.grant 里）
+  if (result.ok) permit.grant(player, permit.craftKeyOf(c.type));
   const finishInfo = craftFinishLines(player, result, quality);
   player.craft = null;
   savePlayer(player);
@@ -4411,6 +4450,8 @@ function dispatchManualCraft(playerId, raw) {
     }
     // 【学习系统 S1】分步打制走到最终步 ⇒ 同样记一次"亲手做成"（与 finishCraft 同一条口径）
     learn.markMade(player, craftType, Date.now());
+    // 【S4 §3.7 第 4 条 b】分步做到底也算"在线完整跑完过一次" ⇒ 解锁 `craft:<type>`
+    permit.grant(player, permit.craftKeyOf(craftType));
     player.manualCraft = null;
     savePlayer(player);
     return { ok: true, action: 'scout', ...finishInfo, ...observe(playerId) };
@@ -4422,7 +4463,7 @@ function dispatchManualCraft(playerId, raw) {
   const nextHint = nextIdx < cfg.manualSteps.length
     ? `下一步：「${cfg.manualSteps[nextIdx].cmd}」——${cfg.manualSteps[nextIdx].hint || ''}`
     : '最后一步了！';
-  const failLine = mc.failures > 0 ? `（已崩 ${mc.failures} 次）` : '';
+  const failLine = mc.failures > 0 ? `（${quant.timesWord(mc.failures)}）` : '';
   return { ok: true, action: 'scout', title: `【打${cfg.label}】`,
     lines: [doneText, nextHint + failLine], ...observe(playerId) };
 }
@@ -4434,23 +4475,24 @@ function queryCraftProgress(playerId) {
   if (player.craft) {
     const cfg = CRAFTS[player.craft.type];
     const progress = Math.min(1, (Date.now() - player.craft.startedAt) / player.craft.durationMs);
-    const pct = Math.round(progress * 100);
     const stageIdx = Math.min(player.craft.stage, cfg.stages.length);
     const stageName = (cfg.stages.slice(0, stageIdx).map(s=>s.name).join(' → ') || '刚开始') + (stageIdx < cfg.stages.length ? ` → ${cfg.stages[stageIdx].name}（进行中）` : ' → 即将完工');
-    lines.push(`托管打制${cfg.label}，已走 ${pct}%`);
+    // 【N6】不报「已走 37%」/「崩过 3 次」/「还需 1.2 小时」——进度、成败计数、剩余估算
+    //   三者都在替玩家判断，一律走 quant 的处境词（世界里的量才允许留数字）。
+    lines.push(`托管打制${cfg.label}，${quant.progressWord(progress)}`);
     lines.push(`当前工序：${stageName}`);
-    lines.push(`崩过 ${player.craft.failures} 次。`);
+    lines.push(`这些日子里${quant.timesWord(player.craft.failures)}。`);
     const remainMs = Math.max(0, player.craft.durationMs - (Date.now() - player.craft.startedAt));
-    const remainH = Math.round(remainMs / 3600000 * 10) / 10;
-    lines.push(`预计还需约 ${remainH} 小时（1:1 真实，离线也在走）。`);
+    lines.push(`${quant.remainWord(remainMs)}（按真实时辰走，离线也在走）。`);
   } else if (player.manualCraft) {
     const cfg = CRAFTS[player.manualCraft.craftType];
     const mc = player.manualCraft;
     const done = mc.doneSteps;
     const stepNames = cfg.manualSteps.map(s => done.indexOf(s.cmd) >= 0 ? `✔${s.cmd}` : `·${s.cmd}`);
-    lines.push(`分步打制${cfg.label}，已完成 ${done.length}/${cfg.manualSteps.length} 步。`);
+    const last = done[done.length - 1];
+    lines.push(`分步打制${cfg.label}${last ? `，做到「${last}」了` : '，还没下第一步'}。`);
     lines.push(stepNames.join(' → '));
-    if (mc.failures) lines.push(`崩过 ${mc.failures} 次（影响成色）。`);
+    if (mc.failures) lines.push(`${quant.timesWord(mc.failures)}（影响成色）。`);
   } else {
     lines.push('你手头正闲着，没在打什么东西。');
   }
@@ -4463,15 +4505,16 @@ function querySceneEnv(playerId) {
   const inCave_ = inCave(player.x, player.y);
   const nearFire = smoke.nearbyAll(player.x, player.y, 50, ['fire']).some(f => f.lit);
   const night = explore.isNight();
-  const fatigue = player.life.fatigue;
-  const hunger = player.life.hunger;
   const env = [];
   env.push(inCave_ ? '✅ 在洞中风干处（打制失败率正常）' : (night ? '⚠️ 夜间露天（夜风易吹落石片，失败率略升）' : '🌿 露天（天气好，失败率正常）'));
   if (nearFire) env.push('🔥 附近有火塘（指尖暖和，不容易冻僵）');
   else env.push('❄️ 离火塘远（露天或远处洞角，手指容易发麻）');
-  if (fatigue > 70) env.push(`💪 疲劳 ${Math.round(fatigue)}（>70 打制容易失手，建议先歇）`);
-  else env.push(`💪 疲劳 ${Math.round(fatigue)}（状态还行）`);
-  if (hunger > 70) env.push(`🍖 饥饿 ${Math.round(hunger)}（饿了打不动，建议先吃）`);
+  // 【N6】不报「疲劳 78」也不报阈值「>70」——那等于把判定线直接告诉玩家（铁律 1）。
+  //   档位词走 `life` 的分段描述（同一套词，别再在 world 里自建；旧代码的饥饿档位是反的）。
+  const fatigueW = life.describeFatigue(player.life.fatigue);
+  const hungerW = life.describeHunger(player.life.hunger);
+  env.push(`💪 疲劳：${fatigueW}${player.life.fatigue >= 70 ? '（手在抖，这会儿打制容易失手，先歇歇）' : ''}`);
+  env.push(`🍖 饱腹：${hungerW}${player.life.hunger <= 40 ? '（肚子空着打不动，先垫垫）' : ''}`);
   return { ok: true, action: 'scout', title: '【打制环境】', lines: env, ...observe(playerId) };
 }
 
@@ -4796,7 +4839,8 @@ function shoutCmd(playerId, direction) {
     title = '【齐声呐喊】';
     if (isScout) {
       lines = [
-        `【驱赶观测】${shouters.length} 人齐声呐喊，声源约 ${Math.round(totalStrength * 100) / 100} 强度。`,
+        // 【N6】不报「0.68 强度」（无量纲评分 = 替玩家判断）；人数是"世界里的量"，写汉字即可
+        `【驱赶观测】${quant.cnNum(shouters.length)} 人齐声呐喊，声浪${quant.scaleWord(totalStrength, ['几不可闻', '单薄', '尚可', '颇为可观', '声震四野'])}。`,
         '声浪向四周扩散，惊起草间飞鸟。兽群动向待观察。'
       ];
     } else {
@@ -4809,7 +4853,7 @@ function shoutCmd(playerId, direction) {
     title = '【呐喊】';
     if (isScout) {
       lines = [
-        '【驱赶观测】单人呐喊，强度约 0.35。',
+        '【驱赶观测】单人呐喊，声浪单薄。',
         '声浪向四周扩散，距离有限。若有几人齐喊，效果当更强。'
       ];
     } else {
@@ -5036,9 +5080,9 @@ function checkPitCmd(playerId) {
       '【陷坑观测记录】',
       `个体：${victim.description}`,
       `落坑方式：${victim.impact === 'direct' ? '正面踏空，直坠坑底' : '踩塌坑沿，侧身滑落'}`,
-      `受困时长：约 ${hoursTrapped} 小时`,
+      `受困时长：约 ${hoursTrapped} 小时`, // digit-ok: scout 双档原始观测（铁律 3）
       `阶段：${stageZh}期`,
-      `体力评估：${victim.strength > 70 ? '尚足' : (victim.strength > 30 ? '衰减中' : '极弱')}（${Math.round(victim.strength)}/100）`,
+      `体力评估：${victim.strength > 70 ? '尚足' : (victim.strength > 30 ? '衰减中' : '极弱')}`,
       `状态：${victim.health > 70 ? '外伤轻微' : (victim.health > 30 ? '有明显外伤' : '伤势颇重')}`,
       `坑主：${victim.pitOwnerName}`
     ];
@@ -5046,7 +5090,8 @@ function checkPitCmd(playerId) {
     const herd = fauna.state.herds.find(h => h.id === victim.herdId);
     const herdDist = herd ? Math.round(explore.distancePx(player.x, player.y, herd.x, herd.y)) : null;
     if (victim.rescueProgress > 0) {
-      lines.push(`救援进度：${Math.round(victim.rescueProgress)}%（象群推土填坑）`);
+      const fillState = victim.rescueProgress > 66 ? '坑口已填去大半' : (victim.rescueProgress > 33 ? '坑口填到过半' : '才刚开始推土');
+      lines.push(`救援进度：${fillState}（象群推土填坑）`);
     }
     if (victim.deterUntil > Date.now()) {
       const remainMin = Math.ceil((victim.deterUntil - Date.now()) / 60000);
@@ -5690,7 +5735,8 @@ function startFireCmd(playerId, opts = {}) {
   }
   const woodNeed = Math.max(1, opts.woodNeed || CONFIG.config.smoke.fireIgniteWood || 1);
   if ((player.materials.wood || 0) < woodNeed) {
-    return { ok: false, error: `身上柴不够——生这堆火得带 ${woodNeed} 根枯木，现在只有 ${player.materials.wood || 0} 根。` };
+    const haveWood = player.materials.wood || 0;
+    return { ok: false, error: `身上柴不够——生这堆火得 ${quant.cnNum(woodNeed)} 根枯木，还差 ${quant.cnNum(Math.max(0, woodNeed - haveWood))} 根。` };
   }
   player.materials.wood -= woodNeed;
   const dur = CONFIG.config.smoke.fireIgniteMs || 10 * 60 * 1000;
@@ -5722,6 +5768,8 @@ function completeFireTask(player, now, events) {
     return;
   }
   smoke.ignite(player, now);
+  // 【S4 §3.7 第 4 条 b】在线把生火工序完整跑完过一次 ⇒ 解锁 `fire`（离线完成不解锁，门在 permit.grant 里）
+  permit.grant(player, permit.FIRE);
   life.refresh(player.life, { night: explore.isNight(), inShelter: inCave(player.x, player.y) });
   life.addFatigue(player.life, 1.5);
   savePlayer(player);
@@ -6346,6 +6394,9 @@ module.exports = {
   // L1/L2 完备化：换季突变强度（SEASONAL_SHIFT dendrite 的数据源，供 _verify 直接断言）
   seasonalShiftAt,
   tickTasks, tickCaretaker, tickLife, finalizeDeath, judgeDeath, rebirthRestrictionText, nightPatrol, advanceResources, flushOnlinePlayers,
+  // 离线许可（S4 §3.7）：线上无门槛 / 线下需许可。导出是为了 _verify 能直接驱动判定，也让
+  //   construction / trap_repair 侧不必各自 require 一遍（它们各自 require permit 也成，无环）。
+  permit,
   // 托管策略（config.hosting.policy）的两条离线路径：主循环逐 tick / 重启分段补算
   autoFeedOffline, autoDrinkOffline, settleOfflineLife,
   tickTracking: (players) => tracking.tickTracking(players),

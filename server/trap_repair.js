@@ -23,6 +23,8 @@
 
 const traps = require('./traps');
 const explore = require('./explore');
+const life = require('./life');
+const permit = require('./permit');   // 离线许可（S4 §3.7：线上无门槛 / 线下需许可；无环）
 
 const NEAR_PX = 20;              // 必须走回坑边才能动工（同 trapTrigger CHECK_NEAR_PX）
 const FATIGUE_MAX = 85;          // 累得站不稳就干不了重活
@@ -155,6 +157,9 @@ function repairDispatch(player, raw) {
       disturbance: (t.disturbance || 0) + 1
     });
     syncOwnerMark(player, t.id, 'armed');
+    // 【S4 §3.7 第 4 条 b】在线把"破损→修复→复用"整个来回跑通一次 ⇒ 解锁 `repair:trap`
+    //   （离线完成不解锁——那道门写在 permit.grant 里）
+    permit.grant(player, permit.REPAIR_TRAP);
     const st = STAGES[3];
     return { ok: true, title: '【试机关】', lines: linesFor(player, st.startMember, st.startScout) };
   }
@@ -211,6 +216,23 @@ function tickRepairs(players) {
   const now = Date.now();
   for (const p of (players || [])) {
     if (!p) continue;
+    // 【S4 §3.7 第 5 条】"线下托管需许可"：**未解锁**的角色，其**已开工但未干完**的那一道
+    //   在他离线期间**中止**（未完成作废，回上线得重新起头）。已做完的那几道**不动**（已得进度保留）。
+    //   为什么在这里而不是 leaveWorld：修坑进度落在**共享陷阱记录**（trap.repair）里、
+    //   不在 player.* 上，permit.suspendUnpermitted 够不着；故由本 tick 就地收口。
+    //   已解锁 / 在线 ⇒ 一切照旧（线上无门槛）。
+    if (!p.online && !permit.hasPermit(p, permit.REPAIR_TRAP)) {
+      let dropped = false;
+      for (const t of traps.allTraps()) {
+        if (t.type !== 'big_pit' || t.trapState !== 'broken' || t.ownerId !== p.id) continue;
+        const rp0 = t.repair;
+        if (!rp0 || !rp0.stageStartedAt) continue;
+        traps.patchTrap(t.id, { repair: { stage: rp0.stage, stageStartedAt: null } });  // 中止：该道退回"可开工但未动工"
+        dropped = true;
+      }
+      if (dropped) life.recordLifeEvent(p.life, 'event', '你撂下的修坑活计，自己还没从头到尾独自修完过——人一走开，手底下的活就停在了半道。');
+      continue;   // 未解锁 ⇒ 本 tick 不推进他名下任何修坑进度
+    }
     // 该玩家名下所有破损大坑
     const mine = traps.allTraps().filter(t => t.type === 'big_pit' && t.trapState === 'broken' && t.ownerId === p.id);
     for (const t of mine) {

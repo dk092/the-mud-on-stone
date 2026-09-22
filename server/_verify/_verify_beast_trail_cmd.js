@@ -1,3 +1,10 @@
+// _verify_beast_trail_cmd.js
+// 验证「`勘察兽道` 指令 × `player.beastTrail` 状态」这条**指令层**链路（模型层见 `_verify_beast_trail.js`）：
+//   跨两个昼夜、≥6 次种子样本 ⇒ `勘察兽道` 应把兽道**确认**下来，并记下 ≥1 个转弯点与所属兽群 id。
+// 分工：`_verify_beast_trail.js` 测 fauna 侧的兽道/转弯/落坑加成模型；本脚本测 world 指令把模型接进角色的那一段。
+// 2026-09-22 更名：原名 `_it_scout_trail.js`，不符合 AGENTS.md §3.1 的 `_verify_*.js` 命名（且 `_run_all.js`
+//   只收 `_verify_*` ⇒ 它此前**从未进过全套回归**）。更名后自动纳入 `_run_all.js`。
+// 用 MUD_DATA_DIR 指向临时沙箱，与真实 .data 完全隔离（AGENTS.md §3.3）。
 'use strict';
 const fs = require('fs');
 const os = require('os');

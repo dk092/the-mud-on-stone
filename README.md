@@ -562,6 +562,59 @@ LLM 要求输出严格 JSON `{zh, en}`；调用失败自动降级为基于真实
 
 ## 十三、开发日志（Changelog）
 
+### v0.7.10 · 2026-09-22 · 收口 N6（玩家可见阿拉伯数字）+ 学习系统 S4（**离线许可**）
+
+> **来源**：N6 为 v0.7.9 顺手扫出、登记待修；S4 为设计稿 §八 落地排序第三步（§3.7 / §4.8）。
+> **一句话**：N6 让**体感量**回归叙事、把**双档原始观测**逐行署名放行；S4 给"托管 = 技能的实施"补上
+> 那条被反复强调的线——**线上无门槛，线下需许可**。
+
+**A. N6｜玩家可见的阿拉伯数字（分类收口）**
+
+- **三类判据**（详见任务板 §十五）：
+  - ① **体感量**（疲劳 / 饥饿 / 健康 / 百分比 / 进度 / 强度 / "崩了几回"）⇒ **必改**，换成叙事词；
+  - ② **scout 双档原始观测**（坐标 / 距离 / 蹄印宽 / 坡度 / 气味 / 受困时长）⇒ **保留**，逐行署名；
+  - ③ **结构性/非实时通道**（指令语法示例 / LLM prompt / 编年史正文）⇒ **保留**，逐行署名。
+- **就地署名放行**（不建中央白名单，避免"隐形累积"）：字面量起始行（多行模板则起始行前三行内）
+  打 `// digit-ok: 理由`，扫描器即放行；白名单**随代码走**，删代码即失效。
+- **两类防线**：`server/_verify/_verify_digit_leak.js` = ① **出口体检**（驱动真实路径、断言玩家可见输出无数字）
+  + ② **源码防线**（扫字符串字面量、**递归进 `${…}` 内层字面量**、剔除纯代码数字）。
+  静态扫描抓字面量数字，出口体检抓 `${Math.round(x)}` 这类**算出来的**数字。
+- **改的体感量（举要）**：`viewLifeStatus` 曾把饥饿度**报反**（顺手修掉一个潜伏 bug，改走 `life.describeLife`）；
+  `querySceneEnv` 的 `💪 疲劳 78` 连**阈值**一起报（铁律 1 正面违例）⇒ 叙事；`listHostingTasks` 的 `（37%）` /
+  `已完成 2/4 步` ⇒ 档位词；救援面板 `受困时长：约 N 小时` / `体力评估 N/100` / `救援进度 N%` ⇒ 档位叙事；
+  打制崩裂 `（已崩 N 次）` ⇒ `quant.timesWord`；`life.generateBriefing` 把"每 12 小时 / 未来 48 小时"写给玩家
+  ⇒ "按昼夜时段刷新 / 往后几日"。
+- **`server/quant.js`** 新增 `progressWord / remainWord / timesWord / scaleWord`（与 `cnNum / bagWord` 同族，
+  **数值进 config、措辞进 quant**）。
+
+**B. 小卫生**
+
+- `_verify/_it_scout_trail.js` → **`_verify/_verify_beast_trail_cmd.js`**（AGENTS.md §3.1 命名规范），
+  并纳入 `_run_all.js`；它测的是 `勘察兽道` 指令 × `player.beastTrail`（与 `_verify_beast_trail.js` 测 fauna 模型不同）。
+- 删掉一处 `_d.txt` 重定向残渣。
+
+**C. S4｜离线许可（`permit`）**
+
+- **一句话**：**线上无门槛**（在线做任何工序都不需要许可）；**线下（离线托管）需许可**——
+  否则"托管 = 技能的自动化"会变成"隔屏学会技能"的后门，与铁律「知识只能面对面传授」相抵。
+- **解锁规则（不回收）**：`状态 ≥ 会了`（`learn.knows`）**或** `在线完整跑完过一次`（OR）即解锁；
+  **解锁一旦发生永不失**（无 revoke / 无过期 / 无衰减）。
+- **未解锁项下线即中止**：`world.leaveWorld` 在 `caretaker.start` **之前**调
+  `permit.suspendUnpermitted`——已解锁的活计照旧留给 caretaker 续做，未解锁的清掉并留一句叙事。
+- **豁免**：`caretaker:survive`（兜底生存）与 `fire:auto`（火堆自动补燃）**不设门槛**（§4.9：生理驱动）。
+- **落点 `server/permit.js`**（新模块）：唯一写入口 `permit.grant`（**只有在线**能写）；`hasPermit` 判定；
+  开关 `config.hosting.offlinePermit.enabled`（缺省 `true`）。**无 fs、无 neuron require、无"按 id 授予"**。
+- **各工序接线**：`world.js`（craft / fireTask / travel）、`construction.js`（`finishBuilding` 授予 + `tickConstruction` 离线门）、
+  `trap_repair.js`（**特殊**：修复进度存在**共享的 `trap.repair`**、不在 `player.*`，故 `suspendUnpermitted` 够不着，
+  由 `tickRepairs` 对离线未许可者**把该阶段退回"开工未动工"**）。
+- **验证**：新增 `_verify/_verify_offline_permit.js`（**63 断言**）——命门**两个方向都断言**
+  （未许可 ⇒ 离线零进展；已许可 ⇒ 离线照常推进，防假绿）；`_verify_trap_repair.js` §6 重写为双向断言。
+  ⚠️ **假绿陷阱**：`big_pit` 阶段 0「定坑址」是 `instant:true`，`tick` 直接跳过 ⇒ 用 stage 0 测"离线推进"
+  **两个方向都显示零进展**。改用 `stageIndex 1`（挖坑）断 `1 → 2`。此坑已写进任务板。
+- **全套 `_verify` 56/56 ALL PASS**；`.data/world/players` 基准 **1** 无污染。
+- **收尾**：`package.json` 0.7.9 → **0.7.10**；AGENTS.md 铁律 6 追加"v0.7.10 · S4 离线许可"；
+  设计稿 §3.7 标记 ✅ 已落地。
+
 ### v0.7.9 · 2026-09-22 · 学习系统 S3（`练 <工序>` 异步练习）+ 顺带收口 N5（缺料文案的数字）
 
 > **来源**：设计稿 §八 落地排序 **S3**（`docs/01-核心系统/技能习得与一对多教学-2026-09-22.md` §4.3）。

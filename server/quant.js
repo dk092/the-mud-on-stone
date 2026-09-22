@@ -140,4 +140,57 @@ function cnNum(n) {
   return (t === 1 ? '' : D[t]) + '十' + (o ? D[o] : '');
 }
 
-module.exports = { fillWord, bagWord, fuelWord, fireWord, ageWord, batchWord, carveWord, plantWord, pieceWord, cnNum };
+/**
+ * **过程进度 → 处境词**（0 = 刚起手，1 = 马上就好）。
+ *
+ * 用于「托管打制已走 37%」这类**进度**。进度不是"世界里的量"，它在**替玩家判断还要等多久**——
+ * 正是铁律 1 要挡的那一类（与 `remainWord` 配对使用：一个说做到哪儿了，一个说还要多久）。
+ */
+function progressWord(r) {
+  const v = Number(r) || 0;
+  if (v <= 0.02) return '刚起手';
+  if (v < 0.25) return '才开了个头';
+  if (v < 0.5) return '做了一小半';
+  if (v < 0.8) return '过半了';
+  if (v < 1) return '快收尾了';
+  return '已是最后几手';
+}
+
+/**
+ * **剩余时长 → 处境词**（毫秒）。用于「预计还需约 1.2 小时」这类**估算进度**。
+ * 与 `formatDuration`（`life.js`）分工不同：那个报"离线了多久"的账，这个只给"还要等多久"的体感。
+ */
+function remainWord(ms) {
+  const m = Math.max(0, Number(ms) || 0) / 60000;
+  if (m <= 15) return '再几手就好';
+  if (m <= 60) return '还得小半个时辰';
+  if (m <= 240) return '还得小半天';
+  if (m <= 720) return '还得大半天';
+  return '怕是得等上一整日';
+}
+
+/**
+ * **崩了几回 → 处境词**。用于「崩过 3 次」这类**成败计数**。
+ * 为什么要词化：崩裂次数直接对应成色，报出来等于把"这一件好不好"提前算给玩家了。
+ */
+function timesWord(n) {
+  const k = Number(n) || 0;
+  if (k <= 0) return '一次没崩';
+  if (k <= 1) return '崩过一回';
+  if (k <= 2) return '崩过两回';
+  return '崩过好几回';
+}
+
+/**
+ * **无量纲评分 → 处境词**（0–1 的强度/湿度这类）。
+ * 判据：**不带单位的比例**一律不许报数——`0.35`、`0.72`、`62%` 读起来就是调试输出；
+ * 带单位的"世界量"（米 / 小时 / 度 / 根 / 头）才允许留（见 `_verify_digit_leak.js` 头注释）。
+ */
+function scaleWord(v, words) {
+  const s = Number(v) || 0;
+  const w = words || ['几乎无', '微弱', '尚可', '明显', '极强'];
+  const i = Math.min(w.length - 1, Math.max(0, Math.floor(s * w.length)));
+  return w[i];
+}
+
+module.exports = { fillWord, bagWord, fuelWord, fireWord, ageWord, batchWord, carveWord, plantWord, pieceWord, cnNum, progressWord, remainWord, timesWord, scaleWord };

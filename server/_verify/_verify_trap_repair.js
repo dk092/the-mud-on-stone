@@ -131,6 +131,10 @@ console.log('== 4. 修复工序：跳序被拒、按序推进（真实时间快�
   // 复用后检查陷阱回到完好文案
   const c = world.command(mp.id, '检查陷阱');
   assert(/坑完好/.test(c.title || ''), '复用后检查陷阱：完好');
+  // 【S4 §3.7 第 4 条 b】在线把"破损→修复→复用"整个来回跑通一次 ⇒ 解锁 `repair:trap`
+  //   （离线完成不解锁 —— 那道门写在 permit.grant 内部，见 _verify_offline_permit.js §5e）
+  assert(mp.offlinePermit && mp.offlinePermit['repair:trap'] === true,
+    'S4：在线修完一坑 ⇒ repair:trap 解锁（离线才轮到 caretaker 接着干）');
 }
 
 console.log('== 5. 守卫：building 冲突 / 赶路中 ==');
@@ -153,24 +157,48 @@ console.log('== 5. 守卫：building 冲突 / 赶路中 ==');
   mp.x = PX; mp.y = PY;
 }
 
-console.log('== 6. 离线坑主：修复照常推进（与施工口径一致）==');
+console.log('== 6. 离线许可（S4 §3.7）：未解锁 ⇒ 离线零推进 + 该道中止；已解锁 ⇒ 对照照常推进 ==');
 {
-  const offlineId = 'offline_repair_owner';
-  const offline = {
-    id: offlineId, name: '离线坑主', role: 'member', online: false,
+  // ⚠️ 本节在 v0.7.10（S4）**改写了断言**：旧版只断言"离线照常推进"，那正是 S4 要改掉的行为。
+  //    现在必须**两个方向都断言**——只测"未解锁不推进"会漏掉"顺手把离线一刀切禁掉"的假绿（§十一 命门断言）。
+  const mkOffline = (id, permitFlag) => ({
+    id, name: '离线坑主', role: 'member', online: false,
     x: PX, y: PY, life: { hunger: 50, thirst: 50, fatigue: 0 },
+    craftState: {},                                   // 会没会（本节与这条线无关：repair:trap 不靠"会了"解锁）
+    offlinePermit: permitFlag ? { 'repair:trap': true } : {},
     marks: { confirmed: [{ id: 'trap_off_1', type: 'landmark', x: PX, y: PY, name: '猎象陷坑', trapState: 'broken' }], suspected: [], path: [] }
+  });
+  const armOfflinePit = (owner) => {
+    traps.removeTrap('trap_off_1');
+    traps.addTrap({ id: 'trap_off_1', type: 'big_pit', name: '猎象陷坑', x: PX, y: PY, ownerId: owner.id, ownerName: owner.name, trapState: 'broken', createdAt: Date.now() });
+    // 直接在共享层模拟"已开工、且已到点"（离线不能喊指令）
+    traps.patchTrap('trap_off_1', { repair: { stage: 0, stageStartedAt: Date.now() - (2 * 3600 * 1000 + 1000) } });
   };
-  world.state.players.set(offlineId, offline);
-  traps.addTrap({ id: 'trap_off_1', type: 'big_pit', name: '猎象陷坑', x: PX, y: PY, ownerId: offlineId, ownerName: '离线坑主', trapState: 'broken', createdAt: Date.now() });
-  // 直接在共享层模拟已开工（离线不能喊指令）
-  traps.patchTrap('trap_off_1', { repair: { stage: 0, stageStartedAt: Date.now() - (2 * 3600 * 1000 + 1000) } });
-  const evs = world.tickTrapRepair([offline]);
-  assert(evs.length === 1, '离线坑主的修复推进');
-  const t = traps.getTrap('trap_off_1');
-  assert(t.repair && t.repair.stage === 1, '离线推进到 stage=1');
+
+  // —— 6a 未解锁（默认）：离线零推进，且"已开工未干完"的那一道被中止 ——
+  const offA = mkOffline('offline_repair_a', false);
+  world.state.players.set(offA.id, offA);
+  armOfflinePit(offA);
+  const evsA = world.tickTrapRepair([offA]);
+  assert(evsA.length === 0, '未解锁：离线零推进（一个事件都不发）');
+  const tA = traps.getTrap('trap_off_1');
+  assert(!!tA.repair && tA.repair.stage === 0 && tA.repair.stageStartedAt === null,
+    '未解锁：该道被**中止**（退回"可开工但未动工"，进度不白送）');
+  assert((offA.life.lifeLog || []).some(e => /停在了半道/.test(e.desc || '')),
+    '未解锁：中止写进育婴日志（回归简报里玩家能看到，不是静默丢弃）');
+
+  // —— 6b 已解锁（对照）：离线照常推进 ——（防"把离线一刀切禁掉"的假绿）
+  const offB = mkOffline('offline_repair_b', true);
+  world.state.players.set(offB.id, offB);
+  armOfflinePit(offB);
+  const evsB = world.tickTrapRepair([offB]);
+  assert(evsB.length === 1, '已解锁（对照）：离线照常推进');
+  const tB = traps.getTrap('trap_off_1');
+  assert(!!tB.repair && tB.repair.stage === 1, '已解锁（对照）：推进到 stage=1');
+
   traps.removeTrap('trap_off_1');
-  world.state.players.delete(offlineId);
+  world.state.players.delete(offA.id);
+  world.state.players.delete(offB.id);
 }
 
 console.log('== 7. 持久化：repair/uses/disturbance 随 traps.json 落盘 ==');
