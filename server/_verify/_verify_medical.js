@@ -84,9 +84,21 @@ hr = life.healWound(p.life, 'invalid_type');
 ok(!hr.ok && hr.text.includes('没有这种'), '无效类型报错');
 
 // 感染后敷药会标记 infectionCleansed
+// 【认知边界 2026-09-22】玩家侧措辞只讲身体感受（烫 / 渗浑水），**不许出现现代病名**
 p.life.infected = true; p.life.infectedSince = Date.now(); p.life.infectionCleansed = false;
 hr = life.healWound(p.life, 'birchTar');
-ok(hr.ok && hr.text.includes('感染'), '已感染时敷药返回感染相关文案: ' + hr.text.slice(0, 40));
+ok(hr.ok && /烫/.test(hr.text), '已感染时敷药返回"烫"的观感文案: ' + hr.text.slice(0, 40));
+ok(!/感染|细菌|败血/.test(hr.text), '敷药文案不含现代病名（认知边界铁律 8.1）');
+// 败血（终态）优先走终态措辞
+p.life.septic = true;
+hr = life.healWound(p.life, 'birchTar');
+ok(hr.ok && /全身|拖/.test(hr.text) && !/感染|细菌|败血/.test(hr.text),
+  '败血时敷药文案是"拖不过去"且不点病名: ' + hr.text.slice(0, 40));
+p.life.septic = false; p.life.infected = false;
+
+// describeWound 不得出现 Markdown 粗体 / 现代病名（玩家看不到渲染）
+const dw = life.describeWound(p.life, true) + life.describeWound(p.life, false);
+ok(!/\*\*/.test(dw), 'describeWound 无 Markdown 粗体');
 
 // describeWound 高阶玩家
 const scoutText = life.describeWound(p.life, true);

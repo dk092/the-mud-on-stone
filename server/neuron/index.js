@@ -307,6 +307,8 @@ function defaultPlayerSignals(player, opts = {}) {
 module.exports = {
   init, restore, save, tick,
   graph, defaultFireSignals, defaultPlayerSignals,
+  // world.js 用 neuron.DENDRITES.* 拼全局信号（曾漏导出 ⇒ 全局神经元每帧抛错、收不到任何信号）
+  DENDRITES, normalize,
   ensurePlayerCareNeurons, ensureFireGuard, ensureCampDefenseNeurons,
   _internals: { NeuronGraph: graph, ensureFireGuard, ensurePlayerCareNeurons, ensureCampDefenseNeurons },
 };

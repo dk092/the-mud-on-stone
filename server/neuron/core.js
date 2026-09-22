@@ -13,6 +13,9 @@ const DENDRITES = require('./dendrites');
 const AXONS = require('./axons');
 const arbiter = require('./arbiter');
 const { SCHEMES } = require('./schemes');
+// 文明门禁：某些念头（如"想试着种点什么"）在石器时代**根本不存在于任何人的脑子里**。
+// 引擎层必须认这个门，否则膜电位会照常积分、照常 firing（详见 docs/02-时代规则 §四 认知边界）。
+const CFG = require('../config');
 
 // ======================================================================
 // 神经元
@@ -53,7 +56,17 @@ class Neuron {
     this.fireId = cfg.fireId;
     this.shelterId = cfg.shelterId;
     this.playerId = cfg.playerId;
+    // 文明门禁：本念头需要文明阶段 ≥ eraGate 才可能存在（1 = 任何时代都有）。
+    // 未解锁 ⇒ isDormant() = true ⇒ 不积分、不 firing、不推 notice（接口留着，门关着）。
+    this.eraGate = cfg.eraGate ?? 1;
   }
+
+  /**
+   * 文明门禁：这个念头在当前文明阶段**是否已经存在于这个世界**。
+   * 【判据】不是"技术上能不能做"，而是"这个时代的人会想到去做吗"。
+   * 未解锁的神经元照样注册、照样持久化（接口完整），但永远不 firing。
+   */
+  isDormant() { return !CFG.eraUnlocked(this.eraGate); }
 
   /**
    * 检查是否应该跳过本次 step（B2 频率机制）
@@ -87,6 +100,8 @@ class Neuron {
    */
   step(dtSec, signals, opts = {}) {
     if (dtSec <= 0) return;
+    // 文明门禁：这念头本时代还不存在 ⇒ 膜电位恒为 0（不是"压低"，是"没有这个念头"）
+    if (this.isDormant()) { this.membrane = 0; return; }
     const noise = opts.noise ?? 0;
     const e0 = this.membrane;
 
@@ -133,6 +148,7 @@ class Neuron {
    * @returns {object|null} { axon: string, strength: number } 或 null
    */
   checkFire(nowMs) {
+    if (this.isDormant()) return null;   // 文明门禁：本时代没有这个念头 ⇒ 不可能 firing
     if (this.membrane < this.threshold) return null;
     if (this.lastFireAt && nowMs - this.lastFireAt < this.cooldownMs) return null;
     this.lastFireAt = nowMs;
@@ -159,6 +175,7 @@ class Neuron {
       hibernated: this.hibernated,
       lastHibernateAt: this.lastHibernateAt,
       totalFired: this.totalFired,
+      eraGate: this.eraGate,
     };
   }
 
@@ -209,6 +226,9 @@ class NeuronGraph {
       // B2 频率机制：每个 neuron 声明自己的最小 tick 间隔
       // 频率不够就跳过，给 decay 自己自然衰减（不会丢物理意义）
       if (neuron.shouldSkip(nowMs)) continue;
+      // 文明门禁：这个念头在当前文明阶段**还不存在于任何人的脑子里** ⇒ 膜电位归零、完全不推进。
+      //   （与"休眠"不同：休眠是省 CPU、信号来了会醒；门禁是语义上不存在，只有文明阶段推进才会醒）
+      if (neuron.isDormant()) { neuron.membrane = 0; continue; }
       const signals = this._signals[neuron.id] || {};
 
       // ⚡ 休眠优化（v0.7 P1）：膜电位低 + 所有信号低 → 进入休眠

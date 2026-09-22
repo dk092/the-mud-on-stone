@@ -73,6 +73,14 @@ const INFECTION_BASE_PER_MIN = 1 / 600;    // 每分钟 1/600 ≈ 10 小时 1% �
 const INFECTION_EXPOSURE_MUL = 3;          // 露天受冻时感染概率 ×3
 const INFECTION_WORSEN_PER_MIN = 0.003;    // 已感染后 woundProgress 额外加速（每分钟 +0.003）
 
+// ============ 败血症终态（AGENTS.md 铁律 8.1：真实但不被认知）============
+// 后端照实算（感染 → 败血症 → 死亡），玩家侧**只看见身体在发生什么**：
+// 发烫、渗浑水、人渐渐凉下去——绝不出现"感染 / 细菌 / 败血症"这些现代词，
+// 也**不主动推送告警**（怕分散玩家精力）。平衡参数一律读 config.sepsis。
+function sepsisCfg() {
+  return (CFG.config && CFG.config.sepsis) || { enabled: false };
+}
+
 // 年龄 / 生命周期（纯 1:1 真实时间；不生小孩→无 infant 出生，仅供调试）
 const YEAR_MS = 365 * 24 * 3600 * 1000;
 const AGE_YOUTH = 12 * YEAR_MS;
@@ -248,7 +256,14 @@ function stageFromAge(ageMs) {
   return 'infant';
 }
 
-function deathText(cause) {
+/**
+ * 死亡叙事。
+ * 【认知边界】败血症是真实死因，但**不点破病名**——原始人只会看见"烫退了、人凉了"。
+ * @param {string} cause
+ * @param {object} [opts] { septic } 败血而亡（死因已落定为 illness，这里只换措辞）
+ */
+function deathText(cause, opts) {
+  if (opts && opts.septic) return '族人身上那阵烫退了下去，人却跟着一起凉了，再没暖回来。';
   return {
     starvation: '族人久久未能进食，力竭倒在了荒原上。',
     dehydration: '族人缺水太久，干渴地闭上了眼睛。',
@@ -294,6 +309,9 @@ function createLifeState(opts = {}) {
     infected: false,              // 是否已感染
     infectedSince: null,          // 感染时刻
     infectionCleansed: false,     // 感染后是否被治疗过（true 后恶化速度减半）
+    // —— 败血症终态（真实但不被认知：后端算，玩家只看"人渐渐凉下去"）——
+    septic: false,                // 是否已转入败血（终态：几乎拖不过去）
+    septicSince: null,
     // 育婴式生存日志：记录进食/饮水/疲劳/告警等事件（上限滚动）
     // v1 由规则模板写入；v2 可由真实 AI 托管写入
     lifeLog: []
@@ -331,6 +349,10 @@ function enterWounded(life, cause, opts = {}) {
   life.woundSeverity = severity;
   life.woundSource = opts.sourceName || null;
   life.woundProgress = severity === 'grave' ? WOUND_START_GRAVE : WOUND_START_NATURAL;
+  // 新伤 = 干净的伤口：感染 / 败血 / 外敷记录全部清零（不存在"新伤自带败血"）
+  life.infected = false; life.infectedSince = null; life.infectionCleansed = false;
+  life.septic = false; life.septicSince = null;
+  life.woundDressings = [];
   recordLifeEvent(life, 'warning',
     opts.sourceName
       ? `族人被${opts.sourceName}伤了，倒在地上，血流不止。`
@@ -375,12 +397,14 @@ function healWound(life, dressingType) {
   life.woundDressings.push({ type: dressingType, appliedAt: Date.now() });
   if (life.woundDressings.length > 3) life.woundDressings.shift();
 
-  // 已感染的话，外敷降低恶化速度但不能逆转
+  // 已感染的话，外敷降低恶化速度但不能逆转（措辞只讲身体感受，不点病名）
   const lines = [
     `你把${buff.label}敷在伤口上——`,
-    life.infected
-      ? '感染已经在往里走，这敷上只能慢一点，不能指望全好。'
-      : '创面被盖住，血渗得慢了些，也少了脏土落进去的可能。'
+    life.septic
+      ? '那股烫已经走到全身，敷上只是压一压，看着是拖不过去了。'
+      : life.infected
+        ? '伤口这股烫在往里走，敷上能慢一点，不能指望全好。'
+        : '创面被盖住，血渗得慢了些，也少了脏土落进去的可能。'
   ];
   // 立即效果：小幅降低 woundProgress（让伤口往"还能撑"的方向挪）
   const before = life.woundProgress;
@@ -411,8 +435,10 @@ function describeWound(life, isScout) {
     base = `伤口状态：${sev === 'grave' ? '重伤' : sev === 'light' ? '轻伤' : '伤'}，危急度 ${pct}%。`;
   }
   const parts = [base];
-  if (life.infected) parts.push('**伤口已经感染了**——发热渗脓，光靠静养拖不过去。');
-  else if (!dressingLabel) parts.push('伤口还没处理，露天晾着，有感染风险。');
+  // 【认知边界】只描述**身体在发生什么**，不出现"感染/细菌"这类现代范畴，也不用 Markdown 粗体
+  if (life.septic) parts.push('那股烫已经从伤口走到全身，人一阵阵发昏。');
+  else if (life.infected) parts.push('伤口摸上去烫手，边上渗着浑水。');
+  else if (!dressingLabel) parts.push('伤口还没处理，露天晾着。');
   else parts.push(`已经敷了${dressingLabel}。`);
   return parts.join(' ');
 }
@@ -580,13 +606,21 @@ function tickLife(life, deltaMs, opts = {}) {
   let died = false;
   if (!hosted && life.wounded && !life.dead) {
     // 妥善救治：回洞烤火 + 吃得饱 + 喝得润 + 睡得着
-    const wellCared = life.inShelter && life.hunger > 40 && life.thirst > 40 && life.sleep > 40;
+    // 【败血 = 终态】伤口护理救不回来（config.sepsis.careNoLongerHeals）⇒ 不再走"好转"分支，
+    //   只能靠外敷把恶化拖慢（dressMul）。这是"真实但不被认知"的那一类：后端照实算到死，
+    //   玩家只看见人一点点凉下去。
+    const wellCared = !(life.septic && sepsisCfg().careNoLongerHeals)
+      && life.inShelter && life.hunger > 40 && life.thirst > 40 && life.sleep > 40;
     if (wellCared) {
       life.woundProgress = Math.max(0, life.woundProgress - WOUND_HEAL_PER_MIN * minutes);
       if (life.woundProgress <= 0) {
         const cause = life.woundCause;
         life.wounded = false; life.woundSince = null; life.woundCause = null;
         life.woundSeverity = null; life.woundSource = null; life.woundProgress = 0;
+        // 伤口愈合 ⇒ 感染/败血一并清掉（不存在"伤口好了但败血还在"）
+        life.infected = false; life.infectedSince = null; life.infectionCleansed = false;
+        life.septic = false; life.septicSince = null;
+        life.woundDressings = [];
         life.health = Math.max(life.health, WOUND_RECOVER_HEALTH);
         recordLifeEvent(life, 'event', cause === 'wound'
           ? '你被人搀回洞子，伤口好歹止住了血，又缓过一口气来。'
@@ -601,14 +635,18 @@ function tickLife(life, deltaMs, opts = {}) {
         ? life.woundDressings[life.woundDressings.length - 1] : null;
       const slowMul = latest ? WOUND_HEAL_BUFF[latest.type].slowMul : 1.0;
       worsen *= slowMul;
-      // 感染已存在：额外加速
+      // 感染已存在：额外加速（败血后 ×config.sepsis.worsenMul，且外敷只能拖慢不能逆转）
       if (life.infected) {
-        const infMul = life.infectionCleansed ? 0.5 : 1;
+        let infMul = life.infectionCleansed ? 0.5 : 1;
+        if (life.septic) infMul *= (sepsisCfg().worsenMul || 1.8);
         worsen += INFECTION_WORSEN_PER_MIN * minutes * infMul;
       }
+      if (life.septic && latest) worsen *= (sepsisCfg().dressMul || 0.4);
       life.woundProgress = Math.min(1, life.woundProgress + worsen);
 
       // 感染概率：每分钟极低概率；露天 ×3；外敷后 ×infectionMul（降低）
+      // 【不推送】感染这件事**不主动告警**（AGENTS.md 铁律 8.1/8.4）：
+      //   只写进生命事件流，措辞是身体感受（发烫、渗浑水），不是"你感染了"。
       if (!life.infected) {
         let infChance = INFECTION_BASE_PER_MIN * minutes;
         if (life.temperature <= 30 && !life.inShelter) infChance *= INFECTION_EXPOSURE_MUL;
@@ -616,16 +654,33 @@ function tickLife(life, deltaMs, opts = {}) {
         if (Math.random() < infChance) {
           life.infected = true;
           life.infectedSince = Date.now();
-          recordLifeEvent(life, 'warning', '伤口开始发热渗脓——感染了。');
+          recordLifeEvent(life, 'event', '伤口摸上去烫手，边上渗出了浑水。');
+        }
+      } else if (!life.septic && sepsisCfg().enabled) {
+        // —— 感染 → 败血症（终态）：持续够久后每小时判定，已清创则打折 ——
+        const sc = sepsisCfg();
+        const dur = Date.now() - (life.infectedSince || Date.now());
+        if (dur >= (sc.onsetAfterMs || 6 * 3600_000)) {
+          const hourly = (sc.chancePerHour || 0.12) * (minutes / 60);
+          const p = hourly * (life.infectionCleansed ? (sc.cleansedMul || 0.6) : 1);
+          if (Math.random() < p) {
+            life.septic = true;
+            life.septicSince = Date.now();
+            // 仍是 event 不是 warning：不弹告警、不点破病名
+            recordLifeEvent(life, 'event', '烫从伤口往全身走，人开始一阵阵发昏。');
+          }
         }
       }
 
       if (life.woundProgress >= 1) {
         life.dead = true;
         life.stage = 'dead';
-        life.deathCause = life.woundCause || 'starvation';
-        recordLifeEvent(life, 'warning', deathText(life.deathCause));
+        // 败血而亡落定为 illness（病痛）——自然死，不受任何重生惩罚（铁律 7）
+        life.deathCause = life.septic ? 'illness' : (life.woundCause || 'starvation');
+        recordLifeEvent(life, 'warning', deathText(life.deathCause, { septic: !!life.septic }));
         died = true;
+        // 结算后清空濒死/败血态：死亡即终态，不留残迹（知识私有，铁律 4）
+        life.septic = false; life.septicSince = null;
       }
     }
   }

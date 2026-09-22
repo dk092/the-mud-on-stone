@@ -88,6 +88,22 @@ const config = {
     protectCeil: 85
   },
 
+  // ============ 一之二、败血症（认知边界第一类：真实但不被认知）============
+  // 【真实但不被认知】感染 → 败血症是**真实会发生**的（后端照实算，状态机齐全），
+  //   但原始人脑子里没有"细菌 / 感染 / 败血症"这些范畴（AGENTS.md 铁律 8.1）。
+  //   ⇒ 玩家看到的只有**身体在发生什么**（发烫、渗浑水、人渐渐凉下去），
+  //     永远看不到病名、看不到"需要抗生素"这类现代因果。
+  // 【默认不打扰】不放 warning、不主动推送；只在伤口检视 / 死亡叙事里以处境呈现。
+  sepsis: {
+    enabled: true,
+    onsetAfterMs: 6 * 3600_000,   // 感染持续 6 小时后才可能转成败血（给救治留窗口）
+    chancePerHour: 0.12,          // 之后每小时的判定概率
+    cleansedMul: 0.6,             // 已清创处理 → 概率打折
+    worsenMul: 1.8,               // 转成败血后伤口恶化 ×1.8
+    careNoLongerHeals: true,      // 败血后"回洞烤火吃饱睡好"不再让伤口好转——只能靠外敷拖慢（终态）
+    dressMul: 0.4                 // 败血后外敷只能拖慢，不能逆转（乘在 slowMul 上）
+  },
+
   // ============ 一之三、猛犸灭绝阈值（P1 Level B：栖息地收缩 → K 值动态）============
   // 【考古锚点】1.2 万年前→现在的升温，猛犸草原栖息地约收缩 90%（F4）；冻原→森林→草原消失。
   //   设计铁律 K5：「栖息地收缩先于种群崩溃」——气候收缩自动抬高狩猎效率，不靠玩家杀光、也不靠系统硬塞。
@@ -241,6 +257,34 @@ const config = {
     conversion: {
       trench: { in: 1, out: 1 },
       house:  { in: 6, out: 2 }
+    }
+  },
+
+  // ============ 五之一、文明阶段（一切"分时代"行为的门禁）============
+  // 【为什么必须有它】《文明进化与时代更迭》要求所有进化写入 civilization-level.json 可追溯，
+  //   但代码里一直没有这个状态 ⇒ 所有"该分阶段解锁"的东西都没有门禁，
+  //   于是出现了"石器时代角色想去种地"这种违反禁项清单 1.3 的行为（2026-09-22 自查 V1/V2）。
+  // 【核心原则】农耕的触发条件是**生态压力**（人多兽少），**不是角色饥饿**——
+  //   角色饿到死也不会推导出种植：他还没学会、社会未进化、周围没有例子。
+  //   详见 docs/02-时代规则/石器时代禁项与工艺白名单.md §四（认知边界两条铁律）。
+  civilization: {
+    // 1 = 旧石器狩猎时代（**当前**；禁项 1.3：农业畜牧零解锁）
+    // 2 = 前农耕萌芽（中度生态压力 → 解锁野生种子拾取 + 试探性松土 + seed_curious 念头）
+    // 3 = 农耕时代（重度崩盘：象群濒危/灭绝 + 协作与工具等级达标）
+    stage: 1,
+    // 是否由生态压力自动推进。
+    //   false（**当前默认**）= 只做**评估与记录**：每轮算出"够不够格进阶"，
+    //     写进 civilization-level.json 的 pending 字段，**但不真的翻档**，也不推任何 notice。
+    //     ⇒ 接口齐全、可追溯、不分散玩家精力；等我（运营）翻档那一刻才生效。
+    //   true = 达标即自动翻档（史诗后期才开）。
+    autoAdvance: false,
+    // 进阶判据（**全是生态压力，没有一条是"角色饿了"**）——
+    //   农耕不是被饥饿逼出来的，是被"人还在、兽没了"逼出来的。
+    thresholds: {
+      // → stage 2：人多兽少，压力持续够久
+      toStage2: { populationPressure: 0.6, mammothDensityMax: 0.5, sustainDays: 60 },
+      // → stage 3：兽群真的完了
+      toStage3: { populationPressure: 0.85, mammothDensityMax: 0.2, sustainDays: 90, requireHerdsGone: true }
     }
   },
 
@@ -439,9 +483,30 @@ function describe() {
   ].join('\n');
 }
 
+/** 当前文明阶段（1=狩猎 / 2=前农耕萌芽 / 3=农耕）。一切"分时代"行为的门禁都读它。
+ *  运行时真值在 server/civilization.js 的持久化状态里；它由 setStageProvider 注入进来。
+ *  没注入时（如 _verify 直连 config）退回 config.civilization.stage。 */
+function civilizationStage() { return _stageProvider ? _stageProvider() : (config.civilization.stage || 1); }
+
+/** 由 civilization.js 在 load() 后调用，把持久化状态接成"阶段真值"。
+ *  （config 不反向 require civilization，避免循环依赖） */
+function setStageProvider(fn) { _stageProvider = typeof fn === 'function' ? fn : null; }
+let _stageProvider = null;
+
+/**
+ * 某个念头/行为在当前文明阶段**是否已经存在于这个世界**。
+ * 【判据】不是"技术上能不能做"，而是"**这个时代的人会想到去做吗**"——
+ *   想到 → true；想不到 → false（接口留着，门禁关着）。
+ * @param {number} eraGate 该念头所需的文明阶段
+ */
+function eraUnlocked(eraGate) { return civilizationStage() >= (eraGate || 1); }
+
 module.exports = {
   config,
   KG_PER_PORTION,
+  civilizationStage,
+  setStageProvider,
+  eraUnlocked,
   partyFactor,
   partyEnough,
   bullPartyFactor,

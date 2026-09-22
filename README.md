@@ -557,6 +557,31 @@ LLM 要求输出严格 JSON `{zh, en}`；调用失败自动降级为基于真实
 
 ## 十三、开发日志（Changelog）
 
+### v0.7.1 · 2026-09-22 · 认知边界两条铁律 + 文明阶段状态机（AGENTS.md 铁律 8）
+
+- **【新增铁律 8 · 认知边界】**（用户定案，写进 `AGENTS.md`——**它才是约束 AI 的文件**）：
+  一类「真实但不被认知」（败血症 / 感染）⇒ 后端照实算、**不主动推**、不用现代词；
+  二类「有需求但无行为」（饥饿 ≠ 种植）⇒ **不能因为需求存在就生成行为**。
+  共同根：**世界的真实 ≠ 角色的认知**。展开与例证见 `docs/02-时代规则/石器时代禁项与工艺白名单.md` §四。
+- **V1 念头门禁**：`neuron/core.js` 的 `Neuron` 新增 `eraGate` + `isDormant()`——未解锁的念头
+  **膜电位恒 0、不积分、不 firing、不推 notice**（与"休眠"不同：休眠省 CPU，门禁是语义上不存在）。
+  `schemes.seed_curious` 标 `eraGate: 2` ⇒ **石器时代角色再也不会冒出"想种点什么"**（旧实现只要有芽就 firing，违反禁项 1.3）。
+- **V2 文明阶段状态机**：新增 `server/civilization.js`，持久化 `.data/world/civilization-level.json`
+  （`stage / stageSince / pending / history` 可追溯）。进阶判据**只有生态压力**（人多兽少 + 持续天数），
+  **没有一条是"角色饿了"**；`config.civilization.autoAdvance=false` ⇒ **只评估不翻档、不打扰玩家**。
+  `config.setStageProvider()` 把持久化真值接回 `eraUnlocked()`（config 不反向 require，避免循环依赖）。
+- **V3 感染不推送 + 去现代化**：感染事件由 `warning` 降为 `event`，措辞只讲身体感受
+  （"摸上去烫手，边上渗出了浑水"）；检视 / 敷药 / 侦察建议三处同步去掉"感染 / 抗菌"与 **Markdown 粗体**。
+- **V4 败血症终态**：`config.sepsis` 进参数（发作窗口 / 时概率 / `careNoLongerHeals` / `worsenMul` / `dressMul`）。
+  感染 → 败血后**妥善照料不再让伤口好转**（只能靠外敷拖慢）⇒ 净恶化 ⇒ 终态；死因落 `illness`
+  （**自然死，不受重生惩罚**，合铁律 7），死亡叙事"那阵烫退了下去，人却跟着一起凉了"——**不点病名**。
+- **顺带修掉既存 bug**：`neuron/index.js` **漏导出 `DENDRITES`** ⇒ `world.js` 的
+  `neuron.DENDRITES.MAMMOTH_DENSITY` 每帧抛错，**全局灭绝感知神经元（hunter_pressure）从来没收到过信号**。已补导出。
+- **验证**：新增 `_verify_cognitive_boundary.js`（**47 条断言**：门禁 dormant / 只评估不翻档 / pending 回落清零 /
+  历史可追溯 / 感染文案无现代词且是 event / 败血终态净恶化与对照组 / 死因 illness / 新伤不带感染）；
+  `_verify_neuron_l1l2.js` 里"有芽就 firing"的断言改写成**两态**（石器时代沉默 / stage 2 才 firing）。
+  全套 **46 个 `_verify` 全绿**，11 个改动文件 `node --check` 通过。
+
 ### v0.6.3 · 2026-09-20~21 · 冲突 / 医疗 / 维修三组指令 · 陷阱复用 · 猛犸记忆 · 营地防御（commands/ · fauna · traps · defense）
 
 - **冲突指令组（f198e5b，mud-commands §六）**：`动手 / 投掷石块 / 威慑 / 拆除陷阱 / 刨开伪装 / 推倒石台`——破坏他人陷阱 / 工事会**发出声响，有概率被附近角色察觉**；`威慑` 不造成伤害但可**迫使对方中断当前动作**。与铁律第 7 条一致：**系统不加锁、不定罪**，后果由世界里的人承担。
@@ -920,7 +945,7 @@ TheMudOnStone/
 │   ├── ai.js           # LLM 史记（可配置/模板降级）+ 文生图/SVG 占位
 │   ├── seed.js         # 固定测试角色「燧」
 │   ├── map.json        # 全局地图 2400×1488（Tiled 兼容；含 shelter 环境参数）
-│   ├── _verify/        # 可复现验证脚本 45 个（cd server && node _verify/_run_all.js）
+│   ├── _verify/        # 可复现验证脚本 46 个（cd server && node _verify/_run_all.js）
 │   └── package.json    # 依赖声明（version 0.7.0）
 ├── client/
 │   ├── index.html      # 文字终端主界面：角色建立 + 荒原记事 + 状态栏

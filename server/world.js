@@ -1512,9 +1512,11 @@ function examineWoundCmd(playerId) {
   } else {
     lines.push(`你蹲下来查看${target.name}的伤口——` + text);
   }
-  // 高阶玩家额外给包扎建议
-  if (isScout && target.life.infected) {
-    lines.push('伤口已经感染了，光敷兽脂压不住——得找桦树焦油（强效抗菌）。');
+  // 高阶玩家额外给包扎建议（【认知边界】只讲观感与经验，不点"感染/抗菌"这类现代范畴）
+  if (isScout && target.life.septic) {
+    lines.push('那股烫已经走到全身，敷什么也只是拖一拖。');
+  } else if (isScout && target.life.infected) {
+    lines.push('伤口摸着烫手、渗着浑水，光敷兽脂压不住——得找桦树焦油（那东西最压得住）。');
   } else if (isScout && !target.life.woundDressings) {
     lines.push('伤口还没处理，用树皮纤维先包上（降低恶化速度），再考虑敷兽脂。');
   }

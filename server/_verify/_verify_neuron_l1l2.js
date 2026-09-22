@@ -17,6 +17,7 @@ const world = require('../world');
 const neuron = require('../neuron');
 const { DENDRITES, normalize } = require('../neuron/dendrites');
 const { makeSeedCuriousNeuron } = require('../neuron/core');
+const civilization = require('../civilization');
 
 let fails = 0;
 function ok(name, cond, extra) {
@@ -166,16 +167,28 @@ ok('边界（没芽 + 饿 + 不累）：drive = 0，不 firing',
   'drive=' + drive(nSeed.weights, sigEdge).toFixed(3));
 
 // 场景 A：脚边有芽
+// 【认知边界 2026-09-22 · AGENTS.md 铁律 8】石器时代：哪怕脚边就有芽，也**不许**冒出"想种点什么"的念头
+//   ——需求（饥饿）对角色真实存在，但"种植"这个行为不在他的认知里：没学会、社会未进化、周围没有例子。
 const sigSprout = baseSig({ nearestDist: 0, count: 1, berryNear: true, seasonalShift: 30 }, 70, 10);
-ok('脚边有芽：drive > 0', drive(nSeed.weights, sigSprout) > 0, drive(nSeed.weights, sigSprout).toFixed(2));
-const mA = settleMembrane(nSeed, sigSprout, 7200);
-ok('脚边有芽：推 2 小时 → firing', mA >= nSeed.threshold, 'membrane=' + mA.toFixed(1));
-ok('有芽 vs 没芽 膜电位拉开', mA - settleMembrane(nSeed, sigNoSprout, 7200) > 50);
+ok('脚边有芽：drive > 0（权重本身是对的）', drive(nSeed.weights, sigSprout) > 0, drive(nSeed.weights, sigSprout).toFixed(2));
+ok('石器时代（stage 1）：有芽也 dormant', nSeed.isDormant(), 'eraGate=' + nSeed.eraGate);
+const mA1 = settleMembrane(nSeed, sigSprout, 7200);
+ok('石器时代：有芽推 2 小时仍**不** firing（禁项 1.3）', mA1 < nSeed.threshold, 'membrane=' + mA1.toFixed(1));
 
-// 场景 D：芽在可见半径边缘（120px）也应值得一去
+// 文明阶段推进到 2（前农耕萌芽）后，同一颗芽才配让人动念
+civilization.setStage(2, 'verify: 检查门禁解锁', T0);
+ok('stage 2：seed_curious 解锁', !nSeed.isDormant());
+const mA2 = settleMembrane(nSeed, sigSprout, 7200);
+ok('前农耕萌芽：脚边有芽 → firing', mA2 >= nSeed.threshold, 'membrane=' + mA2.toFixed(1));
+ok('有芽 vs 没芽 膜电位拉开', mA2 - settleMembrane(nSeed, sigNoSprout, 7200) > 50);
+
+// 场景 D：芽在可见半径边缘（120px）也应值得一去（仍在 stage 2 下验）
 const sigFar = baseSig({ nearestDist: 120, count: 1 }, 70, 10);
 ok('芽在 120px 外：仍然 firing（值得跑一趟）',
   settleMembrane(nSeed, sigFar, 7200) >= nSeed.threshold, 'membrane=' + settleMembrane(nSeed, sigFar, 7200).toFixed(1));
+// 验完还原（别把后续/其他脚本的文明阶段带歪）
+civilization.setStage(1, 'verify: 还原', T0);
+ok('还原回 stage 1 后重新 dormant', nSeed.isDormant());
 
 console.log('=== 8. 注册与 scope ===');
 ok('scheme 已注册 seed_curious', require('../neuron/schemes').SCHEMES.seed_curious != null);

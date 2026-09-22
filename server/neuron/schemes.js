@@ -217,7 +217,14 @@ const SCHEMES = {
   // 场景 B（没芽）：              drive = -0.15*70 - 0.25*10 = -13 → 不 firing
   // 场景 C（没芽 + 饿 + 不累）：   drive = 0 → 膜电位停在 0 → 不 firing（**边界，特意验**）
   // 场景 D（芽在 120px 外）：      FIRST_SEED_TRY≈51 → drive ≈ 51-13 = 38 → firing（值得跑一趟）
+  // 【⚠️ 文明门禁 eraGate=2（2026-09-22 修 V1：石器时代角色不许想农耕）】
+  //   原实现只要有芽就 firing ⇒ 违反禁项 1.3（"农业畜牧零解锁"）：
+  //   饥饿对角色有驱动力，但角色**不会**因此推导出种植——他还没学会、社会未进化、周围没有例子。
+  //   ⇒ 本 neuron 在 stage 1（当前）恒 dormant：注册、持久化、接口全在，但膜电位恒 0、永不 firing、
+  //     永不推 notice（不分散玩家精力）。等 config.civilization.stage 推进到 2 自动醒来。
+  //   详见 docs/02-时代规则/石器时代禁项与工艺白名单.md §四。
   seed_curious: {
+    eraGate: 2,                 // ← 前农耕萌芽才解锁（CFG.eraUnlocked）
     weights: {
       [DENDRITES.FIRST_SEED_TRY]: +1.0,    // 唯一的正驱动：近旁有从没见过的芽
       [DENDRITES.HUNGER]:         -0.15,   // 饱腹度（**越大越饱**）：饿得慌也顾不上琢磨
