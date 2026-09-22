@@ -47,9 +47,29 @@ function enabled() { return cfgP().enabled !== false; }
 const TRAVEL = 'travel';                 // 赶路：`<方向> 走 <时长>`
 const FIRE = 'fire';                     // 生火工序（`生火` → fireTask → 到点点燃）
 const REPAIR_TRAP = 'repair:trap';       // 维护陷阱：`修整坑壁 → 夯实土层 → 覆土伪装 → 试机关`
+const HAUL_STONE_BALL = 'haul:stone_ball';   // 搬运石球（S5 新建）
+const BUTCHER_ALLOCATE = 'butcher:allocate'; // 战利品分配（S5 新建）
 
 function craftKeyOf(craftType) { return craftType ? 'craft:' + craftType : null; }
 function constructionKeyOf(type) { return type ? 'construction:' + type : null; }
+
+// ============================================================================
+// 一之二、**离合项**（狩猎侧三件 · 用户 2026-09-23 定案）
+// ----------------------------------------------------------------------------
+// 【为什么单独列一组】**狩猎是需要玩家亲自去执行的**。狩猎侧的托管（维护陷阱 / 搬运石球 /
+//   战利品分配）虽然可以做，但**必须玩家在线亲手触发才推进** —— 没有玩家操作就停住。
+//   ⇒ 这三项**永不获得离线许可**：`hasPermit` 对它们离线恒 false，`grant` 对它们 no-op。
+//   ⇒ 即"托管"对这三项退化为**"玩家在场时的自动化"**，与 S4 的"线下托管需许可"是两回事：
+//      一般项是"挣到许可就能离线做"，离合项是"**再挣也不给离线做**"。
+//
+// 【与总开关的关系】离合是**硬约束**，**不受 `offlinePermit.enabled` 影响**：
+//   即便总开关关掉（退回旧行为），狩猎侧这三项**照样只在线推进** ——
+//   这不是"许可"的调节旋钮，是"原始人做不到"的边界（§3.8）。
+//
+// 【为什么只列这三项】判据是 **§3.8 第 2 条**：托管服务狩猎，但**任何会替玩家把狩猎做掉的事**都不托管。
+//   这三项紧贴狩猎（就位 / 善后），所以踩离合；打制 / 施工 / 赶路这些离狩猎远的，照走 S4 常规许可。
+const CLUTCH = [REPAIR_TRAP, HAUL_STONE_BALL, BUTCHER_ALLOCATE];
+function isClutch(item) { return CLUTCH.indexOf(item) >= 0; }
 
 /**
  * **豁免清单** —— 不受本约束（§3.7 第 7 条）。
@@ -68,6 +88,8 @@ function describe(item) {
   if (item === TRAVEL) return '这一趟远路';
   if (item === FIRE) return '守着的那堆火';
   if (item === REPAIR_TRAP) return '修坑的活计';
+  if (item === HAUL_STONE_BALL) return '搬石球的活计';
+  if (item === BUTCHER_ALLOCATE) return '分肉的活计';
   if (typeof item === 'string' && item.indexOf('craft:') === 0) return '手头那件石器';
   if (typeof item === 'string' && item.indexOf('construction:') === 0) return '手头那处工程';
   return '手头这桩活计';
@@ -109,6 +131,7 @@ function craftKeyOfItem(item) {
 
 /**
  * 这一项现在**能不能离线推进**？
+ *   · **离合项（狩猎侧三件）** ⇒ **只看在线**：在线 true / 离线 false（与总开关无关）
  *   · 总开关关掉 ⇒ 一律能（退回旧行为）
  *   · 没有活计（item 为空）⇒ 能（无事可管）
  *   · 已拿过许可 ⇒ 能
@@ -116,6 +139,8 @@ function craftKeyOfItem(item) {
  *   · 否则 ⇒ **不能**（项在角色下线时会被 `suspendUnpermitted` 中止）
  */
 function hasPermit(player, item) {
+  // ★ 离合项：狩猎侧三件——**在线专属**，离线永不推进（硬约束，先于总开关判定）
+  if (isClutch(item)) return !!(player && player.online === true);
   if (!enabled()) return true;
   if (!player || !item) return true;
   if (granted(player, item)) return true;
@@ -140,6 +165,7 @@ function hasPermit(player, item) {
  */
 function grant(player, item) {
   if (!player || !item || !enabled()) return false;
+  if (isClutch(item)) return false;              // ★ 离合项不发离线许可：它们永远只在线推进
   if (player.online !== true) return false;      // ★ 离线完成不解锁
   const s = store(player);
   if (s[item] === true) return false;
@@ -164,14 +190,28 @@ function grant(player, item) {
  */
 function suspendUnpermitted(player, log) {
   const out = [];
-  if (!enabled() || !player || player.online) return out;
+  if (!player || player.online) return out;
 
-  const tryIt = (item, clear) => {
-    if (!item || hasPermit(player, item)) return;   // 已解锁 / 会了 ⇒ 留着让 caretaker 接着干
-    const text = `你撂下的${describe(item)}，自己还没从头到尾独自做成过 —— 人一走开，手底下的活就停在了半道。`;
+  const drop = (item, clear, text) => {
     clear();
     if (typeof log === 'function') log(text, item);
     out.push({ item, text });
+  };
+
+  // —— 离合项（狩猎侧三件）：**离线一律中止**，与 offlinePermit 总开关无关 ——
+  //   （用户 2026-09-23：这三项必须玩家在线亲手盯着才推进；"再挣也不给离线做"）
+  if (player.repairTask) drop(REPAIR_TRAP, () => { player.repairTask = null; },
+    '你撂下的修坑活计，得人在跟前盯着才走得动 —— 人一走开，手底下的活就停在了半道。');
+  if (player.ballHaulTask) drop(HAUL_STONE_BALL, () => { player.ballHaulTask = null; },
+    '你撂下的搬石球的活计，得人在跟前才搬得动 —— 人一走开，石球就撂在原地了。');
+  if (player.allocTask) drop(BUTCHER_ALLOCATE, () => { player.allocTask = null; },
+    '你撂下的分肉活计，得人在跟前才分得清 —— 人一走开，刀就搁下了。');
+
+  if (!enabled()) return out;
+
+  const tryIt = (item, clear) => {
+    if (!item || hasPermit(player, item)) return;   // 已解锁 / 会了 ⇒ 留着让 caretaker 接着干
+    drop(item, clear, `你撂下的${describe(item)}，自己还没从头到尾独自做成过 —— 人一走开，手底下的活就停在了半道。`);
   };
 
   tryIt(player.craft && craftKeyOf(player.craft.type), () => { player.craft = null; });
@@ -185,7 +225,9 @@ module.exports = {
   // 总开关
   enabled,
   // 可托管项（§4.8）
-  TRAVEL, FIRE, REPAIR_TRAP, EXEMPT, isExempt,
+  TRAVEL, FIRE, REPAIR_TRAP, HAUL_STONE_BALL, BUTCHER_ALLOCATE, EXEMPT, isExempt,
+  // 离合项（狩猎侧三件 · 在线专属）
+  CLUTCH, isClutch,
   craftKeyOf, constructionKeyOf, craftKeyOfItem, describe,
   // 手上活计 → 项
   itemOf,

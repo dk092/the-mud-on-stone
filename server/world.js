@@ -28,6 +28,7 @@ const CONFIG = require('./config');     // 运营调控单一入口（托管策�
 const quant = require('./quant');       // 存量/量感措辞唯一出处（铁律 1 + 审计 A3：不给裸数）
 const learn = require('./learn');       // 学习/教学（S1：状态机 + 面对面传授；只依赖 config/explore，无环）
 const permit = require('./permit');     // 离线许可（S4：线上无门槛 / 线下需许可；只依赖 config + 延迟 learn，无环）
+const haul = require('./haul');         // 搬运石球（S5：石球堆缓存 + 离合托管；只依赖 config/quant/permit，无环）
 const tutorial = require('./tutorial');
 const { SEED_PLAYER } = require('./seed');
 const { dataRoot } = require('./_dataRoot');
@@ -719,6 +720,9 @@ function savePlayer(player) {
     craftState: player.craftState || {},
     // 离线许可（S4 §3.7）：哪些可托管项被授权"一个人离线接着干"——**只增不减、不回收**
     offlinePermit: player.offlinePermit || {},
+    // ⚠️ S5 狩猎侧**离合**托管（repairTask / ballHaulTask / allocTask）**有意不落盘**：
+    //    它们在线专属、`leaveWorld` 必清（permit.CLUTCH）。若落盘，重启后就会把
+    //    "人在跟前才走得动"的活计变成"离线还在跑"，与离合语义相抵。
     // 割肉时刻（v0.5.1）：分割按真实时间限速，故须跨重启保留
     carveAt: player.carveAt || 0,
     tutorial: player.tutorial || null,
@@ -2732,12 +2736,19 @@ function listHostingTasks(playerId) {
     const last = done[done.length - 1];
     lines.push(last ? `✋ 分步中：${cfg.label}（做到「${last}」了）` : `✋ 分步中：${cfg.label}（还没下第一步）`);
   }
+  // S5 狩猎侧离合托管（在线专属；走开即停）
+  if (player.repairTask) lines.push('🧱 托管中：维护陷阱（人在跟前，一道接一道）');
+  if (player.ballHaulTask) lines.push('🪨 托管中：搬运石球（人在堆边，顺手卸进去）');
+  if (player.allocTask) {
+    const _c = carcass.get(player.allocTask.carcassId);
+    lines.push(`🥩 托管中：分肉（按说好的成数割自己那份${_c ? '' : '——那具尸首已不在了'}）`);
+  }
   const inv = (player.inventory || []).filter(i => i.type && i.edge);
   if (inv.length) {
     lines.push(`📦 行囊半成品：${inv.map(i => `${i.quality === 'rough' ? '粗' : i.quality === 'fair' ? '尚' : '精'}·${i.type}`).join('、')}`);
   }
   if (!lines.length) lines.push('你手头没活在跑，干干净净。');
-  lines.push('（托管按真实时辰推进，离线也在走）');
+  lines.push('（托管按真实时辰推进；狩猎侧的活计得人在跟前，走开即停。）');
   return { ok: true, action: 'scout', title: '【托管任务列表】', lines, ...observe(playerId) };
 }
 
@@ -2753,13 +2764,17 @@ function todayLog(playerId) {
   return { ok: true, action: 'scout', title: '【当日劳作日志】', lines, ...observe(playerId) };
 }
 
-/** 停止当前劳作：清 craft / manualCraft / moving task */
+/** 停止当前劳作：清 craft / manualCraft / moving task / 狩猎侧离合托管 */
 function stopCurrentWork(playerId) {
   const player = state.players.get(playerId);
   const stopped = [];
   if (player.craft) { stopped.push(`托管打制${CRAFTS[player.craft.type].label}`); player.craft = null; }
   if (player.manualCraft) { stopped.push(`分步${CRAFTS[player.manualCraft.craftType].label}（进度丢弃）`); player.manualCraft = null; }
   if (player.task && player.task.status === 'moving') { stopped.push('正在赶路'); player.task = null; }
+  // S5 狩猎侧离合托管（在线专属）：一并可停
+  if (trapRepair.stopRepairHosting(player)) stopped.push('托管维护陷阱');
+  if (haul.stopHaul(player)) stopped.push('托管搬运石球');
+  if (stopAllocate(player)) stopped.push('托管分肉');
   savePlayer(player);
   if (!stopped.length) return { ok: true, action: 'scout', title: '【无事可停】',
     lines: [ '你手头正闲着，没有活在跑。' ], ...observe(playerId) };
@@ -2767,10 +2782,49 @@ function stopCurrentWork(playerId) {
     lines: [ `停下了：${stopped.join('、')}。（已消耗的体力不返还，已完成的工序进度保留。）` ], ...observe(playerId) };
 }
 
-/** "托管 xxx" 语法：从玩家输入里抽取工艺类型，启动一键托管 */
+/** "托管 xxx" 语法：先过**狩猎闸**，再认狩猎侧三件（离合项），再落施工 / 打制 */
 function startCraftFromHosting(playerId, raw) {
-  const hint = raw.replace(/^托管\s*/, '');
+  const hint = raw.replace(/^托管\s*/, '').trim();
   const player = state.players.get(playerId);
+
+  // —— ⛔ 狩猎闸（S5 · §3.8 第 2 条）：**狩猎本身永不托管** ——
+  //   托管服务狩猎的**准备与善后**，唯独替不了"这一仗"。所以这里一律拒，且把话说明白。
+  //   （注意：`滚石` 不在此列——那是 construction 的"察坡备滚石"，属可托管施工。）
+  if (/狩猎|围猎|驱赶|赶象|呐喊|吼叫|吓兽|刺杀|刺|扎|捅|投放|放滚石|猎雄|猎公象|正面捕猎|拦象|围困|落坑|堵截/.test(hint)) {
+    return { ok: false, error: '狩猎没法托管——那是要你亲自到场、自己下手的活。' +
+      '托管能替你打料、修坑、搬石球、分肉，唯独替不了这一仗。' };
+  }
+
+  // —— 狩猎侧三件（**离合项**：在线专属，见 permit.CLUTCH）——
+  if (/维护陷阱|修坑|修整坑壁|复坑/.test(hint)) {
+    const r = trapRepair.hostRepair(player);
+    if (!r.ok) return { ok: false, error: r.error };
+    savePlayer(player);
+    return { ok: true, action: 'scout', title: r.title || '【托管】', lines: r.lines, ...observe(playerId) };
+  }
+  if (/搬运石球|搬石球|搬石就位/.test(hint)) {
+    const r = haul.hostHaul(player);
+    if (!r.ok) return { ok: false, error: r.error };
+    savePlayer(player);
+    return { ok: true, action: 'scout', title: '【托管 · 搬运石球】', lines: r.lines, ...observe(playerId) };
+  }
+  if (/分肉|战利品|按分配/.test(hint)) {
+    const r = hostAllocate(player);
+    if (!r.ok) return { ok: false, error: r.error };
+    savePlayer(player);
+    return { ok: true, action: 'scout', title: '【托管 · 分肉】', lines: r.lines, ...observe(playerId) };
+  }
+
+  // —— 施工：`托管 建陷阱`（★ S5 修复：此前被本函数抢先吞掉 ⇒ 只会回"我不懂"，construction 的 hostHandler 永远到不了）——
+  if (/建陷阱|陷阱施工|施工/.test(hint)) {
+    if (!player.building) return { ok: false, error: '你还没定下要建什么——先选好址、起了头再说。' };
+    const r = construction.hostBuilding(player);
+    if (!r.ok) return { ok: false, error: r.error };
+    savePlayer(player);
+    return { ok: true, action: 'scout', title: r.title || '【托管】', lines: r.lines, ...observe(playerId) };
+  }
+
+  // —— 打制（原有）——
   // 关键字映射
   const MAP = {
     '石器': 'stone_flake', '石片': 'stone_flake', '石斧': 'stone_axe', '石矛': 'stone_spear',
@@ -3245,6 +3299,14 @@ function tickTasks() {
   const events = [];
   // S2 学习中断（§4.2 第 5 条）：前提不成立（人走开 / 施教者累垮 / 兽群突袭 / 火灭）的会话当场解散并捎话
   learn.tickSessions(events);
+  // S5 狩猎侧**离合**托管（在线专属）：搬运石球 / 战利品分配 —— 人在跟前才推进，走开即停
+  //   （离线由 permit.CLUTCH 收口：hasPermit 对离合项离线恒 false ⇒ 标记即清）
+  for (const ev of haul.haulTick([...state.players.values()])) {
+    events.push({ player: ev.player, type: 'scout', title: ev.title, lines: ev.lines });
+  }
+  for (const ev of tickAllocate([...state.players.values()])) {
+    events.push({ player: ev.player, type: 'scout', title: ev.title, lines: ev.lines });
+  }
   for (const player of state.players.values()) {
     // 【S4 §3.7】"线下托管需许可"：离线角色手上**未解锁**的活计一律**不推进**。
     //   它们本该在 `leaveWorld` 就被中止（正常路径在那儿），这里兜的是"没走 leaveWorld 就变离线"的边角路径。
@@ -3797,6 +3859,7 @@ function init() {
   traps.load(); // 恢复世界共享的陷阱物理层（离线造坑者的坑仍在）
   identities.load(); // 恢复一人一活身份索引
   carcass.restore(); // 恢复尸体层（离线期间按其位置气温补算变质）
+  haul.restore();    // 恢复石球堆（S5：谁在哪儿码了几堆，跨重启认地）
   transport.restore(); // 恢复拖架层（谁拖着、架上还剩什么货，都要跨重启认人）
   smoke.restore();   // 恢复火与熏制层（火塘按真实时长补烧；离线无人守火自然烧尽）
   neuron.restore();  // 恢复神经中间件（神经元膜电位 + 守卫映射，重启无缝续上）
@@ -4664,6 +4727,160 @@ function releaseBoulderCmd(playerId) {
     pitEvents: pitEvents.length ? pitEvents : undefined,
     ...observe(playerId)
   };
+}
+
+// ============ 搬运石球（S5 · 离合项：石球堆缓存 + 装卸）============
+// 石球（`stone_ball`）早已能打制，缺的是"石球在哪、搬到哪"。这里补上世界实体"石球堆"。
+// ⚠️ 离合项（`permit.CLUTCH`）：托管「搬运石球」在线专属，人一走开就停。
+function dumpBallsCmd(playerId) {
+  const player = state.players.get(playerId);
+  if (player.task && player.task.status === 'moving') {
+    return { ok: false, error: '你还在赶路，先停下再卸石球。' };
+  }
+  const r = haul.dump(player);
+  if (!r.ok) return { ok: false, error: r.error };
+  savePlayer(player);
+  return { ok: true, action: 'scout', title: '【石球堆】', lines: r.lines, ...observe(playerId) };
+}
+
+function takeBallsCmd(playerId, raw) {
+  const player = state.players.get(playerId);
+  if (player.task && player.task.status === 'moving') {
+    return { ok: false, error: '你还在赶路，先停下再取石球。' };
+  }
+  const m = /(\d+)/.exec(raw || '');
+  const r = haul.take(player, m ? parseInt(m[1], 10) : 0);
+  if (!r.ok) return { ok: false, error: r.error };
+  savePlayer(player);
+  return { ok: true, action: 'scout', title: '【取石球】', lines: r.lines, ...observe(playerId) };
+}
+
+function viewBallsCmd(playerId) {
+  const player = state.players.get(playerId);
+  const r = haul.view(player);
+  if (!r.ok) return { ok: false, error: r.error };
+  return { ok: true, action: 'scout', title: '【石球堆】', lines: r.lines, ...observe(playerId) };
+}
+
+// ============ 战利品分配（S5 · 离合项 `butcher:allocate`）============
+// "你三我七"——原始人不在乎比例，**玩家必须在乎**（§3.5）。计划落在尸体上（随 carcass 持久化）。
+// ⚠️ 离合项：托管「分肉」**在线专属**（permit.CLUTCH），人一走开就停。
+// ⚠️ 表述避裸"份"（`_verify_quant_leak.js` 判据）：说"几成"，不说"几份"。
+const _CN_TENTHS = { '一': 1, '二': 2, '两': 2, '三': 3, '四': 4, '五': 5, '六': 6, '七': 7, '八': 8, '九': 9, '十': 10 };
+function parseTenths(s) {
+  if (s == null) return 0;
+  const t = String(s).trim().replace(/成$/, '');
+  if (/^\d+$/.test(t)) { const n = parseInt(t, 10); return (n >= 1 && n <= 10) ? n : 0; }
+  return _CN_TENTHS[t] || 0;
+}
+
+/** 分肉 <成数> [给 <角色>] —— 立一条分配约定（不成文，落在尸首上；谁都能立，无锁） */
+function allocCmd(playerId, raw) {
+  const player = state.players.get(playerId);
+  const body = raw.replace(/^分肉\s*/, '').trim();
+  const m = /^(\S+?)(?:\s+给\s*(\S+))?$/.exec(body);
+  if (!m) return { ok: false, error: '「分肉」没听明白——敲「分肉 三成 给 阿禾」，或「分肉 三成」给自己。' };
+  const tenths = parseTenths(m[1]);
+  if (!tenths) return { ok: false, error: '要分几成？一至十成——「分肉 三成 给 某人」「分肉 七成」。' };
+  const who = (m[2] || '').trim() || player.name;
+  const near = carcass.nearbyAny(player.x, player.y, 50);
+  if (!near.length) return { ok: false, error: '脚边没有可分的猎物——先走到尸首边上。' };
+  const c = near[0];
+  if (c.remaining <= 0 && c.rotten) return { ok: false, error: '这具已经烂光了，没什么好分的。' };
+  carcass.setShare(c, who, tenths);
+  savePlayer(player);
+  return { ok: true, action: 'scout', title: '【分配】',
+    lines: [`你们说定了：${who} 分 ${tenths} 成。`, ...carcass.describeAlloc(c, player)],
+    ...observe(playerId) };
+}
+
+/** 看分配 —— 看近旁尸首上议定的分配 */
+function viewAllocCmd(playerId) {
+  const player = state.players.get(playerId);
+  const near = carcass.nearbyAny(player.x, player.y, 50);
+  if (!near.length) return { ok: false, error: '脚边没有尸首——先走到猎物边上。' };
+  return { ok: true, action: 'scout', title: '【分配】',
+    lines: carcass.describeAlloc(near[0], player), ...observe(playerId) };
+}
+
+/** 起托管：「分肉」——把自己议定的那份割进球囊（在线专属） */
+function hostAllocate(player) {
+  if (player.task && player.task.status === 'moving') return { ok: false, error: '你还在赶路，先停下再说。' };
+  const near = carcass.nearbyWithMeat(player.x, player.y, 50);
+  if (!near.length) return { ok: false, error: '你脚边没有能割的肉——先走到尸首边上。' };
+  const c = near[0];
+  if (!carcass.getShare(c, player.name)) {
+    return { ok: false, error: `还没说好你分几成——先「分肉 三成 给 ${player.name}」立个约，再来托管割肉。` };
+  }
+  player.allocTask = { carcassId: c.id, startedAt: Date.now() };
+  return { ok: true,
+    lines: ['你挽起袖子，照说好的那份割——手上不停，割够自己的成数为止。', '（走开或下线，这活就停。）'] };
+}
+function stopAllocate(player) {
+  if (!player || !player.allocTask) return false;
+  player.allocTask = null;
+  return true;
+}
+
+/** 托管割肉 tick（在线专属 · 离合项）：割够自己议定的成数即止 */
+function tickAllocate(players) {
+  const out = [];
+  const now = Date.now();
+  for (const p of (players || [])) {
+    if (!p || !p.allocTask) continue;
+    if (!permit.hasPermit(p, permit.BUTCHER_ALLOCATE)) { p.allocTask = null; continue; }
+    const c = carcass.get(p.allocTask.carcassId);
+    if (!c || c.remaining <= 0) {
+      p.allocTask = null;
+      out.push({ player: p, title: '【分肉 · 停了】', lines: ['这具尸首再没可割的肉了——分肉的活计停了下来。'] });
+      continue;
+    }
+    if (Math.hypot(c.x - p.x, c.y - p.y) > 50) {
+      p.allocTask = null;
+      out.push({ player: p, title: '【分肉 · 停了】', lines: ['你走远了，够不着那具尸首——分肉的活计停了下来。'] });
+      continue;
+    }
+    const target = carcass.shareTarget(c, p.name);
+    if (target <= 0) {
+      p.allocTask = null;
+      out.push({ player: p, title: '【分肉 · 停了】', lines: ['说好的分配里没有你的名——先「分肉」立个约。'] });
+      continue;
+    }
+    if (carcass.takenBy(c, p.name) >= target) {
+      p.allocTask = null;
+      out.push({ player: p, title: '【分肉 · 够数了】', lines: ['该你的那份已经割足了，刀停下。'] });
+      continue;
+    }
+    const chk = carcass.canCarve(c, now);
+    if (!chk.ok) {
+      p.allocTask = null;
+      out.push({ player: p, title: '【分肉 · 停了】', lines: [chk.reason] });
+      continue;
+    }
+    const space = meatSpace(p);
+    if (space <= 0) { out.push({ player: p, title: '【分肉】', lines: ['你背上压得弯了腰，先「存窖」卸下再割。'] }); continue; }
+    const allow = carveAllowance(p, now);
+    if (allow <= 0) continue;                                  // 刀还钝着：这一轮不割，等额度攒回来
+    const want = Math.min(space, allow, target - carcass.takenBy(c, p.name), Math.floor(c.remaining));
+    if (want <= 0) continue;
+    const r = carcass.carve(c.id, want);
+    if (!r.ok) {
+      p.allocTask = null;
+      out.push({ player: p, title: '【分肉 · 停了】', lines: [r.error] });
+      continue;
+    }
+    p.carveAt = now;
+    life.refresh(p.life, { night: explore.isNight(), inShelter: inCave(p.x, p.y) });
+    life.addFatigue(p.life, 1 + r.portions * 0.05);
+    addFoodToBag(p, 'meat', c.kind === 'mammoth' ? '猛犸肉' : '兽肉', r.portions);
+    carcass.addTaken(c, p.name, r.portions);
+    savePlayer(p);
+    out.push({ player: p, title: '【分肉】',
+      lines: [carcass.takenBy(c, p.name) >= target
+        ? '你那份割足了，刀一收——剩下的按说好的留给旁人。'
+        : '你照着说好的成数又割下一刀，皮囊沉了些，手上不停。'] });
+  }
+  return out;
 }
 
 // ============ 围猎分工（协作可见性）============
@@ -6427,6 +6644,9 @@ module.exports = {
   releaseBoulderCmd, huntRoleCmd, teamCmd, shoutCmd, confrontHerdCmd, checkPitCmd, spearKillCmd,
   huntBullCmd, huntModeFlavor,
   inspectCarcassCmd, butcherCmd, flayHideCmd, scrapeFatCmd, stripSinewCmd, scavengeCmd,
+  // S5 狩猎侧（离合项）：搬运石球 / 战利品分配 + 托管 tick
+  dumpBallsCmd, takeBallsCmd, viewBallsCmd, allocCmd, viewAllocCmd,
+  tickBallHaul: (players) => haul.haulTick(players), tickAllocate, haul,
   CHARGE_CHOICE,
   // craft group handlers（供 commands/craft.js lazy require 委托）
   harvest, fishAt, searchBush, twistRope, startCraft, craftStoneAxe, craftStoneSpear, craftDriedMeat,

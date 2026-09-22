@@ -207,8 +207,51 @@ function startStage(player, t, idx) {
 }
 
 // ---------------------------------------------------------------------------
-// 主循环 tick：每 5s 由 world 转发（players 全量，离线坑主的修复同样推进——
-//   与 construction 口径一致：活开了工就在干，人在不在场都算工时）
+// 托管成链（S5 · **离合项**）：`托管 维护陷阱` —— 人在坑边时，把修复工序一道接一道做完，
+//   三道全毕自动「试机关」复坑；近旁若还有自己的破损大坑，接着起头。
+//
+//   ⚠️ **离合：仅在线推进**（`permit.CLUTCH`，用户 2026-09-23 定）。
+//      "狩猎是需要玩家亲自去执行的"——修坑紧贴狩猎（就位/善后），所以踩离合：
+//      玩家在场（在线且在坑边）才走得动；人一走开 / 下线，托管标记即清、进度停住。
+//      ⇒ 本项**永不**获得离线许可，与 `offlinePermit` 总开关无关。
+// ---------------------------------------------------------------------------
+/** 起托管：校验 + 落 `player.repairTask`（唯一写入点） */
+function hostRepair(player) {
+  if (player.task && player.task.status === 'moving') {
+    return { ok: false, error: '你还在赶路，先停下再说。' };
+  }
+  if (player.craft || player.manualCraft) {
+    return { ok: false, error: '你手里正打着石器——先把它停了，再托管修坑。' };
+  }
+  if (player.building) {
+    return { ok: false, error: '你手上已有一处没干完的施工——先把它做完或停了。' };
+  }
+  if (!findNearbyOwnBrokenPit(player, NEAR_PX)) {
+    return { ok: false, error: '你脚边没有自己的破坑——先走到坑边，再托管修坑。' };
+  }
+  player.repairTask = { startedAt: Date.now() };
+  return {
+    ok: true, action: 'scout', title: '【托管 · 维护陷阱】',
+    lines: [
+      isScout(player)
+        ? '> 你把修坑的活计自己盯着：人在坑边，一道完了就接着下一道，三道毕自动试机关。'
+        : '你挽起袖子守在坑边——一道活干完，手不停，接着下一道；人在跟前，这活才走得动。',
+      '（走开或下线，这活就停下。）'
+    ]
+  };
+}
+/** 停托管：清标记（进度保留，不返还已耗体力） */
+function stopRepairHosting(player) {
+  if (!player.repairTask) return false;
+  player.repairTask = null;
+  return true;
+}
+
+// ---------------------------------------------------------------------------
+// 主循环 tick：每 5s 由 world 转发（players 全量）
+//   · **离合门**：离线一律不推进（狩猎侧三件在线专属，见 permit.CLUTCH）——
+//     离线时把"已开工未干完"的那一道退回"可开工但未动工"（未完成作废）。
+//   · 在线：到点的工序照常收工；**有 `repairTask`** 时自动接下一道 / 自动试机关 / 接着下一口坑。
 // 返回 [{ player, title, lines }] —— index 只把事件发给坑主本人 socket
 // ---------------------------------------------------------------------------
 function tickRepairs(players) {
@@ -216,25 +259,25 @@ function tickRepairs(players) {
   const now = Date.now();
   for (const p of (players || [])) {
     if (!p) continue;
-    // 【S4 §3.7 第 5 条】"线下托管需许可"：**未解锁**的角色，其**已开工但未干完**的那一道
-    //   在他离线期间**中止**（未完成作废，回上线得重新起头）。已做完的那几道**不动**（已得进度保留）。
-    //   为什么在这里而不是 leaveWorld：修坑进度落在**共享陷阱记录**（trap.repair）里、
-    //   不在 player.* 上，permit.suspendUnpermitted 够不着；故由本 tick 就地收口。
-    //   已解锁 / 在线 ⇒ 一切照旧（线上无门槛）。
-    if (!p.online && !permit.hasPermit(p, permit.REPAIR_TRAP)) {
+
+    // —— 离合门（S5）：离线 ⇒ 零推进 ——
+    if (!permit.hasPermit(p, permit.REPAIR_TRAP)) {
       let dropped = false;
       for (const t of traps.allTraps()) {
         if (t.type !== 'big_pit' || t.trapState !== 'broken' || t.ownerId !== p.id) continue;
         const rp0 = t.repair;
         if (!rp0 || !rp0.stageStartedAt) continue;
-        traps.patchTrap(t.id, { repair: { stage: rp0.stage, stageStartedAt: null } });  // 中止：该道退回"可开工但未动工"
+        traps.patchTrap(t.id, { repair: { stage: rp0.stage, stageStartedAt: null } });  // 中止：退回"可开工但未动工"
         dropped = true;
       }
-      if (dropped) life.recordLifeEvent(p.life, 'event', '你撂下的修坑活计，自己还没从头到尾独自修完过——人一走开，手底下的活就停在了半道。');
-      continue;   // 未解锁 ⇒ 本 tick 不推进他名下任何修坑进度
+      if (p.repairTask) p.repairTask = null;   // 兜底（leaveWorld 已清；防手改存档）
+      if (dropped) life.recordLifeEvent(p.life, 'event', '你撂下的修坑活计，人在跟前才走得动 —— 人一走开，手底下的活就停在了半道。');
+      continue;
     }
-    // 该玩家名下所有破损大坑
+
     const mine = traps.allTraps().filter(t => t.type === 'big_pit' && t.trapState === 'broken' && t.ownerId === p.id);
+
+    // —— 1) 已开工的那一道：到点收工 ——
     for (const t of mine) {
       const rp = t.repair;
       if (!rp || !rp.stageStartedAt) continue;
@@ -242,11 +285,9 @@ function tickRepairs(players) {
       if (!st || rp.stage >= 3) continue;
       if (now - rp.stageStartedAt < st.durationMs) continue;
 
-      // 这道成了
       const nextStage = rp.stage + 1;
       const lines = linesFor(p, st.doneMember, st.doneScout);
       if (nextStage >= 3) {
-        // 三道修复全毕，等试机关
         traps.patchTrap(t.id, { repair: { stage: 3, stageStartedAt: null } });
         lines.push('再「试机关」，这坑就能重新用。');
       } else {
@@ -255,6 +296,31 @@ function tickRepairs(players) {
       }
       out.push({ player: p, title: `【${st.cmd}·成了】`, lines });
     }
+
+    if (!p.repairTask) continue;   // 没托管 ⇒ 到此为止（下一步玩家自己下令）
+
+    // —— 2) 托管成链：自动往下接（在线专属，须人在跟前） ——
+    const near = findNearbyOwnBrokenPit(p, NEAR_PX);
+    if (!near) continue;           // 人不在坑边 / 没有别的破坑 ⇒ 停在这儿等
+    if (p.life && p.life.fatigue > FATIGUE_MAX) {
+      p.repairTask = null;
+      life.recordLifeEvent(p.life, 'event', '你累得腿都抬不动了，修坑的活计自己停了下来 —— 歇够了再接着干。');
+      continue;
+    }
+    const rp = near.repair || null;
+    if (rp && rp.stageStartedAt) continue;      // 正在干，等它到点
+    if (rp && rp.stage >= 3) {
+      // 三道全毕 ⇒ 自动试机关（复坑），随后下一轮找下一口
+      traps.patchTrap(near.id, { trapState: 'armed', repair: null, disturbance: (near.disturbance || 0) + 1 });
+      syncOwnerMark(p, near.id, 'armed');
+      const st = STAGES[3];
+      out.push({ player: p, title: '【试机关·托管】', lines: linesFor(p, st.startMember, st.startScout) });
+      continue;
+    }
+    const idx = rp ? rp.stage : 0;
+    traps.patchTrap(near.id, { repair: { stage: idx, stageStartedAt: now }, disturbance: (near.disturbance || 0) + 1 });
+    const st = STAGES[idx];
+    out.push({ player: p, title: `【${st.cmd}·托管】`, lines: linesFor(p, st.startMember, st.startScout) });
   }
   return out;
 }
@@ -318,4 +384,5 @@ function checkBigPit(player, t) {
   };
 }
 
-module.exports = { repairDispatch, tickRepairs, checkBigPit, REPAIR_CMDS };
+module.exports = { repairDispatch, tickRepairs, checkBigPit, REPAIR_CMDS,
+  hostRepair, stopRepairHosting, findNearbyOwnBrokenPit, STAGES };

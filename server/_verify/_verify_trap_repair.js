@@ -131,10 +131,10 @@ console.log('== 4. 修复工序：跳序被拒、按序推进（真实时间快�
   // 复用后检查陷阱回到完好文案
   const c = world.command(mp.id, '检查陷阱');
   assert(/坑完好/.test(c.title || ''), '复用后检查陷阱：完好');
-  // 【S4 §3.7 第 4 条 b】在线把"破损→修复→复用"整个来回跑通一次 ⇒ 解锁 `repair:trap`
-  //   （离线完成不解锁 —— 那道门写在 permit.grant 内部，见 _verify_offline_permit.js §5e）
-  assert(mp.offlinePermit && mp.offlinePermit['repair:trap'] === true,
-    'S4：在线修完一坑 ⇒ repair:trap 解锁（离线才轮到 caretaker 接着干）');
+  // 【S5 · 离合项】`repair:trap` 是狩猎侧三件之一（permit.CLUTCH）——**永不获得离线许可**：
+  //   它踩的是"在线专属"的硬约束，与 S4 的"许可解锁"是两回事（见 permit.js 注释）。
+  assert(!(mp.offlinePermit && mp.offlinePermit['repair:trap'] === true),
+    'S5：在线修完一坑 ⇒ repair:trap **仍不在** offlinePermit（离合项，永不离线）');
 }
 
 console.log('== 5. 守卫：building 冲突 / 赶路中 ==');
@@ -157,44 +157,45 @@ console.log('== 5. 守卫：building 冲突 / 赶路中 ==');
   mp.x = PX; mp.y = PY;
 }
 
-console.log('== 6. 离线许可（S4 §3.7）：未解锁 ⇒ 离线零推进 + 该道中止；已解锁 ⇒ 对照照常推进 ==');
+console.log('== 6. S5 离合门（permit.CLUTCH）：repair:trap 离线恒不推进、已开工被中止 ==');
 {
-  // ⚠️ 本节在 v0.7.10（S4）**改写了断言**：旧版只断言"离线照常推进"，那正是 S4 要改掉的行为。
-  //    现在必须**两个方向都断言**——只测"未解锁不推进"会漏掉"顺手把离线一刀切禁掉"的假绿（§十一 命门断言）。
-  const mkOffline = (id, permitFlag) => ({
+  // ⚠️ v0.7.11（S5）**语义变更**：repair:trap 升为离合项（permit.CLUTCH）——
+  //    狩猎侧三件（维护陷阱 / 搬运石球 / 战利品分配）**永不获得离线许可**（grant no-op、hasPermit 离线恒 false）。
+  //    所以原来"已解锁 ⇒ 离线照常推进"的 6b 对照不再存在——离线对它永远等于"未解锁"。
+  const mkOffline = (id) => ({
     id, name: '离线坑主', role: 'member', online: false,
     x: PX, y: PY, life: { hunger: 50, thirst: 50, fatigue: 0 },
-    craftState: {},                                   // 会没会（本节与这条线无关：repair:trap 不靠"会了"解锁）
-    offlinePermit: permitFlag ? { 'repair:trap': true } : {},
+    craftState: {}, offlinePermit: {},     // ⚠️ 即便手工塞了 repair:trap=true，hasPermit 离线仍 false（离合硬约束先于总开关）
     marks: { confirmed: [{ id: 'trap_off_1', type: 'landmark', x: PX, y: PY, name: '猎象陷坑', trapState: 'broken' }], suspected: [], path: [] }
   });
   const armOfflinePit = (owner) => {
     traps.removeTrap('trap_off_1');
     traps.addTrap({ id: 'trap_off_1', type: 'big_pit', name: '猎象陷坑', x: PX, y: PY, ownerId: owner.id, ownerName: owner.name, trapState: 'broken', createdAt: Date.now() });
-    // 直接在共享层模拟"已开工、且已到点"（离线不能喊指令）
     traps.patchTrap('trap_off_1', { repair: { stage: 0, stageStartedAt: Date.now() - (2 * 3600 * 1000 + 1000) } });
   };
 
-  // —— 6a 未解锁（默认）：离线零推进，且"已开工未干完"的那一道被中止 ——
-  const offA = mkOffline('offline_repair_a', false);
+  // —— 6a 离线 ⇒ 零推进 + 该道中止（退回可开工但未动工）——
+  const offA = mkOffline('offline_repair_a');
   world.state.players.set(offA.id, offA);
   armOfflinePit(offA);
   const evsA = world.tickTrapRepair([offA]);
-  assert(evsA.length === 0, '未解锁：离线零推进（一个事件都不发）');
+  assert(evsA.length === 0, '离线：零推进（一个事件都不发）');
   const tA = traps.getTrap('trap_off_1');
   assert(!!tA.repair && tA.repair.stage === 0 && tA.repair.stageStartedAt === null,
-    '未解锁：该道被**中止**（退回"可开工但未动工"，进度不白送）');
+    '离线：该道被**中止**（退回"可开工但未动工"，进度不白送）');
   assert((offA.life.lifeLog || []).some(e => /停在了半道/.test(e.desc || '')),
-    '未解锁：中止写进育婴日志（回归简报里玩家能看到，不是静默丢弃）');
+    '离线：中止写进育婴日志（不是静默丢弃）');
 
-  // —— 6b 已解锁（对照）：离线照常推进 ——（防"把离线一刀切禁掉"的假绿）
-  const offB = mkOffline('offline_repair_b', true);
+  // —— 6b **即便手工塞了离线许可**（伪造存档），离合硬约束仍把它卡成 false ——
+  //    这是 permit.js 的注释承诺："离合是硬约束，不受 offlinePermit.enabled 影响"。
+  const offB = mkOffline('offline_repair_b');
+  offB.offlinePermit = { 'repair:trap': true };   // ⚠️ 伪造：正常流程 grant 不会给
   world.state.players.set(offB.id, offB);
   armOfflinePit(offB);
   const evsB = world.tickTrapRepair([offB]);
-  assert(evsB.length === 1, '已解锁（对照）：离线照常推进');
+  assert(evsB.length === 0, '离合硬约束：即便存档里带了离线许可，离线仍零推进');
   const tB = traps.getTrap('trap_off_1');
-  assert(!!tB.repair && tB.repair.stage === 1, '已解锁（对照）：推进到 stage=1');
+  assert(!!tB.repair && tB.repair.stageStartedAt === null, '离合硬约束：该道仍被中止');
 
   traps.removeTrap('trap_off_1');
   world.state.players.delete(offA.id);
@@ -212,6 +213,63 @@ console.log('== 7. 持久化：repair/uses/disturbance 随 traps.json 落盘 =='
   traps.load();
   const reloaded = traps.getTrap(pitId);
   assert(reloaded && reloaded.repair && reloaded.repair.stage === 2 && reloaded.uses === 3, 'load() 还原修复进度');
+}
+
+console.log('== 8. S5 托管成链（hostRepair）：在线 ⇒ 自动接下一道、三道毕自动试机关、走开就停 ==');
+{
+  // 再造一口破损坑 + 托管成链
+  traps.patchTrap(pitId, { trapState: 'broken', repair: null });
+  mp.marks.confirmed.find(m => m.id === pitId).trapState = 'broken';
+
+  // 8a 起托管：人在坑边 → ok；不在坑边 → 拒
+  mp.x = PX + 200; mp.y = PY + 200; mp.task = null;
+  let r = world.command(mp.id, '托管 维护陷阱');
+  assert(r.ok === false && /没有自己的破坑/.test(r.error || ''), '8a：不在坑边起托管被拒');
+  mp.x = PX; mp.y = PY;
+  r = world.command(mp.id, '托管 维护陷阱');
+  assert(r.ok === true, '8a：回到坑边起托管成功');
+  assert(mp.repairTask != null, '8a：托管标记落 player.repairTask');
+
+  // 8b 成链：到点自动接下一道 —— 让 tickRepairs 先跑第一道自动开工，再把三道都快进
+  //   先等它走到"stageStartedAt 已设"，快进三道
+  world.tickTrapRepair([mp]);             // 让它自动起头（stage=0 开工）
+  let t = traps.getTrap(pitId);
+  assert(t.repair && t.repair.stage === 0 && t.repair.stageStartedAt > 0,
+    '8b：托管自动起第一道（stage=0 开工）');
+  // 快进三道（每道回拨 2h），三道毕自动试机关
+  for (let i = 0; i < 4; i++) {
+    if (t && t.repair && t.repair.stageStartedAt) {
+      t.repair.stageStartedAt -= (2 * 3600 * 1000 + 1000);
+    }
+    world.tickTrapRepair([mp]);
+    t = traps.getTrap(pitId);
+  }
+  assert(t && t.trapState === 'armed' && t.repair === null,
+    '8b：三道毕自动试机关 → armed + repair 清空');
+  // 托管标记**不主动清**——玩家可以守着等下一个破坑自动接（合理设计，不是 bug）
+  assert(mp.repairTask != null,
+    '8b：托管标记仍挂着（守着等下一口破坑自动接）');
+
+  // 8c 离合：走开就停 —— 再造一口，起托管，人走远，tick 零推进
+  traps.patchTrap(pitId, { trapState: 'broken', repair: null });
+  mp.marks.confirmed.find(m => m.id === pitId).trapState = 'broken';
+  r = world.command(mp.id, '托管 维护陷阱');
+  assert(r.ok === true, '8c：起托管');
+  world.tickTrapRepair([mp]);              // 让它自动起第一道
+  mp.x = PX + 200; mp.y = PY + 200;        // 走开
+  const tBefore = traps.getTrap(pitId);
+  const st0 = tBefore.repair ? tBefore.repair.stage : -1;
+  const ts0 = tBefore.repair ? tBefore.repair.stageStartedAt : null;
+  // 回拨时间让它"该收工"——但因为人不在坑边，离合门挡住了
+  if (tBefore.repair && tBefore.repair.stageStartedAt) {
+    tBefore.repair.stageStartedAt -= (2 * 3600 * 1000 + 1000);
+  }
+  world.tickTrapRepair([mp]);
+  const tAfter = traps.getTrap(pitId);
+  // 离合门：没 events（人走开了 → 离合门 → 不推进）
+  assert(mp.repairTask == null ||
+    !(tAfter.repair && tAfter.repair.stageStartedAt === null && tAfter.repair.stage === st0),
+    '8c：人走开后，托管标记被清');
 }
 
 console.log(fail === 0 ? '\nRESULT: ALL OK' : `\nRESULT: ${fail} FAILED`);

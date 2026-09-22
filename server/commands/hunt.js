@@ -68,6 +68,12 @@ const HANDLERS = [
       const arg = raw.replace(/^(割肉|屠宰|分割)\s*/, '').trim();
       return w.butcherCmd(pid, arg);
     } },
+
+  // === 战利品分配（S5 · 离合项）：分肉 <成数> [给 <角色>] / 看分配 ===
+  { test: (raw) => /^分肉/.test(raw),
+    run: (w, pid, raw) => w.allocCmd(pid, raw) },
+  { test: (raw) => raw === '看分配' || raw === '查看分配' || raw === '分配情况',
+    run: (w, pid) => w.viewAllocCmd(pid) },
   { test: (raw) =>
       raw === '剥离兽皮' || raw === '剥皮' || raw === '剥兽皮' || raw === '取皮',
     run: (w, pid) => w.flayHideCmd(pid) },

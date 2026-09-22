@@ -315,6 +315,61 @@ function carveFeedback(c, n, player) {
   ];
 }
 
+// ============ 战利品分配（S5 · 离合项 `butcher:allocate`）============
+// 【一句话】"你三我七"——原始人不在乎比例，**玩家必须在乎**（§3.5：协作约定要给数值）。
+//   计划落在**尸体**上（世界实体，随 carcass.json 持久化）：`c.share = { 名字: 成数(1..10) }`；
+//   已割取的量记 `c.allocTaken = { 名字: 份数 }`。参与人各自「托管 分肉」把自己那份割走。
+// ⚠️ **离合项**（`permit.CLUTCH`）：托管「分肉」在线专属，人一走开就停（见 world.tickAllocate）。
+// ⚠️ 比例用**成**（数值）承载 —— 这是 §1.6 第 4 条点名的"玩家之间要给数值"，
+//    但**不出现裸"份"**（`_verify_quant_leak.js` 判据），故文案说"三成 / 你几个我几个的约定"。
+function setShare(c, name, tenths) {
+  if (!c.share || typeof c.share !== 'object') c.share = {};
+  c.share[name] = Math.max(1, Math.min(10, Math.floor(tenths)));
+  save();
+  return c.share[name];
+}
+function getShare(c, name) { return (c.share && c.share[name]) || 0; }
+/** 这一份**应得**多少（按该尸体的总肉量折成；冻透/腐坏后 remaining 会变小，这里是"约定上限"） */
+function shareTarget(c, name) {
+  const t = getShare(c, name);
+  return t ? Math.floor(c.totalPortions * t / 10) : 0;
+}
+function takenBy(c, name) { return (c.allocTaken && c.allocTaken[name]) || 0; }
+function addTaken(c, name, n) {
+  if (!c.allocTaken || typeof c.allocTaken !== 'object') c.allocTaken = {};
+  c.allocTaken[name] = (c.allocTaken[name] || 0) + n;
+  save();
+  return c.allocTaken[name];
+}
+function clearShare(c) { c.share = null; c.allocTaken = null; save(); }
+
+/** 分配计划的陈述（"分了几成、各自取足了没有"）—— 双档，且**不说内部键名、不出现裸"份"** */
+function describeAlloc(c, player) {
+  const scout = isScout(player);
+  const plan = c.share || {};
+  const names = Object.keys(plan);
+  if (!names.length) {
+    return scout
+      ? ['> 这具尸首还没议过怎么分。要立个约，敲「分肉 三成 给 某人」。']
+      : ['这具尸首还没说好怎么分——要立个数，敲「分肉 三成 给 某人」。'];
+  }
+  const lines = scout ? ['【分配约定】'] : ['你们先前是这么说的：'];
+  for (const n of names) {
+    const t = plan[n];
+    const target = shareTarget(c, n);
+    const got = takenBy(c, n);
+    const done = target > 0 && got >= target;
+    lines.push(scout
+      ? `> ${n}：议定 ${t} 成（其中可取的，${done ? '已取足' : '尚有余'}）。`
+      : `${n} 说好了 ${t} 成，${done ? '已经取够了自己那份。' : '还没取够。'}`);
+  }
+  const sum = names.reduce((s, n) => s + plan[n], 0);
+  lines.push(scout
+    ? `> 合计 ${sum} 成（满十成为整头）。`
+    : (sum >= 10 ? '十成凑满，正好一整头。' : `眼下议定的还不到一整头（合计 ${sum} 成）。`));
+  return lines;
+}
+
 /** 供世界广播的公告队列 */
 function drainNotices() {
   const out = state.notices.slice();
@@ -327,6 +382,8 @@ module.exports = {
   yieldFor, yieldByproduct, spawn, spawnFromVictim, list, get,
   nearbyWithMeat, nearbyAny, carve, canCarve, decay,
   describe, carveFeedback,
+  // 战利品分配（S5 · butcher:allocate）
+  setShare, getShare, shareTarget, takenBy, addTaken, clearShare, describeAlloc,
   drainNotices,
   EDIBLE_PORTIONS, BYPRODUCT_YIELDS, PER_PORTION_KG, scavLossPerMin
 };

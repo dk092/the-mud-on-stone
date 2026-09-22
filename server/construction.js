@@ -1335,4 +1335,4 @@ function releaseBoulder(player, ctx) {
   };
 }
 
-module.exports = { COMMANDS, tickConstruction, applyConstructionEvent, TYPES, releaseBoulder };
+module.exports = { COMMANDS, tickConstruction, applyConstructionEvent, TYPES, releaseBoulder, hostBuilding: hostHandler };

@@ -336,6 +336,10 @@ setInterval(() => {
       // 学习中断（S2）：这一场散了（人走开 / 施教者累垮 / 兽群突袭 / 火灭）
       sock.emit('world:scout', { title: e.title, lines: e.lines });
       world.appendLog(e.player.id, 'online', (e.title || '') + ' ' + (e.lines || []).join(' / '));
+    } else if (e.type === 'scout') {
+      // S5 狩猎侧离合托管（搬运石球 / 分肉）按 tick 推进的叙事
+      sock.emit('world:scout', { title: e.title || '', lines: e.lines || [] });
+      world.appendLog(e.player.id, 'online', (e.title || '') + ' ' + (e.lines || []).join(' / '));
     }
   }
   // 离线角色托管推进（归洞/补给/休息，1:1 真实时间）
