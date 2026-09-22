@@ -39,10 +39,10 @@ const BEASTTRAIL_PX = { bend: 18, trail: 30 };  // ≈90m / ≈150m
 // 象群生命周期（v0.4.8 起步）：种群随季节生灭，受狩猎压力（生态情绪）抑制
 // 内部用整数 count 建模；玩家文案绝不出现数字，status 仅驱动叙事
 const LIFECYCLE_STEP_MS = 30 * 24 * 3600 * 1000;   // 评估节奏：每 1 个游戏月推演一次
-const HERD_DEFAULT_COUNT = { mammoth: 12, deer: 8 };
+const HERD_DEFAULT_COUNT = { mammoth: 12, deer: 8, rhino: 6 };
 // 承载量 K：每群独立 K 值；整体承载力随 map.json 尺寸放大
 // 2400×1488 ≈ 89.3km²，≈1.2 头/km² → 3 群猛犸 (K=12/12/8) + 2 群鹿 (K=8/6)
-const HERD_CAPACITY = { mammoth: 12, deer: 8 };
+const HERD_CAPACITY = { mammoth: 12, deer: 8, rhino: 6 };
 // B: 栖息地收缩 → 承载量 K 动态化（grasslandRatio 从 ecology 读；每 tick 由 tickLifecycle 重算）
 const MIN_CAPACITY = 0.5;  // 承载量下限（草原比例有 minRatio 兜底，这里再夹一道，防归零）
 function effectiveCapacity(kind, now = Date.now()) {
@@ -77,6 +77,7 @@ const HUNT_TAKE_ORDER = ['adult', 'adolescent', 'elder', 'juvenile', 'calf'];
 const KINDS = {
   mammoth: {
     label: '猛犸象群',
+    large: true,             // 大型兽：落坑按大体型半径判定（与披毛犀同类）
     roamRadius: 130,
     grazeSpeedPxMin: 1.8,    // 吃草缓行 ≈ 0.15 m/s
     migrateSpeedPxMin: 18,  // 迁徙 ≈ 1.5 m/s
@@ -91,8 +92,27 @@ const KINDS = {
     sight: 16, sound: 40, sign: 75,
     boltTrigger: 28,         // 玩家进入 140m 内即惊逃
     boltDistance: [70, 110]
+  },
+  rhino: {
+    label: '披毛犀群',
+    // —— 关键设定：披毛犀没有"危险记忆"（hasMemory:false）——
+    //   它们不会记住陷阱位置，同一处坑会反复踩进去（与有记记的猛犸形成对照）。
+    //   行为上仍会避开近处的人（bolt），但落坑后不会习得、不会绕行。
+    hasMemory: false,
+    large: true,             // 大型兽：落坑碰撞按大体型半径判定，且能被 big_pit 捕抓
+    roamRadius: 90,
+    grazeSpeedPxMin: 2.4,    // 吃草游走 ≈ 0.2 m/s
+    boltSpeedPxMin: 30,      // 惊逃 ≈ 2.5 m/s（比象慢、比鹿稳）
+    sight: 18, sound: 44, sign: 80,
+    boltTrigger: 26,         // 玩家进入 130m 内即惊逃
+    boltDistance: [60, 100]
   }
 };
+
+/** 该物种是否拥有"危险记忆"（猛犸/鹿有，披毛犀没有） */
+function hasDangerMemory(kind) {
+  return !!(KINDS[kind] && KINDS[kind].hasMemory !== false);
+}
 
 // 猛犸象情绪（来自 ecology）→ 目击文字
 const MAMMOTH_MOOD_SIGHT = {
@@ -432,6 +452,7 @@ const REFUSAL_NOTICE_GAP   = 12 * 3600 * 1000; // "拒绝前进"广播节流
 
 /** 危险记忆是否仍活跃 */
 function dangerActive(h, dg, now = Date.now()) {
+  if (!hasDangerMemory(h.kind)) return false;   // 无记忆物种（披毛犀）：危险点永不活跃
   if (h.kind === 'mammoth') {
     if (dg.weight >= 2 || dg.permanent) return true;                  // 永久记险
     return now - dg.lastSeenAt < 2 * 24 * 3600 * 1000;                // 短期：两天
@@ -441,6 +462,7 @@ function dangerActive(h, dg, now = Date.now()) {
 
 /** 该点是否踩进活跃记险范围 → 返回命中的危险点或 null（仅高智商猛犸会"拒绝前进"） */
 function dangerRefusal(h, pt, now = Date.now()) {
+  // 只有猛犸会"拒绝前进"：鹿群只记险不拒行；披毛犀无危险记忆（落此行下方的 null）
   if (h.kind !== 'mammoth') return null;
   const mem = h.memory;
   if (!mem || !mem.dangers || !mem.dangers.length) return null;
@@ -455,6 +477,7 @@ function dangerRefusal(h, pt, now = Date.now()) {
 /** 记录一次"亲眼目睹的危险"（落坑即全群目睹；同点 15px 内合并加重量） */
 function recordDanger(h, x, y, now = Date.now()) {
   if (!h || h.status === 'gone') return;
+  if (!hasDangerMemory(h.kind)) return;   // 无记忆物种（披毛犀）：落坑也不记，下次还踩
   if (!h.memory) h.memory = { dangers: [], abandonedWater: null, abandonedWaterAt: 0, holdUntil: 0, lastRefusalAt: 0 };
   const mem = h.memory;
   mem.dangers = mem.dangers || [];
@@ -1194,6 +1217,41 @@ function tick(now = Date.now(), onlinePlayers = []) {
       }
     }
 
+    if (h.kind === 'rhino') {
+      // 玩家靠近 → 惊逃（与鹿同逻辑）；但披毛犀**没有危险记忆**，落坑后不记、不会绕开陷阱
+      if (h.mode !== 'fleeing' && cfg.boltTrigger) {
+        let near = null;
+        let bestD = cfg.boltTrigger;
+        for (const p of onlinePlayers) {
+          if (p.online === false) continue; // 离线托管角色不在场，其落点坐标不惊扰兽群
+          const d = explore.distancePx(h.x, h.y, p.x, p.y);
+          if (d < bestD) { bestD = d; near = p; }
+        }
+        if (near) {
+          const away = Math.atan2(h.y - near.y, h.x - near.x);
+          const bolt = cfg.boltDistance[0] + Math.random() * (cfg.boltDistance[1] - cfg.boltDistance[0]);
+          h.mode = 'fleeing';
+          h.targetX = clamp(h.x + Math.cos(away) * bolt, MARGIN, WORLD_W - MARGIN);
+          h.targetY = clamp(h.y + Math.sin(away) * bolt, MARGIN, WORLD_H - MARGIN);
+          changed = true;
+        }
+      }
+      const arrived = stepToward(h, h.mode === 'fleeing' ? cfg.boltSpeedPxMin : cfg.grazeSpeedPxMin, dtMin);
+      if (arrived && h.mode === 'fleeing') {
+        h.mode = 'grazing';
+        h.homeX = h.x; h.homeY = h.y;
+        const t = grazeTarget(h);
+        h.targetX = t.x; h.targetY = t.y;
+        h.nextMoveAt = now + grazingWait();
+        changed = true;
+      } else if (arrived || now >= h.nextMoveAt) {
+        const t = grazeTarget(h);
+        h.targetX = t.x; h.targetY = t.y;
+        h.nextMoveAt = now + grazingWait();
+        changed = true;
+      }
+    }
+
     if (h.kind === 'mammoth') {
       tickLifecycle(h, now);                 // 种群随季节生灭（离线补算在内）
       if (h.status === 'gone') continue;     // 绝群：不再游荡/惊逃/姿态
@@ -1303,8 +1361,8 @@ function catchUp(now) {
       const t = h.kind === 'mammoth' && ecology.getMood() === 'fleeing' ? migrateTarget(h) : grazeTarget(h);
       h.x = t.x; h.y = t.y;
       h.targetX = t.x; h.targetY = t.y;
-      h.homeX = h.kind === 'deer' ? h.x : h.homeX;
-      h.homeY = h.kind === 'deer' ? h.y : h.homeY;
+      h.homeX = (h.kind === 'deer' || h.kind === 'rhino') ? h.x : h.homeX;
+      h.homeY = (h.kind === 'deer' || h.kind === 'rhino') ? h.y : h.homeY;
       h.nextMoveAt += grazingWait();
       changed = true;
     }
@@ -1374,6 +1432,20 @@ function describeNearby(x, y) {
         tactical.push(`方位${dir}：地上有羊齿状的小鹿蹄印，混着黑色鹿粪。`);
       }
     }
+
+    if (h.kind === 'rhino') {
+      if (d <= cfg.sight) {
+        const scene = h.mode === 'fleeing'
+          ? '披毛犀群正笨重地转身奔逃，厚皮在枯草间挤撞出沉闷的响动。'
+          : '几头披毛犀正低头啃食苔藓，鼻上双角随头部的动作一沉一抬，并不怎么警觉。';
+        tactical.push(`方位${dir}，约 ${meters}m：${h.name}。${scene}`);
+        if (h.mode !== 'fleeing') survival.push('披毛犀皮厚角利，近身极危险；但它们好像从不为旧事惊慌，惊过也不绕道。');
+      } else if (d <= cfg.sound) {
+        tactical.push(`方位${dir}：粗重的鼻息与枯枝被踩断的咔嚓声，间或一声低沉的哼鸣。`);
+      } else if (d <= cfg.sign) {
+        tactical.push(`方位${dir}：地上有碗口大的三趾犀蹄印，深陷进冻土，旁边还蹭落了几撮厚毛。`);
+      }
+    }
   }
   return { tactical, survival };
 }
@@ -1393,6 +1465,7 @@ function checkPathEvents(startX, startY, endX, endY, alreadyFoundIds) {
 /** 遭遇面板上的简短提示 */
 function sightHint(h) {
   if (h.kind === 'mammoth') return `${h.sizeText}，${MAMMOTH_MOOD_HINT[ecology.getMood()]}`;
+  if (h.kind === 'rhino') return h.mode === 'fleeing' ? '披毛犀群正在惊逃' : '披毛犀群正在吃草';
   return h.mode === 'fleeing' ? '鹿群正在惊逃' : '鹿群正在吃草';
 }
 
@@ -1546,7 +1619,8 @@ function cleanStampede(now) {
  */
 function checkPitCollisions(herd, pits, partyN) {
   const triggered = [];
-  const herdRadius = herd.kind === 'mammoth' ? 8 : 5; // 兽群体型半径（像素）
+  const isLarge = !!(KINDS[herd.kind] && KINDS[herd.kind].large);
+  const herdRadius = isLarge ? 8 : 5; // 大型兽（猛犸/披毛犀）体型半径更大（像素）
   const pitRadius = 6; // 陷坑口径（像素 ≈ 30m）
   const pf = (typeof partyN === 'number') ? CONFIG.partyFactor(partyN) : 1;
 
@@ -1594,6 +1668,12 @@ const TRAPPED_DESCRIPTIONS = {
     '一头半大的母象，肚子微微隆起，像是怀着孕',
     '一头老象，皮毛灰白，一只牙断了半截',
     '一头壮实的青年公象，额头上有一道旧疤'
+  ],
+  rhino: [
+    '一头披毛犀，鼻上双角磨得发亮，厚皮褶子里挂着草屑',
+    '一头半大的年轻犀，角还软，蹄子在地坑壁上乱刨',
+    '一头老犀，背上的毛褪得稀疏，一身的旧伤痂',
+    '一头壮实的母犀，侧腹随着喘息剧烈起伏'
   ]
 };
 
@@ -1959,9 +2039,10 @@ function attemptSpear(victim, target, spearQuality) {
 function estimateMeat(victim, target) {
   const t = SPEAR_TARGETS[target] || { meatMultiplier: 1 };
   // 按真实体重折算（1 份 ≈ 0.375 kg 肉）：
-  //   成年猛犸 6t、可食 45–50% → ≈2.7t → ≈7200 份；鹿 ≈140 份。
+  //   成年猛犸 6t、可食 45–50% → ≈2.7t → ≈7200 份；披毛犀 ≈2t → ≈3000 份；鹿 ≈140 份。
   // 部位加成：腋下/腹取到的好肉多些，肌腱（多为筋腱）少些。
-  const base = victim.kind === 'mammoth' ? 7200 : 140;
+  const MEAT_BASE = { mammoth: 7200, rhino: 3000 };
+  const base = MEAT_BASE[victim.kind] || 140;
   return Math.round(base * t.meatMultiplier);
 }
 

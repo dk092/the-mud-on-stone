@@ -2300,6 +2300,27 @@
               "value": 100
             }
           ]
+        },
+        {
+          "id": 206,
+          "name": "南境披毛犀群",
+          "type": "rhino",
+          "x": 1500,
+          "y": 1200,
+          "width": 16,
+          "height": 16,
+          "properties": [
+            {
+              "name": "size",
+              "type": "string",
+              "value": "三四头"
+            },
+            {
+              "name": "roam_radius",
+              "type": "int",
+              "value": 150
+            }
+          ]
         }
       ]
     }

@@ -16,28 +16,9 @@ module.exports = function dispatch(raw, playerId, world) {
   const { state, observe, savePlayer, inCave, smoke, life, explore, CONFIG, FOOD_LABEL } = world;
   const player = state.players.get(playerId);
 
-  // 生火
-  if (raw === '生火' || raw === '点火' || raw === '架火' || raw === '烧火') {
-    if (!CONFIG.smokeEnabled()) return { ok: false, error: '眼下这世道，火还点不起来。' };
-    if (player.task && player.task.status === 'moving') {
-      return { ok: false, error: '你还在赶路，先停下再生火。' };
-    }
-    player.materials = player.materials || { pebble: 0, flint: 0, wood: 0, rope: 0 };
-    const near = smoke.nearby(player.x, player.y, 12, ['fire']);
-    if (near && smoke.isLit(near)) {
-      return { ok: false, error: '脚边这堆火还烧着——要它更久，就「添柴」。' };
-    }
-    if ((player.materials.wood || 0) < 1) {
-      return { ok: false, error: '身上一根柴都没有——先去枯木丛「捡枯枝」折几根回来。' };
-    }
-    player.materials.wood -= 1;
-    const f = smoke.ignite(player);
-    life.refresh(player.life, { night: explore.isNight(), inShelter: inCave(player.x, player.y) });
-    life.addFatigue(player.life, 1.5);
-    savePlayer(player);
-    const lines = ['你拢起一堆干枝，用火绒引着——火苗先是一跳一跳，随后稳稳烧起来。'];
-    lines.push(...smoke.describe(f, player));
-    return { ok: true, action: 'scout', title: '【生火】', lines, ...observe(playerId) };
+  // 生火（工序化：指令触发后角色开始刮木取火，倒计时结束才真正点燃——见 world.startFire）
+  if (raw === '生火' || raw === '点火' || raw === '架火' || raw === '烧火' || raw === '点堆火') {
+    return world.startFire(playerId);
   }
 
   // 添柴 [n]

@@ -67,6 +67,16 @@ function advance(hours, opts) {
   return smoke.tick(FAKE, opts);
 }
 
+/** 生火是**工序**（v0.7.2）：下完指令只是"拢起柴堆开始刮木取火"，火塘还没出现。
+ *  要它真的点着，得让工序走够时长 —— 这里把起点退到"已经磨了十来分钟"再推一拍 tick。 */
+function finishFire(p) {
+  const dur = CONFIG.config.smoke.fireIgniteMs || 10 * 60 * 1000;
+  if (!p.fireTask) throw new Error('finishFire: 该角色并不在生火工序中');
+  p.fireTask.startedAt = Date.now() - (dur + 1000);
+  world.tickTasks();                       // → completeFireTask → smoke.ignite(player, now)
+  if (p.fireTask) throw new Error('finishFire: 工序到点却没结算');
+}
+
 /** 按坐标过滤的在场者桩：与生产端 world.tickDecay 的 countNear 同语义 */
 const tendR = S.tendRadiusPx || S.fireWarmRadiusPx;
 function tendersAt(x, y, n, prefix = 'w') {
@@ -119,8 +129,11 @@ function tendersAt(x, y, n, prefix = 'w') {
   smoke.state.lastTick = JAN;
 
   const r1 = world.command('u_fire', '生火');
-  ok('生火成功', r1 && r1.ok, JSON.stringify(r1 && r1.error));
+  ok('生火指令受理（进入工序，火还没点着）', r1 && r1.ok && !!p.fireTask, JSON.stringify(r1 && r1.error));
+  ok('工序未走完时脚下没有火塘', smoke.nearby(300, 100, 5, ['fire']) === null);
   ok('消耗 1 根枯木', p.materials.wood === 2, 'got ' + p.materials.wood);
+  finishFire(p);                            // 磨够十来分钟 → 到点点燃
+  ok('工序走完即清空 fireTask', p.fireTask === null);
 
   const f = smoke.nearby(300, 100, 5, ['fire']);
   ok('火塘落在脚下', !!f);
@@ -181,6 +194,7 @@ function tendersAt(x, y, n, prefix = 'w') {
   const fp = mkPlayer('u_warm', 200, 100, '辰');
   fp.materials.wood = 20;
   world.command('u_warm', '生火');
+  finishFire(fp);                            // 工序化生火：磨完十来分钟才点着
   const fire = smoke.nearby(200, 100, 5, ['fire']);
   smoke.feed(fire, 6);                       // 备足柴：本段要"火一直烧着"
   ok('火塘旁边那具尸体判定为"暖"', smoke.isWarmAt(205, 100) === true);
@@ -233,6 +247,7 @@ function tendersAt(x, y, n, prefix = 'w') {
   // 生火 → 推进
   p.materials.wood = 5;
   world.command('u_trench', '生火');
+  finishFire(p);                             // 工序化生火：磨完十来分钟才点着
   const trFire = smoke.litFireNear(100, 100);
   ok('熏沟旁已有明火', !!trFire);
   smoke.feed(trFire, 5);                    // 备柴：本段要让火撑过后面两小时

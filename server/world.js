@@ -1688,7 +1688,8 @@ function command(playerId, text) {
     state, observe, savePlayer, inCave, addFoodToBag,
     smoke, life, explore, transport, carcass, larder,
     traps, trapTrigger, construction, tracking, fauna, ecology,
-    CONFIG, quant, FOOD_LABEL
+    CONFIG, quant, FOOD_LABEL,
+    startFire: startFireCmd, igniteFireCmd: startFireCmd
   };
 
   // commands/ 目录下的 dispatch 模块（先尝试，不匹配返回 null 则继续硬编码分支）
@@ -1788,6 +1789,7 @@ function command(playerId, text) {
   if (cmd.is托管 && cmd.durationMs > 0) {
     // 托管移动
     if (player.task) player.task = null;
+    if (player.fireTask) player.fireTask = null;   // 走远即放弃正在拢的柴堆
     // 拖着装货的拖架 → 同样时长走得更短（现实：拖曳 2–3km/h vs 空身 4km/h）
     const haul = haulerState(player);
     const end = explore.computeEndPoint(player.x, player.y, cmd.direction, cmd.durationMs, haul.speedMul);
@@ -1807,6 +1809,7 @@ function command(playerId, text) {
   }
 
   // 即时移动：向东（走 5 分钟）
+  if (player.fireTask) player.fireTask = null;   // 走远即放弃正在拢的柴堆
   const haulNow = haulerState(player);
   const end = explore.computeEndPoint(player.x, player.y, cmd.direction, 5 * 60 * 1000, haulNow.speedMul);
   player.x = clamp(end.x, 0, WORLD_W);
@@ -1979,7 +1982,7 @@ const HELP_MENU = [
   {
     group: '🔥 火 · 熏制 · 冬储',
     commands: [
-      { keys: ['生火', '点火'], desc: '在脚下点一堆火塘（耗一根枯木）' },
+      { keys: ['生火', '点火'], desc: '拢柴刮木生火（耗一根枯木；磨上一阵才点着，守着别走远）' },
       { keys: ['添柴'], desc: '往最近的火塘/熏房灶膛里添枯木（不加数字就添一根）' },
       { keys: ['挖熏沟'], desc: '熏沟工序链：定沟址→掘沟→砌石膛→架横杆→验沟（需紧邻火塘）' },
       { keys: ['建熏房'], desc: '熏房工序链：定房址→立柱→编墙→抹泥封顶→架熏杆→验房（需近岩洞背风）' },
@@ -2589,19 +2592,8 @@ function igniteOrFeed(playerId, n = 1) {
   const player = state.players.get(playerId);
   const fire = smoke.fires()[0];
   if (!fire) {
-    // 没有现成火堆 → 尝试点燃（消耗 2 枯木）
-    const woodNeed = 2;
-    const wood = (player.materials && player.materials.wood) || 0;
-    if (wood < woodNeed) {
-      return { ok: false, action: 'error',
-        error: `没有火堆可添。要新点一堆得先带 ${woodNeed} 根枯木，现在只有 ${wood} 根。` };
-    }
-    player.materials.wood -= woodNeed;
-    smoke.ignite(player);
-    savePlayer(player);
-    return { ok: true, action: 'scout', title: '【燃起篝火】',
-      lines: [ `你把 ${woodNeed} 根枯木堆在岩洞中央，吹了半天气才点着——火星先起，慢慢漫成明火。`,
-        `火堆稳固燃着，有御寒驱兽效果。` ], ...observe(playerId) };
+    // 没有现成火堆 → 走工序化生火（消耗 2 枯木，倒计时结束后才点燃；见 startFireCmd）
+    return startFireCmd(playerId, { woodNeed: 2 });
   }
   // 有火堆 → 添柴
   const woodNeed = n;
@@ -3183,9 +3175,10 @@ function chat(playerId, text) {
 
 function cancelTask(playerId) {
   const player = state.players.get(playerId);
-  if (player.task) {
+  if (player.task || player.fireTask) {
     player.task = null;
     player.pendingConfirm = null;
+    if (player.fireTask) { player.fireTask = null; }  // 停止也放弃正在拢的柴堆
     savePlayer(player);
     return { ok: true, action: 'cancelled', message: '已停下脚步。', ...observe(playerId) };
   }
@@ -3210,6 +3203,8 @@ function tickTasks() {
   for (const player of state.players.values()) {
     // 打制石器托管推进（与移动任务独立，离线也由 tick 走完）
     if (player.craft) advanceCraft(player, now, events);
+    // 生火工序推进：到点点燃柴堆（在线/离线都走完）
+    if (player.fireTask) completeFireTask(player, now, events);
     // 生兽皮腐败：不管玩家在做什么、在线与否，都在走倒计时
     tickHideSpoilage(player, now, events);
     const task = player.task;
@@ -5632,29 +5627,66 @@ function nearestSmokePoint(player, rangePx = 20) {
   return smoke.nearby(player.x, player.y, rangePx, ['trench', 'house']);
 }
 
-/** 生火 / 点火：在脚下点一堆火塘（耗 1 根枯木） */
-function igniteFireCmd(playerId) {
+/** 生火（工序化）：指令触发后角色开始刮木取火，倒计时结束才真正点燃柴堆。
+ *  不是即时改状态——避免现代人"生火很简单、状态随便切"的思维定势。
+ *  计时与到点点燃由 tickTasks → completeFireTask 推进（在线/离线都走完）。
+ *  @param {number} [woodNeed] 耗柴根数（默认读 config.smoke.fireIgniteWood） */
+function startFireCmd(playerId, opts = {}) {
   const player = state.players.get(playerId);
   if (!CONFIG.smokeEnabled()) return { ok: false, error: '眼下这世道，火还点不起来。' };
   if (player.task && player.task.status === 'moving') {
     return { ok: false, error: '你还在赶路，先停下再生火。' };
+  }
+  if (player.fireTask) {
+    return { ok: false, error: '你已经拢好柴在生火了，别急——火得慢慢引。' };
   }
   player.materials = player.materials || { pebble: 0, flint: 0, wood: 0, rope: 0 };
   const near = smoke.nearby(player.x, player.y, 12, ['fire']);
   if (near && smoke.isLit(near)) {
     return { ok: false, error: '脚边这堆火还烧着——要它更久，就「添柴」。' };
   }
-  if ((player.materials.wood || 0) < 1) {
-    return { ok: false, error: '身上一根柴都没有——先去枯木丛「捡枯枝」折几根回来。' };
+  const woodNeed = Math.max(1, opts.woodNeed || CONFIG.config.smoke.fireIgniteWood || 1);
+  if ((player.materials.wood || 0) < woodNeed) {
+    return { ok: false, error: `身上柴不够——生这堆火得带 ${woodNeed} 根枯木，现在只有 ${player.materials.wood || 0} 根。` };
   }
-  player.materials.wood -= 1;
-  const f = smoke.ignite(player);
+  player.materials.wood -= woodNeed;
+  const dur = CONFIG.config.smoke.fireIgniteMs || 10 * 60 * 1000;
+  player.fireTask = {
+    startedAt: Date.now(),
+    durationMs: dur,
+    x: Math.round(player.x), y: Math.round(player.y),
+    woodNeed
+  };
+  savePlayer(player);
+  const lines = [
+    '你蹲下来，把干枝拢成一堆，刮木取火。',
+    '这活儿急不得——得一下一下地蹭出火星，再引着绒草，柴堆才能真正烧起来。',
+    '约莫要磨上十来分钟，火才点得起来；这阵子你守在柴堆边，别走远。'
+  ];
+  return { ok: true, action: 'scout', title: '【生火】', lines, fireTask: player.fireTask, ...observe(playerId) };
+}
+
+/** 到点点燃（由 tickTasks 每 5 秒推进；在线/离线都走完） */
+function completeFireTask(player, now, events) {
+  const ft = player.fireTask;
+  if (!ft) return;
+  if (now - ft.startedAt < ft.durationMs) return;
+  player.fireTask = null;
+  // 人必须还守在柴堆边：走开了柴堆就散了，柴白费（火只落在柴堆原址，不追着人到新位置生）
+  if (Math.abs(player.x - ft.x) > 12 || Math.abs(player.y - ft.y) > 12) {
+    life.recordLifeEvent(player.life, 'event', '【生火】拢起的柴堆散了——人走开太久，火星终究没引着。');
+    savePlayer(player);
+    return;
+  }
+  smoke.ignite(player, now);
   life.refresh(player.life, { night: explore.isNight(), inShelter: inCave(player.x, player.y) });
   life.addFatigue(player.life, 1.5);
   savePlayer(player);
-  const lines = ['你拢起一堆干枝，用火绒引着——火苗先是一跳一跳，随后稳稳烧起来。'];
-  lines.push(...smoke.describe(f, player));
-  return { ok: true, action: 'scout', title: '【生火】', lines, ...observe(playerId) };
+  const title = '【火引着了】';
+  const lines = ['你守着的柴堆终于引着了——火苗先是一跳一跳，随后稳稳烧起来，热浪逼退了夜里的凉意。'];
+  // 离线完工：写进育婴日志，回归简报回放（在线则另由 socket 推送）
+  life.recordLifeEvent(player.life, 'event', `${title} ${lines.join(' / ')}`);
+  if (events) events.push({ player, type: 'log', title, lines, logs: lines, ...observe(player.id) });
 }
 
 /** 添柴 [n]：往最近的（火塘 / 熏房灶膛）里添枯木 */
@@ -6275,7 +6307,7 @@ module.exports = {
   // 拖架（搬运工具）：世界实体层 + 拖运状态（供 _verify 驱动）+ commands 模块委托入口
   transport, haulerState, craftTravois,
   // 火塘 / 熏沟 / 熏房：世界实体层 + 熏制推进（供 _verify 驱动）+ commands 模块委托入口
-  smoke, igniteFireCmd, feedFireCmd, loadSmokeCmd, takeSmokeCmd, kgPerPortionOf,
+  smoke, startFire: startFireCmd, feedFireCmd, loadSmokeCmd, takeSmokeCmd, kgPerPortionOf,
   // transport group handlers（供 commands/transport.js lazy require 委托）
   inspectTravoisCmd, loadTravoisFromCarcassCmd, loadTravoisFromBagCmd, unloadTravoisCmd, detachTravoisCmd, attachTravoisCmd,
   // hunt group handlers（供 commands/hunt.js lazy require 委托）
