@@ -40,7 +40,9 @@ const HANDLERS = [
 
   // === 刺杀 ===
   { test: (raw) =>
-      raw.startsWith('刺') || raw.startsWith('扎') || raw.startsWith('捅'),
+      raw.startsWith('刺') || raw.startsWith('扎') || raw.startsWith('捅') ||
+      // v0.7.16：菜单写着「刺杀 / 收尾」，但外层只认"刺/扎/捅"开头 ⇒ 「收尾」掉到方向解析里去了
+      raw === '收尾' || raw === '了断',
     run: (w, pid, raw) => {
       let target = null;
       if (/腹|肚子|肚皮/.test(raw)) target = 'belly';

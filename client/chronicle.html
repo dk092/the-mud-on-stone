@@ -249,14 +249,14 @@
         </div>`;
       }
       return `<article class="entry">
-        <div class="entry-prefix">【纪年：${esc(e.year)}，荒原第${e.expeditionNo}次远征】</div>
+        <div class="entry-prefix">【纪年：${esc(e.year)}，荒原第${esc(e.expeditionNo)}次远征】</div>
         ${e.zh ? `<p class="entry-body-zh">${esc(e.zh)}</p>` : '<p class="entry-body-zh">编年史官正在梳理本役复盘……</p>'}
         ${e.en ? `<p class="entry-body-en">${esc(e.en)}</p>` : ''}
         <div class="entry-meta">
-          <span>${fmtTime(e.createdAt)}</span>
-          <span>成员 ${e.memberCount}：${members}</span>
+          <span>${esc(fmtTime(e.createdAt))}</span>
+          <span>成员 ${esc(e.memberCount)}：${members}</span>
           <span>象群 ${esc(e.herdSize)} 头</span>
-          ${e.durationSec != null ? `<span>历时 ${e.durationSec} 秒</span>` : ''}
+          ${e.durationSec != null ? `<span>历时 ${esc(e.durationSec)} 秒</span>` : ''}
           ${e.textSource ? `<span class="source-tag">史记：${e.textSource === 'llm' ? 'AI 撰刻' : '模板撰刻'}</span>` : ''}
         </div>
         ${comicHtml}
@@ -278,7 +278,8 @@
       try {
         const resp = await fetch('/api/chronicle');
         const data = await resp.json();
-        const list = data.chronicles || [];
+        // 服务端返回 { ok, entries }；兼容早期写成 chronicles 的口径
+        const list = data.entries || data.chronicles || [];
         document.getElementById('entries').innerHTML =
           (list.length ? list.map(renderEntry).join('') : '') +
           PRELUDE.map(renderPrelude).join('') +

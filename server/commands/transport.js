@@ -29,7 +29,8 @@ const HANDLERS = [
     run: (w, pid) => w.loadTravoisFromBagCmd(pid) },
 
   // === 卸架 ===
-  { test: (raw) => raw === '卸架' || raw === '下货' || raw === '卸货',
+  // v0.7.16：菜单写的是「卸下 / 下货」，这里原来漏了「卸下」
+  { test: (raw) => raw === '卸架' || raw === '下货' || raw === '卸货' || raw === '卸下',
     run: (w, pid) => w.unloadTravoisCmd(pid) },
 
   // === 松架 ===

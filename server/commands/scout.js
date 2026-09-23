@@ -17,9 +17,10 @@ const HANDLERS = [
       const arg = raw === '潜行' ? '' : raw.slice(2).trim();
       return w.scoutStealth(pid, arg);
     } },
-  { test: (raw) => raw === '瞭望' || /^瞭望\s/.test(raw),
+  // ⚠️ v0.7.16：菜单里写的是「瞭望东」（不带空格），原来的 `/^瞭望\s/` 漏了它 ⇒ 被方向解析当成移动。
+  { test: (raw) => /^瞭望/.test(raw),
     run: (w, pid, raw) => {
-      const arg = raw === '瞭望' ? '' : raw.slice(2).trim();
+      const arg = raw.slice(2).trim();
       return w.scoutLook(pid, arg);
     } },
   { test: (raw) =>

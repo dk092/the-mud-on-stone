@@ -1044,7 +1044,11 @@ function generateBriefing(life, { offlineMs = 0, isNewMember = false, name = '�
         { time: formatTime(now), type: 'event', text: `初始状态：${describeLife(life).overall}。` }
       ],
       summary: `${name} 是族群的新成员，一位${stageText}，当前${describeLife(life).overall}。荒原苦寒，需留意进食、饮水、睡眠与休息。`,
-      suggestion: '靠近浆果丛按 E 可采集充饥，靠近泉眼按 E 可饮水；困倦时减少移动，让族人自行恢复体力。'
+      // ⚠️ 这里**只说指令名，绝不提具体按键**：键位由客户端重映射（玩家可自定），
+      //     服务端一旦写死"按 E"，玩家改了键就变成错误引导。
+      //     （v0.7.15 前这里写的是"靠近浆果丛按 E 可采集…"——那是房间架构时代照抄
+      //      通用按键生存游戏的残留，本作从来是纯文字指令，没有"按 E"这回事。）
+      suggestion: '饿了就走到浆果丛边说「采集」，渴了到泉眼边说「饮水」；困了少走动，在洞里歇着，力气自己会回来。'
     };
   }
 

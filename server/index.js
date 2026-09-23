@@ -99,6 +99,11 @@ app.get('/api/seed', (_req, res) => {
   res.json({ ok: true, playerId: world.SEED_PLAYER_ID, name: '燧' });
 });
 
+// 运营后台：页面 /admin + 只读快照 /api/admin/:view + 令牌保护的高危操作 /api/admin/op
+// 令牌：环境变量 MUD_ADMIN_TOKEN；未配置时只允许本机回环访问。详见 server/admin.js
+const admin = require('./admin');
+admin.mount(app, io);
+
 // 地图元数据（前端启动时一次拉全：世界尺寸、所有洞、区域、地标）
 app.get('/api/map-meta', (_req, res) => {
   const regions = world.state.regions.map(r => ({ id: r.id, name: r.name, tag: r.tag, x: r.x, y: r.y, width: r.width, height: r.height, color: r.color }));
@@ -184,7 +189,14 @@ io.on('connection', (socket) => {
     // 推送角色信息（含持久化 id，客户端存 localStorage）
     socket.emit('player:you', { ...result.player, shelter: world.getShelter() });
     // 初始 / 回归可视范围报告（含生存状态与经验地图）
-    socket.emit('world:report', result.report);
+    // ⚠️ 与下面三处 world:report **必须同形状**：扁平 { tactical, survival, life, marks, shelter }。
+    //    客户端 world:report 处理器读的正是顶层 data.life / data.shelter；
+    //    这里若只发 result.report（它天然是扁平的 {tactical,survival}），life/shelter 就是 undefined。
+    //    形状一致性由 `server/_verify/_verify_contract.js` 【2】钉住。
+    socket.emit('world:report', {
+      ...result.report,
+      life: result.player.life, marks: result.player.marks, shelter: world.getShelter()
+    });
     // 生存简报（育婴日志）
     if (result.briefing) {
       socket.emit('life:briefing', result.briefing);
@@ -326,12 +338,13 @@ setInterval(() => {
       sock.emit('world:log', { logs: e.logs });
     } else if (e.type === 'arrived') {
       sock.emit('world:arrived', { distanceMeters: e.distanceMeters });
-      sock.emit('world:report', { ...e.report, life: e.life, marks: e.marks });
+      // ⚠️ 与其余 world:report 同形状（扁平 + life/marks/shelter），客户端读的是顶层字段
+      sock.emit('world:report', { ...e.report, life: e.life, marks: e.marks, shelter: world.getShelter() });
     } else if (e.type === 'craft') {
       // 打制石斧：工序/崩刃/完工叙事，走 scout 面板（title + lines）
       sock.emit('world:scout', { title: e.title, lines: e.lines });
       world.appendLog(e.player.id, 'online', (e.title || '') + ' ' + (e.lines || []).join(' / '));
-      if (e.report) sock.emit('world:report', { ...e.report, life: e.life, marks: e.marks });
+      if (e.report) sock.emit('world:report', { ...e.report, life: e.life, marks: e.marks, shelter: world.getShelter() });
     } else if (e.type === 'learn') {
       // 学习中断（S2）：这一场散了（人走开 / 施教者累垮 / 兽群突袭 / 火灭）
       sock.emit('world:scout', { title: e.title, lines: e.lines });

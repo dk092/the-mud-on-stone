@@ -13,6 +13,7 @@ const $ = (id) => document.getElementById(id);
 const els = {
   statusLed: $('status-led'),
   statusText: $('status-text'),
+  reconnectBtn: $('reconnect-btn'),
   ecologyMood: $('ecology-mood'),
   loginOverlay: $('login-overlay'),
   createOverlay: $('create-overlay'),
@@ -28,8 +29,11 @@ const els = {
   deceasedList: $('deceased-list'),
   lifeStatus: $('life-status'),
   lifeOverall: $('life-overall'),
+  lifeStage: $('life-stage'),
   lifeHunger: $('life-hunger'),
   lifeThirst: $('life-thirst'),
+  lifeSleep: $('life-sleep'),
+  lifeHealth: $('life-health'),
   lifeFatigue: $('life-fatigue'),
   lifeTemperature: $('life-temperature'),
   rosterCount: $('roster-count'),
@@ -38,8 +42,11 @@ const els = {
   playerBar: $('player-bar'),
   pbDay: $('pb-day'),
   pbLoc: $('pb-loc'),
+  pbStage: $('pb-stage'),
   pbHunger: $('pb-hunger'),
   pbThirst: $('pb-thirst'),
+  pbSleep: $('pb-sleep'),
+  pbHealth: $('pb-health'),
   pbFatigue: $('pb-fatigue'),
   pbTemp: $('pb-temp'),
   mapBtn: $('map-btn'),
@@ -55,7 +62,14 @@ const els = {
   logOverlay: $('log-overlay'),
   logClose: $('log-close'),
   logOnline: $('log-online'),
-  logOffline: $('log-offline')
+  logOffline: $('log-offline'),
+  // 桌面端侧栏（手机 / 平板由底部 tab + 抽屉承担）
+  sidePanel: $('side-panel'),
+  sideRoster: $('side-roster'),
+  sideCmds: $('side-cmds'),
+  // 快捷键
+  sideKeysBtn: $('side-keys-btn'),
+  drawerKeysBtn: $('drawer-keys-btn')
 };
 const ctx = els.canvas.getContext('2d');
 
@@ -73,13 +87,6 @@ const camera = {
   dragStartY: 0,
   dragStartCamX: 0,
   dragStartCamY: 0,
-  // 把世界坐标转屏幕坐标（相机已应用 translate/scale 时直接就是 ctx 坐标）
-  apply() {
-    ctx.save();
-    ctx.scale(this.scale, this.scale);
-    ctx.translate(-this.x, -this.y);
-  },
-  restore() { ctx.restore(); },
   // 以 (sx, sy) 屏幕点为中心，放大/缩小到 newScale
   zoomAt(sx, sy, newScale) {
     newScale = Math.max(this.minScale, Math.min(this.maxScale, newScale));
@@ -168,6 +175,11 @@ function nowTime() {
   const d = new Date();
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
+// 昼夜兜底：世界是 1:1 真实时间，本地钟点即世界钟点（18:00 入夜 / 06:00 天亮）
+function isNightHour() {
+  const h = new Date().getHours();
+  return h >= 18 || h < 6;
+}
 
 // 终端追加一条记录
 function termAdd(html, cls = '') {
@@ -180,12 +192,18 @@ function termAdd(html, cls = '') {
   while (els.terminal.children.length > 200) els.terminal.removeChild(els.terminal.firstChild);
 }
 
-/** 把 HTML 文本里的裸数字包成 dim-num（视觉弱化，突出体感词） */
+/** 把文本里的裸阿拉伯数字包成 dim-num（视觉弱化，突出体感词）。
+ *  ⚠️ 调用顺序必须是 dimNums(esc(text))：所以这里要跳过 HTML 实体（&#39; / &amp; …）里的数字，
+ *     否则会把实体切成 `&#<span…>39</span>;`，终端里直接显示成乱码。 */
 function dimNums(str) {
   if (!str) return str;
-  return str.replace(/\b(\d+(?:\.\d+)?(?:月|日|时|刻|步|里|米|分钟|时辰|根|块|头|份))?\b/g, (m) =>
-    /^\d+$/.test(m) ? `<span class="dim-num">${m}</span>` : m  // 纯数字弱化，带单位的不动（"约二十步"里没阿拉伯数字）
-  );
+  return String(str).replace(
+    /&(?:#\d+|#x[\da-fA-F]+|\w+);|\d+(?:\.\d+)?(?:月|日|时|刻|步|里|米|分钟|时辰|根|块|头|份)?/g,
+    (m) => {
+      if (m.charCodeAt(0) === 38) return m;                             // & 开头 = HTML 实体，原样放过
+      if (/\d$/.test(m)) return `<span class="dim-num">${m}</span>`;    // 纯数字 → 弱化
+      return m;                                                          // 带单位的（"三十分钟"）→ 不动
+    });
 }
 
 function renderReport(report) {
@@ -218,14 +236,20 @@ function updateLife(life) {
   if (!life) return;
   els.lifeStatus.hidden = false;
   els.lifeOverall.textContent = life.overall || '状态尚可';
+  els.lifeStage.textContent = life.stage || '—';
   els.lifeHunger.textContent = life.hunger || '';
   els.lifeThirst.textContent = life.thirst || '';
+  els.lifeSleep.textContent = life.sleep || '';
+  els.lifeHealth.textContent = life.health || '';
   els.lifeFatigue.textContent = life.fatigue || '';
   els.lifeTemperature.textContent = life.temperature || '';
-  // 顶部状态栏同步
+  // 顶部状态栏同步（describeLife 的档位词，无数值）
   els.playerBar.hidden = false;
+  els.pbStage.textContent = life.stage || '—';
   els.pbHunger.textContent = life.hunger || '—';
   els.pbThirst.textContent = life.thirst || '—';
+  els.pbSleep.textContent = life.sleep || '—';
+  els.pbHealth.textContent = life.health || '—';
   els.pbFatigue.textContent = life.fatigue || '—';
   els.pbTemp.textContent = life.temperature || '—';
 }
@@ -233,181 +257,6 @@ function updateLife(life) {
 // ============ 经验地图绘制 ============
 // 层次：未探索全黑 → 已确认地标（半透明光晕=探索过）→ 褪色灰标 → 传说灰字（道听途说）→ 自己
 const Faded_STATES = new Set(['eaten', 'rotten', 'depleted', 'scared']); // 采空/被啃/腐烂/鱼汛散去 → 记忆褪色
-
-function drawMap() {
-  if (!ctx) return;
-  // 黑暗底色：全地图尺寸
-  ctx.fillStyle = '#15120e';
-  ctx.fillRect(0, 0, worldMeta.width, worldMeta.height);
-
-  // 区域底色（四带梯度，很淡的差异）
-  for (const r of worldMeta.regions) {
-    ctx.fillStyle = r.color || '#241f1b';
-    ctx.globalAlpha = 0.5;
-    ctx.fillRect(r.x, r.y, r.width, r.height);
-  }
-  ctx.globalAlpha = 1;
-
-  // 岩壁纹理（暗纹，和地图尺寸成比例）
-  ctx.strokeStyle = 'rgba(120, 96, 66, 0.06)';
-  const ridgeCount = Math.max(12, Math.floor(worldMeta.height / 45));
-  for (let i = 0; i < ridgeCount; i++) {
-    ctx.beginPath();
-    ctx.moveTo(0, i * 45 + 10);
-    ctx.bezierCurveTo(worldMeta.width * 0.25, i * 45 - 8, worldMeta.width * 0.65, i * 45 + 14, worldMeta.width, i * 45 + 4);
-    ctx.stroke();
-  }
-
-  // ===== 所有岩洞（从服务器拉的 shelters） =====
-  for (const sh of worldMeta.shelters) {
-    const isHalf = sh.halfBuilt;
-    const isPrimary = sh.isPrimary;
-    // 完整洞：橙色；半成品：灰色
-    ctx.fillStyle = isHalf ? 'rgba(120, 100, 80, 0.2)'
-                          : 'rgba(200, 118, 62, 0.16)';
-    ctx.fillRect(sh.x, sh.y, sh.width, sh.height);
-    ctx.strokeStyle = isHalf ? 'rgba(120, 100, 80, 0.6)'
-                            : (isPrimary ? 'rgba(200, 118, 62, 0.8)' : 'rgba(200, 118, 62, 0.55)');
-    ctx.setLineDash(isHalf ? [3, 3] : [6, 4]);
-    ctx.lineWidth = isPrimary ? 2 : 1.5;
-    ctx.strokeRect(sh.x, sh.y, sh.width, sh.height);
-    ctx.setLineDash([]);
-    ctx.fillStyle = isHalf ? 'rgba(160, 140, 110, 0.8)'
-                          : (isPrimary ? 'rgba(232, 184, 96, 0.95)' : 'rgba(232, 184, 96, 0.75)');
-    ctx.font = 'bold 10px serif';
-    ctx.textAlign = 'center';
-    const label = isHalf ? sh.name + '·半成品'
-                        : (isPrimary ? sh.name + '·族群之家' : sh.name);
-    ctx.fillText(label, sh.x + sh.width / 2, sh.y + sh.height / 2);
-  }
-
-  // ===== 玩家自己的 shelter（从 report 来的主洞别名）=====
-  // world:report 里的 shelter 字段只给主洞，已经在 shelters 里了，不用额外画
-
-  if (!me || !me.marks) { camera.restore && camera.restore(); return; }
-  const marks = me.marks;
-
-  // 已探索区域：确认过的地标周围一层半透明光晕
-  for (const m of (marks.confirmed || [])) {
-    const x = m.x + 8, y = m.y + 8;
-    const grad = ctx.createRadialGradient(x, y, 4, x, y, 34);
-    grad.addColorStop(0, 'rgba(200, 184, 158, 0.10)');
-    grad.addColorStop(1, 'rgba(200, 184, 158, 0)');
-    ctx.fillStyle = grad;
-    ctx.beginPath();
-    ctx.arc(x, y, 34, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  // 走过的路径（淡线）
-  if (marks.path && marks.path.length > 1) {
-    ctx.strokeStyle = 'rgba(200, 184, 158, 0.25)';
-    ctx.lineWidth = 1.5;
-    ctx.setLineDash([3, 4]);
-    ctx.beginPath();
-    ctx.moveTo(marks.path[0].x, marks.path[0].y);
-    for (const p of marks.path) ctx.lineTo(p.x, p.y);
-    ctx.stroke();
-    ctx.setLineDash([]);
-  }
-
-  // 岩洞壁画（纯视觉装饰：手印、奔鹿、河流符号；不承担知识同步）
-  const caveMark = (marks.confirmed || []).find(m => m.type === 'cave');
-  if (caveMark) {
-    const cx = caveMark.x + 65, cy = caveMark.y + 70;
-    ctx.strokeStyle = 'rgba(232, 184, 96, 0.22)';
-    ctx.fillStyle = 'rgba(232, 184, 96, 0.22)';
-    ctx.font = '14px serif';
-    ctx.textAlign = 'center';
-    ctx.fillText('🖐 🦌 ≈', cx, cy);
-    ctx.font = '8px serif';
-    ctx.fillText('历代族人的记号', cx, cy + 14);
-  }
-
-  // 传说层（道听途说）：灰色残片名 + 虚线圈，上限 50 条，亲到才点亮
-  for (const m of (marks.suspected || [])) {
-    const x = m.x + 8, y = m.y + 8;
-    ctx.strokeStyle = 'rgba(139, 129, 112, 0.55)';
-    ctx.setLineDash([4, 3]);
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.arc(x, y, 13, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.setLineDash([]);
-    ctx.fillStyle = 'rgba(139, 129, 112, 0.9)';
-    ctx.font = 'bold 13px serif';
-    ctx.textAlign = 'center';
-    ctx.fillText('?', x, y + 5);
-    ctx.font = '9px serif';
-    ctx.fillStyle = 'rgba(139, 129, 112, 0.75)';
-    ctx.fillText(m.fragment || '听说的地方', x, y - 18);
-    ctx.font = '8px serif';
-    ctx.fillStyle = 'rgba(139, 129, 112, 0.5)';
-    ctx.fillText('道听途说', x, y + 28);
-  }
-
-  // 已确认地标（亲历：全名点亮；采空的资源记忆褪色为灰标）
-  for (const m of (marks.confirmed || [])) {
-    const x = m.x + 8, y = m.y + 8;
-    const faded = m.type !== 'landmark' && m.type !== 'cave' && Faded_STATES.has(m.foodState);
-    if (m.type === 'landmark') {
-      ctx.fillStyle = '#B89770';
-      ctx.beginPath();
-      ctx.moveTo(x, y - 8);
-      ctx.lineTo(x + 7, y + 6);
-      ctx.lineTo(x - 7, y + 6);
-      ctx.closePath();
-      ctx.fill();
-    } else if (faded) {
-      ctx.fillStyle = '#5C5448';
-      ctx.beginPath();
-      ctx.arc(x, y, 6, 0, Math.PI * 2);
-      ctx.fill();
-    } else {
-      ctx.fillStyle = '#E8B860';
-      ctx.beginPath();
-      ctx.arc(x, y, 7, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.fillStyle = faded ? '#5C5448' : '#15120e';
-    ctx.font = '9px serif';
-    ctx.textAlign = 'center';
-    const label = faded ? '空'
-      : m.type === 'spring' ? '水'
-      : m.type === 'berry' ? '果'
-      : m.type === 'flint' ? '燧'
-      : m.type === 'wood' ? '柴'
-      : m.type === 'cave' ? '洞'
-      : m.type === 'fish' ? '鱼'
-      : m.type === 'landmark' ? '▲'
-      : '●';
-    ctx.fillText(label, x, y + 3);
-    ctx.fillStyle = faded ? 'rgba(92, 84, 72, 0.8)' : (m.type === 'landmark' ? 'rgba(184, 151, 112, 0.9)' : 'rgba(232, 184, 96, 0.75)');
-    ctx.font = '10px serif';
-    ctx.fillText(m.name || '', x, y - 12);
-    if (faded) {
-      ctx.fillStyle = 'rgba(92, 84, 72, 0.7)';
-      ctx.font = '8px serif';
-      ctx.fillText('此处已空', x, y + 18);
-    }
-  }
-
-  // 自己的位置
-  ctx.fillStyle = '#C8763E';
-  ctx.beginPath();
-  ctx.arc(me.x, me.y, 6, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(200, 118, 62, 0.4)';
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.arc(me.x, me.y, 11, 0, Math.PI * 2);
-  ctx.stroke();
-  // 方向指示
-  ctx.fillStyle = 'rgba(200, 118, 62, 0.7)';
-  ctx.font = 'bold 10px serif';
-  ctx.textAlign = 'center';
-  ctx.fillText('●你', me.x, me.y - 14);
-}
 
 // ============ 大地图展开 / 关闭 ============
 // 地图不是主界面：平时只有底部按钮，点击或按 M 展开，Esc / 点击空白关闭
@@ -463,6 +312,41 @@ window.addEventListener('mousemove', (e) => {
   drawMapWithCamera();
 });
 window.addEventListener('mouseup', () => { camera.dragging = false; });
+
+// 触摸：单指平移 + 双指捏合缩放。手机端没有 wheel / mouse 事件，
+// 不加这段地图在手机上就是"只能打开、不能缩放也不能拖动"。
+let touchState = null;
+els.mapCanvasHolder?.addEventListener('touchstart', (e) => {
+  if (els.mapOverlay.hidden) return;
+  if (e.touches.length === 1) {
+    const t = e.touches[0];
+    touchState = { mode: 'pan', x: t.clientX, y: t.clientY, camX: camera.x, camY: camera.y };
+  } else if (e.touches.length === 2) {
+    const [a, b] = e.touches;
+    touchState = { mode: 'pinch', dist: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY), scale: camera.scale };
+  }
+}, { passive: true });
+
+els.mapCanvasHolder?.addEventListener('touchmove', (e) => {
+  if (els.mapOverlay.hidden || !touchState) return;
+  e.preventDefault();
+  if (touchState.mode === 'pan' && e.touches.length === 1) {
+    const t = e.touches[0];
+    camera.x = touchState.camX - (t.clientX - touchState.x) / camera.scale;
+    camera.y = touchState.camY - (t.clientY - touchState.y) / camera.scale;
+    camera.clamp();
+  } else if (touchState.mode === 'pinch' && e.touches.length === 2) {
+    const [a, b] = e.touches;
+    const d = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+    const rect = els.mapCanvasHolder.getBoundingClientRect();
+    camera.zoomAt((a.clientX + b.clientX) / 2 - rect.left,
+                  (a.clientY + b.clientY) / 2 - rect.top,
+                  touchState.scale * (d / touchState.dist));
+  }
+  drawMapWithCamera();
+}, { passive: false });
+
+els.mapCanvasHolder?.addEventListener('touchend', () => { touchState = null; }, { passive: true });
 
 // 绘制时应用相机变换（保存/恢复避免影响文字样式等）
 function drawMapWithCamera() {
@@ -648,8 +532,10 @@ function connect() {
   socket = io({ reconnection: true, reconnectionAttempts: 10, reconnectionDelay: 1500 });
 
   socket.on('connect', () => {
-    els.statusLed.className = 'status-led online';
+    // ⚠️ CSS 里绿灯的类名是 .status-led.connected（不是 .online）
+    els.statusLed.className = 'status-led connected';
     els.statusText.textContent = '已连接';
+    els.reconnectBtn.hidden = true;
     // 断线重连且已在世：静默续接，不重新弹遮罩
     if (me) {
       if (playerId) socket.emit('player:enter', { playerId });
@@ -674,7 +560,15 @@ function connect() {
 
   socket.on('disconnect', () => {
     els.statusLed.className = 'status-led';
+    els.statusText.textContent = '重连中……';
+  });
+
+  // 重连用尽（默认 10 次）后 Socket.IO 不再自动重试：给一个手动入口，
+  // 否则页面会永远停在"重连中"，玩家以为世界没了。
+  socket.on('reconnect_failed', () => {
+    els.statusLed.className = 'status-led';
     els.statusText.textContent = '连接中断';
+    els.reconnectBtn.hidden = false;
   });
 
   // 角色信息
@@ -697,17 +591,23 @@ function connect() {
   // 可视范围报告
   socket.on('world:report', (data) => {
     renderReport(data);
+    markContextActions(data);
     if (data.life) updateLife(data.life);
-    // 顶部栏：天色 + 位置（从 tactical 文本提取）
-    const tac = (data.report?.tactical || []).join('|');
-    const dayMatch = tac.match(/天色：(.+?)(?:[|。]|$)/);
-    if (dayMatch) els.pbDay.textContent = '天色：' + dayMatch[1];
+    // 顶部栏：天色 + 位置
+    // ⚠️ 服务端下发的是**扁平**结构 { tactical, survival, life, marks, shelter }，没有 data.report 这一层；
+    //    且"天色"是叙事句（"天光大亮…" / "夜色浓稠…"），没有"天色："前缀，只能按关键词判昼夜，
+    //    读不到时用本地真实钟点兜底（世界 1:1 真实时间）。
+    const tac = (data.tactical || []).join('|');
     const locMatch = tac.match(/所在区域：(.+?)(?:[|。]|$)/);
     if (locMatch) els.pbLoc.textContent = '位置：' + locMatch[1];
-    if (data.shelter) me.shelter = data.shelter;
-    els.logOnline.href = `/api/logs/${me.id}/online.txt`;
-    els.logOffline.href = `/api/logs/${me.id}/offline.txt`;
-    if (me && data.marks) { me.marks = data.marks; if (!els.mapOverlay.hidden) drawMapWithCamera(); }
+    const night = tac.includes('夜色') ? true : tac.includes('天光大亮') ? false : isNightHour();
+    els.pbDay.textContent = '天色：' + (night ? '夜色浓稠' : '天光大亮');
+    if (me) {
+      if (data.shelter) me.shelter = data.shelter;
+      els.logOnline.href = `/api/logs/${me.id}/online.txt`;
+      els.logOffline.href = `/api/logs/${me.id}/offline.txt`;
+      if (data.marks) { me.marks = data.marks; if (!els.mapOverlay.hidden) drawMapWithCamera(); }
+    }
   });
 
   // 行动结果
@@ -752,7 +652,14 @@ function connect() {
 
   // 托管开始
   socket.on('world:task_started', ({ task }) => {
-    termAdd(`你向${esc(task.direction)}动身，意在「${esc(task.purpose)}」。此行约 ${Math.round(task.durationMs / 60000)} 分钟、${task.distanceMeters}m。托管中，沿途有所发现会停下问你。`, 'travel');
+    // 阿拉伯数字用 dimNums 弱化（铁律 1：体感不给数值，距离/时长这类原始观测只做视觉弱化）
+    termAdd(dimNums(`你向${esc(task.direction)}动身，意在「${esc(task.purpose)}」。此行约 ${Math.round(task.durationMs / 60000)} 分钟、${task.distanceMeters}m。托管中，沿途有所发现会停下问你。`), 'travel');
+  });
+
+  // 托管结束（取消时服务端下发）：收起可能还挂着的"途中发现"确认面板，
+  // 否则 pendingConfirm 已随托管一起作废，这个面板会永远卡在屏幕上没人能点掉。
+  socket.on('world:task_ended', () => {
+    if (els.exploreConfirm) els.exploreConfirm.hidden = true;
   });
 
   // 途中发现 → 暂停请示
@@ -761,7 +668,9 @@ function connect() {
     els.exploreConfirm.hidden = false;
     els.confirmText.textContent = `${discovery.name}：${discovery.hint}`;
     els.confirmButtons.innerHTML = '';
-    for (const choice of discovery.choices) {
+    // 兜底：万一服务端没给选项，至少给一个"继续"，否则 pendingConfirm 会永远挂住
+    const choices = (discovery.choices && discovery.choices.length) ? discovery.choices : ['继续'];
+    for (const choice of choices) {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.textContent = choice;
@@ -775,8 +684,8 @@ function connect() {
 
   // 到达
   socket.on('world:arrived', ({ distanceMeters }) => {
-    termAdd(`你停下脚步。此行共约 ${distanceMeters}m。`, 'arrived');
-    drawMap();
+    termAdd(dimNums(`你停下脚步。此行共约 ${distanceMeters}m。`), 'arrived');
+    drawMapWithCamera();
   });
 
   // 荒原变迁（食物周期等）
@@ -797,9 +706,10 @@ function connect() {
     els.rosterCount.textContent = offline > 0
       ? `同行 ${others}人 · 洞中休憩 ${offline}人`
       : `同行族人 ${others}人`;
+    renderSideRoster(list);
     if (me) {
       const self = list.find(p => p.id === me.id);
-      if (self) { me.x = self.x; me.y = self.y; drawMap(); }
+      if (self) { me.x = self.x; me.y = self.y; drawMapWithCamera(); }
     }
   });
 
@@ -891,7 +801,7 @@ function connect() {
   function renderProgressDots(completedSteps, totalSteps, currentStepNum) {
     const dots = [];
     for (let i = 1; i <= totalSteps; i++) {
-      const isDone = completedSteps.length >= i;
+      const isDone = completedSteps.includes(i);
       const isCurrent = currentStepNum === i;
       dots.push(`<span class="tutorial-dot ${isDone ? 'done' : ''} ${isCurrent ? 'current' : ''}"></span>`);
     }
@@ -926,6 +836,12 @@ function connect() {
     }
   });
 }
+
+els.reconnectBtn?.addEventListener('click', () => {
+  els.reconnectBtn.hidden = true;
+  els.statusText.textContent = '重连中……';
+  if (socket) socket.connect();
+});
 
 function roleName(r) {
   return { scout: '追踪者', crafter: '工匠', spearer: '矛手', leader: '首领', member: '族人' }[r] || '族人';
@@ -1047,26 +963,300 @@ els.commandText.addEventListener('keydown', (e) => {
 });
 
 // 快捷指令（"说…"只填入输入框，等玩家补充内容）
+// ⚠️ 这里的判据写**指令名**而不是带空格的字面量：index.html 里的 data-cmd 一旦多敲/少敲一个空格就会失配，
+//    之前正是硬编码 '说 ' 才两处各写一遍、改一处漏一处（v0.7.14 前端审计 E 项）。
+const FILL_ONLY_CMDS = ['说'];   // 点了只把「指令 + 空格」填进输入框，不直接发送
+function runQuickCmd(btn) {
+  const cmd = String(btn.dataset.cmd || '').trim();
+  if (!cmd) return;
+  if (FILL_ONLY_CMDS.includes(cmd)) {
+    els.commandText.value = cmd + ' ';
+    els.commandText.focus();
+    return;
+  }
+  sendCommand(cmd);
+}
 document.querySelectorAll('.quick-commands button[data-cmd]').forEach(btn => {
-  btn.addEventListener('click', () => {
-    const cmd = btn.dataset.cmd;
-    if (cmd === '说 ') {
-      els.commandText.value = '说 ';
-      els.commandText.focus();
-      return;
-    }
-    sendCommand(cmd);
-  });
+  btn.addEventListener('click', () => runQuickCmd(btn));
 });
 
 // ============ 象群情绪 ============
-fetch('/api/ecology').then(r => r.json()).then(d => {
-  if (d.ok && d.ecology) {
-    ecologyMood = d.ecology.moodName || '平静';
-    els.ecologyMood.textContent = ecologyMood;
+// 象群情绪随狩猎压力变化，只拉一次会让它一整天停在"平静"，故每分钟刷新
+function refreshEcology() {
+  fetch('/api/ecology').then(r => r.json()).then(d => {
+    if (d.ok && d.ecology) {
+      ecologyMood = d.ecology.moodName || '平静';
+      els.ecologyMood.textContent = ecologyMood;
+    }
+  }).catch(() => {});
+}
+refreshEcology();
+setInterval(refreshEcology, 60000);
+
+// ============ 设备适配：phone / tablet / desktop 三档各一套布局 ============
+function setupLayout() {
+  const isMobile = () => window.MUDDevice ? window.MUDDevice.isPhone() : window.innerWidth <= 768;
+  const sloganBar = $('slogan-bar');
+  const sloganToggle = $('slogan-toggle');
+  const tabBar = $('tab-bar');
+  const drawerMask = $('drawer-mask');
+  const moreDrawer = $('more-drawer');
+  const drawerCmds = $('drawer-cmds');
+  const quickRows = document.querySelectorAll('.quick-commands');
+  const logBtn = $('log-btn');
+  const drawerLogBtn = $('drawer-log-btn');
+
+  // 被搬走的按钮要记住原位置：否则手机→桌面 resize 后，那几个按钮永远消失在打不开的抽屉里
+  const movedNodes = [];
+
+  // 分离 quick-commands：第一行保留在主界面，第二行移到抽屉
+  function separateQuickCmds() {
+    if (!isMobile() || movedNodes.length) return;
+    // 手机端第二行（方向行走 + 说）全移到抽屉
+    const row2 = quickRows[1];
+    if (row2) {
+      row2.querySelectorAll('button').forEach(btn => {
+        // 抽屉用事件委托，所以放**克隆**进去即可——搬真身会被委托 + 原监听各触发一次
+        drawerCmds.appendChild(btn.cloneNode(true));
+        movedNodes.push({ node: btn, parent: row2, next: btn.nextSibling });
+        btn.remove();
+      });
+      row2.hidden = true;   // 空行藏起来，还原时再显示
+    }
+    // 第一行的"帮助"与抽屉里重复，撤掉（但记住位置以便还原）
+    const helpBtn = quickRows[0]?.querySelector('button[data-cmd="帮助"]');
+    if (helpBtn) {
+      movedNodes.push({ node: helpBtn, parent: quickRows[0], next: helpBtn.nextSibling });
+      helpBtn.remove();
+    }
   }
-}).catch(() => {});
+
+  function restoreQuickCmds() {
+    while (movedNodes.length) {
+      const { node, parent, next } = movedNodes.pop();
+      if (next && next.parentNode === parent) parent.insertBefore(node, next);
+      else parent.appendChild(node);
+    }
+    if (drawerCmds) drawerCmds.innerHTML = '';
+    if (quickRows[1]) quickRows[1].hidden = false;
+  }
+
+  // 三档布局（device.js 判定：粗指针 + 视口宽 + UA 交叉，iPad 不会被误判成桌面）
+  function applyDeviceLayout() {
+    const d = window.MUDDevice ? window.MUDDevice.apply() : { isPhone: isMobile };
+    if (d.isPhone()) {
+      // 手机：单栏 + 底部 tab + 抽屉，指令折进抽屉
+      sloganToggle.hidden = false;
+      tabBar.hidden = false;
+      els.sidePanel.hidden = true;
+      separateQuickCmds();
+    } else if (d.isTablet()) {
+      // 平板：触摸优先（保留 tab bar），但空间够，指令不必折叠
+      sloganToggle.hidden = false;
+      tabBar.hidden = false;
+      els.sidePanel.hidden = true;
+      restoreQuickCmds();
+    } else {
+      // 桌面：双栏 + 常驻侧栏（同行族人 / 常用指令 / 快捷键），不要 tab bar
+      sloganToggle.hidden = true;
+      tabBar.hidden = true;
+      restoreQuickCmds();
+      els.sidePanel.hidden = false;
+      renderSideCmds();
+    }
+  }
+
+  // slogan toggle 点击
+  sloganToggle?.addEventListener('click', () => {
+    sloganBar.classList.toggle('mobile-open');
+    sloganToggle.classList.toggle('open');
+  });
+
+  // tab bar 切换
+  tabBar?.querySelectorAll('.tab-item').forEach(item => {
+    item.addEventListener('click', () => {
+      const tab = item.dataset.tab;
+      tabBar.querySelectorAll('.tab-item').forEach(t => t.classList.remove('tab-active'));
+      item.classList.add('tab-active');
+      if (tab === 'map') {
+        // 打开地图 overlay
+        if (els.mapOverlay) els.mapOverlay.hidden = false;
+        tabBar.querySelector('[data-tab="terminal"]')?.classList.add('tab-active');
+        item.classList.remove('tab-active'); // 切回记事为 active
+      } else if (tab === 'more') {
+        openDrawer();
+        tabBar.querySelector('[data-tab="terminal"]')?.classList.add('tab-active');
+        item.classList.remove('tab-active');
+      }
+      // terminal tab 什么都不用做，就是主界面
+    });
+  });
+
+  // 打开抽屉
+  function openDrawer() {
+    drawerMask.hidden = false;
+    moreDrawer.hidden = false;
+  }
+  function closeDrawer() {
+    drawerMask.hidden = true;
+    moreDrawer.hidden = true;
+  }
+  drawerMask?.addEventListener('click', closeDrawer);
+  // 抽屉里的按钮（动态绑定）
+  drawerCmds?.addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-cmd]');
+    if (!btn) return;
+    runQuickCmd(btn);
+    closeDrawer();
+  });
+  // 抽屉里"其它"的帮助/下载
+  moreDrawer?.querySelector('.drawer-btn[data-cmd="帮助"]')?.addEventListener('click', () => {
+    sendCommand('帮助');
+    closeDrawer();
+  });
+  drawerLogBtn?.addEventListener('click', () => {
+    logBtn?.click();
+    closeDrawer();
+  });
+
+  // 横竖屏 / 缩放：只有"档位真的变了"才重排（device.js 已做防抖，
+  // 避免手机软键盘弹出触发 resize 把页面抖一遍）
+  if (window.MUDDevice) window.MUDDevice.onChange(applyDeviceLayout);
+
+  applyDeviceLayout();
+}
+
+// 桌面侧栏：常用指令（手机端这些在抽屉里）
+const SIDE_CMDS = ['观察', '记录', '采集', '饮水', '捕鱼', '搜索', '生命状态', '帮助'];
+let sideCmdsBuilt = false;
+function renderSideCmds() {
+  if (!els.sideCmds || sideCmdsBuilt) return;
+  els.sideCmds.innerHTML = '';
+  for (const c of SIDE_CMDS) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'side-cmd';
+    b.textContent = c;
+    b.dataset.cmd = c;              // 与快捷指令同一套匹配口径（键位角标 / 上下文高亮都靠它）
+    b.addEventListener('click', () => sendCommand(c));
+    els.sideCmds.appendChild(b);
+  }
+  sideCmdsBuilt = true;
+}
+
+// 桌面侧栏：同行族人（手机端只有底部"同行 N 人"计数）
+function renderSideRoster(list) {
+  if (!els.sideRoster || els.sidePanel.hidden) return;
+  const others = list.filter(p => !me || p.id !== me.id);
+  if (!others.length) {
+    els.sideRoster.innerHTML = '<li class="side-empty">荒原上只有风声。</li>';
+    return;
+  }
+  els.sideRoster.innerHTML = '';
+  for (const p of others) {
+    const li = document.createElement('li');
+    li.className = 'side-roster-item' + (p.online ? '' : ' offline');
+    li.innerHTML = `<span class="sr-dot"></span>`
+      + `<span class="sr-name">${esc(p.name)}</span>`
+      + `<span class="sr-role">${esc(roleName(p.role))}</span>`
+      + `<span class="sr-state">${p.online ? '在荒原上' : '洞中托管'}</span>`;
+    els.sideRoster.appendChild(li);
+  }
+}
+
+// ============ 快捷键 / 手柄（client/keys.js）============
+// 只在**有实体键盘**的设备上露出：PC 默认开；手机 / 平板靠"输入框外敲了物理键"的证据翻开，
+// 玩家也可在键位面板里手动强制开启。
+function handleKeyAction(a) {
+  if (a.cmd) { sendCommand(a.cmd); return; }
+  if (a.fill) { els.commandText.value = a.fill; els.commandText.focus(); return; }
+  switch (a.ui) {
+    case 'map': openMap(); break;
+    case 'mapMe': if (els.mapOverlay.hidden) openMap(); else { camera.focusOnMe(); drawMapWithCamera(); } break;
+    case 'mapAll': if (els.mapOverlay.hidden) openMap(); else { camera.focusAll(); drawMapWithCamera(); } break;
+    case 'close':
+      if (!els.mapOverlay.hidden) closeMap();
+      else if (!els.logOverlay.classList.contains('hidden')) closeLogModal();
+      break;
+    case 'focus': els.commandText.focus(); break;
+    case 'clear': els.commandText.value = ''; els.commandText.focus(); break;
+    case 'keys': if (window.MUDKeys) window.MUDKeys.openPanel(); break;
+  }
+}
+
+// 快捷指令按钮上贴键位角标（键位由玩家自定，所以只能运行时渲染，不能写死在 HTML 里）
+function renderQuickKeycaps() {
+  if (!window.MUDKeys) return;
+  const show = window.MUDDevice ? window.MUDDevice.hasKeyboard() : true;
+  document.querySelectorAll('.quick-commands button[data-cmd], #side-cmds .side-cmd').forEach(btn => {
+    const old = btn.querySelector('.keycap');
+    if (old) old.remove();
+    const cmd = btn.dataset.cmd;
+    const act = window.MUDKeys.ACTIONS.find(a => a.cmd === cmd || a.fill === cmd);
+    if (!act || !show) return;
+    const label = window.MUDKeys.labelFor(act.id);
+    if (!label) return;
+    const k = document.createElement('kbd');
+    k.className = 'keycap';
+    k.textContent = label;
+    btn.appendChild(k);
+  });
+}
+
+// 上下文高亮：把"靠近浆果丛可以采集"这类引导做成**看得见的按钮**，而不是写死在文案里的按键。
+// 键位由玩家自定，所以这里只高亮按钮 + 亮出它当前的键位角标，不提任何具体键名。
+const CONTEXT_RULES = [
+  { act: 'gather', kw: ['浆果', '野果', '熟得正好', '灌木'] },
+  { act: 'drink', kw: ['泉', '水洼', '水面', '溪', '河'] },
+  { act: 'fish', kw: ['鱼汛', '鱼'] },
+  { act: 'search', kw: ['枯枝', '燧石', '卵石'] },
+  { act: 'record', kw: ['未曾记下', '还没记'] }
+];
+function markContextActions(report) {
+  if (!window.MUDKeys) return;
+  const tac = (((report && report.tactical) || []).join('|') + '|' + ((report && report.survival) || []).join('|'));
+  const hot = new Set();
+  for (const r of CONTEXT_RULES) if (r.kw.some(k => tac.indexOf(k) >= 0)) hot.add(r.act);
+  document.querySelectorAll('.quick-commands button[data-cmd], #side-cmds .side-cmd').forEach(btn => {
+    const cmd = btn.dataset.cmd;
+    if (!cmd) return;
+    const act = window.MUDKeys.ACTIONS.find(a => a.cmd === cmd || a.fill === cmd);
+    btn.classList.toggle('ctx-hot', !!(act && hot.has(act.id)));
+  });
+}
+
+// 键位入口的可见性 + 文案（键位可变，所以连按钮文字都要跟着改）
+function syncKeysUi() {
+  if (!window.MUDKeys) return;
+  const has = window.MUDDevice ? window.MUDDevice.hasKeyboard() : true;
+  const keysLabel = window.MUDKeys.labelFor('keys') || '';
+  if (els.sideKeysBtn) {
+    els.sideKeysBtn.textContent = '键位设置' + (keysLabel ? '（' + keysLabel + '）' : '');
+    els.sideKeysBtn.onclick = () => window.MUDKeys.openPanel();
+  }
+  if (els.drawerKeysBtn) {
+    els.drawerKeysBtn.hidden = !has;
+    els.drawerKeysBtn.onclick = () => {
+      window.MUDKeys.openPanel();
+      const d = $('more-drawer'), m = $('drawer-mask');
+      if (d) d.hidden = true;
+      if (m) m.hidden = true;
+    };
+  }
+  renderQuickKeycaps();
+}
+
+function initKeys() {
+  if (!window.MUDKeys) return;
+  window.MUDKeys.init({ onAction: handleKeyAction });
+  if (window.MUDDevice) {
+    window.MUDDevice.onKeyboardDetected = () => { syncKeysUi(); if (window.MUDKeys) window.MUDKeys.toast('检测到实体键盘，已启用快捷键'); };
+  }
+  syncKeysUi();
+}
 
 // 启动
+setupLayout();
+initKeys();
 connect();
 

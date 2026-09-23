@@ -111,6 +111,10 @@
 | L3 社会层：部落级决策引擎 | ⏳ 暂缓（等 L2 补满、玩家跑 3-6 月真实数据） | 部落集体行为决策（不是 neuron、不是 LLM）；线下组织→线上协同的技术载体；`TRIBE_ORDER_BIAS` 的生产者 |
 | L4 抽象层：历法祭司 + 百家齐放 | ⏳ 暂缓（等 L3 成熟） | 玩家集体涌现（不是服务器内置）；伏羲结绳→农历、周文王演易→政治理论；L4 信号必须经 L2 转导才能落 L1 |
 | 线下运营模块：`exportForOffline` + 活动素材接口 | ✅ Level C 同步落地 | `fauna.exportForOffline(opts)` 只读导出（summary / herds 不含 ages / extinction / naturalDeathsCount），给线下运营直播/种群简报/灭绝周年活动提供素材。见 `docs/00-服务器史诗/线下运营与社会历史意义-2026-09-21.md` §七 |
+| **运营后台（`/admin`）** | ✅ 已实现（v0.7.14） | `server/admin.js` + `client/admin.html`：概览 / 族人 / 生态兽群 / 过冬家底 / 文明技艺 / 编年史 / 运营操作 / 审计八个视图。**写操作全部令牌保护 + 落审计日志**。详见 §六之二 |
+| **PC / 手机 / 平板三档适配** | ✅ 已实现（v0.7.14） | `client/device.js` 按「粗指针 + 视口宽 + UA」交叉判档（iPadOS 伪装 Macintosh 也不会误判）：桌面=双栏 + 常驻侧栏（同行族人 / 常用指令 / 快捷键）；平板=触摸优先、指令不折叠；手机=单栏 + 底部 tab + 抽屉 + 地图双指缩放 |
+| **可重映射快捷键 + 手柄** | ✅ 已实现（v0.7.15） | `client/keys.js`：26 键区 / 小键盘区 / 手柄（Xbox 与通用 USB 同一套 standard mapping）三区映射。**一键只能给一个功能，一个功能最多两个键（主/副）**。只在有实体键盘的设备上露出（手机靠证据或手动开启）。约束测试 `node client/_verify_keys.js`（14 条断言） |
+| **前后端契约防线** | ✅ 已实现（v0.7.16） | `server/_verify/_verify_contract.js`（34 条断言，已在 `_run_all.js` 内）：①运行时钉住 `enterWorld.report` 扁平 vs `command().report` 嵌套；②源码扫 `index.js` 每次 `emit` 的构造方式；③客户端监听的事件必须在 §五 登记；④**《帮助》菜单声明的指令必须真接线**（已借此挖出 5 条死指令） |
 
 ### 开发文档索引（v0.7 体系）
 
@@ -422,19 +426,35 @@ smoke: {
 
 | 事件 | Payload | 说明 |
 |---|---|---|
-| `player:you` | `{ id, name, role, x, y }` | 当前角色信息（含持久化 id，客户端存 localStorage） |
-| `world:report` | `{ ...观察, life, marks }` | 可视范围报告 + 生存状态 + 经验地图 |
-| `world:roster` | `[{ id, name, role, x, y, online, caretakerMode }]` | 全局在线名册（含离线托管角色） |
-| `world:notice` | `{ type, text, ts }` | 天色翻转 / 荒原变迁提醒 |
-| `world:chat` | `{ name, text, ts }` | 世界频道聊天 |
+| `player:you` | `{ id, name, role, x, y, life, marks, shelter }` | 当前角色信息（id 由客户端存 localStorage；`life` = `describeLife` 的档位词，无数值） |
+| `world:report` | `{ tactical[], survival[], life, marks, shelter }` | 可视范围报告 + 生存状态 + 经验地图。**载荷是扁平的**，不是 `{report:{...}}` 嵌套：`tactical` = 观察事实（合并成一段"你环顾四周"）、`survival` = 生存经验（"隐约觉得"的语气），前端分两段渲染 |
+| `world:roster` | `[{ id, name, role, x, y, online, caretakerMode, huntRole }]` | 全局名册（含离线托管角色） |
+| `world:notice` | `{ type, text, ts }` | 天色翻转 / 荒原变迁 / 落坑 / 道听途说等提醒 |
+| `world:chat` | `{ from, text, ts }` | 世界频道聊天（口耳相传的唯一渠道） |
 | `world:message` | `{ text }` | 系统/叙事消息 |
-| `world:event` | `{ discovery }` | 途中发现 / 洞狼事件（需抉择） |
+| `world:event` | `{ discovery }` | 途中发现 / 洞狼事件（需抉择，`discovery.choices` 为选项） |
 | `world:log` | `{ logs }` | 托管日志增量 |
 | `world:arrived` | `{ distanceMeters }` | 托管赶路抵达 |
-| `world:help` | `[...]` | 指令清单 |
-| `world:task_started` / `world:task_ended` | `{ task }` / `{}` | 托管任务起止 |
+| `world:help` | `{ text, menu }` | 指令清单：`menu` 为 `[{ group, commands:[{ keys, desc }] }]` 结构化折叠菜单，`text` 为纯文本兜底 |
+| `world:task_started` / `world:task_ended` | `{ task }` / `{}` | 托管任务起止（`task` = `{ direction, purpose, durationMs, distanceMeters, startedAt, status }`） |
+| `world:scout` | `{ title, lines }` | 侦查 / 工序面板（追踪者收原始观测，族人收结论） |
+| `life:death` | `{ name, cause, text }` | 在线角色长眠广播（终端置灰并锁住输入） |
+| `identity:cleared` | `{ epitaph, deceased }` | 自己的活角色死亡：打出碑文，回到「睁眼」创建遮罩 |
+| `tutorial:update` | `{ finished, currentStep, rewardText, completedSteps, totalSteps, allSteps }` | 新手引导进度卡（v2 由神经元 firing 驱动） |
+| `tutorial:neuron_hint` | `{ stepId, hintText, … }` | 神经元辅助触发的轻量气泡，10 秒后自动淡出 |
 | `life:briefing` | `{ status, source, title, offlineDuration, timeline, summary, suggestion }` | 回归简报（育婴日志） |
 | `chronicle:update` | `{ id, expeditionNo, zh, en, comic, ... }` | 史记 / 四格漫画逐格进度 |
+
+### Socket.IO 内建连接事件（客户端同样监听）
+
+| 事件 | 时机 | 客户端行为 |
+|---|---|---|
+| `connect` | 连接建立（含断线重连成功） | 状态灯转绿、解锁输入；带 localStorage 里的 playerId 自动回归 |
+| `disconnect` | 连接断开（服务端**不删**角色，转 caretaker 离线托管） | 状态灯转"已断开"、锁住输入 |
+| `reconnect_failed` | 重连次数耗尽 | 显示「重新连接」按钮，交给玩家手动点 |
+
+> ⚠️ 这张表由 `server/_verify/_verify_contract.js` 兜底：客户端 `socket.on('X')` 的**每一个**事件都必须在此登记，
+> 否则验证直接 FAIL。（v0.7.14 前端审计的两个 P0，根因就是载荷形状没人说得清。）
 
 ---
 
@@ -447,10 +467,68 @@ smoke: {
 | GET | `/chronicle-assets/<id>/panel-N.ext` | AI 生成漫画静态资源（Express 静态托管） |
 | GET | `/api/chronicle` | 编年史列表（时序倒序，含漫画状态） |
 | GET | `/api/chronicle/:id` | 单篇详情 |
-| GET | `/api/ecology` | 全球象群情绪 / 狩猎压力快照 |
+| GET | `/api/ecology` | 全球象群情绪 / 狩猎压力快照（前端每分钟轮询刷新顶部"象群：××"） |
+| GET | `/api/map-meta` | 地图元数据：世界尺寸、`regions` / `shelters`（7 洞）/ `landmarks`，前端启动时一次拉全 |
+| GET | `/api/logs/:pid/:channel.txt` | 当日日志下载，`channel` = `online`（亲手记录）/ `offline`（托管记录）；纯文本直下，手机可直接打开 |
+| GET | `/admin` | 运营后台页面（`client/admin.html`，八个视图；见 §六之二） |
+| GET | `/api/admin/:view` | 后台只读快照：`overview` / `players` / `ecology` / `stock` / `culture` / `chronicles` / `audit` / `config` |
+| POST | `/api/admin/op` | 后台写操作（`{ op, … }`）：`broadcast` / `policy` / `stage` / `autoAdvance` / `kick`。需 `x-admin-token` |
 | GET | `/api/seed` | 固定测试角色「燧」的 playerId 与名称 |
 
 > 当前**没有** `/api/command`、`/api/bot/*`、`/api/hunt/*`、`/api/rooms`、`/api/map` 等早期房间架构接口（已废弃，见文末）。
+
+---
+
+## 六之三、快捷键与手柄（`client/keys.js`，v0.7.15）
+
+> 起因：新成员简报里那句「靠近浆果丛**按 E** 可采集」——那是房间架构时代照抄通用按键生存游戏的残留，
+> 本作从来是纯文字指令，压根没有"按 E"这回事（详见 §十三 v0.7.15）。
+> 由此引出一条**通用原则**：**服务端文案只说指令名，不许出现具体按键**——键位玩家可改，写死就变成错误引导。
+> 键位由客户端渲染到按钮角标上；"靠近浆果丛可以采集"这种引导改由**上下文高亮**表达（脚下有浆果时，"采集"按钮亮起并显示它当前的键）。
+
+**约束**
+1. **一个按键只能关联一个功能**：改键时若该键已被占用，自动从原主人那一槽收回（并提示谁被收走了）。
+2. **一个功能最多两个键**：主键 + 副键（模仿场景游戏的 Primary / Secondary）。
+3. **三个键区互不打架**：主键盘（26 字母等）、小键盘（`Numpad0-9`）、手柄（按钮 / 十字键 / 双摇杆）。
+4. 键位一律用 `KeyboardEvent.code`（**物理键位**）⇒ 主键盘 `E` 与小键盘 `1` 天然不冲突，换键盘布局也不错位。
+
+**默认键位**（可在面板里全改）
+
+| 区 | 默认 |
+|---|---|
+| 主键盘 | `WASD`=北/西/南/东行半时；`Q` 观察、`E` 采集、`R` 饮水、`F` 捕鱼、`C` 搜索、`G` 记录、`H` 生命状态、`X` 停止、`T` 说…、`/ ` 帮助；`M` 地图、`P` 定位到我、`N` 全图、`Esc` 关闭、`Enter` 回到输入框、`F1` 键位设置 |
+| 小键盘 | `小0` 观察、`小1` 采集、`小2` 饮水（演示"一个功能两个键"） |
+| 手柄 | 十字键=四方向赶路；`B` 关闭、`开始` 键位设置、`返回` 地图（其余留空给玩家自己配） |
+
+**只在有实体键盘时露出**：PC 默认开；手机 / 平板靠"在输入框之外收到 ≥2 个物理键码"翻成"有键盘"（软键盘不会产生这种事件），玩家也能在面板里手动强制开启。
+
+**手柄**走 Standard Gamepad Mapping，Xbox 与通用 USB 一致：`A/B/X/Y`、`LB/RB/LT/RT`、十字键（↑↓←→）、双摇杆四向、`开始/返回`。轮询 + 按下沿触发，摇杆推到底算一次。
+
+⛔ 输入时（焦点在输入框 / 输入法合成中）不触发快捷键；带 `Ctrl/Cmd/Alt` 的组合一律让给浏览器。
+
+---
+
+## 六之二、运营后台 `/admin`（v0.7.14）
+
+> 网络通行的 MUD 运营需求大致是这几块：**实时监控 / 玩家管理 / 公告广播 / 世界与内容管理 / 统计 / 日志与审计 / 配置热改 / 权限**。
+> 本作按自己的玩法把这些**重新裁了一遍**——不做商城、不做邮件、不做道具发放（那会破坏"能力只能面对面传授"这条红线）。
+
+**安全**：环境变量 `MUD_ADMIN_TOKEN` 为令牌；**未配置时只允许本机回环访问**（远程一律 403）。所有写操作进 `.data/admin-audit.log`。
+
+| 视图 | 内容 | 为什么是本作特有 |
+|---|---|---|
+| 概览 | 运行时间 / 内存 / 托管策略 / 兽群 / 在线离线 / 情绪 / 文明阶段 / 过冬家底 | 「过冬家底」是本作核心：仓储份数、燃着的火、未分割尸体、冻窖数 |
+| 族人 | 名字 / 分工 / 在线 / 坐标 / **玩家所见档位词** / 运营数值 / 手上活计 / 会·熟工序数 | 双档并排：左栏是玩家看到的（铁律 1），右栏是运营判断用的数值 |
+| 生态 · 兽群 | 情绪、狩猎压力、**灭绝归因（人为% / 气候%）**、草地存留、各群规模 | 归因是编年史素材——玩家永远看不到百分比，只会读到叙事 |
+| 过冬家底 | 粮仓 / 冻窖存量、火塘余烬、熏沟熏房、尸体（是否冻透作废）、陷阱 | 直接回答"这个冬天活不活得下去" |
+| 文明 · 技艺 | 当前阶段、进阶判据、**技能传播表**（谁会 / 谁熟） | 技能只能面对面传授 ⇒ 这张表就是部落真实的科技树，人死了就带走 |
+| 编年史 | 史记列表 + 正文摘要 + 来源（AI / 模板） | 供运营审核与线下活动取材 |
+| 运营操作 | **全服公告**、托管策略三档、**时代门禁翻档**、自动翻档开关 | 翻档是本作最重的运营动作（铁律 8 §8.4：判据全是生态压力，翻档由人类下指令） |
+| 审计 | 最近 60 条写操作 | 网络通行需求；本作所有高危动作都可追溯 |
+
+⛔ **后台刻意不做的**：授予技能 / 发放物资 / 跨角色状态修改。理由见 AGENTS.md §3.8——知识只能同坐标 + 同时在线 + 亲手实操传授，"隔屏转手"会让整套托管与工序机制失去意义。
+
+⚠️ `policy` 与 `autoAdvance` 是**运行时**生效，重启后回到 `config.js` 的书面值——避免运营误操作被写死进平衡配置。
 
 ---
 
@@ -468,7 +546,7 @@ smoke: {
 ## 八、技术栈
 
 - **后端**：Node.js + Express + Socket.IO（内存为主，世界状态持久化到 `.data/`）
-- **前端**：原生 HTML / CSS / JavaScript（文字终端 + 地图 Canvas 叠层，无前端框架）
+- **前端**：原生 HTML / CSS / JavaScript（文字终端 + 地图 Canvas 叠层，无前端框架）；`client/device.js` 做 phone / tablet / desktop 三档识别与布局分流（桌面双栏常驻侧栏，手机单栏 + 底部 tab + 抽屉）
 - **通信**：Socket.IO 文字指令 + HTTP REST（只读查询 / 史册 / 生态）
 - **地图**：Tiled 兼容 JSON（`server/map.json`），所有玩家共用同一片荒原；含 `regions` / `elements` / `landmarks` / `fauna` 四图层（元素层 64 个对象，含 7 岩洞 + 采集点 / 资源点；另有 6 地标、5 兽群、4 区域）
 - **AI 内容生成**：可配置 OpenAI 兼容 LLM（中英双语文史，无 key 时模板降级）+ 文生图四格岩画（失败 SVG 占位降级）
@@ -562,6 +640,75 @@ LLM 要求输出严格 JSON `{zh, en}`；调用失败自动降级为基于真实
 
 ## 十三、开发日志（Changelog）
 
+### v0.7.16 · 2026-09-23 · 契约防线 `_verify_contract.js` + 「菜单写了没接线」清创
+
+> 来源：v0.7.14 前端审计遗留项；用户定案"先把前几轮提的建议做完，手机接键盘的真机验证暂缓"。
+
+**A. 新增 `server/_verify/_verify_contract.js`（34 条断言，已并入 `_run_all.js`）**
+四层防线，专治"载荷形状 / 事件登记 / 指令接线"三类没人说得清的事：
+1. **运行时**：`enterWorld` 的 `report` 是**扁平**的，而 `command('观察')` 的 `report` 是**嵌套** `{report:{…}}`——两者都钉住（审计 P0 的根因就是这层差异常年被忽略）。
+2. **源码**：扫 `index.js` 每一次 `emit`，断言 `world:report` **每处**都扁平展开且补齐 `life/marks/shelter`；`world:notice` 的 payload 必是对象（不可能是裸字符串）。
+3. **文档**：客户端 `socket.on('X')` 的**每一个**事件都必须在 §五 登记（顺带把 `connect` / `disconnect` / `reconnect_failed` 三个 Socket.IO 内建事件写进表里）。
+4. **菜单 ↔ 实现**：《帮助》菜单声明的指令逐个喂给 `world.command()`，凡返回"未识别方向"或被方向解析劫持成 `action:'move'` 的，直接 FAIL。
+
+**B. 这一层立刻挖出 5 条"菜单写了、代码没接"的死指令**（全部已修）
+| 指令 | 病状 | 修法 |
+|---|---|---|
+| `说 xxx` | `chat()` 写好了却**从没被调用**；句子里的方位字还被末尾方向解析吞掉——「说 北边的兽群南徙了」= 人往北走 | `world.js` 在方向解析**之前**接线 `说` |
+| `生命状态` / `状态` | 菜单和新手引导第 2 步都这么写，但只认 `查看状态` ⇒ 玩家照提示敲，收到"未识别方向"，**引导卡死** | `commands/state.js` 补别名 |
+| `收尾` | 菜单写着「刺杀 / 收尾」，外层只认"刺/扎/捅"开头 | `commands/hunt.js` 补 `收尾` / `了断` |
+| `卸下` | 菜单写着「卸下 / 下货」，只认 `下货` | `commands/transport.js` 补 `卸下` |
+| `瞭望东` | 判据是 `/^瞭望\s/`（要空格），菜单里那条**不带空格** | `commands/scout.js` 改 `/^瞭望/` |
+
+**C. 顺带修掉的（审计 B / C / D / E 项）**
+- `world:report` 形状统一：`enterWorld` 那处原先只发 `result.report`（**没带** life/marks/shelter），与另外三处不一致 ⇒ 四处全部同形。
+- `world:task_ended` 是**死推送**（客户端没监听）⇒ 客户端补监听，顺手收起可能卡住的"途中发现"确认面板（托管取消后 `pendingConfirm` 已作废，那个面板没人能点掉）。
+- `chronicle.html`：`expeditionNo` / `memberCount` / `durationSec` / 时间 原先直接插进 `innerHTML` 未转义 ⇒ 全部过 `esc()`。
+- `.chat-from`（终端里说话人）**一直没落样式** ⇒ 补上；快捷栏硬编码的 `'说 '` 字面量（两处各写一遍）⇒ 收成 `FILL_ONLY_CMDS` 常量 + `runQuickCmd()`，`data-cmd` 多敲一个空格也不再失配。
+- `style.css` 清理「房间时代」遗留：`.room-info` / `.actor-list` / `.messages-panel` / `.message-list` / `.chat-input` / `.explore-*` / `.mini-map` 共 ~120 行无引用样式删除（留注释标明勿补回；`围猎 HUD` / `生存简报` 两组样式仍在建，保留）。
+- `_verify_digit_leak.js` 拦下 `admin.js` 两处数字 ⇒ 就地 `// digit-ok:` 署名放行（**运营后台提示，不是荒原叙事**，铁律 1 不适用）。
+
+### v0.7.15 · 2026-09-23 · 「按 E」残留清创 + 可重映射快捷键 / 手柄系统
+
+> 起因：用户贴来一句新成员简报里的建议文案——**「靠近浆果丛按 E 可采集充饥，靠近泉眼按 E 可饮水」**。
+
+**A. 追查与清创**
+- 出处：`server/life.js:1047`，`generateBriefing()` 的**新成员简报**分支（`suggestion` 字段）。
+- 来历：`git log -S` 定位到提交 **`68c22ad`（2026-09-14 ·「离线生存简报（育婴日志）+ 邮箱系统」）**——那时还是**房间架构时代**（同提交改的是 `server/game.js` 的 `createRoom/joinRoom`）。这句是 v1 模板里随手写的建议，**照抄了通用按键生存游戏的交互提示**；房间架构 v0.3.1 已物理删除，这句残留却活到了今天，并且是**每个新族人上线看到的第一句引导**。
+- 危害：本作从头到尾是纯文字指令，**从来没有"按 E"这个交互**——新玩家会真的去按 E。
+- 已改为：`饿了就走到浆果丛边说「采集」，渴了到泉眼边说「饮水」；困了少走动，在洞里歇着，力气自己会回来。`
+- **顺带定下一条原则**：**服务端文案只说指令名，绝不写具体按键**——键位玩家可改，写死即错误引导。键位由客户端渲染到按钮角标上。
+
+**B. 快捷键 / 手柄系统（`client/keys.js`）**
+- 约束（用户定案）：① **一个按键只能关联一个功能**；② **一个功能最多两个键**（主键 / 副键）；③ 三个键区：主键盘 / 小键盘 / 手柄。
+- 键位用 `KeyboardEvent.code`（物理键位）⇒ 主键盘 `E` 与小键盘 `1` 天然不冲突，换键盘布局也不错位。
+- 改键时若该键已被占用，**自动从原主人那一槽收回**并提示；同一动作内主/副键重复会被顶掉。
+- 手柄走 Standard Gamepad Mapping（Xbox 与通用 USB 一致）：`A/B/X/Y`、`LB/RB/LT/RT`、十字键、双摇杆四向；轮询 + 按下沿触发。
+- **只在有实体键盘时露出**：PC 默认开；手机 / 平板靠"输入框之外收到 ≥2 个物理键码"翻成"有键盘"（软键盘不产生这种事件），也可在面板里手动强制开启。
+- **上下文高亮**：脚下有浆果 / 泉眼 / 鱼汛时，对应指令按钮亮起并显示它当前的键——这才是"靠近浆果丛可以采集"的正确形态。
+- 防线：`client/_verify_keys.js`（`node client/_verify_keys.js`，14 条断言）覆盖上面两条硬约束与持久化。
+
+### v0.7.14 · 2026-09-23 · 运营后台 `/admin` + PC / 手机 / 平板三档适配 + 前端契约清创
+
+> 来源：前端全量审计（见仓库根 `前端审计-2026-09-23.md`）+ 网络通行 MUD 运营需求对照。
+
+**A. 前端契约清创（12 项 bug，详见审计报告）**
+- **P0**：顶部「天色 / 位置」永不更新——客户端读 `data.report?.tactical`，而服务端下发的是**扁平** `{tactical, survival, life, marks, shelter}`。已在 §五 把载荷形状写死。
+- **P0**：天色是叙事句（"天光大亮…" / "夜色浓稠…"），没有 `天色：` 前缀 ⇒ 改为关键词判昼夜 + 本地钟点兜底。
+- **P1**：连接灯类名 `online` ≠ CSS `.connected`（从未亮过）；`dimNums(esc(t))` 把 `&#39;` 切成乱码；生命状态漏填 阶段/睡眠/健康；教程进度点按 length 点亮；断线重连用尽后卡死（补「重连」按钮）；**手机端地图不能缩放拖动**（补单指平移 + 双指捏合）。
+- 删掉 `drawMap()` / `drawMapWithCamera()` 两份重复绘制（176 行），只留相机版；地图关闭时不再全量重画 2400×1488。
+
+**B. PC / 手机 / 平板三档适配**
+- `client/device.js`：粗指针 + 视口宽 + UA 交叉判档（iPadOS 13+ 的 UA 是 Macintosh，单看 UA 会误判）。
+- 桌面：双栏 + 常驻侧栏（同行族人 / 常用指令 / 快捷键），不要 tab bar；平板：触摸优先、指令不折叠；手机：单栏 + tab + 抽屉，输入框 16px（防 iOS 聚焦缩放）。
+- 只有档位真变才重排（防抖 180ms），软键盘弹出不会抖动页面。
+
+**C. 运营后台 `/admin`（`server/admin.js` + `client/admin.html` + `client/admin.js`）**
+- 八视图：概览 / 族人 / 生态兽群 / 过冬家底 / 文明技艺 / 编年史 / 运营操作 / 审计。
+- 写操作：`broadcast` / `policy` / `stage` / `autoAdvance` / `kick`，`MUD_ADMIN_TOKEN` 保护（未配置则只放行回环），全部落 `.data/admin-audit.log`。
+- ⛔ 刻意不做授予技能 / 发放物资（AGENTS.md §3.8 红线）。
+
+**D. 顺手修**：`chronicle.html` 读 `data.chronicles`，而 `/api/chronicle` 返回 `entries` ⇒ 史册页永远空白。
 
 ### v0.7.13 · 2026-09-22 · construction/trap_repair `linesFor` 接 scoutGate 分流
 

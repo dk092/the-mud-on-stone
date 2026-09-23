@@ -1747,6 +1747,14 @@ function command(playerId, text) {
   if (raw === '记录') return recordNearby(playerId);
   if (raw === '停止' || raw === '取消') return cancelTask(playerId);
 
+  // ===== 说话：必须**早于**末尾的方向解析 =====
+  // ⚠️ 历史坑（v0.7.16 修）：`chat()` 写好了却从没接线，而《帮助》里一直写着「说 xxx —— 对所有在线族人说话」。
+  //    更要命的是 command() 末尾的方向解析很宽——"北""东"这类字一出现就当移动，
+  //    于是「说 北边的兽群南徙了」被当成"向北走"，玩家说完话人不见了。
+  //    ⇒ 任何**带自由文本**的指令都必须在这里提前 return，别掉到方向解析里去。
+  if (raw === '说') return chat(playerId, '');
+  if (/^说\s+/.test(raw)) return chat(playerId, raw.replace(/^说\s+/, ''));
+
   // ===== 侦查指令组：commands/scout.js 已接管
   // ===== 陷阱修复（复用工序指令名 修整坑壁/夯实土层/覆土伪装/试机关）：
   // 只有身边有自己的破损猎象陷坑时才接管；否则返回 null 放行（落石施工同名指令不受影响）
@@ -6679,6 +6687,9 @@ module.exports = {
   bagMeatKg, meatSpace,
   ambientHere, spoilOpts,
   appendLog, readLogFile,
+  // 帮助菜单（下发给客户端的同一份，导出供 _verify_contract 做"声明的指令是否真接线"防线）
+  get HELP_MENU() { return HELP_MENU; },
+  get HELP_TEXT() { return HELP_TEXT; },
   describeFoodState, addFoodToBag,
   saveResources, savePlayer,
   SEED_PLAYER_ID: SEED_PLAYER.id

@@ -1,0 +1,352 @@
+// admin.js — 运营后台前端
+// 数据全部来自 /api/admin/*（server/admin.js），写操作需 x-admin-token。
+// 后台是**运营视图**：铁律 1「无数值化」只约束面向玩家的呈现，
+// 所以这里同时给"玩家看到的档位词"和"运营判断用的数值"，两者并排便于对照。
+
+'use strict';
+
+const $ = (id) => document.getElementById(id);
+const TOKEN_KEY = 'mud_admin_token';
+let token = localStorage.getItem(TOKEN_KEY) || '';
+let view = 'overview';
+let timer = null;
+let DATA = {};
+
+function esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  }[c]));
+}
+
+function fmtTime(ts) {
+  if (!ts) return '—';
+  try { return new Date(ts).toLocaleString('zh-CN', { hour12: false }); } catch (e) { return String(ts); }
+}
+function fmtDur(ms) {
+  const s = Math.floor((ms || 0) / 1000);
+  const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
+  return (d ? d + ' 天 ' : '') + (h ? h + ' 小时 ' : '') + m + ' 分';
+}
+
+async function api(path, opts) {
+  const res = await fetch('/api/admin/' + path, Object.assign({
+    headers: token ? { 'x-admin-token': token } : {}
+  }, opts || {}));
+  if (res.status === 403) {
+    toast('没有权限：' + (token ? '令牌无效' : '未配置 MUD_ADMIN_TOKEN，后台只允许本机访问'), true);
+    throw new Error('403');
+  }
+  return res.json();
+}
+
+async function doOp(op, args) {
+  const res = await fetch('/api/admin/op', {
+    method: 'POST',
+    headers: Object.assign({ 'Content-Type': 'application/json' }, token ? { 'x-admin-token': token } : {}),
+    body: JSON.stringify(Object.assign({ op }, args || {}))
+  });
+  const j = await res.json();
+  if (j && j.ok) { toast('已执行：' + (j.note || op)); refresh(); }
+  else toast('失败：' + ((j && j.error) || '未知'), true);
+}
+
+function toast(msg, bad) {
+  const t = $('admin-toast');
+  t.textContent = msg;
+  t.className = 'admin-toast' + (bad ? ' bad' : '');
+  t.hidden = false;
+  clearTimeout(t._t);
+  t._t = setTimeout(() => { t.hidden = true; }, 4000);
+}
+
+// ============ 各视图渲染 ============
+const VIEWS = {};
+
+VIEWS.overview = (d) => {
+  const s = d.server || {}, w = d.world || {}, e = d.ecology || {}, c = d.civilization || {}, win = d.winter || {};
+  return `
+    <div class="card-grid">
+      <div class="card">
+        <h3>服务器</h3>
+        <div class="kv"><span>运行</span><b>${esc(fmtDur(s.uptimeMs))}</b></div>
+        <div class="kv"><span>堆内存</span><b>${esc(s.nodeHeapMB)} MB</b></div>
+        <div class="kv"><span>常驻</span><b>${esc(s.rssMB)} MB</b></div>
+        <div class="kv"><span>托管策略</span><b class="tag">${esc(s.policy)}</b></div>
+        <div class="kv"><span>自动翻档</span><b class="tag">${s.autoAdvance ? '开' : '关（等运营）'}</b></div>
+      </div>
+      <div class="card">
+        <h3>世界</h3>
+        <div class="kv"><span>族人</span><b>${esc(w.players)}</b></div>
+        <div class="kv"><span>在线 / 托管</span><b>${esc(w.online)} / ${esc(w.offline)}</b></div>
+        <div class="kv"><span>兽群</span><b>${esc(w.herds)}</b></div>
+        <div class="kv"><span>岩洞</span><b>${esc(w.shelters)}</b></div>
+        <div class="kv"><span>资源点</span><b>${esc(w.resources)}</b></div>
+      </div>
+      <div class="card">
+        <h3>生态</h3>
+        <div class="kv"><span>象群情绪</span><b class="tag">${esc(e.moodName || e.mood || '—')}</b></div>
+        <div class="kv"><span>狩猎压力</span><b>${esc(e.huntingPressure)}</b></div>
+        <div class="kv"><span>草地存留</span><b>${e.grassRatio == null ? '—' : Math.round(e.grassRatio * 100) + '%'}</b></div>
+      </div>
+      <div class="card">
+        <h3>文明</h3>
+        <div class="kv"><span>阶段</span><b class="tag">${esc(c.stage)}</b></div>
+        <div class="kv"><span>自</span><b>${esc(fmtTime(c.since))}</b></div>
+        <div class="kv"><span>待翻档</span><b>${c.pending ? esc(JSON.stringify(c.pending)) : '无'}</b></div>
+      </div>
+      <div class="card">
+        <h3>过冬家底</h3>
+        <div class="kv"><span>仓储（份）</span><b>${esc(win.larderPortions)}</b></div>
+        <div class="kv"><span>燃着的火</span><b>${esc(win.litFires)}</b></div>
+        <div class="kv"><span>未分割尸体</span><b>${esc(win.carcasses)}</b></div>
+        <div class="kv"><span>冻窖</span><b>${esc(win.cacheStores)}</b></div>
+        <div class="kv"><span>陷阱</span><b>${esc(win.traps)}</b></div>
+      </div>
+    </div>
+    <p class="hint">数值口径：1 份肉 ≈ 0.375 kg；庇护区 6 份/人·天。冬天 6 份 × 人数 × 180 天 ≈ 需要 0.75 头成年猛犸（≈7200 份）。</p>`;
+};
+
+VIEWS.players = (d) => {
+  const rows = (d.players || []).map(p => `
+    <tr class="${p.dead ? 'dead' : ''}">
+      <td>${esc(p.name)}<div class="sub">${esc(p.roleCn)}</div></td>
+      <td>${p.online ? '<b class="tag green">在线</b>' : '<b class="tag">托管</b>'}${p.caretakerMode ? '<div class="sub">' + esc(p.caretakerMode) + '</div>' : ''}</td>
+      <td>${esc(p.x)}, ${esc(p.y)}<div class="sub">${p.inShelter ? '洞内' : '露天'}</div></td>
+      <td>${esc(p.words.overall || '—')}<div class="sub">${esc(p.words.stage || '')} · ${esc(p.ageYears)} 岁</div></td>
+      <td class="num">${esc(p.raw.hunger)} / ${esc(p.raw.thirst)}</td>
+      <td class="num">${esc(p.raw.fatigue)} / ${esc(p.raw.health)}</td>
+      <td>${esc(p.busy)}<div class="sub">会 ${esc(p.known)} · 熟 ${esc(p.skilled)}</div></td>
+      <td>${p.dead ? '<span class="tag red">已长眠</span>' : (p.wounded ? '<span class="tag red">濒死窗口</span>' : (p.illness ? '<span class="tag">染病</span>' : '—'))}</td>
+      <td>${p.online ? `<button class="admin-btn tiny" data-kick="${esc(p.id)}">交回托管</button>` : '—'}</td>
+    </tr>`).join('');
+  return `<div class="card wide">
+    <h3>族人（${(d.players || []).length}）</h3>
+    <div class="table-scroll"><table>
+      <thead><tr><th>名字</th><th>状态</th><th>位置</th><th>体感（玩家所见）</th><th>饱/渴</th><th>累/健康</th><th>手上活计</th><th>异常</th><th>操作</th></tr></thead>
+      <tbody>${rows || '<tr><td colspan="9" class="empty">荒原上还没有人。</td></tr>'}</tbody>
+    </table></div>
+    <p class="hint">饱/渴、累/健康是 0-100 的**运营数值**，玩家只能看到左边的档位词（铁律 1）。</p>
+  </div>`;
+};
+
+VIEWS.ecology = (d) => {
+  const s = d.snapshot || {}, pr = d.pressure || {}, at = d.attribution;
+  const herds = (d.herds || []).map(h => `
+    <tr class="${h.gone ? 'dead' : ''}">
+      <td>${esc(h.name || h.id)}</td><td>${esc(h.kind || '—')}</td>
+      <td class="num">${esc(h.count)}</td><td>${esc(h.x)}, ${esc(h.y)}</td>
+      <td>${h.gone ? '<span class="tag red">已灭绝</span>' : (h.irrecoverable ? '<span class="tag red">不可恢复</span>' : '在野')}</td>
+    </tr>`).join('');
+  return `<div class="card-grid">
+      <div class="card"><h3>情绪与压力</h3>
+        <div class="kv"><span>情绪</span><b class="tag">${esc(s.moodName || s.mood || '—')}</b></div>
+        <div class="kv"><span>狩猎压力</span><b>${esc(s.huntingPressure)}</b></div>
+        <div class="kv"><span>累计·人为</span><b>${esc(pr.human)}</b></div>
+        <div class="kv"><span>累计·气候</span><b>${esc(pr.climate)}</b></div>
+      </div>
+      <div class="card"><h3>灭绝归因</h3>
+        ${at ? `<div class="kv"><span>人为</span><b>${esc(at.human)}%</b></div>
+        <div class="kv"><span>气候</span><b>${esc(at.climate)}%</b></div>
+        <p class="hint">这是**编年史素材**：玩家永远看不到百分比，只会读到一段叙事。</p>`
+        : '<p class="empty">兽群尚在，谈不上归因。</p>'}
+      </div>
+    </div>
+    <div class="card wide"><h3>兽群</h3>
+      <div class="table-scroll"><table>
+        <thead><tr><th>群</th><th>物种</th><th>头数</th><th>位置</th><th>状态</th></tr></thead>
+        <tbody>${herds || '<tr><td colspan="5" class="empty">没有兽群。</td></tr>'}</tbody>
+      </table></div>
+    </div>
+    <div class="card wide"><h3>线下运营素材（exportForOffline）</h3>
+      <pre class="code">${esc(JSON.stringify(d.offlinePack, null, 2))}</pre>
+    </div>`;
+};
+
+VIEWS.stock = (d) => {
+  const stores = (d.stores || []).map(s => `<tr>
+    <td>${esc(s.name || s.id)}</td><td>${esc(s.kind || '—')}</td>
+    <td>${esc(s.x)}, ${esc(s.y)}</td>
+    <td class="num">${esc(s.used)} / ${esc(s.cap)}</td>
+    <td><pre class="code inline">${esc(JSON.stringify(s.summary))}</pre></td></tr>`).join('');
+  const fires = (d.fires || []).map(f => `<tr><td>${esc(f.id)}</td><td>${esc(f.x)}, ${esc(f.y)}</td><td>${f.lit ? '燃着' : '灭了'}</td><td class="num">${esc(f.secLeft)}s</td></tr>`).join('');
+  const bodies = (d.carcasses || []).map(c => `<tr><td>${esc(c.id)}</td><td>${esc(c.kind || '—')}</td><td>${esc(c.x)}, ${esc(c.y)}</td><td class="num">${esc(c.portions)}</td><td>${c.frozen ? '<span class="tag red">冻透作废</span>' : esc(c.state || '—')}</td></tr>`).join('');
+  const pits = (d.traps || []).map(t => `<tr><td>${esc(t.id)}</td><td>${esc(t.type || '—')}</td><td>${esc(t.x)}, ${esc(t.y)}</td><td>${esc(t.state || '—')}</td><td>${esc(t.owner || '—')}</td></tr>`).join('');
+  return `
+    <div class="card wide"><h3>粮仓 / 冻窖</h3><div class="table-scroll"><table>
+      <thead><tr><th>名</th><th>类型</th><th>位置</th><th>存量/容量</th><th>明细</th></tr></thead>
+      <tbody>${stores || '<tr><td colspan="5" class="empty">还没有存粮。</td></tr>'}</tbody></table></div></div>
+    <div class="card"><h3>火塘</h3><div class="table-scroll"><table>
+      <thead><tr><th>ID</th><th>位置</th><th>状态</th><th>余烬</th></tr></thead>
+      <tbody>${fires || '<tr><td colspan="4" class="empty">没有火。</td></tr>'}</tbody></table></div>
+      <p class="hint">半径 45px（≈225 m）内尸体不冻透——柴烧多久就能割多久。</p></div>
+    <div class="card"><h3>熏沟 / 熏房</h3><pre class="code">${esc(JSON.stringify(d.smokePoints, null, 2))}</pre></div>
+    <div class="card wide"><h3>尸体</h3><div class="table-scroll"><table>
+      <thead><tr><th>ID</th><th>物种</th><th>位置</th><th>剩余份</th><th>状态</th></tr></thead>
+      <tbody>${bodies || '<tr><td colspan="5" class="empty">没有尸体。</td></tr>'}</tbody></table></div></div>
+    <div class="card wide"><h3>陷阱</h3><div class="table-scroll"><table>
+      <thead><tr><th>ID</th><th>类型</th><th>位置</th><th>状态</th><th>主人</th></tr></thead>
+      <tbody>${pits || '<tr><td colspan="5" class="empty">没有陷阱。</td></tr>'}</tbody></table></div></div>`;
+};
+
+VIEWS.culture = (d) => {
+  const crafts = (d.crafts || []).map(c => `<tr><td>${esc(c.name || c.craft)}</td><td class="num">${esc(c.know)}</td><td class="num">${esc(c.skilled)}</td></tr>`).join('');
+  const hist = (d.history || []).map(h => `<li>${esc(JSON.stringify(h))}</li>`).join('');
+  return `<div class="card-grid">
+      <div class="card"><h3>文明阶段</h3>
+        <div class="kv"><span>当前</span><b class="tag">${esc(d.stage)}</b></div>
+        <div class="kv"><span>自</span><b>${esc(fmtTime(d.stageSince))}</b></div>
+        <div class="kv"><span>自动翻档</span><b class="tag">${d.autoAdvance ? '开' : '关（等运营）'}</b></div>
+        <div class="kv"><span>待翻档</span><b>${d.pending ? esc(JSON.stringify(d.pending)) : '无'}</b></div>
+        <p class="hint">铁律 8 §8.4：判据全是**生态压力**（人多兽少），没有一条是"角色饿了"。</p>
+      </div>
+      <div class="card"><h3>进阶判据</h3><pre class="code">${esc(JSON.stringify(d.thresholds, null, 2))}</pre></div>
+    </div>
+    <div class="card wide"><h3>技能传播（只有面对面传授一条路）</h3>
+      <div class="table-scroll"><table>
+        <thead><tr><th>工序</th><th>会（人）</th><th>熟练（人）</th></tr></thead>
+        <tbody>${crafts || '<tr><td colspan="3" class="empty">还没有人会任何工序。</td></tr>'}</tbody></table></div>
+      <p class="hint">这张表就是部落的真实科技树：知识不跨角色继承、不能隔屏转手，人死了就带走。</p>
+    </div>
+    <div class="card wide"><h3>翻档史</h3><ul class="plain">${hist || '<li class="empty">尚无。</li>'}</ul></div>`;
+};
+
+VIEWS.chronicles = (d) => {
+  const rows = (d.entries || []).map(e => `<tr>
+    <td>${esc(e.expeditionNo)}</td><td>${esc(e.year)}</td>
+    <td class="zh">${esc((e.zh || '').slice(0, 120))}…</td>
+    <td>${esc(e.textSource || '—')}</td>
+    <td>${esc(fmtTime(e.createdAt))}</td></tr>`).join('');
+  return `<div class="card wide"><h3>编年史（${(d.entries || []).length}）</h3>
+    <div class="table-scroll"><table>
+      <thead><tr><th>#</th><th>纪年</th><th>正文</th><th>来源</th><th>时刻</th></tr></thead>
+      <tbody>${rows || '<tr><td colspan="5" class="empty">尚未有成功远征。</td></tr>'}</tbody></table></div>
+    <p><a class="admin-btn" href="/chronicle" target="_blank">打开世界史册 ↗</a></p></div>`;
+};
+
+VIEWS.ops = () => {
+  const d = DATA.overview || {};
+  const cur = (d.server || {}).policy;
+  const stage = (d.civilization || {}).stage;
+  return `<div class="card wide"><h3>全服公告</h3>
+    <p class="hint">以「族中传闻」推给全体在线族人。别写数字、别写概率——玩家侧要的是叙事。</p>
+    <div class="row">
+      <input type="text" id="op-text" maxlength="200" placeholder="例：北边的兽群连夜南徙了，谁去探探路？" />
+      <button class="admin-btn" id="op-send">发布</button>
+    </div></div>
+    <div class="card"><h3>托管策略</h3>
+      <div class="row wrap">
+        ${['protect', 'sustain', 'harsh'].map(p => `<button class="admin-btn ${p === cur ? 'on' : ''}" data-policy="${p}">${p}</button>`).join('')}
+      </div>
+      <p class="hint">protect=绝不致死；<b>sustain</b>=照常消耗、自动取粮仓，粮尽真死；harsh=与在线同权。运行时生效，重启回到 config.js。</p>
+    </div>
+    <div class="card"><h3>时代门禁</h3>
+      <div class="row wrap">
+        ${[1, 2, 3].map(s => `<button class="admin-btn ${s === stage ? 'on' : ''}" data-stage="${s}">阶段 ${s}</button>`).join('')}
+      </div>
+      <div class="row"><label class="admin-toggle"><input type="checkbox" id="op-auto" ${(d.server || {}).autoAdvance ? 'checked' : ''}> 达标即自动翻档</label></div>
+      <p class="hint">这是本作**最重的运营动作**：翻档才会解锁新的念头与工艺（农耕不是被饥饿逼出来的）。</p>
+    </div>
+    <div class="card wide"><h3>高危操作说明</h3>
+      <ul class="plain">
+        <li>「交回托管」只是把在线角色转交 caretaker，<b>不删档</b>。</li>
+        <li>所有写操作都会写进 <code>.data/admin-audit.log</code>（审计页可查）。</li>
+        <li>本后台<b>没有</b>授予技能 / 发放物资这类接口——按设计，能力只能面对面传授（AGENTS.md §3.8 红线）。</li>
+      </ul></div>`;
+};
+
+VIEWS.audit = (d) => {
+  const rows = (d.lines || []).map(l => `<tr><td>${esc(fmtTime(l.ts))}</td><td>${esc(l.action)}</td><td><pre class="code inline">${esc(JSON.stringify(l.detail))}</pre></td></tr>`).join('');
+  return `<div class="card wide"><h3>操作审计（最近 ${(d.lines || []).length} 条）</h3>
+    <div class="table-scroll"><table>
+      <thead><tr><th>时刻</th><th>动作</th><th>详情</th></tr></thead>
+      <tbody>${rows || '<tr><td colspan="3" class="empty">尚无操作记录。</td></tr>'}</tbody></table></div></div>`;
+};
+
+// ============ 调度 ============
+async function refresh() {
+  try {
+    const d = await api(view);
+    DATA[view] = d;
+    $('admin-content').innerHTML = (VIEWS[view] || (() => '<div class="card">未实现的视图</div>'))(d);
+    bindOps();
+    $('admin-conn').textContent = '已连接';
+    $('admin-conn').className = 'admin-chip ok';
+  } catch (e) {
+    $('admin-conn').textContent = '取数失败';
+    $('admin-conn').className = 'admin-chip bad';
+  }
+}
+
+function bindOps() {
+  const send = $('op-send');
+  if (send) send.onclick = () => {
+    const t = $('op-text').value.trim();
+    if (!t) return toast('先写点什么', true);
+    if (!confirm('向全体在线族人发布这条公告？')) return;
+    doOp('broadcast', { text: t });
+  };
+  document.querySelectorAll('[data-policy]').forEach(b => {
+    b.onclick = () => {
+      if (!confirm('切换托管策略为 ' + b.dataset.policy + '？\n（sustain / harsh 下离线角色真的会死）')) return;
+      doOp('policy', { value: b.dataset.policy });
+    };
+  });
+  document.querySelectorAll('[data-stage]').forEach(b => {
+    b.onclick = () => {
+      if (!confirm('把文明阶段翻到 ' + b.dataset.stage + '？这会解锁/关闭一批念头与工艺。')) return;
+      doOp('stage', { value: Number(b.dataset.stage) });
+    };
+  });
+  const auto = $('op-auto');
+  if (auto) auto.onchange = () => doOp('autoAdvance', { value: auto.checked });
+  document.querySelectorAll('[data-kick]').forEach(b => {
+    b.onclick = () => {
+      if (!confirm('把这位族人交回托管（不删档）？')) return;
+      doOp('kick', { playerId: b.dataset.kick });
+    };
+  });
+}
+
+function setView(v) {
+  view = v;
+  document.querySelectorAll('#admin-nav button').forEach(b => b.classList.toggle('active', b.dataset.view === v));
+  refresh();
+}
+
+async function init() {
+  // 设备适配：桌面 = 左侧目录双栏；手机 / 平板 = 顶部横向 tab + 单列
+  if (window.MUDDevice) {
+    const d = window.MUDDevice.apply();
+    $('admin-device').textContent = d.kind === 'phone' ? '手机' : (d.kind === 'tablet' ? '平板' : '桌面');
+    window.MUDDevice.onChange(() => {
+      const n = window.MUDDevice.apply();
+      $('admin-device').textContent = n.kind === 'phone' ? '手机' : (n.kind === 'tablet' ? '平板' : '桌面');
+    });
+  }
+  // 先探测一次：服务端没配 MUD_ADMIN_TOKEN 且来自本机 → 免密直连，不弹窗打扰
+  if (!token) {
+    let passed = false;
+    try { const probe = await api('overview'); passed = !!(probe && probe.ok); } catch (e) { passed = false; }
+    if (!passed) {
+      const t = prompt('管理员令牌（本机自托管且未设 MUD_ADMIN_TOKEN 可直接留空）：');
+      if (t === null) { $('admin-conn').textContent = '未授权'; $('admin-conn').className = 'admin-chip bad'; return; }
+      token = t.trim();
+      if (token) localStorage.setItem(TOKEN_KEY, token);
+    }
+  }
+  $('btn-token').onclick = () => {
+    const t = prompt('管理员令牌（留空 = 清除）', token);
+    if (t === null) return;
+    token = t.trim();
+    if (token) localStorage.setItem(TOKEN_KEY, token); else localStorage.removeItem(TOKEN_KEY);
+    refresh();
+  };
+  document.querySelectorAll('#admin-nav button').forEach(b => { b.onclick = () => setView(b.dataset.view); });
+  $('auto-refresh').onchange = (e) => {
+    if (e.target.checked) { timer = setInterval(refresh, 15000); toast('每 15 秒自动刷新'); }
+    else { clearInterval(timer); timer = null; }
+  };
+  setView('overview');
+}
+
+init();

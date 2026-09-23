@@ -1,15 +1,15 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>The Mud on Stone｜石上泥痕</title>
   <meta name="description" content="史前绝境生存·文字多人在线MUD - 凛冬荒原，无食无衣。一个原始人，向你求助。" />
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-  <!-- 顶部 Slogan 区 -->
-  <header class="slogan-bar">
+  <!-- 顶部 Slogan 区（手机端收缩成一行） -->
+  <header class="slogan-bar" id="slogan-bar">
     <div class="slogan-block">
       <h1 class="title-cn">石上泥痕</h1>
       <h2 class="title-en">The Mud on Stone</h2>
@@ -21,8 +21,15 @@
       <span class="ecology-indicator" id="ecology-indicator" title="全球象群情绪状态">象群：<b id="ecology-mood">平静</b></span>
       <span class="status-led" id="status-led" title="连接状态"></span>
       <span class="status-text" id="status-text">未连接</span>
+      <button class="status-reconnect" id="reconnect-btn" type="button" hidden>重连</button>
     </div>
   </header>
+
+  <!-- 手机端顶部折叠按钮 -->
+  <button class="slogan-toggle" id="slogan-toggle" hidden type="button" aria-label="展开标题">
+    <span class="slogan-toggle-title">石上泥痕</span>
+    <span class="slogan-toggle-arrow">▾</span>
+  </button>
 
   <!-- 顶部角色状态栏 -->
   <div class="player-bar" id="player-bar" hidden>
@@ -99,7 +106,7 @@
           </span>
         </div>
       </div>
-      <div class="terminal" id="terminal"></div>
+      <div class="terminal" id="terminal" role="log" aria-live="polite" aria-label="荒原记事"></div>
       <!-- 途中发现的决断 -->
       <div class="explore-confirm" id="explore-confirm" hidden>
         <p id="confirm-text"></p>
@@ -127,12 +134,69 @@
         <button data-cmd="向南走30分钟 托管 目的探索">南行半时</button>
         <button data-cmd="向西走30分钟 托管 目的找食物">西行半时</button>
         <button data-cmd="向北走30分钟 托管 目的探索">北行半时</button>
-        <button data-cmd="说 ">说…</button>
+        <button data-cmd="说">说…</button>
       </div>
     </section>
+
+    <!-- 侧栏：只在桌面端出现（手机 / 平板交给底部 tab + 抽屉） -->
+    <aside class="side-panel" id="side-panel" hidden>
+      <section class="side-card">
+        <h4 class="side-title">同行族人</h4>
+        <ul class="side-roster" id="side-roster">
+          <li class="side-empty">荒原上只有风声。</li>
+        </ul>
+      </section>
+      <section class="side-card">
+        <h4 class="side-title">常用指令</h4>
+        <div class="side-cmds" id="side-cmds"></div>
+      </section>
+      <section class="side-card">
+        <h4 class="side-title">键盘</h4>
+        <p class="side-keys">
+          <kbd>Enter</kbd> 发送指令 ·
+          <kbd>M</kbd> 打开岩壁刻痕（再按定位到我） ·
+          <kbd>F</kbd> 全图 ·
+          <kbd>Esc</kbd> 关闭
+        </p>
+        <button class="side-cmd" id="side-keys-btn" type="button">键位设置</button>
+      </section>
+    </aside>
   </main>
 
-  <!-- 底部地图按钮 + 同行人计数 -->
+  <!-- 底部 tab bar（手机端显示，桌面隐藏） -->
+  <nav class="tab-bar" id="tab-bar" hidden>
+    <button class="tab-item tab-active" data-tab="terminal" type="button">
+      <span class="tab-icon">📜</span><span class="tab-label">记事</span>
+    </button>
+    <button class="tab-item" data-tab="map" type="button" id="tab-map-btn">
+      <span class="tab-icon">🗺</span><span class="tab-label">岩壁</span>
+    </button>
+    <button class="tab-item" data-tab="more" type="button" id="tab-more-btn">
+      <span class="tab-icon">⋯</span><span class="tab-label">更多</span>
+    </button>
+  </nav>
+
+  <!-- 更多抽屉（手机端底部弹出） -->
+  <div class="drawer-mask" id="drawer-mask" hidden></div>
+  <div class="drawer" id="more-drawer" hidden>
+    <div class="drawer-handle"></div>
+    <h4 class="drawer-title">更多</h4>
+    <div class="drawer-section">
+      <div class="drawer-section-title">常用指令</div>
+      <div class="drawer-buttons" id="drawer-cmds">
+        <!-- quick-commands 的次要按钮动态移入 -->
+      </div>
+    </div>
+    <div class="drawer-section">
+      <div class="drawer-section-title">其它</div>
+      <button class="drawer-btn" data-cmd="帮助" type="button">帮助</button>
+      <button class="drawer-btn" id="drawer-keys-btn" type="button" hidden>键位设置</button>
+      <button class="drawer-btn" id="drawer-log-btn" type="button">下载记录</button>
+      <a class="drawer-btn" href="chronicle.html">世界史册</a>
+    </div>
+  </div>
+
+  <!-- 底部地图按钮 + 同行人计数（桌面端保留） -->
   <div class="bottom-bar">
     <button class="map-btn" id="map-btn" title="岩壁刻痕（M）">
       <span class="map-btn-icon">🗺</span> 岩壁刻痕
@@ -140,7 +204,7 @@
     <span class="roster-count" id="roster-count">同行族人 0</span>
   </div>
   <!-- canvas 藏在隐藏容器中，展开时移入遮罩 -->
-  <div id="canvas-hidden" hidden><canvas id="canvas"></canvas></canvas></div>
+  <div id="canvas-hidden" hidden><canvas id="canvas" aria-label="经验地图画布（只显示你亲手记录过的发现）"></canvas></div>
 
   <!-- 展开的大地图遮罩（Esc / 点击空白关闭） -->
   <div class="map-overlay" id="map-overlay" hidden>
@@ -149,7 +213,8 @@
         <h3>岩壁刻痕 · 你的经验地图</h3>
         <span class="hint">唯有你亲手记录的发现，才会留在这里（Esc 关闭）</span>
       </div>
-      <div id="map-canvas-holder" class="map-canvas-holder"></div>`n      <div class="map-tip">🖱 滚轮缩放 · 拖拽平移 · M 定位到我 · F 全图 · Esc 关闭</div>
+      <div id="map-canvas-holder" class="map-canvas-holder"></div>
+      <div class="map-tip">🖱 滚轮 / 双指缩放 · 拖拽平移 · M 定位到我 · F 全图 · Esc 关闭</div>
       <div class="map-legend">
         <span><i class="dot dot-self"></i>你</span>
         <span><i class="dot dot-confirmed"></i>已确认</span>
@@ -170,6 +235,8 @@
   </div>
 
   <!-- Socket.IO 客户端（由服务端 /socket.io/ 路径提供） -->
+  <script src="device.js"></script>
+  <script src="keys.js"></script>
   <script src="/socket.io/socket.io.js"></script>
   <script src="app.js"></script>
 </body>

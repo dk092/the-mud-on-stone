@@ -3,11 +3,21 @@ const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const dir = __dirname;
+const clientDir = path.join(dir, '..', '..', 'client');
 const node = process.execPath;
-const files = fs.readdirSync(dir).filter(f => f.startsWith('_verify_') && f.endsWith('.js')).sort();
+// 服务端 `server/_verify/_verify_*.js` + **前端** `client/_verify_*.js`（v0.7.16：前端契约零测试是审计点名的坑，
+//   之前只有 `client/_verify_keys.js` 孤零零待在 client/ 下，没人跑它 ⇒ 一并纳进来）
+const files = [
+  ...fs.readdirSync(dir).filter(f => f.startsWith('_verify_') && f.endsWith('.js')).sort()
+    .map(f => ({ dir, f })),
+  ...(fs.existsSync(clientDir)
+    ? fs.readdirSync(clientDir).filter(f => f.startsWith('_verify_') && f.endsWith('.js')).sort()
+      .map(f => ({ dir: clientDir, f }))
+    : [])
+];
 let fail = 0;
-for (const f of files) {
-  const r = spawnSync(node, [path.join(dir, f)], { encoding: 'utf8' });
+for (const { dir: d, f } of files) {
+  const r = spawnSync(node, [path.join(d, f)], { encoding: 'utf8' });
   const ok = r.status === 0 && !/FAIL/.test(r.stdout + r.stderr);
   if (!ok) fail++;
   const line = (r.stdout.split('\n').pop() || '').trim() || (r.stderr.split('\n').pop() || '').trim();
