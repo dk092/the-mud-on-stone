@@ -986,13 +986,7 @@ function renderNotebook(res) {
   const box = els.notebookList;
   box.innerHTML = '';
   const lines = res.lines || [];
-  if (!lines.length) {
-    const p = document.createElement('p');
-    p.className = 'notebook-empty';
-    // 空簿子的说明由服务端给（`res.message`）；只在连说明都没有时才兜底
-    p.textContent = res.message || '薄子上还什么都没有。';
-    box.appendChild(p);
-  } else {
+  if (lines.length) {
     for (const l of lines) {
       const row = document.createElement('div');
       row.className = 'notebook-item';
@@ -1010,6 +1004,14 @@ function renderNotebook(res) {
       row.append(no, tx, del);
       box.appendChild(row);
     }
+  } else if (res.ok) {
+    // ⚠️ **只有"确实看得到、确实是空的"才说空**。
+    //    被门禁拒答时（角色还在线）若也走这里，玩家会读到"薄子上还什么都没有"——
+    //    那等于告诉他"你的笔记没了"，而真相只是"现在不给看"。锁与空必须分开说。
+    const p = document.createElement('p');
+    p.className = 'notebook-empty';
+    p.textContent = res.message || '薄子上还什么都没有。';
+    box.appendChild(p);
   }
   els.notebookLegend.textContent = res.legend || '';
   if (res.ok) {

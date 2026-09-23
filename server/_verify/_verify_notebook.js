@@ -182,7 +182,10 @@ r2 = notebook.handle('记事簿', { token: tNo, gateOpen: false });
 ok(r2.ok === false && r2.error === notebook.T.online && r2.lines.length === 0,
   '有 token 但角色在线 ⇒ 拒绝且**不回任何条目**：' + r2.error);
 r2 = notebook.handle('记 偷跑一笔', { token: tNo, gateOpen: false });
-ok(r2.ok === false && notebook.list(tNo).length === 0, '关门时**写不进去**（用 list 反查落盘结果）');
+ok(r2.ok === false && r2.error === notebook.T.onlineWrite,
+  '★**写**被拦时给的是"写了会混进他脑子里"（不是读的那句）：' + r2.error);
+ok(notebook.T.onlineWrite !== notebook.T.online, '读 / 写两句文案确实不同');
+ok(notebook.list(tNo).length === 0, '关门时**写不进去**（用 list 反查落盘结果）');
 r2 = notebook.handle('擦掉 确定', { token: tNo, gateOpen: false });
 ok(r2.ok === false && r2.needConfirm !== true, '关门时「擦掉」也不放行（连警告都不给，免得玩家以为成了）');
 

@@ -709,7 +709,7 @@ LLM 要求输出严格 JSON `{zh, en}`；调用失败自动降级为基于真实
 - **曝光点**（报告 §4.4）：回归简报上附一句"你走之前留下过一段话"——依据是 `hasAny()` 的**布尔值**，简报永远不知道薄子里写了什么。
 - **隔离**：独立文件 `.data/world/notebooks.json`（**刻意不塞进 `identities.json`**——身份层被 `judgeDeath` 读，本层机器永不读，物理隔离最省心）；只在 `index.js`（装配处）require。
 - 顺带新增 `identities.peekIdentity(token)`：**无副作用**只读查表。`claimIdentity` 会给未知 token **建记录并落盘** ⇒ 门禁若用它，"随便发个 token 来问事"就能往身份层灌垃圾。
-- 防线 `server/_verify/_verify_notebook.js`（**48 断言**）：★**扫全仓**（只允许 `index.js` 装配该模块、且只允许调 `hasAny`；`world/life/death/commands` 一律不许出现 `notebook`）· 门禁六情形穷举 · 指令解析含撞名排查 · 完整流程（添/看/去/清 + 二次确认 + 越界 + 超长 + 写满 + 多行压一行）· **指令名不许进 `HELP_MENU`** · 落盘往返。
+- 防线 `server/_verify/_verify_notebook.js`（**67 断言**）：★**扫全仓**（只允许 `index.js` 装配该模块、且只允许调 `hasAny`；`world/life/death/commands` 一律不许出现 `notebook`）· 门禁六情形穷举 · 指令解析含撞名排查 · 完整流程（添/看/去/清 + 二次确认 + 越界 + 超长 + 写满 + 多行压一行）· **指令名不许进 `HELP_MENU`** · 落盘往返 · **`index.js` 接线**（薄子拦截必须**早于** `world.command`；门禁用 `peekIdentity`；装配与关机落盘）。
 
 **B. 托管技能化（`steward`「托付族里」+ 保护阶梯）**
 - 新增技能 `steward`（叙事名「托付族里」），**由新手引导第 9 步授予**（`cmd: []` ⇒ 不拦任何指令；`neuron: null` ⇒ 不劫持引导的双轨触发）。
@@ -717,14 +717,14 @@ LLM 要求输出严格 JSON `{zh, en}`；调用失败自动降级为基于真实
 - ★ **不变量：引导完成 ⇒ 必有 `steward`**。引导不可跳过（v0.7.17）+ 完成即必授 ⇒ 保护网没有缺口；`loadAllPlayers` / `enterWorld` 两处调 `skills.backfillTutorialGrants()` 做**存量补齐**（老档升级）。
 - ★ **顺序是硬要求**：`backfillTutorialGrants()` 必须早于 `settleOfflineLife` / `startCaretakerIfAllowed`（`hostingPolicyFor` 读 `skills`；补发晚一步，本轮离线补算按"没学会"跑完，而**重启补算只跑一次** ⇒ 永久错过）。
 - ⛔ 删除 `caretaker.resumeAll()`：全仓 0 处调用，却是一条**绕过 `steward` 门禁的后门**。恢复托管统一走 `world.loadAllPlayers` ⇒ `startCaretakerIfAllowed`。
-- 防线 `server/_verify/_verify_steward.js`（**40 断言**）：引导交付 · 补齐幂等 / 不误补 / 不抛 · ★**源码顺序**（匹配**调用语法**而非裸 `indexOf`——否则会命中注释）· 阶梯逐档穷举 · 托管启动口 · 存档带 `skills`/`learnedCrafts`。
+- 防线 `server/_verify/_verify_steward.js`（**49 断言**）：引导交付 · 补齐幂等 / 不误补 / 不抛 · ★**源码顺序**（匹配**调用语法**而非裸 `indexOf`——否则会命中注释）· 阶梯逐档穷举 · 托管启动口 · 存档带 `skills`/`learnedCrafts`。
 
 **C. 「死了白死」——四条告知通道只给现场观测**
 - **死因照算照落档**（`life.deathCause` 留在服务端、名录里的 `cause` 留给判定与后台），**只是不给玩家**。玩家想弄清，只能走到现场去认（`观察` / `踏勘` / `观察兽迹`）。
 - 新增 `life.deathSightText({ inShelter, self, name })` —— ⛔ **签名里刻意没有 `cause`**，从接口上堵死"给它一个结论"；`deathText` 保留为**内部** `deathCause → 中文` 映射（只给后台/运维），头注释明写"本函数已不再面向玩家"。
 - 四条通道逐条收口：① 濒死预兆（scout 档**只有看清了才点名**，否则"可你始终没看清对面是谁"）② `life:death` 载荷**去掉 `cause`**，只发本人 socket ③ 回归简报时间线改为现场观测（**不再**"已长眠于荒原——他是饿死的"）④ 碑文 `woundEpitaph` 改为**只回答"往哪边去了"**，⛔ 根本不读 `deathCause`/`woundSource`。
 - **信息在"世界"里，不在"弹窗"里**：`identities.publicDeceased(token)` 白名单（`name` / `role` / `lostAt` / `diedAt`）——⛔ **无死因、无 `deathSite` 内部坐标**；`naturalQuarter()` 给出"太阳升起的那一边 / 正午日头当顶的那一边 / 日头落下的那一边 / 夜里星斗最密的那一边"，**绝不出罗盘词**。
-- 防线 `server/_verify/_verify_death_sight.js`（**37 断言**）：静态扫四条通道的下发面（带 `stripComments()`——本项目源码里到处是"⛔ 刻意不带 cause"这类注释，裸扫描会把注释当真）· 运行时抓 `identity:cleared` 载荷 · `deathSightText` 传 `cause` 被无视 · 碑文不点名凶手 · 濒死预兆双档 · 名录白名单形状 · 方位不出罗盘词。
+- 防线 `server/_verify/_verify_death_sight.js`（**56 断言**）：静态扫四条通道的下发面（带 `stripComments()`——本项目源码里到处是"⛔ 刻意不带 cause"这类注释，裸扫描会把注释当真）· 运行时抓 `identity:cleared` 载荷 · `deathSightText` 传 `cause` 被无视 · 碑文不点名凶手 · 濒死预兆双档 · 名录白名单形状 · 方位不出罗盘词。
 
 **D. 顺带挖出并修掉的一个 P0（`world.savePlayer` 不存 `skills`）**
 - `savePlayer` **完全不落盘 `skills` / `learnedCrafts`**，而 `skills.requireSkill` 只拦"引导已完成且未授予" ⇒ **一次发版重启后，所有做完引导的玩家永久失去观察 / 踏勘 / 观察兽迹 / 瞭望 / 探查水源**，且引导已完成 ⇒ **再也学不回来**。

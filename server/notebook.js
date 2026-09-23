@@ -245,7 +245,10 @@ function execute(parsed, token, gateOpen) {
   //    会收到"他还醒着"——那是一句错话，玩家会以为自己的角色在线。
   if (!token) return { handled: true, ok: false, action, error: T.noToken, lines: [] };
   if (!gateOpen) {
-    return { handled: true, ok: false, action, error: T.online, lines: [] };
+    // 读与写分开说：读被拦是"这会儿别翻"，写被拦是"写了会混进他脑子里"——
+    // 后者的理由（污染角色认知）跟玩家**能不能改**无关，所以必须单独讲清楚。
+    const writing = (action === 'add' || action === 'remove' || action === 'clear');
+    return { handled: true, ok: false, action, error: writing ? T.onlineWrite : T.online, lines: [] };
   }
 
   if (action === 'list') {
