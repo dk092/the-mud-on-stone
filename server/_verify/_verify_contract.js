@@ -153,6 +153,15 @@ ok('world:scout 带 title 与 lines',
   badEmits('world:scout', e => /title/.test(e.payload) && /lines/.test(e.payload)).length === 0);
 ok('world:task_started 带 task',
   badEmits('world:task_started', e => /task:/.test(e.payload)).length === 0);
+// world:arrived 必须转发 world.js 已算好的 `distanceWord`（相对里程词）。
+//   ⚠️ v0.7.17 重构时这里只转发了 distanceMeters，把 distanceWord 吞了 ⇒ 玩家永远只看得到
+//      兜底句「这一段路终于到了头」；当时 61 项 verify 全绿也没抓到（没有防线钉这个字段）。
+ok('world:arrived 转发 distanceWord',
+  emitsOf('world:arrived').length > 0
+  && badEmits('world:arrived', e => /distanceWord/.test(e.payload)).length === 0,
+  emitsOf('world:arrived').map(e => 'L' + e.line + ':' + e.payload.slice(0, 60)).join(' | '));
+ok('world:arrived 不再携带 distanceMeters（该数字已无消费方，铁律 1）',
+  badEmits('world:arrived', e => !/distanceMeters/.test(e.payload)).length === 0);
 ok('world:event 带 discovery',
   badEmits('world:event', e => /discovery/.test(e.payload)).length === 0);
 ok('world:chat 广播的是 result.chat',
