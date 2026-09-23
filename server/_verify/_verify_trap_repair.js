@@ -64,7 +64,7 @@ console.log('== 2. 触发即破损（模拟 checkHerdPitCollisions 的落坑转�
 console.log('== 3. scout 视角：原始观测（塌方先兆/桩况）==');
 {
   const c = world.command(sp.id, '检查陷阱');
-  // scout 不是 owner：只见"敞开的深坑"物理事实，不见修复指引（知识私有）
+  // scout 不是 owner：只见"敞开的深坑"物理事实，不见修复指引（用途私有，但修复命令已无归属——见 §4 直呼指令）
   assert(c.ok === true, '非 owner 检查陷阱受理');
   assert(/敞开的深坑/.test(c.title || ''), '非 owner 只见物理事实 ' + c.title);
   assert(!/修整坑壁/.test((c.lines || []).join('')), '非 owner 不获修复指引');
@@ -174,7 +174,7 @@ console.log('== 6. S5 离合门（permit.CLUTCH）：repair:trap 离线恒不推
   const armOfflinePit = (owner) => {
     traps.removeTrap('trap_off_1');
     traps.addTrap({ id: 'trap_off_1', type: 'big_pit', name: '猎象陷坑', x: PX, y: PY, ownerId: owner.id, ownerName: owner.name, trapState: 'broken', createdAt: Date.now() });
-    traps.patchTrap('trap_off_1', { repair: { stage: 0, stageStartedAt: Date.now() - (2 * 3600 * 1000 + 1000) } });
+    traps.patchTrap('trap_off_1', { repair: { stage: 0, stageStartedAt: Date.now() - (2 * 3600 * 1000 + 1000), byId: owner.id } });
   };
 
   // —— 6a 离线 ⇒ 零推进 + 该道中止（退回可开工但未动工）——

@@ -2472,7 +2472,11 @@ function hasHerdKnowledge(player) {
 // scout 无象群知识：给更细的原始观测但不下结论；
 // scout 有象群知识：可推断用途（仍不知 owner 是谁）。
 function surveyTrapLines(player, t) {
+  // P1-2（docs/07）：普通玩家不再一律"地面异常黑盒"——能看出是人工工事、看不出用途/归属。
   if (!isVeteranScout(player)) {
+    if (t.type === 'boulder') {
+      return ['坡顶有石体支台的痕迹，像被人备过什么机关——看得出是人工的，却猜不透是给什么兽设的、又是谁的。'];
+    }
     return ['地面异常：这一带浮土是新翻的，脚下微微发空，像是底下被人掏过又草草盖了回去。'];
   }
   const head = '【地面异常观测】此处浮土新翻，脚下似有空腔，土层被动过。';
@@ -2482,6 +2486,14 @@ function surveyTrapLines(player, t) {
         head,
         '坑体轮廓规整，边缘留着人工踩踏痕，覆土方向正对着象道来向——这像是为大型兽类设的陷坑。',
         '> 用途靠你自己判；看不出是谁布的。'
+      ];
+    }
+    // P1-1：boulder 专属分支——高阶+象群知识者能识别滚石，不再误读成小兽落石。
+    if (t.type === 'boulder') {
+      return [
+        head,
+        '坡顶石体重压痕齐整，支台木屑与触发绳拖痕清晰——这是坡顶备的滚石，专等象群到坡下再放。',
+        '> 无归属：这坡是大家的，谁都能拉这根绳。'
       ];
     }
     return [

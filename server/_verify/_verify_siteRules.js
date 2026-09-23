@@ -66,5 +66,17 @@ ok('regionLabel 南境', siteRules.regionLabel(1100, 1300) === '南境');
 // 7) construction 加载正常（siteRules 接入不破坏）
 ok('construction 加载正常', typeof construction.releaseBoulder === 'function');
 
+// 8) P2-1（docs/07 方案A）：releaseBoulder 读共享 traps 实体，任意玩家可拉别人的滚石
+{
+  const traps = require('../traps');
+  const player = world.state.players.get('p_seed_0001');
+  const boulderId = 'verify_boulder_shared';
+  traps.addTrap({ id: boulderId, type: 'boulder', name: '猎象滚石', x: player.x, y: player.y, ownerId: 'other_owner', ownerName: '别人', trapState: 'armed', createdAt: Date.now() });
+  const r = construction.releaseBoulder(player, {});
+  ok('releaseBoulder 可拉别人的滚石（无归属）', r.ok === true && r.released && r.released.id === boulderId, JSON.stringify(r));
+  ok('释放后共享滚石已注销', !traps.allTraps().some(t => t.id === boulderId));
+  ok('releaseBoulder 返回 warnedPath 字段（三级警告通道）', typeof r.warnedPath === 'boolean');
+}
+
 console.log(`\n== result: pass ${pass} / fail ${fail} ==`);
 process.exit(fail ? 1 : 0);

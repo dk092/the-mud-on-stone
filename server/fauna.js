@@ -1635,11 +1635,9 @@ function checkPitCollisions(herd, pits, partyN) {
       impact = 'glancing'; base = 0.3;      // 擦边而过：小概率踩塌
     }
     if (!impact) continue;
-    // 兽道门控加成：坑卡在已确认兽道的转弯处 → 巨兽转弯收不住脚、最易失足；
-    // 仅落在兽道上（非转弯）也有小幅提升。未确认兽道者挖的坑不享受加成。
-    let chance = base;
-    if (pit.onTrailBend) chance = impact === 'direct' ? 0.92 : 0.6;
-    else if (pit.onTrail) chance = impact === 'direct' ? 0.88 : 0.4;
+    // 决策1（docs/07 P1-4）：兽道落坑加成已取消——坑只按物理属性（位置/类型/状态）判定，
+    // 不再读 onTrailBend/onTrail 提升概率。
+    const chance = base;
     // 围猎人数缩放：人手不足时象群不惧，落坑机会被大幅压低（概率只在服务端结算）
     const eff = chance * pf;
     triggered.push({ pit, herd, impact, chance: eff, baseChance: chance, partyFactor: pf });

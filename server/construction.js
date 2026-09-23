@@ -1103,21 +1103,7 @@ function finishBuilding(player, T, lines) {
     trapState: mark.trapState || 'armed',
     createdAt: Date.now()
   });
-  // 兽道门控：挖坑者已确认兽道，且坑位落在记录的转弯处/兽道上 → 提升落坑概率
-  // （没确认兽道的人，就算碰巧挖在转弯处也不享受加成——知识私有、且必须自己看出来的）
-  if (T.type === 'big_pit') {
-    const bt = player.beastTrail;
-    if (bt && bt.confirmed) {
-      const m = fauna.beastTrailMatch(bt.bends, bt.trail, mark.x, mark.y);
-      if (m.onTrailBend) {
-        mark.onTrailBend = true; tp.onTrailBend = true; traps.save();
-        lines.push('你把坑卡在了兽道转弯处——转弯的巨兽收不住脚，最易失足落坑。');
-      } else if (m.onTrail) {
-        mark.onTrail = true; tp.onTrail = true; traps.save();
-        lines.push('坑落在兽道上了——象群每日必经此处。');
-      }
-    }
-  }
+  // 决策1（docs/07 P1-4）：兽道落坑加成已取消——坑只按物理属性判定，不再写 onTrailBend/onTrail。
   player.building = null;
   player.__pendingMark = mark; // tick 事件再带一份给前端；applyConstructionEvent 按 id 去重
 }
@@ -1302,29 +1288,42 @@ function applyConstructionEvent(ev) {
 }
 
 // ---------------------------------------------------------------------------
-// 投放滚石：找到玩家身边最近的已备妥滚石 mark，触发释放
-// 返回 { ok, error, released: { id, x, y, name, direction } }
-// 由 world.js 负责广播世界事件 + 对接生态/兽群
+// 投放滚石：找到坡边最近的已备妥滚石（共享世界实体、无归属），触发释放。
+// P2-1（docs/07 R2 方案A）：不再查建造者私有 mark——任何在场玩家都能拉绳。
+// P2-4（决策2）：三级安全警告——一拉即放、不设锁；只叙事 + 提示在场者 + 示警落石路径上的人。
+// 返回 { ok, error, released:{id,x,y,name,direction}, warnedPath }
 // ---------------------------------------------------------------------------
+// 惰性取 world 玩家列表（避免 construction↔world 加载环；运行时 world 已缓存，同 siteRules 模式）
+let _worldRef = null;
+function worldRef() { return _worldRef || (_worldRef = require('./world')); }
+function nearbyPeople(x, y, range) {
+  const w = worldRef();
+  const players = (w.state && w.state.players) || new Map();
+  const out = [];
+  for (const p of players.values()) {
+    if (!p || p.x == null || p.y == null) continue;
+    if (explore.distancePx(x, y, p.x, p.y) <= range) out.push(p);
+  }
+  return out;
+}
 function releaseBoulder(player, ctx) {
-  if (!player.marks || !player.marks.confirmed) {
-    return { ok: false, error: '你没在这儿备过滚石——先「察坡备滚石」选一道坡做一个。' };
-  }
-  // 找最近的滚石标记（30px 内）
-  const boulders = player.marks.confirmed.filter(m => m.name === '猎象滚石');
-  if (!boulders.length) return { ok: false, error: '你还没备过滚石——先找道合适的坡「察坡备滚石」。' };
-  let nearest = null;
-  let minDist = Infinity;
-  for (const m of boulders) {
-    const d = explore.distancePx(player.x, player.y, m.x, m.y);
-    if (d < minDist) { minDist = d; nearest = m; }
-  }
-  if (!nearest || minDist > 30) {
-    return { ok: false, error: `离你最近的滚石在约 ${Math.round(minDist * explore.PX_PER_METER)}m 外——走过去再拉绳。` };
-  }
-  // 释放：移除 mark，返回释放事件
-  player.marks.confirmed = player.marks.confirmed.filter(m => m.id !== nearest.id);
-  traps.removeTrap(nearest.id); // 滚石已离位，共享物理层一并注销
+  // 共享 traps 层为准：附近 30px 内的滚石（无归属，人人可拉）
+  const boulders = traps.nearby(player.x, player.y, 30).filter(t => t.type === 'boulder');
+  if (!boulders.length) return { ok: false, error: '这坡上没见着备好的滚石——先找道合适的坡「察坡备滚石」做一个，再回来拉绳。' };
+  boulders.sort((a, b) => explore.distancePx(player.x, player.y, a.x, a.y) - explore.distancePx(player.x, player.y, b.x, b.y));
+  const nearest = boulders[0];
+
+  // —— P2-4 三级安全警告（不设锁，一拉即放；只叙事 + 提示在场者）——
+  const bystanders = nearbyPeople(player.x, player.y, 60).filter(q => q.id !== player.id);
+  // 落石路径上的人：大致在滚石下方/东侧（滚落方向 南向 / 南偏东 / 东向）
+  const onPath = bystanders.filter(q => q.y > nearest.y + 4 || q.x > nearest.x + 4);
+  const warnLines = [];
+  if (bystanders.length) warnLines.push('坡边有人影晃动——不知是善意还是恶意，你且先看清了再拉。');
+  else warnLines.push('四下一时无人，这一拉，是坡对坡的清净事。');
+  if (onPath.length) warnLines.push('有人正站在滚落方向的下方——你扬声大喊「躲开——！」。');
+
+  // 释放：滚石离位，共享物理层注销（不再属于任何人的私有 mark）
+  traps.removeTrap(nearest.id);
   const direction = nearest.y < 248 ? '南向' : (nearest.y < 330 ? '南偏东' : '东向');
   const released = {
     id: nearest.id,
@@ -1336,13 +1335,17 @@ function releaseBoulder(player, ctx) {
   return {
     ok: true,
     released,
-    member: '你攥住触发绳，深吸一口气——猛地一拉！木楔子「咔」地一声脱了槽，支台塌了，那块大石头轰隆隆地顺着坡滚下去，越滚越快，地面都跟着发颤。',
+    warnedPath: !!onPath.length,
+    member: [
+      '你攥住触发绳，深吸一口气——猛地一拉！木楔子「咔」地一声脱了槽，支台塌了，那块大石头轰隆隆地顺着坡滚下去，越滚越快，地面都跟着发颤。',
+      ...warnLines
+    ].join('\n'),
     scout: [
       '【滚石释放】',
       '触发：抽楔成功，支台倾塌，巨石失稳',
       `滚落方向：${direction}，初速近乎为零，加速度沿坡向`,
       '动能：随坡长持续累积，撞击声与震动可达数十丈外',
-      '> 滚石已离位，冲向坡下。'
+      `> 滚石已离位，冲向坡下。${onPath.length ? '（坡下有人，你已大喊示警；一拉即放不设锁——若真砸着人，是场祸。）' : ''}`
     ]
   };
 }

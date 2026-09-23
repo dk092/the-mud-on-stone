@@ -213,8 +213,9 @@ function releaseBoulderCmd(playerId) {
   try { pitEvents = checkHerdPitCollisions(); } catch (e) {}
   // 保存玩家（marks 已被 construction 改掉）
   savePlayer(player);
-  // 构造世界公告：全体族人都能听到那声轰鸣
-  const noticeText = `【荒原轰鸣】远处传来轰隆隆的巨响，像天雷滚过地面——有人在坡上放了滚石，大地震得脚底下发麻。`;
+  // P2-2/P2-4：释放事件广播给全体族人（不再仅建造者可见）；滚石路径下方若有人，
+  //   二级示警「躲开」也随公告传开——落石路径上的人能听到这声提醒。
+  const noticeText = `【荒原轰鸣】远处传来轰隆隆的巨响，像天雷滚过地面——有人在坡上放了滚石，大地震得脚底下发麻。${r.warnedPath ? '坡边隐约有人扬声大喊「躲开——！」。' : ''}`;
   const isScout = player.role === 'scout';
   const lines = [...(isScout ? r.scout : [r.member])];
   // 滚石组的合力加成给一句体感反馈（不暴露任何数值）

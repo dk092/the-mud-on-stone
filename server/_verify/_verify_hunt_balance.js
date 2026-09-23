@@ -38,23 +38,23 @@ const H = CONFIG.config.hunt;
 // 1) 落坑概率：省略人数 = 旧行为（向后兼容，不缩放）
 {
   const herd = { kind: 'mammoth', x: 100, y: 100 };
-  // 兽道转弯处的坑：onTrailBend 门控把直踏概率抬到 0.92（最易失足的地方）
+  // 兽道转弯处的坑（决策1 取消加成）：onTrailBend 标记不再提升——仍 0.85
   const bendPit = { id: 'p1', name: '猎象陷坑', x: 100, y: 100, ownerId: 'o', ownerName: '辰', onTrailBend: true };
-  // 野坑（未确认兽道）：基础 0.85
+  // 野坑：基础 0.85
   const plainPit = { id: 'p2', name: '猎象陷坑', x: 100, y: 100, ownerId: 'o', ownerName: '辰' };
   const legacy = fauna.checkPitCollisions(herd, [bendPit]);
-  ok('省略 partyN → 概率不缩放（转弯直踏 = 0.92 旧值）',
-     legacy.length === 1 && Math.abs(legacy[0].chance - 0.92) < 1e-9,
+  ok('省略 partyN → 概率不缩放（转弯直踏 = 0.85，加成已取消）',
+     legacy.length === 1 && Math.abs(legacy[0].chance - 0.85) < 1e-9,
      JSON.stringify(legacy.map(x => x.chance)));
-  ok('未确认兽道的坑：基础 0.85（无门控加成）',
+  ok('野坑：基础 0.85（与转弯处一致，物理属性决定）',
      Math.abs(fauna.checkPitCollisions(herd, [plainPit])[0].chance - 0.85) < 1e-9);
 
   const one = fauna.checkPitCollisions(herd, [bendPit], 1);
   const full = fauna.checkPitCollisions(herd, [bendPit], H.fullParty);
-  ok('1 人围猎：有效概率被压到 ≈0.92×minFactor',
-     Math.abs(one[0].chance - 0.92 * CONFIG.partyFactor(1)) < 1e-9,
+  ok('1 人围猎：有效概率被压到 ≈0.85×minFactor',
+     Math.abs(one[0].chance - 0.85 * CONFIG.partyFactor(1)) < 1e-9,
      'got ' + one[0].chance.toFixed(4));
-  ok('满编围猎：有效概率回到基础值', Math.abs(full[0].chance - 0.92) < 1e-9, 'got ' + full[0].chance.toFixed(4));
+  ok('满编围猎：有效概率回到基础值', Math.abs(full[0].chance - 0.85) < 1e-9, 'got ' + full[0].chance.toFixed(4));
   ok('人数越多概率越高（1 < 2 < 4 < 8 < 12）',
      (() => { const v = [1, 2, 4, 8, 12].map(n => fauna.checkPitCollisions(herd, [bendPit], n)[0].chance);
               for (let i = 1; i < v.length; i++) if (v[i] <= v[i - 1]) return false; return true; })());
