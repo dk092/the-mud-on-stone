@@ -483,6 +483,8 @@ const CRAFTS = {
     craftMs: 6 * 3600 * 1000,
     failChance: 0.08,
     startFatigue: 8,
+    requireTaught: true,   // 知识私有：得先有人教（仿 辨食；_verify_food_preserve 钉住）
+    eraGate: 2,           // 由文明度门禁解锁（#28 · 用户定案"作为文明度解锁的因子"）
     fromBag: { kind: 'meat', portions: 6 }, // 从皮囊取 6 份鲜肉（脱水约 3:1）
     toBag:   { kind: 'dried_meat', label: '肉干', portions: 2 },
     stages: [
@@ -499,6 +501,34 @@ const CRAFTS = {
     startScout:  [ '【熏肉记录】原料：鲜肉六份。工序：切条→挂熏架→翻晾→干透。' ],
     stageScout:  { '挂架': '【工序】切条挂熏架。肉片薄厚均匀，间距一指。', '翻晾': '【工序】翻晾。每片翻面，保证均匀熏透。' },
     stageMember: { '挂架': '你把肉片切开，一条条挂在烟熏架上。', '翻晾': '你把每片肉翻了个面，保证都熏得匀。' }
+  },
+
+  // ============ 食物保存（#28 · 晾干 / 烤干 由文明度门禁解锁） ============
+  // 晾肉：背阴通风处（岩洞背阴角落）单人慢干，不靠火。与火制「做肉干」(dried_meat) 同源产出，
+  //   但更慢、不需协作、且须岩洞背阴（shadedVentilated）。是"在背阴通风处放置食物"的落点。
+  air_dry: {
+    label: '晾肉',
+    craftMs: 12 * 3600 * 1000,   // 风干比火制慢一倍（无明火加速）
+    failChance: 0.05,
+    startFatigue: 6,
+    fromBag: { kind: 'meat', portions: 6 },   // 同火制：六份鲜肉
+    toBag:   { kind: 'dried_meat', label: '肉干', portions: 2 },
+    shadedVentilated: true,   // 须岩洞背阴通风，不靠火（见 startCraft）
+    requireTaught: true,      // 知识私有：得先有人教
+    eraGate: 2,              // 由文明度门禁解锁
+    stages: [
+      { at: 0.30, name: '挂架' },
+      { at: 0.80, name: '翻晾' }
+    ],
+    edge: {
+      fine:  '肉条挂得匀、风穿过缝隙，干得透',
+      fair:  '肉条大体干了，芯里还润一点',
+      rough: '挂得太密，外层干了里头还潮——得先紧着吃'
+    },
+    startMember: [ '你在岩洞背阴的角落寻了处通风的岩架，把鲜肉一片片挂上去，等风把水汽带走。' ],
+    startScout:  [ '【晾肉记录】原料：鲜肉六份。工序：挂架→翻晾→风干。' ],
+    stageScout:  { '挂架': '【工序】挂架。肉片薄厚均匀，片间留缝。', '翻晾': '【工序】翻晾。每片翻面，受风匀。' },
+    stageMember: { '挂架': '你把肉片挂上岩架，片间留出风道。', '翻晾': '你把每片肉翻了个面，让两面都吹得到风。' }
   },
 
   travois: {
@@ -4792,6 +4822,10 @@ function startCraft(playerId, craftType) {
   if (cfg.requireTaught && !skills.hasCraftKnowledge(player, craftType)) {
     return { ok: false, error: `你得先有人教你怎么做${cfg.label}——族中长者会在新手引导里把这些教给你。` };
   }
+  // 文明门禁（#28）：挂了 eraGate 的工序，"这个年月还没想到"就拦截（认知边界：原始人脑子里还没有"存肉"这回事）
+  if (cfg.eraGate && !CONFIG.eraUnlocked(cfg.eraGate)) {
+    return { ok: false, error: '这个年代还没有人想到把肉存起来——等世道再变一变吧。' };
+  }
   if (player.task && player.task.status === 'moving') {
     return { ok: false, error: '你还在赶路，先停下来再开石。' };
   }
@@ -4819,6 +4853,10 @@ function startCraft(playerId, craftType) {
   // caveOnly：必须在岩洞才能开工（鞣制/缝制不能露天做）
   if (cfg.caveOnly && !inCave(player.x, player.y)) {
     return { ok: false, error: `在露天做${cfg.label}不行——风吹日晒，皮会硬、线会松。先找个岩洞。` };
+  }
+  // shadedVentilated：须岩洞背阴通风（不靠火），否则肉只会招蝇发馊（#28 晾肉）
+  if (cfg.shadedVentilated && !inCave(player.x, player.y)) {
+    return { ok: false, error: '背阴通风处才能挂肉阴干——这里敞着，肉只会招蝇发馊。找个岩洞背阴的角落。' };
   }
   // requiresAxe：需背包先有一把石斧才开工（如石矛削柄）
   if (cfg.requiresAxe) {
@@ -4920,6 +4958,7 @@ function startCraft(playerId, craftType) {
 function craftStoneAxe(playerId)   { return startCraft(playerId, 'stone_axe'); }
 function craftStoneSpear(playerId) { return startCraft(playerId, 'stone_spear'); }
 function craftDriedMeat(playerId)  { return startCraft(playerId, 'dried_meat'); }
+function craftAirDry(playerId)     { return startCraft(playerId, 'air_dry'); }
 
 /** tick 推进打制：跨工序节点（可能崩裂废品），到点完工 */
 function advanceCraft(player, now, events) {
@@ -7442,7 +7481,7 @@ module.exports = {
   tickBallHaul: (players) => haul.haulTick(players), tickAllocate, haul,
   CHARGE_CHOICE,
   // craft group handlers（供 commands/craft.js lazy require 委托）
-  harvest, fishAt, searchBush, twistRope, startCraft, craftStoneAxe, craftStoneSpear, craftDriedMeat,
+  harvest, fishAt, searchBush, twistRope, startCraft, craftStoneAxe, craftStoneSpear, craftDriedMeat, craftAirDry,
   CRAFTS,   // 工序表（学习系统 learn.js 用来解析工序名 / 查"现场备料"）
   dispatchManualCraft, eatFromBag, startCraftFromHosting,
   gatherMaterial, filterWater,

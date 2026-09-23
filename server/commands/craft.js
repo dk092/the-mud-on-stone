@@ -59,6 +59,11 @@ const HANDLERS = [
       raw === '熏肉' || raw === '熏肉干' || raw === '做肉干' || raw === '熏制' ||
       raw === '风干' || raw === '晒肉干' || raw === '风干肉',
     run: (w, pid) => w.craftDriedMeat(pid) },
+  // 晾干（#28）：背阴通风处单人慢干，不靠火 —— 与「做肉干」(火制) 同源产出但更慢、须岩洞背阴
+  { test: (raw) =>
+      raw === '晾肉' || raw === '阴干' || raw === '晾肉干' || raw === '挂肉阴干' ||
+      raw === '背阴处晾肉' || raw === '风干肉条',
+    run: (w, pid) => w.craftAirDry(pid) },
 
   // === 鞣制 / 缝制（hide craft）===
   { test: (raw) =>

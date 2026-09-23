@@ -26,6 +26,7 @@ const carcass = require('../carcass');
 const smoke = require('../smoke');
 const CONFIG = require('../config');
 const explore = require('../explore');
+const civ = require('../civilization');
 
 let pass = 0, fail = 0;
 function ok(name, cond, extra) {
@@ -35,6 +36,8 @@ function ok(name, cond, extra) {
 
 console.log('== _verify_smoke ==');
 world.init();
+// #28：熏沟/熏房/入熏均受文明门禁（stage≥2）；验证前先翻档（与 crafts 一致）
+civ.setStage(2, 'verify');
 
 function mkPlayer(id, x, y, name) {
   const p = {
