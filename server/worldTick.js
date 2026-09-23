@@ -1,0 +1,325 @@
+'use strict';
+// worldTick.js —— 世界主循环 tickDecay（自然死亡落尸 + 尸体/粮仓按真实时间与气温衰败 + 神经中间件）
+//   （自 world.js 第 5538-5815 行整段搬出；world.js 切分 · **第 8 刀**，2026-09-24）
+//
+// 【为什么切得动】tickDecay 在 world.js 内**只有一个引用**：导出表
+//   （真正的调用方是 index.js 的调度器，走 world.tickDecay）⇒ 搬走不牵动 world.js 内部任何逻辑。
+//   它是**单个函数 277 行**——world.js 的胖有一部分是这种长函数，不是函数多。
+//
+// 【它是热路径】每 60 秒由 tickDispatcher 调一次：
+//   · 自然死亡落尸（fauna.drainNaturalDeaths → carcass.spawn）
+//   · 尸体 / 粮仓按真实时间 + 气温衰败（carcass.decay / larder.decay）
+//   · 火塘与熏制推进（smoke.tick，只数物理在场人数——铁律 5：不读队伍关系）
+//   · 神经中间件 neuron.tick（含 L1/L2 换季信号、坏食信号、营地防御信号的喂线）
+//   里面到处 try/catch 是**故意的**：任一支线炸了不能拖垮整个 tick。别为了好看把它们合并掉。
+//
+// 【依赖注入】本模块**不 require world**（会成环）。
+//   life / explore / fauna / defense / ecology / carcass / larder / smoke / neuron / CONFIG /
+//   tutorial / skills 都是叶子模块（均不 require world），直接 require；
+//   其余 7 件由 world.js 注入，全部声明在注入点之前：
+//   state(638) / seasonalShiftAt(1481 fn) / spoilOpts(2747 fn) / foodRotRaw(2763 fn)
+//   countSpoiledFood(2790 fn) / clearSpoiledFood(2808 fn) / storeAt(3798 fn)。
+//
+// 【纪律】AGENTS.md §2.1：一次只切一个域，切完跑全套 _verify 确认 0 FAIL。
+
+const CONFIG = require('./config');
+const life = require('./life');
+const explore = require('./explore');
+const fauna = require('./fauna');
+const defense = require('./defense');
+const ecology = require('./ecology');
+const carcass = require('./carcass');
+const larder = require('./larder');
+const smoke = require('./smoke');
+const neuron = require('./neuron');
+const tutorial = require('./tutorial');
+const skills = require('./skills');
+
+/**
+ * @param {object} deps  { state, seasonalShiftAt, spoilOpts, foodRotRaw,
+ *                         countSpoiledFood, clearSpoiledFood, storeAt }
+ */
+module.exports = function createWorldTick(deps) {
+  const { state, seasonalShiftAt, spoilOpts, foodRotRaw,
+          countSpoiledFood, clearSpoiledFood, storeAt } = deps;
+
+/** 主循环：自然死亡落尸 + 尸体与粮仓按真实时间 + 气温衰败；返回可广播的事件 */
+function tickDecay(now = Date.now()) {
+  const events = [];
+  // 自然死亡（老象寿终）→ 落成尸体，供"拾荒"
+  try {
+    for (const d of fauna.drainNaturalDeaths()) {
+      carcass.spawn({ kind: d.kind, x: d.x, y: d.y, desc: d.desc, herdId: d.herdId });
+    }
+  } catch (e) {}
+  try { for (const e of carcass.decay(now)) events.push(e); } catch (e) {}
+  try { for (const e of larder.decay(now)) events.push(e); } catch (e) {}
+  // 火与熏制：火塘按真实时间烧柴；熏沟/熏房按【物理在场人数】推进。
+  // 只数"人在圈里"——不读队伍关系、不需要组队面板（铁律 5）。
+  try {
+    const countNear = (x, y, r) => {
+      const r2 = r * r, out = [];
+      for (const p of state.players.values()) {
+        if (!p.online || (p.life && p.life.dead)) continue;
+        if ((p.x - x) ** 2 + (p.y - y) ** 2 <= r2) out.push({ id: p.id, name: p.name });
+      }
+      return out;
+    };
+    const nowMs = typeof now === 'number' ? now : Date.now();
+    // —— L1：推进籽与芽（掉落的籽到期发芽 / 无人照料的芽枯死）——
+    if (ecology && typeof ecology.tickSprouts === 'function') ecology.tickSprouts(nowMs);
+    for (const e of smoke.tick(nowMs, { countNear })) {
+      const nt = smoke.noticeFor(e);
+      if (nt) events.push({ ...e, notice: nt });
+    }
+    // —— 神经中间件：推进神经元 + 触发约束外壳（P0 接入：篝火守卫）
+    try {
+      // 构造依赖（约束外壳需要）
+      const deps = {
+        smoke,
+        // 约束外壳需要：玩家集合（state）+ 坏食清理的两个函数（food_rot_guard 的托管自动处理动作）
+        world: { state, storeAt, spoilOpts, countSpoiledFood, clearSpoiledFood },
+        defense,         // 【v0.7 P2 新增】给 camp_defense handler 用
+        hostingPolicy: CONFIG.config.hosting.policy,
+      };
+
+      // G1 仲裁层世界场景信号（v0.7）——给 arbiter.prioritize 用
+      deps.worldSignals = {
+        night: explore.isNight(),
+        herdNear: (fauna.state && fauna.state.herds || []).some(h => h && h.x != null),
+        hasFire: smoke.fires().length > 0,
+        seasonWinter: life.seasonOf(nowMs) === 'winter',
+        larderEmpty: !larder || Object.values(larder.state?.stores || {}).every(s => !s || s.count <= 0),
+      };
+
+      // —— P1 Level A/B: 猛犸灭绝感知信号（给 hunter_pressure 全局 dendrite 用）——
+      // 计算全局猛犸种群密度、不可恢复状态
+      let mammothPopDensity = 1, anyIrrecoverable = false, climateImpact = 0;
+      if (fauna.state && fauna.state.herds) {
+        let totalMammoth = 0, totalCapacity = 0;
+        for (const h of fauna.state.herds) {
+          if (h.status === 'gone') continue;
+          totalMammoth += h.count || 0;
+          // Level B-1 已改 effectiveCapacity 动态化，fallback 到固定 12
+          totalCapacity += (typeof fauna.effectiveCapacity === 'function'
+            ? fauna.effectiveCapacity('mammoth', nowMs)
+            : (h.capacity || 12));
+          if (h.irrecoverable) anyIrrecoverable = true;
+        }
+        mammothPopDensity = totalCapacity > 0 ? totalMammoth / totalCapacity : 1;
+        mammothPopDensity = Math.max(0, Math.min(1, mammothPopDensity));
+      }
+      // 栖息地收缩：grasslandRatio 来自 ecology（Level B-1），fallback 1.0（无收缩）
+      if (ecology && typeof ecology.grasslandRatio === 'function') {
+        climateImpact = 1 - ecology.grasslandRatio(nowMs);
+      }
+      deps.globalSignals = {
+        mammothPopDensity,           // [0,1] 越低越危险
+        anyIrrecoverable,            // bool
+        climateImpact,               // [0,1] 越高收缩越多
+        // Level C: humanImpact 喂给 hunter_pressure neuron 的 HUMAN_IMPACT dendrite。
+        // 【必须走 recentHuntingPressure】pressure.human 是只增不减的**累计量**——
+        //   拿它当"当前狩猎强度"会让这个 dendrite 一旦升高就永不回落，
+        //   与 D1（灭绝速度由当前强度决定）/ D2（停猎可恢复）冲突。
+        //   recentHuntingPressure 按 extinction.lv.halfLifeDays 衰减；饱和值同样读 config。
+        humanImpact: fauna.state && typeof fauna.recentHuntingPressure === 'function'
+          ? Math.min(1, fauna.recentHuntingPressure(nowMs) / (CONFIG.config.extinction.lv.saturation || 120))
+          : 0,
+        // L1/L2 完备化（2026-09-22）：**当前**狩猎强度（衰减量，停猎会回落）
+        populationPressure: fauna.state && typeof fauna.recentHuntingPressure === 'function'
+          ? Math.min(1, fauna.recentHuntingPressure(nowMs) / (CONFIG.config.extinction.lv.saturation || 120))
+          : 0,
+        // 换季突变强度：全图用中部纬度代表（玩家级信号另外按本人坐标算一遍）
+        seasonalShift: seasonalShiftAt(240, nowMs),
+      };
+
+      // getGlobalSignals：喂给全局 hunter_pressure neuron 的 dendrite 原始值
+      deps.getGlobalSignals = () => ({
+        [neuron.DENDRITES.MAMMOTH_DENSITY]: deps.globalSignals.mammothPopDensity,
+        [neuron.DENDRITES.HUMAN_IMPACT]:    deps.globalSignals.humanImpact,
+        [neuron.DENDRITES.CLIMATE_IMPACT]:  deps.globalSignals.climateImpact,
+        [neuron.DENDRITES.IRRECOVERABLE]:   deps.globalSignals.anyIrrecoverable,
+        [neuron.DENDRITES.POPULATION_PRESSURE]: deps.globalSignals.populationPressure,
+        [neuron.DENDRITES.SEASONAL_SHIFT]:     deps.globalSignals.seasonalShift,
+      });
+      // getFireSignals：给每个火塘守卫神经元喂信号
+      const getFireSignals = (fire) => {
+        let hostedNear = null, minD = Infinity;
+        const r2 = 60 * 60;
+        for (const p of state.players.values()) {
+          if (p.online) continue;
+          if (p.life && p.life.dead) continue;
+          const d2 = (p.x - fire.x) ** 2 + (p.y - fire.y) ** 2;
+          if (d2 <= r2 && d2 < minD) { minD = d2; hostedNear = p; }
+        }
+        const perLog = CONFIG.config.smoke.fireSecPerWood || 3600;
+        // 冷痛强度：火塘所在地的**摄氏**环境温度。
+        // ⚠️ 此前 world.js 从未给火塘喂 tempGap ⇒ defaultFireSignals 的 opts.tempGap 落到 0，
+        //   于是 fire_guard 里权重最大的正项（TEMP_GAP 0.5）在生产里一直空转 ——
+        //   "天冷更该添柴"这条规则从来没生效过。
+        const Dd = require('./neuron/dendrites');
+        const fireTempC = life.ambientTempC(nowMs, fire.y);
+        const result = neuron.defaultFireSignals(fire, {
+          perLog,
+          tempGap: Dd.normalize(Dd.DENDRITES.TEMP_GAP, fireTempC),
+        });
+        if (hostedNear) {
+          result[require('./neuron/dendrites').DENDRITES.HOSTED] = 100;
+          result[require('./neuron/dendrites').DENDRITES.FATIGUE] = Math.round(hostedNear.life.fatigue ?? 0);
+        } else {
+          result[require('./neuron/dendrites').DENDRITES.HOSTED] = 0;
+        }
+        return result;
+      };
+      // getPlayerSignals：给每个玩家照料神经元喂信号（查最近泉眼/野果/兽群）
+      const isNightNow = explore.isNight();
+      const getPlayerSignals = (playerId) => {
+        const p = state.players.get(playerId);
+        if (!p) return {};
+        // 【血泪】此处**不要**声明名为 `life` 的局部变量 —— 它会遮蔽模块级的
+        //   `const life = require('./life')`。`ambientTempC` 是 life **模块**的导出函数，
+        //   不是 life 状态对象（p.life）的方法；写成 p.life.ambientTempC(...) 会抛 TypeError，
+        //   并被 world.tickDecay 的 try/catch 吞掉 ⇒ **整个 neuron tick 每轮静默失败**
+        //   （所有 neuron 全灭），而全部 verify 断言照样绿。2026-09-22 踩过，见 [2b] 回归。
+        // 最近 spring / berry / herd 距离（用 state.resources + fauna.state.herds）
+        let springDist = 1000, berryNear = false, herdNear = false;
+        for (const r of state.resources) {
+          if (!r || typeof r.x !== 'number') continue;
+          const dx = r.x - p.x, dy = r.y - p.y, d2 = dx*dx + dy*dy;
+          if (r.subtype === 'spring' || r.subtype === 'river') {
+            const d = Math.sqrt(d2); if (d < springDist) springDist = d;
+          }
+          if (r.subtype === 'berry' && d2 <= 300*300) berryNear = true;
+        }
+        if (fauna.state && fauna.state.herds) {
+          for (const h of fauna.state.herds) {
+            if (!h || typeof h.x !== 'number') continue;
+            const d2 = (h.x - p.x)**2 + (h.y - p.y)**2;
+            if (d2 <= 500*500) { herdNear = true; break; }
+          }
+        }
+        // 衣物保暖度：查 inventory 里 gear（cloak / leggings），取 quality 映射（fine=100/fair=70/rough=30）
+        let clothesWarmth = 0;
+        if (p.inventory && Array.isArray(p.inventory.items)) {
+          for (const item of p.inventory.items) {
+            if (!item || item.type !== 'gear') continue;
+            const qm = item.quality === 'fine' ? 100 : item.quality === 'fair' ? 70 : 30;
+            if (qm > clothesWarmth) clothesWarmth = qm;
+          }
+        }
+        // 近火：用 smoke.nearby 查
+        const warmR = CONFIG.config.smoke.fireWarmRadiusPx || 80;
+        const fireNear = !!smoke.nearby(p.x, p.y, warmR, ['fire', 'house']);
+        // 环境温度：**必须传摄氏度**（normalize(TEMP_ENV) 期望 [−30,40]）。
+        // ⚠️ 曾误传 life.temperature —— 那是 life 体感尺度（0℃ ≈ 48、托管时被 life 设为 55），
+        //   代进 (t+30)/70×100 后，"零下二十度"只算中等、"托管"直接算最热
+        //   ⇒ "冷"永远进不来，player_warmth 的 TEMP_ENV 抑制项长期失真。
+        // 注意 `life` 这里必须解析到**模块**（本函数不得有同名局部变量，见上方血泪注释）。
+        const tempEnv = life.ambientTempC(nowMs, p.y);
+        const sig = neuron.defaultPlayerSignals(p, {
+          springDist, berryNear, herdNear, isNight: isNightNow, world: { state },
+          clothesWarmth, fireNear, tempEnv,
+        });
+        // —— L1/L2 完备化（2026-09-22）：换季突变 + 近旁的芽（seed_curious 的输入）——
+        const D = require('./neuron/dendrites').DENDRITES;
+        sig[D.SEASONAL_SHIFT] = Math.round(seasonalShiftAt(p.y, nowMs) * 100);
+        // 冷痛强度（fire_guard / player_warmth 的正驱动）：同一个摄氏环境温度再喂一份
+        sig[D.TEMP_GAP] = require('./neuron/dendrites').normalize(D.TEMP_GAP, tempEnv);
+        const nearSprouts = (ecology && typeof ecology.sproutsNear === 'function')
+          ? ecology.sproutsNear(p.x, p.y,
+              (CONFIG.config.seed && CONFIG.config.seed.noticeRadiusPx) || 120, nowMs)
+          : [];
+        let nearestDist = Infinity;
+        for (const s of nearSprouts) {
+          const d = Math.hypot(s.x - p.x, s.y - p.y);
+          if (d < nearestDist) nearestDist = d;
+        }
+        // normalize 期望 { nearestDist, count }；没有芽就给 0（seed_curious 永不凭空 firing）
+        sig[D.FIRST_SEED_TRY] = nearSprouts.length
+          ? {
+              nearestDist: Math.round(nearestDist),
+              count: nearSprouts.length,
+              berryNear: !!berryNear,
+              seasonalShift: Math.round(seasonalShiftAt(p.y, nowMs) * 100)
+            }
+          : 0;
+        // —— v0.7.21 坏食管理（food_rot_guard 的输入）——
+        // FOOD_ROT：身边吃食的腐坏紧迫度（对象 → normalize 算 soonest/spoiled）。
+        // FOOD_SAFETY：认不认得出吃食坏了（辨食技能）——作**前提条件**门控，不驱动。
+        //   【铁律 8 第一类】看不出坏没坏的人，脑子里没有"这肉要坏了"这回事 ⇒ 不该起这个念头。
+        sig[D.FOOD_ROT] = require('./neuron/dendrites').normalize(D.FOOD_ROT, foodRotRaw(p, nowMs));
+        sig[D.FOOD_SAFETY] = skills.knowsFoodSafety(p) ? 100 : 0;
+        return sig;
+      };
+      // getCampSignals：给每个完整洞防御神经元喂信号（OBSTACLE_GAP / FIRE_OUT / MEAT_ATTRACT / NIGHT / RECENT_RAID / HOSTED_COUNT）
+      const getCampSignals = (shelterId) => {
+        const sh = defense.getShelters().find(s => s.id === shelterId);
+        if (!sh) return {};
+        const fort = defense.fortFor(shelterId);
+        const totalObstacle = (fort.branches || []).length + (fort.stones || []).length;
+        const cx = sh.x + (sh.width || 16) / 2;
+        const cy = sh.y + (sh.height || 16) / 2;
+        // 洞口火
+        const fire = smoke.litFireNear(cx, cy, 40);
+        // 肉吸引
+        const att = defense.meatAttraction(cx, cy);
+        // 洞内托管族人数量
+        let hostedCount = 0;
+        for (const p of state.players.values()) {
+          if (p.online || (p.life && p.life.dead)) continue;
+          if (p.life && !p.life.inShelter) continue;
+          if (Math.hypot(p.x - cx, p.y - cy) < 120) hostedCount++;
+        }
+        // RECENT_RAID：距上次 raid < RAID_COOLDOWN（20h）
+        const recentRaid = (nowMs - (fort.lastRaidAt || 0)) < 20 * 3600 * 1000;
+        return {
+          [require('./neuron/dendrites').DENDRITES.OBSTACLE_GAP]: 100 - Math.min(totalObstacle * 20, 100),
+          [require('./neuron/dendrites').DENDRITES.FIRE_OUT]: fire ? 0 : 100,
+          [require('./neuron/dendrites').DENDRITES.MEAT_ATTRACT]: (att.stocked || att.carcass) ? 100 : 0,
+          [require('./neuron/dendrites').DENDRITES.NIGHT]: isNightNow ? 100 : 0,
+          [require('./neuron/dendrites').DENDRITES.RECENT_RAID]: recentRaid ? 100 : 0,
+          [require('./neuron/dendrites').DENDRITES.HOSTED_COUNT]: Math.min(hostedCount * 25, 100),
+        };
+      };
+      const notices = neuron.tick(nowMs, deps, getFireSignals, getPlayerSignals, getCampSignals);
+      for (const nt of notices) {
+        // Level D-2: 保留 global 标记——hunter_pressure 全局 neuron firing → 广播给全体在线玩家
+        const ev = {
+          kind: 'neuron_notice',
+          level: nt.level,
+          shelterId: nt.shelterId,
+          fireId: nt.fireId,
+          notice: nt.text,
+          axon: nt.axon,
+          neuronKind: nt.neuronKind,
+          global: !!nt.global,
+          playerId: nt.playerId || null,  // 透传玩家级神经元的 playerId
+        };
+        // v2 教程集成：玩家级 neuron firing → 查该玩家 tutorial 状态
+        if (nt.playerId && !nt.global) {
+          const p = state.players.get(nt.playerId);
+          if (p && p.tutorial && !p.tutorial.finished) {
+            const tutResult = tutorial.onNeuronFiring(p.tutorial, nt.neuronKind);
+            if (tutResult.hintText || tutResult.completedStep) {
+              ev.tutorial = {
+                hintText: tutResult.hintText || null,
+                stepId: tutResult.stepId || null,
+                completedStep: tutResult.completedStep || false,
+                rewardText: tutResult.rewardText || null,
+                tutorialState: {  // 让前端同步 tutorial 完整状态
+                  currentStep: p.tutorial.currentStep,
+                  completedSteps: [...p.tutorial.completedSteps],
+                  finished: p.tutorial.finished,
+                }
+              };
+            }
+          }
+        }
+        events.push(ev);
+      }
+    } catch (e) { console.error('[world] neuron tick 失败：', e.message); }
+  } catch (e) { console.error('[world] smoke tick 失败：', e.message); }
+  return events;
+}
+  return { tickDecay };
+};
