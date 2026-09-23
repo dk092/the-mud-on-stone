@@ -160,5 +160,42 @@ console.log('== _verify_larder ==');
   ok('scout 描述为非空数组', Array.isArray(sc) && sc.length > 0 && typeof sc[0] === 'string');
 }
 
+// 6) 【v0.7.21 · 铁律 8 第一类】"闻得出馊了"是**学来的**：盘点文案受 `knowsFoodSafety` 门禁
+//    用户定案："增加一个判断食物是否可吃的技能"。判据**只落在呈现层**：
+//    坏没坏照实算（`stockSummary` 的 `:spoiled` 后缀照出），**说不说**看角色认不认得出。
+//    ⛔ 别把判据挪去拦结算（"不会辨食就烂不掉"是把认知边界**反着**用）。
+{
+  const now = Date.now();
+  const pile = larder.ensurePile('verify_cave_fs', 331, 341, '验证洞乙');   // 洞内恒温 2℃（非冻窖）
+  larder.deposit(pile.id, 'meat', 5, now - 100 * DAY);   // 久到必然发馊（洞内 2℃，鲜肉约三日即坏）
+  const sum = larder.stockSummary(pile, now);
+  ok('（对照）后端照实判它馊了 —— 与玩家认不认得出无关',
+    Object.keys(sum).some(k => k.endsWith(':spoiled')), JSON.stringify(sum));
+
+  const SK = { food_safety: { learnedAt: 1, taughtBy: '族中长者' } };        // 会辨食
+  const knowing = (role) => ({ role, skills: SK, tutorial: { finished: true } });
+  const unknowing = (role) => ({ role, tutorial: { finished: false } });      // 引导中 ⇒ 还没学到
+  // 两种口径的词不一样（member"闻着不对" / scout"已经馊掉的"）⇒ 判据取并集
+  const SMELL = /馊|闻着不对/;
+
+  const mKnow = larder.describe(pile, knowing('member')).join(' ');
+  const mNo = larder.describe(pile, unknowing('member')).join(' ');
+  ok('认得辨食（member）⇒ 盘点里点出坏味', SMELL.test(mKnow), mKnow);
+  ok('★认不出（member，引导中）⇒ 盘点里**只字不提**坏味（那堆肉跟好肉没两样）',
+    !SMELL.test(mNo), mNo);
+
+  const sKnow = larder.describe(pile, knowing('scout')).join(' ');
+  const sNo = larder.describe(pile, unknowing('scout')).join(' ');
+  ok('认得辨食（scout 观测档）⇒ 同样点出', SMELL.test(sKnow), sKnow);
+  ok('★认不出（scout 观测档）⇒ 同样不提（原始观测里也只有"有兽肉"，没有"坏了"）',
+    !SMELL.test(sNo), sNo);
+
+  // 兼容口径的另一半：**没有** `tutorial` 字段（引导之前的老档 / 验证角色）⇒ 视为认得。
+  //   方向是"不收回既有能力"——升级前他本来就能看见"发馊"，不能一升级就给他蒙上。
+  //   与 `skills.requireSkill`（"无引导状态一律放行"）同一条口径。
+  ok('兼容：无 tutorial 字段（老档 / 验证角色）⇒ 视为认得',
+    SMELL.test(larder.describe(pile, { role: 'member' }).join(' ')));
+}
+
 console.log(`\nRESULT: ${fail === 0 ? 'ALL OK' : 'FAIL'} (pass=${pass} fail=${fail})`);
 if (fail > 0) process.exitCode = 1;

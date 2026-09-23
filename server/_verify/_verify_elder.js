@@ -177,6 +177,10 @@ console.log('== 4. 他教什么：引导授予的那一份（表驱动）==');
   ok(grantKeys.length >= 6, '引导声明了 ' + grantKeys.length + ' 项授予（教学清单的数据源）');
   ok(grantKeys.indexOf('skill:survey') >= 0 && grantKeys.indexOf('craft:water_skin') >= 0,
     '清单里同时有技能与工艺');
+  // 【辨食 · v0.7.21】新增的授予**自动**进长者清单 —— 因为清单是表驱动的（`TUTORIAL_STEPS[].grants`），
+  //   ⛔ 谁在 askElder 里另写一份"可教清单"，这条就会红：两处清单迟早漂开（"菜单写了、代码没接"的病）。
+  ok(grantKeys.indexOf('skill:food_safety') >= 0,
+    '第 7 步的 skill:food_safety 自动进了他的名目表（表驱动，不必手改清单）');
 }
 {
   const p = mk(); standAtElder(p);
@@ -191,6 +195,23 @@ console.log('== 4. 他教什么：引导授予的那一份（表驱动）==');
     && JSON.stringify(p.materials || {}) === before.mat
     && p.craft === before.craft && p.building === before.building,
     '★他不代工：背包 / 材料 / 在手活计**一个都没变**');
+}
+{
+  // 【辨食 · v0.7.21】用户定案："进引导 + **长者补教**"。这一块钉的是**补教那一半**。
+  //   引导第 7 步当然会授（见 `_verify_tutorial_neuron.js` [1c]），可**老档玩家**引导早在旧版本
+  //   就走完了 ⇒ 除非长者这儿能教，他们永远补不到。失效是静默的：他看不见自己那堆肉馊了，
+  //   只会一份份吃下去、一份份闹肚子（`skills.knowsFoodSafety` 恒 false）。
+  // ⚠️ `mk()` 走 `world.enterWorld`，而**引导是 socket 层建的**（`index.js` 的 player:enter）
+  //    ⇒ 这里要自己补上，否则 `p.tutorial` 是 null，落进"老档兼容"分支（视为认得），前提断言失真。
+  const p = mk(); standAtElder(p);
+  p.tutorial = tutorial.initTutorial();
+  ok(skills.knowsFoodSafety(p) === false, '前提：这名角色还不会辨食（引导进行中）');
+  const r = world.command(p.id, '请教 辨食');
+  ok(r.ok === true && !!p.skills.food_safety, '「请教 辨食」→ 长者补教成功', JSON.stringify(r.error || ''));
+  ok(p.skills.food_safety.taughtBy === elder.NAME, '署名是长者（不是"系统"）', p.skills.food_safety.taughtBy);
+  ok(skills.knowsFoodSafety(p) === true, '★补教之后**认得出**吃食坏没坏（"补教"这一半真的接上了）');
+  ok(learn.madeCountOf(p, 'food_safety') === 0,
+    '★辨食没有 madeCount —— 它不是工艺，是"看得出坏没坏"（learn.js 红线未被碰到）');
 }
 {
   const p = mk(); standAtElder(p);

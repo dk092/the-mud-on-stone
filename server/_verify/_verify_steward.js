@@ -67,13 +67,20 @@ const oldSave = { id: 'old1', name: '老档甲', role: 'member', tutorial: tutor
 oldSave.tutorial.finished = true;
 oldSave.tutorial.completedSteps = tutorial.TUTORIAL_STEPS.map(s => s.id);
 const restored = skills.backfillTutorialGrants(oldSave);
-ok(restored.length >= 6, '补齐了 ' + restored.length + ' 项：' + restored.join(', '));
+ok(restored.length >= 7, '补齐了 ' + restored.length + ' 项：' + restored.join(', '));
 ok(skills.hasSkill(oldSave, 'steward'), '★老档补齐后**必有 steward**（否则他离线就是 harsh）');
+// 【辨食 · v0.7.21】同一条不变量的第二个落点：老档也必须有 `food_safety`。
+//   失效同样是静默的 —— 他看不见自己那堆肉馊了，只会一份份吃下去、一份份闹肚子。
+//   （`knowsFoodSafety` 的"消费端"断言在 `_verify_food_spoil.js` §0，此处只管**存量补齐**。）
+ok(skills.hasSkill(oldSave, 'food_safety'),
+  '★老档补齐后**必有 food_safety**（否则他看不见自己那堆肉馊了）',
+  '引导第 7 步的授予被删 ⇒ 老档永远补不到，且没有函数级测试会察觉');
 for (const k of ['observe', 'survey', 'track', 'lookout', 'findwater']) {
   ok(skills.hasSkill(oldSave, k), '老档补齐 ' + k);
 }
 ok(skills.hasCraftKnowledge(oldSave, 'water_skin'), '老档补齐末步工艺 water_skin');
 ok(restored.indexOf('steward') >= 0, '返回值里能看见 steward（便于运维核对）');
+ok(restored.indexOf('food_safety') >= 0, '返回值里能看见 food_safety（便于运维核对）');
 
 // 2.2 幂等：再补一次不该重复写 / 不该报错
 const again = skills.backfillTutorialGrants(oldSave);

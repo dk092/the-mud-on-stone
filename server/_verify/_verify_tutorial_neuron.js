@@ -33,14 +33,21 @@ check('make_fire → player_warmth', tut.TUTORIAL_STEPS[7].neuronTrigger === 'pl
 check('hosting_intro → player_sleep', tut.TUTORIAL_STEPS[8].neuronTrigger === 'player_sleep');
 check('carry_water 无 neuronTrigger', tut.TUTORIAL_STEPS[9].neuronTrigger === null);
 
-console.log('\n[1c] 授予（grants）分布：观察类 5 项技能 + 托管（steward） + 末步工艺；进食/状态/火不授予');
+console.log('\n[1c] 授予（grants）分布：观察类 5 项 + 辨食（food_safety） + 托管（steward） + 末步工艺；状态/火不授予');
 check('step1 observe → skill:observe', tut.grantForStep('observe') && tut.grantForStep('observe').type === 'skill' && tut.grantForStep('observe').key === 'observe');
 check('step2 survey → skill:survey', tut.grantForStep('survey').key === 'survey');
 check('step3 track → skill:track', tut.grantForStep('track').key === 'track');
 check('step4 lookout → skill:lookout', tut.grantForStep('lookout').key === 'lookout');
 check('step5 find_water → skill:findwater', tut.grantForStep('find_water').key === 'findwater');
 check('step6 self_state → 无授予', tut.grantForStep('self_state') === null);
-check('step7 find_food → 无授予（吃东西不用教）', tut.grantForStep('find_food') === null);
+// 【辨食 · v0.7.21】step7 从"无授予"改成授予 `food_safety`（叙事名"辨食"）。
+//   为什么必须由**引导**授予：`skills.knowsFoodSafety` 决定这名角色**认不认得出吃食坏了**。
+//   若它不由引导授予，就会出现"引导已完成、却永远学不到辨食"的死角 ——
+//   老档玩家看不见自己那堆肉馊了，只会一份份吃下去、一份份闹肚子。
+//   注意：**吃的动作**仍然不用教（这一条没变），教的是"认得出坏没坏"。
+check('step7 find_food → skill:food_safety（辨食：认得出坏没坏要教，吃的动作不教）',
+  tut.grantForStep('find_food') && tut.grantForStep('find_food').type === 'skill'
+  && tut.grantForStep('find_food').key === 'food_safety');
 check('step8 make_fire → 无授予', tut.grantForStep('make_fire') === null);
 
 // 【托管技能化 · v0.7.18】step9 从"无授予"改成授予 `steward`（叙事名"托付族里"）。

@@ -3014,14 +3014,17 @@ function viewInventory(playerId) {
   // 石矛（单独列，背后斜插）
   const spears = inv.filter(i => i.type === 'stone_spear');
   for (const w of spears) lines.push(isScout ? spearObs(w) : spearPlain(w));
-  // 食物（肉/野果按份数列示；收储久了会发馊）
+  // 食物（肉/野果按份数列示；收储久了会发馊 —— **但要认得出**，见 knowsFoodSafety）
   const foods = inv.filter(i => i.type === 'food');
   if (foods.length) {
     const nowFood = Date.now();
+    // 【铁律 8 · 一类：真实但不被认知】腐坏照实算；**标不标"发馊"看角色会不会辨食**。
+    //   没学过的人看这堆肉跟好肉没两样 —— 他要到咽下去才晓得（见 eatFromBag 的腐坏分支）。
+    const knows = skills.knowsFoodSafety(player);
     if (isScout) {
       const foodDesc = foods.map(f => {
         const sp = life.isFoodSpoiled(f.kind, f.storedAt, nowFood, spoilOpts(player));
-        return `${f.label}×${f.portions}${sp ? '（发馊）' : ''}`;
+        return `${f.label}×${f.portions}${(sp && knows) ? '（发馊）' : ''}`;
       }).join('，');
       lines.push('食储：' + foodDesc + '。肉一份顶饿耐放，果一份止渴易烂，放久了都要坏。');
     } else {
@@ -3037,7 +3040,9 @@ function viewInventory(playerId) {
       if (berryP) parts.push('野果');
       if (otherP) parts.push('其余吃食');
       const bagFeel = quant.bagWord(meatP + dryP + berryP + otherP);
-      const spoiled = foods.filter(f => life.isFoodSpoiled(f.kind, f.storedAt, nowFood, spoilOpts(player)));
+      const spoiled = knows
+        ? foods.filter(f => life.isFoodSpoiled(f.kind, f.storedAt, nowFood, spoilOpts(player)))
+        : [];
       const spoilNote = spoiled.length
         ? `（其中${spoiled.map(f => `${f.label}×${f.portions}`).join('、')}已经发馊变味，别吃）`
         : '';
@@ -3103,15 +3108,21 @@ function eatFromBag(playerId, want) {
     return { ok: false, error: hint };
   }
   // —— 腐败食物：吃了要生病（扣健康 + 染病），且不补饥 ——
+  // 【v0.7.21 · 铁律 8 第一类】"吃下去才知坏，会致病"（用户定案）。
+  //   认得辨食的人**下口之前**就看出来了；没学过的人**要到这一口之后**才晓得——
+  //   所以文案分两档：不是"系统不说"，是**这个人当时确实不知道**。
   if (life.isFoodSpoiled(item.kind, item.storedAt, now, spoilOpts(player))) {
     item.portions -= 1;
     if (item.portions <= 0) player.inventory.splice(player.inventory.indexOf(item), 1);
     player.life.illness = true;
     player.life.health = Math.max(0, player.life.health - 12);
+    const knewIt = skills.knowsFoodSafety(player);
     life.recordLifeEvent(player.life, 'warning', `族人误食了发馊的${item.label}，腹中绞痛，身子发起热来。`);
     savePlayer(player);
     return { ok: true, action: 'message',
-      message: `你摸出一份${item.label}——一股馊味直冲鼻子，分明是发馊变坏了。你还是咽了下去，转眼肚子绞起来，身上也发起热。（${life.describeHealth(player.life.health)}）`,
+      message: knewIt
+        ? `你摸出一份${item.label}——一股馊味直冲鼻子，分明是发馊变坏了。你还是咽了下去，转眼肚子绞起来，身上也发起热。（${life.describeHealth(player.life.health)}）`
+        : `你摸出一份${item.label}，三两口咽了下去。没过多久，肚子翻搅起来，身上也发起热来——这才尝出那味道不对，是坏了。（${life.describeHealth(player.life.health)}）`,
       ...observe(playerId) };
   }
   const eaten = life.applyFood(player.life, item.kind, { night: explore.isNight() });
@@ -6589,7 +6600,9 @@ function takeFromLarderCmd(playerId, arg) {
   const lines = [];
   lines.push(isScout ? `【取出观测】你从最靠里（最早堆下）的那批里取出${quant.carveWord(r.portions)}${label}。`
                      : `你从${store.name}里取出${quant.carveWord(r.portions)}${label}。`);
-  if (anySpoiled) lines.push('有几份已经发馊变味——这样的别入口，吃了要闹肚子。');
+  // 【v0.7.21 · 铁律 8】"取出时看出发馊"同样要认得出（见 knowsFoodSafety）；看不出的人
+  //   把坏肉一并拎回去，到咽下去才晓得 —— 吃下去照样致病（`eatFromBag` 的腐坏分支）。
+  if (anySpoiled && skills.knowsFoodSafety(player)) lines.push('有几份已经发馊变味——这样的别入口，吃了要闹肚子。');
   return { ok: true, action: 'scout', title: '【取出】', lines, ...observe(playerId) };
 }
 

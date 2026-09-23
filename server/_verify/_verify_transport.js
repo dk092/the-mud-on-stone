@@ -18,6 +18,7 @@ const larder = require('../larder');
 const transport = require('../transport');
 const CONFIG = require('../config');
 const explore = require('../explore');
+const skills = require('../skills');
 
 let pass = 0, fail = 0;
 function ok(name, cond, extra) {
@@ -388,6 +389,12 @@ const H = CONFIG.config.hunt;
      life.isFoodSpoiled('meat', aged, now) === true);
 
   // 端到端：world 的「背包」指令必须走带气温的判定（不再出现"发馊"）
+  // ⚠️ 前提断言（v0.7.21 补）：从这一版起，"发馊"标记**受 `skills.knowsFoodSafety` 门禁**
+  //    （铁律 8 第一类）。若这名角色被判成"不会辨食"，那"没看见发馊"就**不再能证明肉没坏**
+  //    —— 断言会变成空洞的真（永远通过）。所以先把前提钉住：他认得辨食。
+  //    （本文件的 `mkPlayer` 不写 `tutorial` 字段 ⇒ 走"老档兼容"分支 ⇒ 认得。）
+  ok('前提：该角色认得辨食（否则下面那条"没看见发馊"是空洞的真）',
+     skills.knowsFoodSafety(p) === true);
   p.inventory = [{ type: 'food', kind: 'meat', label: '猛犸肉', portions: 10, storedAt: aged }];
   const bag = world.command(p.id, '背包');
   ok('「背包」不再把冻着的肉标成发馊', bag.ok === true && !bag.lines.join('').includes('发馊'),

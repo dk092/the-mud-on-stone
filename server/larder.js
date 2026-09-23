@@ -22,13 +22,14 @@
 //   - 无数值化：不给玩家"容量百分号/腐坏概率"；只说"塞得下/快满了""冻得梆硬"。
 //   - 1:1 真实时间 + 气温：离线补算。
 //   - 双档：scout 给原始观测（窖壁结霜/肉色/气味），member 给结论。
-//   - 不 require world（避免循环依赖），只 require life/_dataRoot。
+//   - 不 require world（避免循环依赖）；依赖只往"下层"走：life / skills / quant / store。
 // ============================================================================
 
 const fs = require('fs');
 const path = require('path');
 const persist = require('./store');
 const life = require('./life');
+const skills = require('./skills');   // `knowsFoodSafety`：认不认得出吃食坏了（呈现层判据，见 describe）
 const quant = require('./quant');   // 存量叙事口径（仓廪只说状态，不报份数）
 const { dataRoot } = require('./_dataRoot');
 
@@ -285,7 +286,11 @@ function describe(store, player) {
   const sum = stockSummary(store, now);
   // 存量**只说状态、不报份数**（审计 A3：身体能给量、仓库不给量）
   const kinds = [...new Set(Object.keys(sum).map(k => k.split(':')[0]))];
-  const anySpoiled = Object.keys(sum).some(k => k.endsWith(':spoiled'));
+  // 【v0.7.21 · 铁律 8 第一类】"闻得出馊了"是**学来的**（`skills.knowsFoodSafety`）。
+  //   没学过的人，看这堆肉跟好肉没两样 —— 他把坏肉取回去、咽下去，才会闹肚子。
+  //   ⚠️ 只影响**这句话说不说**；坏没坏照实算（`stockSummary` 的 `:spoiled` 后缀不受本判据影响）。
+  const anySpoiled = skills.knowsFoodSafety(player)
+    && Object.keys(sum).some(k => k.endsWith(':spoiled'));
   const contents = kinds.length
     ? kinds.map(k => KIND_LABEL[k] || k).join('、')
     : '';
