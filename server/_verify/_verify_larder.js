@@ -39,8 +39,18 @@ console.log('== _verify_larder ==');
     !/registerShelterStore\s*\(/.test(noComments));
   ok('world.js 不再调用 larder.ensureStore / ensureCaveStore（唯一入口是 ensurePile）',
     !/larder\.ensureStore\s*\(/.test(noComments) && !/larder\.ensureCaveStore\s*\(/.test(noComments));
-  ok('懒创建入口只有一个（ensurePileHere）',
-    (noComments.match(/function ensurePileHere\s*\(/g) || []).length === 1);
+  // ⚠️ 2026-09-24：world.js 正在按 AGENTS.md §2.1 切分，ensurePileHere 已搬进 server/worldHide.js。
+  //    这条断言的**语义**没变（"全服只有一处会凭空建仓"），但扫面必须覆盖**所有 worldXxx 分片**，
+  //    否则每切一刀就假红一次——那会训练人去无视红灯（比没断言更糟）。
+  const splitSrc = _vdFs.readdirSync(_vdPath.join(__dirname, '..'))
+    .filter(f => /^world[A-Z].*\.js$/.test(f)).sort()
+    .map(f => _vdFs.readFileSync(_vdPath.join(__dirname, '..', f), 'utf8'));
+  const allNoComments = [noComments, ...splitSrc]
+    .map(s => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^[ \t]*\/\/.*$/gm, '')).join('\n');
+  const nDef = (allNoComments.match(/function ensurePileHere\s*\(/g) || []).length;
+  const nNew = (allNoComments.match(/larder\.ensurePile\s*\(/g) || []).length;
+  ok('懒创建入口只有一个（ensurePileHere 在 world.js + 全部分片里只定义一次）', nDef === 1, 'n=' + nDef);
+  ok('★ 只有它会真的建仓（larder.ensurePile 在 world.js + 全部分片里只调一次）', nNew === 1, 'n=' + nNew);
   ok('迁移函数只"改格"不"新建"（migrateLegacyLarders 里没有 ensure* 调用）',
     (() => {
       const m = noComments.match(/function migrateLegacyLarders[\s\S]*?\n}/);
