@@ -29,6 +29,7 @@ const life = require('./life');
 const explore = require('./explore');
 const deadfallTable = require('./construction_deadfall');
 const traps = require('./traps'); // 全局共享陷阱层（无环：traps 只 require explore）
+const siteRules = require('./siteRules'); // 选址映射层：真实地形高程驱动坡度（无环：惰性 require world）
 const fauna = require('./fauna'); // 兽道信息（无环：fauna 不 require construction/world）
 const smoke = require('./smoke'); // 火塘/熏制点（无环：smoke 只 require config/life/_dataRoot）
 const CONFIG = require('./config'); // 熏制平衡量（容量/半径/人数门槛）
@@ -201,7 +202,7 @@ function deadfallJudge(player, ctx) {
   if (nearCave(player, ctx)) {
     return { ok: false, member: deadfallTable.survey.badMember, scout: deadfallTable.survey.badScout.slice() };
   }
-  const slope = Math.round(4 + detRand(player.x * 0.31 + player.y * 0.47) * 24);
+  const slope = siteRules.slopeAt(player.x, player.y);
   // 落石要一段顺直缓坡：太平（<8°）砸不动，太陡（>26°）易侧翻
   if (slope < 8 || slope > 26) {
     return { ok: false, member: deadfallTable.survey.badMember, scout: deadfallTable.survey.badScout.slice() };
@@ -224,7 +225,7 @@ function boulderJudge(player, ctx) {
       scout: ['【滚石选址】脚下为岩洞基岩，地势低平，无上坡重力势能可用。', '> 不宜。移至有坡度的上位坡面再看。']
     };
   }
-  const slope = Math.round(4 + detRand(player.x * 0.27 + player.y * 0.53) * 28);
+  const slope = siteRules.slopeAt(player.x, player.y);
   // 滚石需要足够坡度（>15°）才能滚得起来，太陡（>30°）石头容易提前翻
   if (slope < 15) {
     return {
@@ -260,6 +261,7 @@ function boulderJudge(player, ctx) {
     scout: [
       '【滚石选址原始观测】',
       `坐标：约 X${Math.round(player.x)} Y${Math.round(player.y)}`,
+      `所在：${siteRules.regionLabel(player.x, player.y)}（北高南低，坡向朝南）`,
       `坡面倾角：约 ${slope} 度，处于稳定与滚动的临界区间`,
       `滚落方向：${dir}，坡长充足，滚石可达坡下兽道`,
       `料源：周边有整块露头岩石，可撬可滚，体量足`,
@@ -927,9 +929,9 @@ function nearCave(player, ctx) {
   }
   return false;
 }
-// big_pit 用：由坐标确定性估一个坡度（0~30°）
+// big_pit 用：读真实地形高程坡度（siteRules.slopeAt，同坐标复测一致）
 function pitSlope(player) {
-  return Math.round(6 + detRand(player.x * 0.23 + player.y * 0.61) * 22);
+  return siteRules.slopeAt(player.x, player.y);
 }
 const RES_NAME = { rock: '平石', wood: '枯木', bush: '藤蔓/灌丛', flint: '燧石' };
 

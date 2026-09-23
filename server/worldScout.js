@@ -19,6 +19,7 @@ const explore = require('./explore');
 const life = require('./life');
 const fauna = require('./fauna');
 const traps = require('./traps');
+const siteRules = require('./siteRules'); // 选址映射层：真实坡度，与 construction 同源（惰性 require world 无环）
 
 /**
  * @param {object} deps  { state, observe, savePlayer, isVeteranScout,
@@ -126,7 +127,7 @@ function scoutSurvey(playerId) {
     if (d < nearSpringM) nearSpringM = Math.round(d);
   }
   const nearWater = nearSpringM < 250;
-  const slope = Math.round(6 + detRand(player.x * 0.23 + player.y * 0.61 + h) * 16);
+  const slope = siteRules.slopeAt(player.x, player.y);
   const valley = nearWater && slope < 16; // 近水且坡缓 = 低洼谷地
 
   // 普通玩家：系统直接给结论
