@@ -29,6 +29,8 @@ const traps = require('./traps');
 const chronicle = require('./chronicle');
 const learn = require('./learn');
 const permit = require('./permit');
+const snapshot = require('./snapshot');
+const cmdAudit = require('./audit'); // 玩家指令审计（别名，避撞本地 audit() 运营操作审计）
 
 const AUDIT_FILE = path.join(dataRoot(), 'admin-audit.log');
 const STARTED_AT = Date.now();
@@ -382,7 +384,35 @@ const OPS = {
   policy: (a) => opPolicy(a.value),
   stage: (a) => opStage(a.value),
   autoAdvance: (a) => opAutoAdvance(a.value),
-  kick: (a) => opKick(a.playerId)
+  kick: (a) => opKick(a.playerId),
+  snapshotCapture: () => {
+    try {
+      const r = snapshot.captureKeyframe();
+      audit('snapshotCapture', r);
+      return { ok: r.ok, keyframe: r.keyframe, dir: r.meta && r.meta.dir };
+    } catch (e) { return { ok: false, error: String(e.message || e) }; }
+  },
+  snapshotVerify: (a) => {
+    const name = a && a.name;
+    if (!name) return { ok: false, error: '缺少 name' };
+    const r = snapshot.verifyHash(name);
+    audit('snapshotVerify', { name, ok: r.ok, expect: r.expect, actual: r.actual });
+    return r;
+  },
+  snapshotRollback: (a) => {
+    const name = a && a.name;
+    if (!name) return { ok: false, error: '缺少 name' };
+    const r = snapshot.rollbackTo(name);
+    audit('snapshotRollback', { name, ok: r.ok, backup: r.rollbackBackup });
+    if (r.ok) r.note = '回滚是文件系统级替换 — 进程内存态未重置，**必须重启进程后生效**';
+    return r;
+  },
+  snapshotPurge: (a) => {
+    const keep = Math.max(1, Math.min(200, Number(a && a.keep) || 12));
+    const purged = snapshot.purgeOldSnapshots(keep);
+    audit('snapshotPurge', { keep, purged });
+    return { ok: true, purged, keep };
+  }
 };
 
 // ============ 挂载 ============
@@ -445,15 +475,39 @@ function mount(app, io, opts) {
       death: config.death,
       civilization: { stage: config.civilization.stage, autoAdvance: config.civilization.autoAdvance, thresholds: config.civilization.thresholds },
       learn: { scoutGateState: config.learn && config.learn.scoutGateState },
-      permit: { enabled: typeof permit.enabled === 'function' ? permit.enabled() : null }
-    })
+      permit: { enabled: typeof permit.enabled === 'function' ? permit.enabled() : null },
+      persistence: {
+        fullFlushIntervalSec: config.persistence && config.persistence.fullFlushIntervalSec,
+        keyframeIntervalSec: config.persistence && config.persistence.keyframeIntervalSec,
+        maxKeyframes: config.persistence && config.persistence.maxKeyframes
+      }
+    }),
+    snapshots: () => {
+      try {
+        const snaps = snapshot.listSnapshots();
+        return { ok: true, snapshots: snaps, stats: snapshot._internalStats ? snapshot._internalStats() : null };
+      } catch (e) { return { ok: false, error: String(e.message || e) }; }
+    },
+    cmdAudit: (q) => {
+      try {
+        const limit = Math.min(500, Math.max(10, Number(q && q.limit) || 100));
+        const opts = { limit };
+        if (q && q.playerId) opts.playerId = String(q.playerId);
+        if (q && q.onlyOk) opts.onlyOk = true;
+        return {
+          ok: true,
+          stats: cmdAudit.stats(),
+          entries: cmdAudit.readRecent(opts)
+        };
+      } catch (e) { return { ok: false, error: String(e.message || e) }; }
+    }
   };
 
   app.get('/api/admin/:view', (req, res) => {
     if (!guard(req, res)) return;
     const fn = VIEWS[req.params.view];
     if (!fn) return res.status(404).json({ ok: false, error: '没有这个视图' });
-    try { res.json(fn()); } catch (e) { res.status(500).json({ ok: false, error: String(e && e.message || e) }); }
+    try { res.json(fn(req.query || {})); } catch (e) { res.status(500).json({ ok: false, error: String(e && e.message || e) }); }
   });
 
   app.post('/api/admin/op', (req, res) => {

@@ -28,6 +28,14 @@ function fmtDur(ms) {
   return (d ? d + ' 天 ' : '') + (h ? h + ' 小时 ' : '') + m + ' 分';
 }
 
+function fmtBytes(bytes) {
+  bytes = Number(bytes) || 0;
+  if (bytes < 1024) return bytes + ' B';
+  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+  if (bytes < 1024 * 1024 * 1024) return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
+  return (bytes / (1024 * 1024 * 1024)).toFixed(2) + ' GB';
+}
+
 async function api(path, opts) {
   const res = await fetch('/api/admin/' + path, Object.assign({
     headers: token ? { 'x-admin-token': token } : {}
@@ -259,10 +267,75 @@ VIEWS.ops = () => {
 
 VIEWS.audit = (d) => {
   const rows = (d.lines || []).map(l => `<tr><td>${esc(fmtTime(l.ts))}</td><td>${esc(l.action)}</td><td><pre class="code inline">${esc(JSON.stringify(l.detail))}</pre></td></tr>`).join('');
-  return `<div class="card wide"><h3>操作审计（最近 ${(d.lines || []).length} 条）</h3>
+  return `<div class="card wide"><h3>运营操作审计（最近 ${(d.lines || []).length} 条）</h3>
     <div class="table-scroll"><table>
       <thead><tr><th>时刻</th><th>动作</th><th>详情</th></tr></thead>
-      <tbody>${rows || '<tr><td colspan="3" class="empty">尚无操作记录。</td></tr>'}</tbody></table></div></div>`;
+      <tbody>${rows || '<tr><td colspan="3" class="empty">尚无运营操作记录。</td></tr>'}</tbody></table></div></div>`;
+};
+
+VIEWS.snapshots = (d) => {
+  const snaps = (d.snapshots || []);
+  const cfg = (d.config && d.config.persistence) || (DATA.config && DATA.config.persistence) || {};
+  const rows = snaps.map(s => `<tr>
+    <td>${esc(s.name)}</td>
+    <td class="num">${esc(s.meta.keyframe)}</td>
+    <td>${esc(fmtTime(s.meta.createdAt))}</td>
+    <td class="num">${esc(s.meta.fileCount)}</td>
+    <td class="num">${esc(fmtBytes(s.size))}</td>
+    <td><pre class="code inline">${esc(s.meta.sha1Hash.slice(0, 12))}…</pre></td>
+    <td>
+      <button class="admin-btn tiny" data-snap-verify="${esc(s.name)}">验</button>
+      <button class="admin-btn tiny" data-snap-rollback="${esc(s.name)}">回滚</button>
+    </td></tr>`).join('');
+  return `<div class="card-grid">
+    <div class="card"><h3>快照定时</h3>
+      <div class="kv"><span>定期关键帧</span><b>${esc(cfg.keyframeIntervalSec || '—')} s</b></div>
+      <div class="kv"><span>定期全量 flush</span><b>${esc(cfg.fullFlushIntervalSec || '—')} s</b></div>
+      <div class="kv"><span>最多保留</span><b>${esc(cfg.maxKeyframes || 12)} 份</b></div>
+      <p class="hint">改配置要重启。快照目录：<code>.data/snapshots/keyframe_XXXXXXX/</code></p>
+    </div>
+    <div class="card"><h3>手动操作</h3>
+      <div class="row"><button class="admin-btn" id="snap-capture">立即生成关键帧</button></div>
+      <div class="row wrap"><button class="admin-btn" id="snap-purge">清理旧快照（留最近 12 份）</button></div>
+      <p class="hint">回滚是高危操作：替换文件系统上的世界状态，进程需要重启才能加载。</p>
+    </div>
+  </div>
+  <div class="card wide"><h3>现有快照（${snaps.length}）</h3>
+    <div class="table-scroll"><table>
+      <thead><tr><th>目录</th><th>#</th><th>创建时间</th><th>文件数</th><th>大小</th><th>SHA1</th><th>操作</th></tr></thead>
+      <tbody>${rows || '<tr><td colspan="7" class="empty">尚无快照。可点上方"立即生成关键帧"。</td></tr>'}</tbody></table></div></div>`;
+};
+
+VIEWS.cmdAudit = (d) => {
+  const entries = d.entries || [];
+  const st = d.stats || {};
+  const rows = entries.map(e => `<tr>
+    <td>${esc(fmtTime(e.ts))}</td>
+    <td>${esc(e.pid)}</td>
+    <td>${esc(e.who || '—')}</td>
+    <td class="zh">${esc(e.cmd)}</td>
+    <td>${e.ok ? '<span class="tag green">成</span>' : '<span class="tag red">败</span>'}</td>
+    <td>${esc(e.act || '—')}</td>
+    <td class="zh">${esc(e.brief || e.err || '—')}</td></tr>`).join('');
+  return `<div class="card-grid">
+    <div class="card"><h3>审计文件</h3>
+      <div class="kv"><span>文件</span><b><pre class="code inline">${esc(st.file || '—')}</pre></b></div>
+      <div class="kv"><span>已落盘</span><b>${esc(fmtBytes(st.totalBytes || 0))}</b></div>
+      <div class="kv"><span>缓冲未刷</span><b>${esc(st.bufferedEntries || 0)} 条</b></div>
+      <div class="kv"><span>累计已写</span><b>${esc(st.flushedEntries || 0)} 条</b></div>
+    </div>
+    <div class="card"><h3>过滤</h3>
+      <div class="row"><input type="text" id="cmd-pid" placeholder="只看某角色 id（留空=全部）" /></div>
+      <div class="row wrap"><label class="admin-toggle"><input type="checkbox" id="cmd-onlyOk" /> 只看成功</label></div>
+      <div class="row"><button class="admin-btn" id="cmd-refresh">刷新</button></div>
+      <p class="hint">实时接口 <code>/api/admin/cmdAudit?limit=50&playerId=xxx&onlyOk=1</code></p>
+    </div>
+  </div>
+  <div class="card wide"><h3>指令记录（${entries.length}）</h3>
+    <div class="table-scroll"><table>
+      <thead><tr><th>时刻</th><th>角色 ID</th><th>名</th><th>指令</th><th>结果</th><th>动作</th><th>摘要</th></tr></thead>
+      <tbody>${rows || '<tr><td colspan="7" class="empty">尚无指令记录。</td></tr>'}</tbody></table></div>
+    <p class="hint">审计文件是 JSON-Line append-only，永不删改。谁做了什么出了纠纷，翻这里。</p></div>`;
 };
 
 // ============ 调度 ============
@@ -308,6 +381,41 @@ function bindOps() {
       doOp('kick', { playerId: b.dataset.kick });
     };
   });
+  // ===== 快照按钮 =====
+  const snapCap = $('snap-capture');
+  if (snapCap) snapCap.onclick = () => {
+    if (!confirm('立即生成一份关键帧快照？（会 .snapshots/keyframe_XXXXXXX/）')) return;
+    doOp('snapshotCapture', {});
+  };
+  const snapPurge = $('snap-purge');
+  if (snapPurge) snapPurge.onclick = () => {
+    if (!confirm('清理旧快照，只保留最近 12 份？')) return;
+    doOp('snapshotPurge', { keep: 12 });
+  };
+  document.querySelectorAll('[data-snap-verify]').forEach(b => {
+    b.onclick = () => doOp('snapshotVerify', { name: b.dataset.snapVerify });
+  });
+  document.querySelectorAll('[data-snap-rollback]').forEach(b => {
+    b.onclick = () => {
+      const name = b.dataset.snapRollback;
+      if (!confirm('⚠️ 回滚到 ' + name + '？\n\n这是文件系统级替换，会把当前世界状态备份到 world.pre_rollback_*，然后替换为快照内容。**进程需要重启才能加载回滚后的状态。**')) return;
+      if (!confirm('再确认一次：世界状态将被替换，继续？')) return;
+      doOp('snapshotRollback', { name });
+    };
+  });
+  // ===== 指令审计刷新 =====
+  const cmdRefresh = $('cmd-refresh');
+  if (cmdRefresh) cmdRefresh.onclick = () => {
+    const pidInput = $('cmd-pid');
+    const pid = pidInput ? pidInput.value.trim() : '';
+    const onlyOk = !!$('cmd-onlyOk') && $('cmd-onlyOk').checked;
+    const qs = new URLSearchParams();
+    qs.set('limit', 100);
+    if (pid) qs.set('playerId', pid);
+    if (onlyOk) qs.set('onlyOk', 1);
+    view = 'cmdAudit';
+    refresh(); // refresh 会用当前 view 自动刷新
+  };
 }
 
 function setView(v) {

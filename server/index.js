@@ -27,6 +27,9 @@ const haul = require('./haul');
 const defense = require('./defense');
 const civilization = require('./civilization');
 const neuron = require('./neuron');
+const audit = require('./audit');   // 指令审计日志（Phase 1b：JSON-Line append-only，运维查询用）
+const snapshot = require('./snapshot');  // 关键帧快照（Phase 1c：定期冻结世界态，带 SHA1 哈希）
+const tickDispatcher = require('./tickDispatcher'); // 统一调度三个世界时间定时器（Phase 1a）
 
 // ============ 应用初始化 ============
 const app = express();
@@ -306,6 +309,22 @@ io.on('connection', (socket) => {
     }
     const result = world.command(playerId, text);
 
+    // 指令审计（Phase 1b）：每条经过 world.command 的指令都追加一行 JSON-Line
+    //   （记事簿不走 world.command，有自己的玩家层语义，不归此处审计）
+    try {
+      const _p = world.state.players.get(playerId);
+      audit.appendLog({
+        ts: Date.now(),
+        playerId,
+        playerName: _p?.name || '',
+        rawCmd: String(text || '').trim(),
+        ok: !!result.ok,
+        action: result.action || '',
+        error: result.error || '',
+        brief: (result.message || result.help || result.title || '').trim()
+      });
+    } catch {}
+
     // 新手引导：指令后检查是否推进进度
     const player = world.state.players.get(playerId);
     if (player && player.tutorial && !player.tutorial.finished) {
@@ -484,8 +503,10 @@ function roster() {
 }
 
 // ============ 世界时间循环（1:1 真实时间） ============
+// —— tickDispatcher 统一调度三个定时器（stopAll() 用于 gracefulShutdown）——
+
 // 每 5 秒推进托管赶路（真实速度 4km/h），途中发现立即暂停请示
-setInterval(() => {
+tickDispatcher.start('5s:tasks+caretaker', 5000, () => {
   const events = world.tickTasks();
   for (const e of events) {
     const sock = e.player.socket;
@@ -551,11 +572,11 @@ setInterval(() => {
   world.tickHuntRest();
   // 托管角色位置持续变化，广播全员（含在线/离线状态）
   io.emit('world:roster', roster());
-}, 5000);
+}); // tickDispatcher: 5s:tasks+caretaker
 
 // 每小时：24h 仿真生命体系推进（原始人无有效计时设备 → 1 小时为一个"生命周期"）。
 // 无操作时按此慢周期推进；玩家一旦有操作（进食/饮水/移动/交互），由 world 指令处理器即时刷新一次。
-setInterval(() => {
+tickDispatcher.start('1h:life', life.LIFE_CYCLE_MS, () => {
   // 返回本 tick 新死亡角色用于广播（tickLife 内部按 now-lastTick 补算，不会与动作刷新重复计时）
   const newlyDead = world.tickLife();
   for (const d of newlyDead) {
@@ -568,11 +589,15 @@ setInterval(() => {
       text: life.deathSightText({ self: true, inShelter: !!d.life.inShelter })
     });
   }
-}, life.LIFE_CYCLE_MS);
+}); // tickDispatcher: 1h:life
 
 // 每分钟：食物生命周期 + 兽群游荡/惊逃/迁徙 + 洞狼夜间巡逻 + 昼夜翻转 + 存档
 let lastNightState = null;
-setInterval(() => {
+// 定期 full flush 倒计时（秒，分钟 tick 每 60s 减 60）；启动时按 config 初始化
+let _cfg_pers = require('./config').persistence || {};
+let fullFlushCountdownSec = (_cfg_pers.fullFlushIntervalSec > 0) ? _cfg_pers.fullFlushIntervalSec : 0;
+let keyframeCountdownSec = (_cfg_pers.keyframeIntervalSec > 0) ? _cfg_pers.keyframeIntervalSec : 0;
+tickDispatcher.start('60s:world+flush', 60000, () => {
   world.advanceResources(Date.now(), false);
   // 被动大陷坑周期检测：兽群路过才可能踩中（不路过永不触发）；落坑事件全族广播
   try {
@@ -682,7 +707,45 @@ setInterval(() => {
   }
   lastNightState = nightNow;
   world.flushOnlinePlayers();
-}, 60 * 1000);
+  // 定期全量落盘（Phase 1a）：config.persistence.fullFlushIntervalSec > 0 时启用
+  if (fullFlushCountdownSec > 0) {
+    fullFlushCountdownSec -= 60;
+    if (fullFlushCountdownSec <= 0) {
+      const t0 = Date.now();
+      const failed = flushAllState();
+      const dtSec = ((Date.now() - t0) / 1000).toFixed(1);
+      // digit-ok: 服务器运维日志，显示模块数量与耗时（不推给玩家，console 专用）
+      if (failed.length) console.warn(`[persistence] 定期 full flush 完成（${dtSec}s，失败 ${failed.length} 项）：${failed.join('、')}`);
+      else console.log(`[persistence] 定期 full flush 完成（${dtSec}s，${flushAllState.stepCount} 模块全绿）`);
+      fullFlushCountdownSec = _cfg_pers.fullFlushIntervalSec;
+    }
+  }
+  // 定期关键帧快照（Phase 1c）：
+  //   必须先 flushAllState（确保磁盘是最新的）→ 再 captureKeyframe → purgeOldSnapshots
+  if (keyframeCountdownSec > 0) {
+    keyframeCountdownSec -= 60;
+    if (keyframeCountdownSec <= 0) {
+      try {
+        // 1. 先 flushAllState（确保磁盘文件是最新的，快照才有意义）
+        flushAllState();
+        // 2. 生成快照
+        const r = snapshot.captureKeyframe();
+        if (r.ok) {
+          // digit-ok: 运维日志，显示快照编号与文件数
+          console.log(`[snapshot] 关键帧 ${r.meta.dir} 已生成（${r.meta.fileCount} 文件，sha1=${r.meta.sha1Hash.slice(0,8)}...）`);
+          // 3. 清老快照
+          const purged = snapshot.purgeOldSnapshots(_cfg_pers.maxKeyframes || 0);
+          if (purged > 0) console.log(`[snapshot] 清理 ${purged} 个过期快照`);
+        } else {
+          console.error(`[snapshot] 关键帧生成失败：${r.error}`);
+        }
+      } catch (e) {
+        console.error(`[snapshot] 关键帧异常：${e.message}`);
+      }
+      keyframeCountdownSec = _cfg_pers.keyframeIntervalSec;
+    }
+  }
+}); // tickDispatcher: 60s:world+flush
 
 server.listen(PORT, HOST, () => {
   console.log(`The Mud on Stone｜石上泥痕 服务已启动（共享世界模式）`);
@@ -725,8 +788,10 @@ function flushAllState() {
     ['玩家记事簿', () => notebook.save()],
     ['文明阶段', () => civilization.save()],
     ['全局生态', () => ecology.save()],
-    ['神经元', () => neuron.save()]
+    ['神经元', () => neuron.save()],
+    ['指令审计', () => audit.flush()]
   ];
+  flushAllState.stepCount = steps.length;  // 供日志报数——⛔ 别在日志/注释里写死模块数量（会漂，AGENTS.md §3.5）
   const failed = [];
   for (const [name, fn] of steps) {
     // 逐个隔离：一个模块存不下来，不该带崩整轮关机
@@ -738,6 +803,9 @@ function flushAllState() {
 
 function gracefulShutdown(reason) {
   console.log(`\n[shutdown] 收到 ${reason}，开始保存世界状态...`);
+  // 1. 先停所有定时器 —— 防止 flush 过程中又有新 tick 进来改状态
+  tickDispatcher.stopAll();
+  // 2. 把当前内存态全量落盘（最后的权威性写）
   flushAllState();
   lock.release();
   console.log('[shutdown] 保存完成，退出进程');
@@ -752,6 +820,9 @@ process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
 // ⛔ 不要改成"捕获后继续跑"：此时状态可能已经坏了。
 function fatal(kind, err) {
   try { console.error(`\n[fatal] ${kind}：`, (err && err.stack) || err); } catch {}
+  // 与 gracefulShutdown 同口径：**先停 tick 再落盘**（否则存档期间还有新 tick 在改状态）。
+  // 原先这里漏了 stopAll——因为随后 process.exit(1) 影响不大，但哪天改成"不退出继续跑"就会出事。
+  try { tickDispatcher.stopAll(); } catch {}
   try { flushAllState(); lock.release(); } catch {}
   process.exit(1);
 }
