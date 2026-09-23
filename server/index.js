@@ -13,6 +13,7 @@ const fauna = require('./fauna');
 const life = require('./life');
 const explore = require('./explore');
 const tutorial = require('./tutorial');
+const skills = require('./skills');   // 引导授予技能 / 工艺知识（与 world.js 同口径）
 const identities = require('./identities');
 
 // ============ 应用初始化 ============
@@ -151,6 +152,16 @@ io.on('connection', (socket) => {
     });
   });
 
+  // 引导步完成时授予技能 / 工艺知识（系统代族长；非面对面教学流）
+  function applyTutorialGrant(player, doneStepId) {
+    if (!player || !doneStepId) return;
+    const g = tutorial.grantForStep(doneStepId);
+    if (!g) return;
+    if (g.type === 'skill') skills.grantSkill(player, g.key, skills.SYSTEM_TEACHER);
+    else if (g.type === 'craft') skills.setCraftTaught(player, g.key, skills.SYSTEM_TEACHER);
+    world.savePlayer(player);
+  }
+
   // 进入世界：建立角色 / 角色回归（playerId 由客户端 localStorage 持久化；新建走 token）
   socket.on('player:enter', ({ playerId, name, role, token } = {}, ack) => {
     const result = world.enterWorld(socket, { playerId, name, role, token });
@@ -225,7 +236,11 @@ io.on('connection', (socket) => {
     if (player && player.tutorial && !player.tutorial.finished) {
       const tutResult = tutorial.onCommand(player.tutorial, text);
       if (tutResult.advanced) {
-        world.savePlayer(player);
+        // 授予本步对应的技能 / 工艺知识（系统代族长）
+        const doneStepId = player.tutorial.completedSteps[player.tutorial.completedSteps.length - 1];
+        applyTutorialGrant(player, doneStepId);
+        // 引导收尾 → 提示选择分工（P4）
+        if (tutResult.completed) player._promptRole = true;
         const nextStep = tutResult.step
           ? { id: tutResult.step.id, step: tutResult.step.step, title: tutResult.step.title, hint: tutResult.step.hint }
           : null;
@@ -268,6 +283,12 @@ io.on('connection', (socket) => {
     if (result.action === 'harvest' || result.action === 'drink' || result.action === 'record' || result.action === 'fish' || result.action === 'search' || result.huntRoleChanged) {
       io.emit('world:roster', roster());
     }
+    // 分工选择提示（P4）：转职 / 引导收尾置位后，推前端弹出分工选择
+    if (player && player._promptRole) {
+      player._promptRole = false;
+      world.savePlayer(player);
+      socket.emit('role:prompt', { current: player.role });
+    }
     if (typeof ack === 'function') ack(result);
   });
 
@@ -290,6 +311,19 @@ io.on('connection', (socket) => {
     if (result.message) socket.emit('world:message', { text: result.message });
     socket.emit('world:task_ended', {});
     if (typeof ack === 'function') ack(result);
+  });
+
+  // 选定 / 转换分工（P4）：引导收尾或「转职」后由前端弹出选择，这里落定
+  socket.on('player:chooseRole', ({ role } = {}, ack) => {
+    const playerId = socket.data.playerId;
+    if (!playerId) { if (typeof ack === 'function') ack({ ok: false, error: '请先建立角色' }); return; }
+    const r = world.setRole(playerId, role);
+    if (!r.ok) { if (typeof ack === 'function') ack(r); return; }
+    const p = world.state.players.get(playerId);
+    const result = { player: world.publicPlayer(p) };
+    socket.emit('player:you', { ...result.player, role: p.role, shelter: world.getShelter() });
+    io.emit('world:roster', roster());
+    if (typeof ack === 'function') ack({ ok: true, role: p.role });
   });
 
   // 断线：角色保留在世界中（位置/状态存档），下次回归
@@ -458,6 +492,15 @@ setInterval(() => {
                 },
                 rewardText: ev.tutorial.rewardText,
               });
+              // 神经元触发完成最后一步 → 授予技能 + 引导收尾提示选择分工
+              if (ev.tutorial.tutorialState && ev.tutorial.tutorialState.finished) {
+                const ts = world.state.players.get(ev.playerId);
+                if (ts) {
+                  const doneId = ts.tutorial.completedSteps[ts.tutorial.completedSteps.length - 1];
+                  applyTutorialGrant(ts, doneId);
+                  sock.emit('role:prompt', { current: ts.role });
+                }
+              }
             }
           }
         } else if (ev.shelterId) {

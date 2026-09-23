@@ -27,6 +27,7 @@ Thumbs.db
 # 临时 / 试运行脚本产物
 _tmp_*
 *.tmp
+.tmp-*
 
 # git commit message 临时文件
 .gitmsg.txt

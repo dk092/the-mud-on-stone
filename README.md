@@ -420,6 +420,7 @@ smoke: {
 | `player:command` | `{ text }` | 文字指令（观察 / 移动托管 / 采集 / 饮水 / 捕鱼 / 搜索 / 记录 / 说 / 停止 / 帮助） |
 | `player:confirm` | `{ choice }` | 托管途中发现的决断：继续 / 采集 / 饮水 / 记录 / 停止 |
 | `player:cancel` | `{}` | 取消正在进行的托管行动 |
+| `player:chooseRole` | `{ role }` | 选定 / 转换分工（引导收尾或打「转职」后发送，`role` ∈ scout/crafter/spearer/leader/member） |
 | 断开 | — | 角色保留在世界中，转交 caretaker 离线托管 |
 
 ### 服务端 → 客户端
@@ -442,6 +443,7 @@ smoke: {
 | `identity:cleared` | `{ epitaph, deceased }` | 自己的活角色死亡：打出碑文，回到「睁眼」创建遮罩 |
 | `tutorial:update` | `{ finished, currentStep, rewardText, completedSteps, totalSteps, allSteps }` | 新手引导进度卡（v2 由神经元 firing 驱动） |
 | `tutorial:neuron_hint` | `{ stepId, hintText, … }` | 神经元辅助触发的轻量气泡，10 秒后自动淡出 |
+| `role:prompt` | `{ current }` | 新手引导收尾（或玩家打「转职」）时弹出分工选择遮罩，`current` = 当前分工 |
 | `life:briefing` | `{ status, source, title, offlineDuration, timeline, summary, suggestion }` | 回归简报（育婴日志） |
 | `chronicle:update` | `{ id, expeditionNo, zh, en, comic, ... }` | 史记 / 四格漫画逐格进度 |
 
@@ -639,6 +641,39 @@ LLM 要求输出严格 JSON `{zh, en}`；调用失败自动降级为基于真实
 ---
 
 ## 十三、开发日志（Changelog）
+
+### v0.7.17 · 2026-09-23 · 新手引导不可跳过 + 分工后置 + 观察类技能由引导授予 + 皮囊工艺需被教
+
+> 来源：用户定案「教程不可跳过；初级技能都在新手引导阶段完成；吃东西不用教、搬运水的工具要别人教；角色分工开局引导、之后随时可改（转职）」。配套 v0.7.16 已落的相对方位（P2）与客户端隐藏"340m"数字（P1）。
+
+**A. 新手引导重写为 10 步、纯系统引导、不可跳过**
+- `server/tutorial.js` 扩到 10 步：`观察 → 踏勘 → 观察兽迹 → 瞭望 → 找水 → 生命状态 → 找吃的 → 点火 → 托管 → 学做皮囊`。
+- **不可跳过**：删除 `跳过引导 / 跳过新手 / 跳过教程` 三条指令（`world.js` 引导块 + `HELP_MENU` 对应项）；双轨触发保留（指令主动完成 + 神经元辅助 hint）。
+- **纯系统引导，不出角色**：引导文案由系统代「族中长者」讲述，**不生成任何 NPC**（`SYSTEM_TEACHER = '族中长者'`）。
+
+**B. 观察类技能由引导授予（新模块 `server/skills.js`，刻意独立于 `learn.js` 的 madeCount 红线）**
+- 5 个观察技能 `observe / survey / track / lookout / findwater` 在引导对应步**完成时**经 `skills.grantSkill` 落定（授予走 `index.js` 的 `applyTutorialGrant`，不是 `learn.js`）。
+- **技能门禁**（向后兼容 60+ 验证器）：`world.command()` 顶部加 `skills.requireSkill`——**仅当** `player.tutorial` 存在、已 `finished`、且尚未授予该技能时才拦截；新玩家（`tutorial=null`）、引导进行中、老档（无 `skills` 字段）一律放行。
+
+**C. 分工后置 + 「转职」随时可改（P4）**
+- 创建遮罩移除分工单选；`enterWorld` 不再收 `role`，改为 `roleChosen:false`。
+- 引导收尾（`applyTutorialGrant` 判定 `tutorialState.finished`）通过新增 `role:prompt` 事件弹出分工选择遮罩；`转职 / 转换分工 / 换分工` 指令随时可触发，无代价（`world.setRole` 校验 5 档：`scout/crafter/spearer/leader/member`）。
+
+**D. 皮囊（搬运水的工具）须先被教（P5）**
+- 新增 `CRAFTS.water_skin`（生皮 1 + 皮绳 1，缝边/缝口/束颈三工序），`requireTaught:true`；
+- 是否为「被教过」读 `skills.hasCraftKnowledge`（= `learnedCrafts[key]` 或 `learn.madeCountOf>=1`）——教学态唯一写入点 `skills.setCraftTaught`（引导末步 `carry_water` 授予）；
+- `commands/craft.js` 接 `制作皮囊/打制皮囊/缝皮囊` 等别名，`learn.js` 的 `CRAFT_ALIAS` 补 `皮囊/水囊/水袋`。
+
+**E. 契约同步（未引入回归）**
+- `README §五` 事件契约表补 `role:prompt`（服务端→客户端）与 `player:chooseRole`（客户端→服务端）；
+- `index.js` 的 `player:chooseRole` 处理器改为与 `enterWorld` 同形的 `player:you` 载荷（`{ ...result.player, role, shelter }`）；
+- 重写 `_verify_tutorial_neuron.js`（10 步 + 新 neuron/grants 断言）、`_verify_commands_smoke.js`（移除已删的跳过指令，改跑 `转职` 与 `制作皮囊`）。**全套 61 项验证 0 FAIL。**
+
+**F. 前端沉浸感收尾（v0.7.17）**
+- **长者署名**：引导卡片与神经元气泡统一署「族中长者」之名（`client/app.js` + `client/style.css`），让"系统代族长在教你"这件事在界面上看得见；引导进度条缺省步数 6 → 10。
+- **两个戏眼**：「睁眼」创建遮罩补一句荒原白描、「你的活计」遮罩补长者的发问——开局与选分工不再是干巴巴的表单。
+- **分工后置落到实处**：`world.publicPlayer` 新增下发 `roleChosen`；未选定活计的新角色，开局**不再谎报"（分工：族人）"**（原来是开局就报了默认档，与"引导收尾才问"自相矛盾）；选定后终端以长者口吻确认。
+- **修一处存量前端 bug**：`--color-ok` / `--color-border` 两个 CSS 变量**被 8 处规则引用却从未定义**，浏览器静默丢弃整条声明 ⇒ **引导进度点（未完成 / 已完成两档）与引导奖励的分隔线一直画不出来**；在 `:root` 补上定义后恢复（顺带让 `.login-card`、指令输入框的描边生效）。
 
 ### v0.7.16 · 2026-09-23 · 契约防线 `_verify_contract.js` + 「菜单写了没接线」清创
 

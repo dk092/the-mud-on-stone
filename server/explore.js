@@ -149,12 +149,19 @@ function getRegionAt(x, y, regions) {
  * @param {object} [opts] - { night: boolean, shelter: boolean }
  * @returns {tactical: string[], survival: string[]}
  */
-function generateVisibleReport(x, y, elements, regions, opts = {}) {
+function generateVisibleReport(x, y, elements, regions, opts = {}, rel = null) {
   const tactical = [];
   const survival = [];
   const rangePx = visibleRangeM(opts) / PX_PER_METER;
   // elements 可能是 Map（game.js 内部）或数组（序列化后），统一转数组
   const arr = Array.isArray(elements) ? elements : [...elements.values()];
+
+  // 相对方位：若调用方传入 rel.relativize(ex,ey)，用相对玩家身体的词；否则退化到绝对罗盘词
+  const word = (ex, ey) => {
+    if (rel && typeof rel.relativize === 'function') return rel.relativize(ex, ey);
+    const a = Math.atan2(ey - y, ex - x) * 180 / Math.PI;
+    return angleToDirection(a) + '方';
+  };
 
   // 天色（昼夜：真实钟点）
   if (opts.night) {
@@ -210,68 +217,66 @@ function generateVisibleReport(x, y, elements, regions, opts = {}) {
     const ey = el.y + (el.height || 16) / 2;
     const dist = distancePx(x, y, ex, ey);
     const distMeters = Math.round(dist * PX_PER_METER);
-    const angle = Math.atan2(ey - y, ex - x) * 180 / Math.PI;
-    const dirName = angleToDirection(angle);
 
     const elType = el.subtype || el.type;
     switch (elType) {
       case 'spring':
         if (dist <= rangePx * 1.5) {
-          tactical.push(`${dirName}方，水声清晰——泉眼就在不远。`);
+          tactical.push(`${word(ex, ey)}，水声清晰——泉眼就在不远。`);
           survival.push('找着水了——伏下去先解渴再说。');
         } else {
-          tactical.push(`${dirName}方隐约有水流声。`);
+          tactical.push(`${word(ex, ey)}隐约有水流声。`);
           survival.push('有水响，跟着声儿走。');
         }
         break;
       case 'berry':
         if (dist <= rangePx * 1.5) {
-          tactical.push(`${dirName}方灌木丛里，果实隐约可见。`);
+          tactical.push(`${word(ex, ey)}灌木丛里，果实隐约可见。`);
           survival.push('这玩意儿能垫肚子，不过上次吃多了拉了两天。');
         } else {
-          tactical.push(`${dirName}方植被颜色偏深。`);
+          tactical.push(`${word(ex, ey)}植被颜色偏深。`);
           survival.push('草密色深的地方，不是有果就是有水。');
         }
         break;
       case 'flint':
         if (dist <= rangePx * 1.5) {
-          tactical.push(`${dirName}方有灰白色碎石，像是矿脉。`);
+          tactical.push(`${word(ex, ey)}有灰白色碎石，像是矿脉。`);
           survival.push('能敲出火星的石头是燧石——取火、打家伙全靠它。');
         } else {
-          tactical.push(`${dirName}方地面碎石较多。`);
+          tactical.push(`${word(ex, ey)}地面碎石较多。`);
           survival.push('碎石多的地方兴许藏燧石，捡两块敲敲。');
         }
         break;
       case 'wood':
         if (dist <= rangePx * 1.5) {
-          tactical.push(`${dirName}方有枯木堆。`);
+          tactical.push(`${word(ex, ey)}有枯木堆。`);
           survival.push('枯木头是过冬的家底，别嫌沉。');
         }
         break;
       case 'bush': {
         const night = opts.night;
         if (night && Math.random() < 0.4) {
-          tactical.push(`${dirName}方灌木丛里有窸窸窣窣的响动。`);
+          tactical.push(`${word(ex, ey)}灌木丛里有窸窸窣窣的响动。`);
           survival.push('夜里灌木里的动静——多半是小动物，也可能是别的。走近前先扔块石头试试。');
         } else {
-          tactical.push(`${dirName}方有一片灌木丛。`);
+          tactical.push(`${word(ex, ey)}有一片灌木丛。`);
           survival.push('灌木底下说不定躲着兔子或獾——蹲下来扒扒看。');
         }
         break;
       }
       case 'fish':
-        tactical.push(`${dirName}方水边有鱼群翻动的银光。`);
+        tactical.push(`${word(ex, ey)}水边有鱼群翻动的银光。`);
         survival.push('回水湾的鱼多，手伸进水里别动——不过惊着了鱼要等老半天才能回来。');
         break;
       case 'rock':
-        tactical.push(`${dirName}方有大块岩石。`);
+        tactical.push(`${word(ex, ey)}有大块岩石。`);
         survival.push('大石头背面挡风，先蹲会儿。');
         break;
       case 'pit':
         if (el.state === 'armed') {
-          tactical.push(`${dirName}方是已布设的陷阱。`);
+          tactical.push(`${word(ex, ey)}是已布设的陷阱。`);
         } else {
-          tactical.push(`${dirName}方有一个天然凹地。`);
+          tactical.push(`${word(ex, ey)}有一个天然凹地。`);
           survival.push('这坑挺规整，往里边插几根削尖的木橛子就能当陷阱。');
         }
         break;
@@ -431,9 +436,9 @@ function describeDiscovery(el) {
  * 生成托管移动日志（赶路途中）
  */
 function generateTravelLog(progress, direction, distanceMeters, elapsedMs) {
-  const minutes = Math.round(elapsedMs / 60000);
   const logs = [];
-  logs.push(`已向${direction}行进约 ${Math.round(distanceMeters * progress)}m，用时 ${minutes} 分钟。`);
+  const howFar = progress < 0.15 ? '不远' : progress > 0.85 ? '很长一段路' : '一段路';
+  logs.push(`已经走了${howFar}了。`);
   // 随机生成一些环境感受
   if (progress > 0.3 && progress < 0.4) {
     logs.push('风从侧面吹来，带着泥土和枯草的气味。');

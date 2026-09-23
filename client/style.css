@@ -17,6 +17,8 @@
   --color-warn: #6E3B2E;
   --color-status-off: #5C5448;
   --color-status-on: #6A8F5E;
+  --color-ok: #6A8F5E;       /* 达成 / 成功。原文件多处 `var(--color-ok)` 却从未定义 ⇒ 浏览器整条声明丢弃 */
+  --color-border: #5A4F3E;   /* 通用描边。同上：补上定义，卡片 / 输入框 / 引导进度点才画得出来 */
   --color-bot: #B89770;
   --font-cn: 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', serif;
   --font-en: 'Cinzel', 'Times New Roman', serif;
@@ -779,6 +781,26 @@ select {
   font-size: 15px;
 }
 
+/* 「睁眼」开场白：先让玩家站进荒原（无数字、纯处境白描） */
+.open-scene {
+  margin: 10px 0 12px;
+  font-size: 14px;
+  line-height: 1.95;
+  color: #D6C6AC;
+}
+
+/* 「你的活计」：族中长者的发问（引导收尾 / 转职） */
+.role-elder {
+  margin: 8px 0 10px;
+  padding: 7px 11px;
+  font-size: 13px;
+  line-height: 1.8;
+  color: #E6D8C4;
+  background: rgba(184, 151, 112, 0.12);
+  border-left: 2px solid #B89770;
+  border-radius: 0 3px 3px 0;
+}
+
 /* 日志下载弹窗：复用 login-overlay / login-card，仅补下载按钮样式 */
 .log-modal { width: 400px; max-width: 92vw; }
 .dl-link {
@@ -896,6 +918,8 @@ select {
 .term-line.error .cmd-error { color: #C8763E; }
 .term-line.death { color: #C8763E; border-left: 2px solid #6E3B2E; padding-left: 6px; }
 .term-line.death .death { color: #E6B8A0; font-weight: bold; }
+/* 系统 / 长者之口（定下活计、世界规则提示）：暖琥珀，与玩家动作行区分 */
+.term-line.system { color: #D9A441; }
 
 /* 叙事面板：观察事实 + 环境提醒 */
 .term-narrative {
@@ -965,6 +989,23 @@ select {
 .briefing-timeline { margin: 4px 0; font-size: 12px; }
 .briefing-tip { color: var(--color-accent); font-size: 12px; }
 
+/* 引导=族长（系统代讲，不出角色，见 server/tutorial.js）——
+   卡片 / 气泡统一带「族中长者」署名，让"有人在身旁教你"看得见。署名用暖琥珀，与终端叙事色区分。 */
+.tutorial-voice {
+  display: inline-block;
+  margin-bottom: 6px;
+  padding: 1px 8px;
+  font-size: 11px;
+  letter-spacing: 2px;
+  color: #1A1611;
+  background: #B89770;
+  border-radius: 2px;
+}
+.tutorial-voice-inline {
+  color: #D9A441;
+  font-weight: bold;
+}
+
 /* 新手引导卡片 */
 .tutorial-card {
   padding: 10px 12px;
@@ -1031,14 +1072,15 @@ select {
   font-weight: bold;
 }
 
-/* v2 神经元辅助引导气泡（比 card 轻量，自动淡出） */
+/* v2 神经元辅助引导气泡（比 card 轻量，自动淡出）——
+   与卡片同为"长者之言"，故去掉现代聊天蓝，改用暖沙色，像是长者递来的一张字条 */
 .tutorial-bubble {
   display: flex;
   align-items: flex-start;
   gap: 8px;
   padding: 8px 12px;
-  background: rgba(100, 180, 255, 0.1);
-  border: 1px solid rgba(100, 180, 255, 0.3);
+  background: rgba(200, 184, 158, 0.10);
+  border: 1px solid rgba(200, 184, 158, 0.28);
   border-radius: 8px;
   margin-bottom: 8px;
   animation: tutorialBubbleIn 0.5s ease-out;
@@ -1054,7 +1096,7 @@ select {
 }
 .tutorial-bubble-body {
   font-size: 12px;
-  color: #c8e0ff;
+  color: #E0D2B8;
   line-height: 1.5;
   white-space: pre-line;
 }

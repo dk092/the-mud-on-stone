@@ -73,6 +73,12 @@ const HANDLERS = [
       raw === '做裹腿' || raw === '缝制裹腿' || raw === '制作裹腿' ||
       raw === '兽皮裹腿' || raw === '做兽皮裹腿',
     run: (w, pid) => w.startCraft(pid, 'leggings_hide') },
+
+  // === 水囊（搬运水的工具，P5；须先被教，requireTaught）===
+  { test: (raw) =>
+      raw === '制作皮囊' || raw === '打制皮囊' || raw === '做皮囊' ||
+      raw === '缝皮囊' || raw === '打皮囊' || raw === '缝制水囊',
+    run: (w, pid) => w.startCraft(pid, 'water_skin') },
 ];
 
 module.exports = function dispatch(raw, playerId, _worldRef) {

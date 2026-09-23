@@ -143,6 +143,7 @@ const CRAFT_ALIAS = {
   '肉干': 'dried_meat', '熏肉': 'dried_meat',
   '拖架': 'travois', '雪橇': 'travois',
   '鞣制软皮': 'tann_hide', '鞣皮': 'tann_hide', '软皮': 'tann_hide',
+  '皮囊': 'water_skin', '水囊': 'water_skin', '水袋': 'water_skin',
   '斗篷': 'cloak_hide', '兽皮斗篷': 'cloak_hide',
   '裹腿': 'leggings_hide', '兽皮裹腿': 'leggings_hide'
 };

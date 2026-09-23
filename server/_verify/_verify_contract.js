@@ -214,8 +214,11 @@ for (const k of atomic) {
   try { res = world.command(pid, k); } catch (e) { unwired.push(k + '(throw:' + e.message + ')'); continue; }
   if (!res || typeof res !== 'object') { unwired.push(k + '(返回非对象)'); continue; }
   if (res.ok === false && UNWIRED.test(String(res.error || ''))) { unwired.push(k + '→' + String(res.error).slice(0, 24)); continue; }
-  // 被末尾的方向解析吞掉：菜单里没有一条单词型移动指令，凡返回 action=move 的都是错判
-  if (res.ok && res.action === 'move') hijacked.push(k);
+  // 被末尾的方向解析吞掉：凡返回 action=move 的都是错判——**除开有意的方向指令**
+  // （左转/右转/转身/回身，属 P2 相对方位的"转向"：本就返回 move，客户端据此重绘观察）。
+  // 这条防线要抓的是"非移动类单词指令被方向解析劫持成移动"（说句带方位字的话人就没了）；转向不在劫持之列。
+  const TURN_CMDS = new Set(['左转', '右转', '转身', '回身']);
+  if (res.ok && res.action === 'move' && !TURN_CMDS.has(k)) hijacked.push(k);
 }
 ok('共扫到 ' + atomic.length + ' 条单词型指令', atomic.length > 40, '实际 ' + atomic.length);
 ok('没有"菜单写了但没接线"的指令', unwired.length === 0, unwired.join(' | '));

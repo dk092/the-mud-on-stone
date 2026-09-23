@@ -208,9 +208,16 @@ run('取消');
 run('继续');
 run('帮助');
 run('指令');
-run('跳过引导');
-run('跳过新手');
-run('跳过教程');
+run('转职'); // P4：引导后随时可改分工（无代价），返回 ok:true
+
+// —— P5：搬运水的工具（皮囊）—— 须先被"教过"才会做；这里模拟引导已教，验证打制路由 ——
+P.learnedCrafts = P.learnedCrafts || {};
+P.learnedCrafts.water_skin = true; // 模拟 carry_water 引导步已授予工艺知识
+P.inventory.push({ type: 'raw_hide', kind: 'raw_hide', portions: 1 }); // 给一张生皮
+run('制作皮囊');
+run('摊皮裁边');
+run('穿针缝口');
+run('束颈扎绳');
 
 // ═══════════════════════════════════════════════════════════════
 // 报告

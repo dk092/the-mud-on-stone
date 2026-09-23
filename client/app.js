@@ -19,6 +19,9 @@ const els = {
   createOverlay: $('create-overlay'),
   playerName: $('player-name'),
   btnEnter: $('btn-enter'),
+  roleOverlay: $('role-overlay'),
+  btnChooseRole: $('btn-choose-role'),
+  roleError: $('role-error'),
   btnResume: $('btn-resume'),
   loginError: $('login-error'),
   createError: $('create-error'),
@@ -585,7 +588,12 @@ function connect() {
     els.playerBar.hidden = false;
     updateLife(player.life);
     if (!els.mapOverlay.hidden) drawMapWithCamera();
-    termAdd(`<b>${esc(player.name)}</b> 睁开了双眼。（分工：${esc(roleName(player.role))}）`, 'enter');
+    // 分工后置（v0.7.17 P4）：未选活计的新角色，开局不谎报分工
+    if (player.roleChosen) {
+      termAdd(`<b>${esc(player.name)}</b> 睁开了双眼。（分工：${esc(roleName(player.role))}）`, 'enter');
+    } else {
+      termAdd(`<b>${esc(player.name)}</b> 睁开了双眼。荒原在眼前铺开，你两手空空，什么都得从头学。`, 'enter');
+    }
   });
 
   // 可视范围报告
@@ -612,6 +620,16 @@ function connect() {
 
   // 行动结果
   socket.on('world:message', ({ text }) => termAdd(esc(text), 'action'));
+
+  // 分工选择提示（P4）：引导收尾 / 转职 → 弹出分工遮罩
+  socket.on('role:prompt', ({ current } = {}) => {
+    if (current) {
+      const cur = document.querySelector(`input[name="choose-role"][value="${current}"]`);
+      if (cur) cur.checked = true;
+    }
+    els.roleOverlay.classList.remove('hidden');
+    els.roleError.hidden = true;
+  });
 
   // 帮助（支持结构化 menu 折叠面板 + 纯文本 fallback）
   socket.on('world:help', (data) => {
@@ -652,8 +670,8 @@ function connect() {
 
   // 托管开始
   socket.on('world:task_started', ({ task }) => {
-    // 阿拉伯数字用 dimNums 弱化（铁律 1：体感不给数值，距离/时长这类原始观测只做视觉弱化）
-    termAdd(dimNums(`你向${esc(task.direction)}动身，意在「${esc(task.purpose)}」。此行约 ${Math.round(task.durationMs / 60000)} 分钟、${task.distanceMeters}m。托管中，沿途有所发现会停下问你。`), 'travel');
+    // 相对方位词（bearingText），不报任何距离/时长数字（铁律 1）
+    termAdd(`你${esc(task.bearingText || '动身')}动身，意在「${esc(task.purpose)}」。托管中，沿途有所发现会停下问你。`, 'travel');
   });
 
   // 托管结束（取消时服务端下发）：收起可能还挂着的"途中发现"确认面板，
@@ -683,8 +701,8 @@ function connect() {
   });
 
   // 到达
-  socket.on('world:arrived', ({ distanceMeters }) => {
-    termAdd(dimNums(`你停下脚步。此行共约 ${distanceMeters}m。`), 'arrived');
+  socket.on('world:arrived', ({ distanceWord }) => {
+    termAdd(`你停下脚步。这${esc(distanceWord || '一段路')}终于到了头。`, 'arrived');
     drawMapWithCamera();
   });
 
@@ -729,15 +747,18 @@ function connect() {
     if (briefing.life) updateLife(briefing.life);
   });
 
-  // 新手引导更新（v2：6 步动态进度条）
+  // 新手引导更新（v3：10 步、不可跳过、族中长者代讲）
+  // 引导 = 族长（系统代讲，不出角色，见 server/tutorial.js 头注释）——
+  // 故每张卡片都带上「族中长者」的署名，让"有人在身旁教你"这件事看得见。
   socket.on('tutorial:update', (tut) => {
     if (!tut) return;
-    const totalSteps = tut.totalSteps || tut.allSteps?.length || 6;
+    const totalSteps = tut.totalSteps || tut.allSteps?.length || 10;
     removeOldTutorialCard();  // 清掉上一张 card（每次 update 换新）
     if (tut.finished) {
       // 全部完成：最后一张完成卡片，5 秒后淡出
       termAdd(`
         <div class="tutorial-card tutorial-finish-card" id="tutorial-card">
+          <div class="tutorial-voice">族中长者</div>
           <div class="tutorial-header">
             <span class="tutorial-title">引导完成</span>
             <span class="tutorial-step-indicator">${totalSteps} / ${totalSteps}</span>
@@ -755,9 +776,10 @@ function connect() {
     const step = tut.currentStep;
     if (!step) return;  // 神经元辅助触发完成 step 时 currentStep=null（已推进）
     const rewardHtml = tut.rewardText
-      ? `<div class="tutorial-reward">✓ ${esc(tut.rewardText)}</div>` : '';
+      ? `<div class="tutorial-reward">长者颔首：${esc(tut.rewardText)}</div>` : '';
     termAdd(`
       <div class="tutorial-card" id="tutorial-card">
+        <div class="tutorial-voice">族中长者</div>
         <div class="tutorial-header">
           <span class="tutorial-title">${esc(step.title)}</span>
           <span class="tutorial-step-indicator">${step.step} / ${totalSteps}</span>
@@ -777,7 +799,7 @@ function connect() {
     termAdd(`
       <div class="tutorial-bubble" id="tutorial-bubble" data-step="${stepId}">
         <span class="tutorial-bubble-icon">💡</span>
-        <div class="tutorial-bubble-body">${hintEscaped}</div>
+        <div class="tutorial-bubble-body"><span class="tutorial-voice-inline">族中长者提点：</span>${hintEscaped}</div>
       </div>`, 'tutorial_bubble');
     // 10 秒后自动淡出（不阻塞玩家）
     setTimeout(() => {
@@ -921,9 +943,13 @@ els.btnResume.addEventListener('click', () => {
   });
 });
 
-// "睁眼入世"：创建新角色进世界
+// "睁眼入世"：创建新角色进世界（分工留到引导收尾再选）
 els.btnEnter.addEventListener('click', enterWorld);
 els.playerName.addEventListener('keydown', (e) => { if (e.key === 'Enter') enterWorld(); });
+// "定下活计"：引导收尾 / 转职 时选定分工
+els.btnChooseRole.addEventListener('click', chooseRole);
+[...document.querySelectorAll('input[name="choose-role"]')].forEach(r =>
+  r.addEventListener('keydown', (e) => { if (e.key === 'Enter') chooseRole(); }));
 
 function enterWorld() {
   const name = els.playerName.value.trim();
@@ -932,17 +958,31 @@ function enterWorld() {
     els.createError.hidden = false;
     return;
   }
-  const roleEl = document.querySelector('input[name="player-role"]:checked');
-  const role = roleEl ? roleEl.value : 'member';
   els.createError.hidden = true;
   socket.emit('player:enter', {
     token: identityToken,
-    name,
-    role
+    name
   }, (res) => {
     if (res && !res.ok) {
       els.createError.textContent = res.error || '进入失败';
       els.createError.hidden = false;
+    }
+  });
+}
+
+// 选定 / 转换分工（P4）
+function chooseRole() {
+  const roleEl = document.querySelector('input[name="choose-role"]:checked');
+  const role = roleEl ? roleEl.value : 'member';
+  els.roleError.hidden = true;
+  socket.emit('player:chooseRole', { role }, (res) => {
+    if (res && res.ok) {
+      els.roleOverlay.classList.add('hidden');
+      if (me) { me.role = res.role; me.roleChosen = true; }
+      termAdd(`族中长者点了点头——你定下了自己的活计：${esc(roleName(res.role))}。往后荒原上的事，便照这个份子来。`, 'system');
+    } else {
+      els.roleError.textContent = (res && res.error) || '没能定下分工';
+      els.roleError.hidden = false;
     }
   });
 }

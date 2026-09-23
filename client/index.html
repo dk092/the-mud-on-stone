@@ -41,7 +41,7 @@
     <span class="pb-item" id="pb-thirst">润泽</span>
     <span class="pb-item" id="pb-sleep">精神</span>
     <span class="pb-item" id="pb-health">安危</span>
-    <span class="pb-item" id="pb-fatigue">精神</span>
+    <span class="pb-item" id="pb-fatigue">气力</span>
     <span class="pb-item" id="pb-temp">体温</span>
     <span class="pb-sep">|</span>
     <button class="pb-item" id="log-btn" type="button" title="下载今日记录（纯文本，手机可直接打开）">下载记录</button>
@@ -66,23 +66,33 @@
   <div class="login-overlay" id="create-overlay">
     <div class="login-card">
       <h2>睁眼</h2>
+      <p class="open-scene">风从冻土上刮过，草叶伏倒，天压得很低。<br/>你独自站在这里，两手空空——身后没有部落，眼前没有路，<br/>只有一具还活着的身体，和整片荒原。</p>
       <p class="muted">你是一个从远方部落独自走出的原始人。角色一旦建立，生死荣辱皆不可重来。</p>
       <div class="form-row">
         <label for="player-name">你的名字</label>
         <input type="text" id="player-name" maxlength="20" placeholder="族人如何称呼你" />
       </div>
-      <div class="form-row">
-        <label>在族群中的分工</label>
-        <div class="role-options">
-          <label class="role-option"><input type="radio" name="player-role" value="scout" /><span class="role-name">追踪者</span><span class="role-note">辨兽迹、识风向，独行于荒原边缘</span></label>
-          <label class="role-option"><input type="radio" name="player-role" value="crafter" /><span class="role-name">工匠</span><span class="role-note">打制石器、布设陷阱，以双手养族</span></label>
-          <label class="role-option"><input type="radio" name="player-role" value="spearer" /><span class="role-name">矛手</span><span class="role-note">持矛临阵，护族人于猛兽之前</span></label>
-          <label class="role-option"><input type="radio" name="player-role" value="leader" /><span class="role-name">首领</span><span class="role-note">凭经验断方向，领族人渡难关</span></label>
-          <label class="role-option"><input type="radio" name="player-role" value="member" checked /><span class="role-name">族人</span><span class="role-note">守本分、协同劳作，与众共生死</span></label>
-        </div>
-      </div>
+      <p class="muted small">分工的事，等你熬过新手引导，族中长者自会问你。——先给自己起个名字。</p>
       <button id="btn-enter" type="button">睁眼入世</button>
       <p class="login-error" id="create-error" hidden></p>
+    </div>
+  </div>
+
+  <!-- 身份遮罩三：分工选择（引导收尾 / 转职时弹出） -->
+  <div class="login-overlay hidden" id="role-overlay">
+    <div class="login-card">
+      <h2>你的活计</h2>
+      <p class="role-elder">族中长者把你上下打量了一遍，开口问：往后在这荒原上，你打算做点什么？</p>
+      <p class="muted">荒原上的族群，各司其职。这决定你往后常被托付什么、又该向谁学艺。<br/>选定之后，随时还能「转职」——没有代价。</p>
+      <div class="role-options">
+        <label class="role-option"><input type="radio" name="choose-role" value="scout" /><span class="role-name">追踪者</span><span class="role-note">辨兽迹、识风向，独行于荒原边缘</span></label>
+        <label class="role-option"><input type="radio" name="choose-role" value="crafter" /><span class="role-name">工匠</span><span class="role-note">打制石器、布设陷阱，以双手养族</span></label>
+        <label class="role-option"><input type="radio" name="choose-role" value="spearer" /><span class="role-name">矛手</span><span class="role-note">持矛临阵，护族人于猛兽之前</span></label>
+        <label class="role-option"><input type="radio" name="choose-role" value="leader" /><span class="role-name">首领</span><span class="role-note">凭经验断方向，领族人渡难关</span></label>
+        <label class="role-option"><input type="radio" name="choose-role" value="member" checked /><span class="role-name">族人</span><span class="role-note">守本分、协同劳作，与众共生死</span></label>
+      </div>
+      <button id="btn-choose-role" type="button">定下活计</button>
+      <p class="login-error" id="role-error" hidden></p>
     </div>
   </div>
 
@@ -115,7 +125,7 @@
       <!-- 指令输入 -->
       <div class="command-input">
         <span class="prompt-mark">&gt;</span>
-        <input type="text" id="command-text" maxlength="100" placeholder="输入指令，如：观察 / 向东走1小时 托管 目的找水" />
+        <input type="text" id="command-text" maxlength="100" placeholder="敲下你的动作，如：观察 / 踏勘 / 观察兽迹 / 瞭望 / 找水" />
         <button id="btn-command" type="button">行动</button>
       </div>
       <!-- 快捷指令 -->

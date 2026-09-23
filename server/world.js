@@ -29,9 +29,39 @@ const quant = require('./quant');       // 存量/量感措辞唯一出处（铁
 const learn = require('./learn');       // 学习/教学（S1：状态机 + 面对面传授；只依赖 config/explore，无环）
 const permit = require('./permit');     // 离线许可（S4：线上无门槛 / 线下需许可；只依赖 config + 延迟 learn，无环）
 const haul = require('./haul');         // 搬运石球（S5：石球堆缓存 + 离合托管；只依赖 config/quant/permit，无环）
+const bearing = require('./bearing');     // 相对方位系统（P2：身位/自然/地标参照，内部坐标不变只翻译出口）
 const tutorial = require('./tutorial');
+const skills = require('./skills');   // 观察类技能 + 工艺"被教"知识（独立于 learn.js 的 madeCount 红线）
 const { SEED_PLAYER } = require('./seed');
 const { dataRoot } = require('./_dataRoot');
+
+// ============ 相对方位：方向解析 / 距离措辞（P2）============
+// 内部仍用 explore.DIRECTIONS 八方向向量；这里只负责把"玩家说的话"和"给玩家看的词"翻译。
+/** 把玩家输入解析成内部方向名：地标 > 相对/自然(太阳) > 绝对罗盘兜底 */
+function resolveDirection(raw, player) {
+  // 1) 地标：玩家亲眼记下的 marks 里找名字 → 算出世界方向
+  for (const m of (player.marks.confirmed || [])) {
+    if (m.name && raw.includes(m.name)) {
+      const ang = Math.atan2((m.y + 8) - player.y, (m.x + 8) - player.x) * 180 / Math.PI;
+      return explore.angleToDirection(ang);
+    }
+  }
+  // 2) 相对 / 自然（太阳方位）：bearing.js
+  const rel = bearing.parseRelativeDirection(raw, { facing: player.facing, now: Date.now() });
+  if (rel) return rel;
+  // 3) 绝对罗盘词兜底（解析仍兼容旧习惯，但玩家文案不再出现）
+  return explore.parseDirection(raw);
+}
+
+/** 把行进距离（米）翻译成处境词，绝不报数字（铁律 1） */
+function travelDistanceWord(m) {
+  if (m == null) return '一段路';
+  if (m < 200) return '不远的一段路';
+  if (m < 1200) return '挺长一段路';
+  if (m < 3000) return '很远的一段路';
+  return '不知多远的一段路';
+}
+
 
 // 指令拆分模块（commands/ 目录下每个文件导出 dispatch(raw, playerId, worldRef) → result|null）
 // worldRef 暴露 state/observe/savePlayer 等，避免循环依赖
@@ -120,6 +150,35 @@ const CRAFTS = {
       { cmd: '挑选砾石', prereq: null, hint: '检视手上那块卵石，挑块圆些、致密些的', done: '你挑定一块圆卵石，掂了掂——够沉，够圆，适合当坯。' },
       { cmd: '硬锤打击剥片', prereq: '挑选砾石', hint: '左手握坯，右手握锤石，沿脊线下打', done: '一锤下去，石片剥下来了——厚薄凑合，断口成贝壳状，能用。' },
       { cmd: '边缘轻敲修刃', prereq: '硬锤打击剥片', hint: '把刃口轻敲细琢，磨出能用的刃', done: '几处轻敲下去，刃口削出了几道锋利的小棱。你翻来覆去看了看——能用了。', finalStage: true }
+    ]
+  },
+
+  // ============ 生活工艺：水囊（搬运水的工具，P5）============
+  // 须先被教（requireTaught）：原始人不会凭空想到"缝一只不漏水的皮囊"，得有人演示。
+  // 引导末步由系统代族长教给玩家（skills.setCraftTaught）。
+  water_skin: {
+    label: '皮囊（水袋）',
+    requireTaught: true,
+    inventoryNeed: [{ type: 'raw_hide', count: 1 }],
+    ropeNeed: 1,
+    craftMs: 30 * 60 * 1000,
+    failChance: 0.30,
+    startFatigue: 4,
+    toBag: { type: 'water_skin', kind: 'water_skin', label: '皮囊', portions: 1 },
+    startMember: [
+      '你摊开一张生兽皮，借着骨针把边缝起，只留颈口，再用皮绳把口扎紧。',
+      '皮囊不漏水，便能随身带水——荒原上的命脉，从此攥在自己手里。'
+    ],
+    startScout: [
+      '【皮囊打制记录】',
+      '原料：生兽皮一张、皮绳一束。工艺：缝边留口、皮绳束颈。工时约半个时辰。——开工。'
+    ], // digit-ok: scout 双档工序原始记录（铁律 3：只给原始观测）
+    stageMember: { '穿针缝口': '针脚密密地缝了一圈，只留了颈口。' },
+    stageScout: { '穿针缝口': '【工序】缝边留口：沿生皮边缘行针，收束成囊，颈口留活。' },
+    manualSteps: [
+      { cmd: '摊皮裁边', prereq: null, hint: '把生皮摊平，沿边裁齐', done: '你摊平生皮，沿边裁齐了。' },
+      { cmd: '穿针缝口', prereq: '摊皮裁边', hint: '用骨针把边缝起来，留出颈口', done: '针脚密密地缝了一圈，只留了颈口。' },
+      { cmd: '束颈扎绳', prereq: '穿针缝口', hint: '用皮绳把颈口扎紧，按一按试漏', done: '皮绳一扎，囊身鼓起不漏——成了。', finalStage: true }
     ]
   },
 
@@ -1055,6 +1114,7 @@ function enterWorld(socket, { playerId, name, role, token } = {}) {
       id: generatePlayerId(),
       name: finalName,
       role: ['scout', 'crafter', 'spearer', 'leader', 'member'].includes(role) ? role : 'member',
+      facing: '北',   // 朝向：相对方位系统的基准（DIRECTIONS 键）；北=洞内朝外默认值
       x: spawn.x, y: spawn.y,
       life: life.createLifeState({ startAgeMs: randomSpawnAgeMs() }),
       marks: {
@@ -1068,7 +1128,10 @@ function enterWorld(socket, { playerId, name, role, token } = {}) {
       building: null,
       craft: null,
       craftState: {},   // 学习状态机（§4.1）：{ [工序]: { madeCount, lastMadeAt, lastTaughtAt, taughtBy } }
+      learnedCrafts: {}, // 工艺"被教"知识（skills.js）：{ [工序]: { learnedAt, taughtBy } }，与 madeCount 并存
+      skills: {},       // 观察类技能（skills.js）：{ [技能key]: { learnedAt, taughtBy } }
       offlinePermit: {}, // 离线许可（S4 §3.7）：{ [可托管项]: true }，默认全未解锁
+      roleChosen: false, // 是否已在引导后选定分工（选定后仍可 转职）
       tutorial: null, // 由 enterWorld 返回后再初始化（确保角色已存入 state）
       caretaker: null,
       offlineSince: null,
@@ -1140,10 +1203,24 @@ function onlineCount() {
 function publicPlayer(p) {
   return {
     id: p.id, name: p.name, role: p.role,
+    // v0.7.17 P4：分工后置 —— 前端据此判断"是否已选活计"（未选时开局不谎报分工）
+    roleChosen: !!p.roleChosen,
     x: Math.round(p.x), y: Math.round(p.y),
     life: life.describeLife(p.life),
     marks: p.marks
   };
+}
+
+/** 选定 / 转换分工（v0.7.17 · P4）：引导收尾提示一次；之后「转职」随时可改，无代价。 */
+function setRole(playerId, role) {
+  const p = state.players.get(playerId);
+  if (!p) return { ok: false, error: 'not_in_world' };
+  const allowed = ['scout', 'crafter', 'spearer', 'leader', 'member'];
+  if (!allowed.includes(role)) return { ok: false, error: '没有这种分工。' };
+  p.role = role;
+  p.roleChosen = true;
+  savePlayer(p);
+  return { ok: true, role };
 }
 
 // ============ 观察报告 ============
@@ -1224,8 +1301,11 @@ function observe(playerId) {
   const night = explore.isNight();
   const shelter = player.life.inShelter || inCave(player.x, player.y);
 
-  // 复用 explore 的基础报告（天色/资源方位/地形/技巧）
-  const report = explore.generateVisibleReport(player.x, player.y, state.resources, state.regions, { night, shelter });
+  // 复用 explore 的基础报告（天色/资源方位/地形/技巧）—— 方位一律按相对玩家身体翻译
+  const rel = {
+    relativize: (ex, ey) => bearing.relativeBearingText(player.facing, player.x, player.y, ex, ey, { now: Date.now() })
+  };
+  const report = explore.generateVisibleReport(player.x, player.y, state.resources, state.regions, { night, shelter }, rel);
 
   const rangeM = explore.visibleRangeM({ night, shelter });
   const rangePx = rangeM / explore.PX_PER_METER * 2;
@@ -1240,7 +1320,7 @@ function observe(playerId) {
         desc: lm.desc, foodState: null, recordedAt: Date.now()
       });
       const recognized = confirmSuspected(player, lm.id);
-      report.tactical.push(`${explore.angleToDirection(Math.atan2(lm.y + 8 - player.y, lm.x + 8 - player.x) * 180 / Math.PI)}方：你来到了「${lm.name}」。${lm.desc || ''}`);
+      report.tactical.push(`${bearing.relativeBearingText(player.facing, player.x, player.y, lm.x + 8, lm.y + 8, { now: Date.now() })}：你来到了「${lm.name}」。${lm.desc || ''}`);
       if (recognized) report.survival.push(recognized);
       savePlayer(player);
     }
@@ -1253,8 +1333,8 @@ function observe(playerId) {
     if (d <= rangePx) {
       const info = describeFoodState(res);
       if (info.label) {
-        const dir = explore.angleToDirection(Math.atan2(res.y + 8 - player.y, res.x + 8 - player.x) * 180 / Math.PI);
-        report.tactical.push(`${dir}方：${res.name}——${info.label}。`);
+        const dir = bearing.relativeBearingText(player.facing, player.x, player.y, res.x + 8, res.y + 8, { now: Date.now() });
+        report.tactical.push(`${dir}：${res.name}——${info.label}。`);
         if (info.state === 'ripe') report.survival.push('这浆果熟得正好，再不摘兔子就先下嘴了。');
         if (info.state === 'eaten') report.survival.push('地上的兔子粪还潮着——有兔，说不定能抓着。');
         if (info.state === 'active' && res.subtype === 'fish') report.survival.push('这波鱼正好下手，悄悄蹲下来伸手试试。');
@@ -1274,7 +1354,8 @@ function observe(playerId) {
     if (d <= 10) {
       report.tactical.push(`不远处有族人 ${other.name}（${roleName(other.role)}）。`);
     } else if (d <= 40) {
-      report.tactical.push(`地上有新鲜的人类足迹，通向${other.x > player.x ? '东' : '西'}侧。`);
+      const footBearing = Math.atan2(other.y - player.y, other.x - player.x) * 180 / Math.PI;
+      report.tactical.push(`地上有新鲜的人类足迹，通向${bearing.sideWord(player.facing, footBearing)}。`);
     }
   }
 
@@ -1706,6 +1787,10 @@ function command(playerId, text) {
   if (!player) return { ok: false, error: 'not_in_world' };
   const raw = text.trim();
 
+  // 技能门禁（v0.7.17）：观察类技能须先被教（引导授予）；教程进行中 / 无教程态 / 老档一律放行
+  const skillGate = skills.requireSkill(player, raw);
+  if (skillGate) return skillGate;
+
   // worldRef：给 commands/ 模块访问 world 内部函数/数据，避免循环依赖
   const worldRef = {
     state, observe, savePlayer, inCave, addFoodToBag,
@@ -1728,15 +1813,7 @@ function command(playerId, text) {
   if (raw === '帮助' || raw === 'help' || raw === '指令') {
     return { ok: true, action: 'help', help: HELP_TEXT, menu: HELP_MENU };
   }
-  if (raw === '跳过引导' || raw === '跳过新手' || raw === '跳过教程') {
-    const p = state.players.get(playerId);
-    if (p && p.tutorial && !p.tutorial.finished) {
-      p.tutorial.finished = true;
-      savePlayer(p);
-      return { ok: true, action: 'skip_tutorial', text: '好，跳过引导。\n荒原不会等你准备好，但你已经站在了它的边缘——自己摸索吧。', ...observe(playerId) };
-    }
-    return { ok: true, action: 'skip_tutorial', text: '你已经跳过或完成过引导了。', ...observe(playerId) };
-  }
+  // v0.7.17：引导不可跳过（"教程不可跳过"定案）—— 旧「跳过引导/跳过新手/跳过教程」指令已移除。
 
   // commands/ 组已接管：采集/捕鱼/搜索/工艺/吃/过滤器 (craft.js)
   // commands/ 组已接管：狩猎全部 + 尸体处理 + 应对象群 + 分工 (hunt.js)
@@ -1746,6 +1823,13 @@ function command(playerId, text) {
   if (raw === '饮水') return drink(playerId);
   if (raw === '记录') return recordNearby(playerId);
   if (raw === '停止' || raw === '取消') return cancelTask(playerId);
+
+  // ===== 转职：重新选择分工（随时可改，无代价；引导收尾也会主动提示）=====
+  if (raw === '转职' || raw === '转换分工' || raw === '换分工') {
+    player._promptRole = true;
+    savePlayer(player);
+    return { ok: true, action: 'message', message: '你想换个在族群里的分工？想想清楚——荒原上每个人的活计都连着别人的命。把心意定下，我便替你记着。' };
+  }
 
   // ===== 说话：必须**早于**末尾的方向解析 =====
   // ⚠️ 历史坑（v0.7.16 修）：`chat()` 写好了却从没接线，而《帮助》里一直写着「说 xxx —— 对所有在线族人说话」。
@@ -1813,9 +1897,30 @@ function command(playerId, text) {
   // ===== 高阶勘探：commands/scout.js 已接管
   // ===== 聊天 + 移动（核心路由，不迁移）=====
 
-  // 移动指令
-  const cmd = explore.parseCommand(raw);
-  if (cmd.error) return { ok: false, error: cmd.error };
+  // 移动指令（相对方位优先：往前 / 往左 / 往太阳升起的方向 / 往某处标志；绝对罗盘词仅兜底解析）
+  // —— 转向：只改朝向，不挪步 ——
+  if (/^(转身|回身)$/.test(raw)) {
+    player.facing = bearing.rotateFacing(player.facing, 'back');
+    savePlayer(player);
+    return { ok: true, action: 'move', ...observe(playerId), notice: '你转过身去，重新打量四周。' };
+  }
+  if (/^(左转|向左转|往左转)$/.test(raw)) {
+    player.facing = bearing.rotateFacing(player.facing, 'left');
+    savePlayer(player);
+    return { ok: true, action: 'move', ...observe(playerId), notice: '你向左转过身，重新看向另一面。' };
+  }
+  if (/^(右转|向右转|往右转)$/.test(raw)) {
+    player.facing = bearing.rotateFacing(player.facing, 'right');
+    savePlayer(player);
+    return { ok: true, action: 'move', ...observe(playerId), notice: '你向右转过身，重新看向另一面。' };
+  }
+
+  const direction = resolveDirection(raw, player);
+  if (!direction) return { ok: false, error: '我没听懂你要往哪走。可以说「往前走」「往左走」「往太阳升起的方向走」，或「往某处标志走」——别用东/南/西/北这类罗盘词。' };
+  const durationMs = explore.parseDuration(raw);
+  const purpose = explore.parsePurpose(raw);
+  const is托管 = raw.includes('托管') || durationMs > 0;
+  const cmd = { direction, durationMs, purpose, is托管 };
 
   if (cmd.is托管 && cmd.durationMs > 0) {
     // 托管移动
@@ -1826,6 +1931,7 @@ function command(playerId, text) {
     const end = explore.computeEndPoint(player.x, player.y, cmd.direction, cmd.durationMs, haul.speedMul);
     player.task = {
       direction: cmd.direction, purpose: cmd.purpose,
+      bearingText: bearing.describeTravel(cmd.direction, player.facing, player.x, player.y, Date.now()),
       durationMs: cmd.durationMs / TIME_SCALE,
       startX: player.x, startY: player.y,
       endX: clamp(end.x, 0, WORLD_W), endY: clamp(end.y, 0, WORLD_H),
@@ -1839,7 +1945,7 @@ function command(playerId, text) {
     return { ok: true, action: 'task_started', task: taskView(player.task) };
   }
 
-  // 即时移动：向东（走 5 分钟）
+  // 即时移动（走 5 分钟）
   if (player.fireTask) player.fireTask = null;   // 走远即放弃正在拢的柴堆
   const haulNow = haulerState(player);
   const end = explore.computeEndPoint(player.x, player.y, cmd.direction, 5 * 60 * 1000, haulNow.speedMul);
@@ -1861,7 +1967,7 @@ function command(playerId, text) {
 const HELP_TEXT = [
   '【可用指令】',
   '观察 —— 查看周围的地形、水源、食物、足迹（夜间视野收窄，篝火旁变远）',
-  '向东 走 1小时 托管 目的 找水 —— 按真实速度自动赶路（方向：东/南/西/北/东南等）', // digit-ok: 指令语法示例（玩家照打的格式，非体感数值）
+  '往前 走 1小时 托管 目的 找水 —— 按真实速度自动赶路（可以说：往前 / 往左 / 往太阳升起的方向 / 往某处标志）', // digit-ok: 指令语法示例（玩家照打的格式，非体感数值）
   '采集 —— 采食附近成熟浆果',
   '捕鱼 —— 在南境河湾/暖水潭捕鱼（鱼群受惊后会散去一段时间）',
   '搜索 —— 搜索附近灌木，碰碰雪兔或獾的运气（有概率扑空）',
@@ -2044,7 +2150,8 @@ const HELP_MENU = [
   {
     group: '🚶 移动 · 赶路',
     commands: [
-      { keys: ['向东 走 1小时'], desc: '按真实速度自动赶路：方向（东/南/西/北/东南等）+ 时长（分钟/小时/天）' }, // digit-ok: 指令语法示例（玩家照打的格式）
+      { keys: ['往前 走 1小时'], desc: '按真实速度自动赶路：往哪走用相对方位（往前 / 往左 / 往太阳升起的方向 / 往某处标志）+ 时长（分钟/小时/天）' }, // digit-ok: 指令语法示例（玩家照打的格式）
+      { keys: ['左转', '右转', '转身'], desc: '只扭头换个面朝方向，不挪步——先看清四周再决定往哪走' },
       { keys: ['托管 目的 找水'], desc: '托管加目的：路上顺便找水/找吃/找兽群' },
       { keys: ['停止', '取消'], desc: '取消正在进行的托管行动' }
     ]
@@ -2077,7 +2184,7 @@ const HELP_MENU = [
     group: '⚙️ 其他',
     commands: [
       { keys: ['帮助', 'help', '指令'], desc: '显示本指南' },
-      { keys: ['跳过引导'], desc: '如果你不想看新手引导了，直接跳过开始玩' },
+      { keys: ['转职', '转换分工', '换分工'], desc: '重新选择你在族群里的分工（随时可改，没有代价）' },
       { keys: ['当前打制', '查询制作进度'], desc: '查看正在托管的打制工序进度' },
       { keys: ['当前环境', '查询场景环境'], desc: '当前时辰、季节、洞内外状态' },
       { keys: ['兽皮状态', '查询兽皮'], desc: '查看生皮腐败倒计时、鞣皮状态、衣物保暖度' }
@@ -3292,6 +3399,7 @@ function cancelTask(playerId) {
 function taskView(t) {
   return {
     direction: t.direction, purpose: t.purpose,
+    bearingText: t.bearingText,   // 相对方位词（玩家看见的"往哪走"）
     durationMs: t.durationMs, distanceMeters: t.distanceMeters,
     startedAt: t.startedAt, status: t.status
   };
@@ -3419,7 +3527,7 @@ function tickTasks() {
         savePlayer(player);
       } else {
         savePlayer(player);
-        events.push({ player, type: 'arrived', distanceMeters: task.distanceMeters, ...observe(player.id) });
+        events.push({ player, type: 'arrived', distanceMeters: task.distanceMeters, distanceWord: travelDistanceWord(task.distanceMeters), ...observe(player.id) });
       }
     }
   }
@@ -3902,6 +4010,9 @@ function ensureSeedPlayer() {
     inventory: [],
     building: null,
     craft: null,
+    learnedCrafts: {},
+    skills: {},
+    roleChosen: false,
     tutorial: null,               // 新种子角色无教程进度（此处不引用任何存档变量）
     caretaker: null,
     pendingConfirm: null,
@@ -4045,6 +4156,10 @@ function startCraft(playerId, craftType) {
   const cfg = CRAFTS[craftType];
   if (!cfg) return { ok: false, error: '没有这种打制活计。' };
   const player = state.players.get(playerId);
+  // 须先被教（v0.7.17 · P5）：部分工艺不是凭本能能做的（如缝制水囊），得有人先教过 / 演示过
+  if (cfg.requireTaught && !skills.hasCraftKnowledge(player, craftType)) {
+    return { ok: false, error: `你得先有人教你怎么做${cfg.label}——族中长者会在新手引导里把这些教给你。` };
+  }
   if (player.task && player.task.status === 'moving') {
     return { ok: false, error: '你还在赶路，先停下来再开石。' };
   }
@@ -6618,7 +6733,7 @@ module.exports = {
   getHalfBuiltShelters: () => state.shelters.filter(s => s.halfBuilt),
   completeHalfBuiltShelter, drainShelterNotices,
   nearestShelter, inCave, whichCave, shelterDist,
-  enterWorld, leaveWorld, observe,
+  enterWorld, leaveWorld, observe, setRole,
   command, confirmEvent, cancelTask,
   tickDecay,
   // L1/L2 完备化：换季突变强度（SEASONAL_SHIFT dendrite 的数据源，供 _verify 直接断言）
