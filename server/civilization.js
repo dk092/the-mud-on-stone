@@ -22,6 +22,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const persist = require('./store');
 const { dataRoot } = require('./_dataRoot');
 const CFG = require('./config');
 
@@ -41,7 +42,7 @@ const state = {
 function save() {
   try {
     if (!fs.existsSync(WORLD_DIR)) fs.mkdirSync(WORLD_DIR, { recursive: true });
-    fs.writeFileSync(FILE, JSON.stringify(state, null, 2));
+    persist.writeJsonAtomic(FILE, state, '[civilization] 文明阶段');
   } catch (e) {
     console.error('[civilization] 保存失败：', e.message);
   }
@@ -50,7 +51,7 @@ function save() {
 function restore() {
   try {
     if (!fs.existsSync(FILE)) { seed(); return; }
-    const raw = JSON.parse(fs.readFileSync(FILE, 'utf8'));
+    const raw = persist.readJson(FILE, '[civilization] 文明阶段') || {};
     state.stage = Number(raw.stage) || 1;
     state.stageSince = raw.stageSince ?? null;
     state.pending = raw.pending ?? null;

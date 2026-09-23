@@ -30,6 +30,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const persist = require('./store');
 const { dataRoot } = require('./_dataRoot');
 
 const WORLD_DIR = path.join(dataRoot(), 'world');
@@ -51,7 +52,9 @@ function load() {
   identities = {};
   if (!fs.existsSync(IDENTITIES_FILE)) return;
   try {
-    const data = JSON.parse(fs.readFileSync(IDENTITIES_FILE, 'utf8'));
+    // 身份层损坏 = 所有人认领不到自己的角色，是最坏的一类丢失；
+    // readJson 会留档 *.corrupt 并打日志，不再无声归零。
+    const data = persist.readJson(IDENTITIES_FILE, '[identities] 身份层');
     if (data && typeof data === 'object' && data.identities) identities = data.identities;
   } catch (e) {
     console.error('[identities] 身份层加载失败：', e.message);
@@ -62,7 +65,7 @@ function load() {
 function save() {
   try {
     ensureDir();
-    fs.writeFileSync(IDENTITIES_FILE, JSON.stringify({ savedAt: Date.now(), identities }, null, 2));
+    persist.writeJsonAtomic(IDENTITIES_FILE, { savedAt: Date.now(), identities }, '[identities] 身份层');
   } catch (e) {
     console.error('[identities] 身份层落盘失败：', e.message);
   }

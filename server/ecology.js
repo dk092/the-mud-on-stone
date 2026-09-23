@@ -14,6 +14,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const persist = require('./store');
 const { dataRoot } = require('./_dataRoot');
 const { config } = require('./config');
 
@@ -82,8 +83,7 @@ function ensureDir() {
 function load() {
   try {
     if (fs.existsSync(WORLD_FILE)) {
-      const raw = fs.readFileSync(WORLD_FILE, 'utf-8');
-      world = JSON.parse(raw);
+      world = persist.readJson(WORLD_FILE, '[ecology] 全局生态') || {};
       // 兼容旧字段
       if (typeof world.huntingPressure !== 'number') world.huntingPressure = 0;
       if (typeof world.huntSuccessCount !== 'number') world.huntSuccessCount = 0;
@@ -111,7 +111,7 @@ function save() {
   try {
     ensureDir();
     world.updatedAt = Date.now();
-    fs.writeFileSync(WORLD_FILE, JSON.stringify(world, null, 2), 'utf-8');
+    persist.writeJsonAtomic(WORLD_FILE, world, '[ecology] 全局生态');
   } catch (e) {
     console.error('[ecology] 保存失败:', e.message);
   }

@@ -30,6 +30,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const persist = require('./store');
 const life = require('./life');
 const CONFIG = require('./config');
 const smoke = require('./smoke');   // 火塘：半径内尸体不冻透（"守火的人"换"分割时间"）
@@ -72,7 +73,7 @@ function ensureDir() { fs.mkdirSync(WORLD_DIR, { recursive: true }); }
 function save() {
   try {
     ensureDir();
-    fs.writeFileSync(CARCASS_FILE, JSON.stringify({ savedAt: Date.now(), carcasses: state.carcasses }, null, 2));
+    persist.writeJsonAtomic(CARCASS_FILE, { savedAt: Date.now(), carcasses: state.carcasses }, '[carcass] 尸体');
   } catch (e) {
     console.error('[carcass] 保存失败：', e.message);
   }
@@ -81,7 +82,7 @@ function save() {
 function restore() {
   if (!fs.existsSync(CARCASS_FILE)) { save(); return; }
   try {
-    const data = JSON.parse(fs.readFileSync(CARCASS_FILE, 'utf8'));
+    const data = persist.readJson(CARCASS_FILE, '[carcass] 尸体') || {};
     state.carcasses = Array.isArray(data.carcasses) ? data.carcasses : [];
     // 离线补算：补上停机期间尸体与气温造成的变质
     decay(Date.now(), true);

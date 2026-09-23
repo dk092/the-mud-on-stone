@@ -39,7 +39,9 @@
 
 ## 二、当前实现情况
 
-> 阶段：**v0.7.17（2026-09-23）**。在 v0.6.4（半成品洞施工状态机）基础上，v0.7 落地**神经中间件 12 神经元全链**（5 player_care + 3 fire_guard + 3 camp_defense + constraints 约束外壳）与**需求-响应回路补全**（见 `docs/03-神经中间件/需求-响应回路补全-2026-09-21.md`），并启动 **G1 需求仲裁层**设计（`docs/03-神经中间件/架构蓝图.md` §2.2 + 回路补全 §3）。玩家需求三层九条反推文档见 `docs/02-玩法设计/玩家需求三层九条-2026-09-21.md`。完整 v0.3–v0.6 演进见下。
+> 阶段：**v0.7.18（2026-09-23）**。在 v0.7.17 基础上，本轮做**上线阻断项（P0）的代码侧修复**——把"能不能开服"从"代码 OK、部署形态不 OK"推到"部署形态也具备"。四件事：**存档原子写 + 坏档留证**（`server/store.js`，全仓唯一落盘入口）、**单实例锁**（`server/lock.js`，防多实例分裂世界）、**运营后台鉴权 fail-closed**（不再"没令牌就默认放行本机"）、**镜像声明数据卷 + 启动横幅**（`Dockerfile`）。详见 `上线检查报告-2026-09-23.md` 与 §十三。
+
+> 历史阶段：**v0.7.17（2026-09-23）**。在 v0.6.4（半成品洞施工状态机）基础上，v0.7 落地**神经中间件 12 神经元全链**（5 player_care + 3 fire_guard + 3 camp_defense + constraints 约束外壳）与**需求-响应回路补全**（见 `docs/03-神经中间件/需求-响应回路补全-2026-09-21.md`），并启动 **G1 需求仲裁层**设计（`docs/03-神经中间件/架构蓝图.md` §2.2 + 回路补全 §3）。玩家需求三层九条反推文档见 `docs/02-玩法设计/玩家需求三层九条-2026-09-21.md`。完整 v0.3–v0.6 演进见下。
 
 | 维度 | 状态 | 说明 |
 |---|---|---|
@@ -117,6 +119,10 @@
 | **PC / 手机 / 平板三档适配** | ✅ 已实现（v0.7.14） | `client/device.js` 按「粗指针 + 视口宽 + UA」交叉判档（iPadOS 伪装 Macintosh 也不会误判）：桌面=双栏 + 常驻侧栏（同行族人 / 常用指令 / 快捷键）；平板=触摸优先、指令不折叠；手机=单栏 + 底部 tab + 抽屉 + 地图双指缩放 |
 | **可重映射快捷键 + 手柄** | ✅ 已实现（v0.7.15） | `client/keys.js`：26 键区 / 小键盘区 / 手柄（Xbox 与通用 USB 同一套 standard mapping）三区映射。**一键只能给一个功能，一个功能最多两个键（主/副）**。只在有实体键盘的设备上露出（手机靠证据或手动开启）。约束测试 `node client/_verify_keys.js`（14 条断言） |
 | **前后端契约防线** | ✅ 已实现（v0.7.16） | `server/_verify/_verify_contract.js`（34 条断言，已在 `_run_all.js` 内）：①运行时钉住 `enterWorld.report` 扁平 vs `command().report` 嵌套；②源码扫 `index.js` 每次 `emit` 的构造方式；③客户端监听的事件必须在 §五 登记；④**《帮助》菜单声明的指令必须真接线**（已借此挖出 5 条死指令） |
+| **持久化原语（原子写 + 坏档留证）** | ✅ 已实现（v0.7.18） | `server/store.js` —— **全仓唯一的落盘入口**。写 `<file>.tmp` → `fsync` → `rename` 覆盖（同一文件系统内 rename 是原子的），杜绝"写盘中途被杀 ⇒ 存档截断 ⇒ 角色凭空消失"；读取失败**不静默**：打日志 + 把坏文件另存 `<file>.<ts>.corrupt` 留证。原先 16 处落盘全是 `writeFileSync(目标, JSON.stringify(...))` 直写。防线 `_verify_store.js`（24 断言，含"写完 tmp 就被杀"的现场模拟 + 全仓禁止直写 JSON） |
+| **单实例锁（防多实例分裂世界）** | ✅ 已实现（v0.7.18） | `server/lock.js` —— 世界态是**进程内存单例**，两个进程共用一份 `.data` 会各跑一片荒原并互相覆盖存档（违铁律 2 / 4）。启动时在数据目录写 `instance.lock`（记 pid / 时间 / 数据目录），持有者还活着就**拒绝启动并退出**（exit 1）；持有者已死则警告后接管（`kill -9` 不留死锁）。逃生口 `MUD_ALLOW_MULTI`。防线 `_verify_lock.js`（38 断言） |
+| **运营后台鉴权 fail-closed** | ✅ 已实现（v0.7.18） | 原先"未配 `MUD_ADMIN_TOKEN` 就只放行回环"，判据取自 `req.ip` ⇒ 伪造 `X-Forwarded-For` 或"代理与容器同 host network"都能让公网无令牌进后台。现在：回环判据改用 **socket 真实对端地址**（`req.socket.remoteAddress`），且监听非回环时若未配令牌则**自动生成一次性令牌并打进启动日志**（fail-closed）。防线 `_verify_admin_auth.js`（36 断言）。详见 §六之二 |
+| **镜像声明数据卷 + 启动横幅** | ✅ 已实现（v0.7.18） | `Dockerfile` 声明 `VOLUME ["/app/server/.data"]` 且 `ENV MUD_DATA_DIR` 与之一致（不一致 = 静默存到卷外面）；启动时打印数据目录并明示"必须落在持久存储 / 实例数必须锁死"。防线 `_verify_deploy.js`（15 断言）。详见 §十 |
 
 ### 开发文档索引（v0.7 体系）
 
@@ -513,12 +519,22 @@ smoke: {
 
 ---
 
-## 六之二、运营后台 `/admin`（v0.7.14）
+## 六之二、运营后台 `/admin`（v0.7.14；鉴权 v0.7.18 改 fail-closed）
 
 > 网络通行的 MUD 运营需求大致是这几块：**实时监控 / 玩家管理 / 公告广播 / 世界与内容管理 / 统计 / 日志与审计 / 配置热改 / 权限**。
 > 本作按自己的玩法把这些**重新裁了一遍**——不做商城、不做邮件、不做道具发放（那会破坏"能力只能面对面传授"这条红线）。
 
-**安全**：环境变量 `MUD_ADMIN_TOKEN` 为令牌；**未配置时只允许本机回环访问**（远程一律 403）。所有写操作进 `.data/admin-audit.log`。
+**安全（v0.7.18 起）**：环境变量 `MUD_ADMIN_TOKEN` 为令牌，所有写操作进 `.data/admin-audit.log`。
+
+| 监听地址 | 配了 `MUD_ADMIN_TOKEN` | 未配 |
+|---|---|---|
+| **回环**（`127.0.0.1` / `localhost` / `::1`） | 必须带令牌 | 免令牌（端口本就没对外开，安全） |
+| **非回环**（生产恒为 `0.0.0.0`） | 必须带令牌 | **自动生成一次性令牌并打进启动日志** ⇒ 拿不到就进不去（fail-closed） |
+
+- **回环判据只看 socket 的真实对端**（`req.socket.remoteAddress`），`req.ip` 一律不参与鉴权——它会受 `trust proxy` / `X-Forwarded-For` 影响，而那是**客户端可伪造**的。
+- 为什么未配令牌时不直接禁用：`HOST` 恒为 `0.0.0.0`（容器外访问需要），直接禁用会把本机开发一起锁死；自动生成既堵死匿名访问又保留零配置可用性。
+- ⛔ 生产请设 `MUD_ADMIN_TOKEN`：一次性令牌会打进日志，而云平台日志可能外发。
+- 总开关：`MUD_ADMIN_DISABLE` —— 整个后台不挂载（`/admin` 与 `/api/admin/*` 都不存在）。
 
 | 视图 | 内容 | 为什么是本作特有 |
 |---|---|---|
@@ -583,6 +599,19 @@ PORT=8080 node server/index.js
 # 监听 http://0.0.0.0:8080
 ```
 
+### 环境变量一览
+
+| 变量 | 作用 | 缺省 |
+|---|---|---|
+| `PORT` | 监听端口 | `3000` |
+| `MUD_DATA_DIR` | **数据根目录**（角色档案 / 粮仓 / 兽群 / 编年史 / 逝者名录都在这） | `server/.data` |
+| `MUD_ADMIN_TOKEN` | 运营后台令牌（**生产必设**） | 未设 ⇒ 见 §六之二 |
+| `MUD_ADMIN_DISABLE` | 设 `1` ⇒ 整个后台不挂载 | 未设 |
+| `MUD_ALLOW_MULTI` | 设 `1` ⇒ 跳过单实例锁（**仅供验证/排障，生产别开**） | 未设 |
+
+> ⚠️ **单实例锁**：启动时会在 `MUD_DATA_DIR` 写 `instance.lock`。若同一数据目录已有活着的进程，本进程**拒绝启动并 exit 1**（世界态是进程内存单例，两个进程 = 两片互相覆盖的荒原）。`kill -9` 留下的陈旧锁会被自动接管。
+> ⚠️ **验证脚本也要带 `MUD_DATA_DIR`**（指向临时沙箱），否则会写到真实存档上——这是本项目的老纪律，见 AGENTS.md §3.3。
+
 ---
 
 ## 十、Docker 部署
@@ -591,14 +620,35 @@ PORT=8080 node server/index.js
 # 构建镜像
 docker build -t the-mud-on-stone .
 
-# 启动容器
-docker run -d --name the-mud -p 3000:3000 the-mud-on-stone
+# 启动容器（⚠️ 必须把持久目录挂到 /app/server/.data，否则重新部署即丢数据）
+docker run -d --name the-mud -p 3000:3000 \
+  -v /srv/mud-data:/app/server/.data \
+  -e MUD_ADMIN_TOKEN=<强随机串> \
+  the-mud-on-stone
 
 # 自定义端口（云平台注入 PORT 时）
-docker run -d -e PORT=8080 -p 8080:8080 the-mud-on-stone
+docker run -d -e PORT=8080 -p 8080:8080 -v /srv/mud-data:/app/server/.data the-mud-on-stone
 ```
 
 容器健康检查端点：`GET /health` 返回 `{ ok, players, online, offline, herds, ts }`。
+
+### ⛔ 上线前必须确认的三件事（否则会丢数据 / 分裂世界 / 后台裸奔）
+
+1. **数据落在持久存储上**。整片荒原都在 `/app/server/.data`（镜像已 `VOLUME` 声明，`MUD_DATA_DIR` 也指向它）。把宿主/云盘目录挂到该路径；云平台（Cloud Run / TKE）需挂持久卷（CFS / PVC）。**不挂 = 每次重新部署都重置世界。**
+2. **实例数上限锁死为 1**（关闭自动扩缩）。世界态是进程内存单例，起两个实例就是两片各跑各的荒原——`server/lock.js` 会在第二个进程启动时**拒绝并退出**，但别指望它替你点云平台的控制台。
+3. **设 `MUD_ADMIN_TOKEN`**（强随机）。未设时后台会退化为"一次性令牌"模式（fail-closed，令牌打进启动日志）；生产上日志可能外发，所以要显式配置。
+
+> 细则与验收动作见仓库根 `上线检查报告-2026-09-23.md`。
+
+### 数据备份（建议）
+
+`.data` 是全部世界状态且无法从代码再生。定时快照即可（不必上数据库）：
+
+```bash
+cp -r /srv/mud-data /srv/mud-backup/$(date +%F)/    # 保留 ≥ 7 天
+```
+
+另外每份存档的写入都走 `server/store.js` 的原子替换：写入中途被杀**不会**留下半截文件；万一读到坏档，会被另存为 `<file>.<时间戳>.corrupt` 并打日志（不再静默归零）。
 
 ### 腾讯云部署（Cloud Run 推荐，容器化）
 
@@ -644,6 +694,46 @@ LLM 要求输出严格 JSON `{zh, en}`；调用失败自动降级为基于真实
 ---
 
 ## 十三、开发日志（Changelog）
+
+### v0.7.18 · 2026-09-23 · 上线阻断项（P0）代码侧修复：原子写 + 单实例锁 + 后台鉴权 fail-closed + 数据卷
+
+> 来源：用户定案「游戏能不能上线——一边开发一边运营」→ 评估结论是**代码侧 OK、部署形态不 OK**；随后定案「先做 P0 的 4 件代码侧工作，云平台与手机实测暂缓，当前重心是完善玩法与框架」。本版**不做新玩法**，只把"能开服"这件事补齐，并顺手修掉两处已发生的真实缺陷。完整评估见 `上线检查报告-2026-09-23.md`。
+
+**A. 存档原子写 + 坏档留证（`server/store.js`，P0-3）**
+- 新增全仓**唯一落盘入口** `persist.writeJsonAtomic(file, value, label)`：写 `<file>.tmp` → `fsync` → `rename` 覆盖（`rename` 在同一文件系统内原子；**`fsync` 必须在 `rename` 之前**，否则断电可能留下"元数据已改名但内容没落盘"的 0 字节目标）。`rename` 对 Windows 的 `EPERM/EBUSY/EACCES` 做 5 次退避重试，全失败则删 tmp 并抛出（不静默）。
+- `persist.readJson(file, label)`：文件不存在**静默返回 null**（正常首次启动）；**0 字节 / JSON 解析失败**则**不静默**——打日志、把原文件另存 `<file>.<时间戳>.corrupt` 留证、返回 null。根因：此前 `world.loadPlayer` 读失败**静默 `return null`** ⇒ 发版频繁时角色可能被截断且**无声消失**。
+- **迁移 16 处调用点**：`world.js`（shelters / resources / savePlayer / loadPlayer / loadAllPlayers）、`carcass` `larder` `identities` `defense` `haul` `fauna` `traps` `smoke` `transport` `ecology` `civilization` `chronicle` `neuron/index`。⚠️ 统一以别名 `persist` 引入——`store` 已是多个模块内的局部标识符（`world.js` 11 处、`larder.js` 20 处、`defense.js` 6 处），**同名局部变量遮蔽 require 进来模块**在本项目已有一次"verify 全绿但生产静默死"的前科。
+- 防线 `server/_verify/_verify_store.js`（**24 断言**）：原子性 / 不留 tmp 残留 / "写完 tmp 就被杀"现场模拟（目标档案保持完整）/ 源码扫 `fsync` 早于 `rename` / `readJson` 四态（缺失 / 截断 / 空 / 完好）+ `.corrupt` 逐字节保真 / **全仓禁止 `fs.writeFileSync(…, JSON.stringify(` 直写**（逃生口 `// store-exempt`）。
+
+**B. 单实例锁（`server/lock.js`，P0-2）**
+- 世界态是**进程内存单例**。两个进程共用一份 `.data` 会各跑一片平行荒原并互相覆盖存档（违铁律 2 真实时间 / 铁律 4 知识不跨角色）。启动时在数据目录写 `instance.lock`（记 pid / 时间 / 数据目录）。
+- `pidAlive(pid)` 用 `process.kill(pid, 0)`（`EPERM` 视为活着，`ESRCH` 视为已死）。持有者活着 ⇒ **fail-closed 拒绝启动并 `exit 1`**，打印带框中文提示（单一世界铁律 / 实例数上限锁死 / 逃生口 `MUD_ALLOW_MULTI` / 锁文件路径）；持有者已死 ⇒ 警告后接管（Windows 上 Node 收不到 `SIGTERM`，靠这条 pid 死亡兜底，**不会留死锁**）；锁的 pid 是自己 ⇒ `ours` 幂等（重复 acquire 安全）。
+- 接线：`index.js` 在 **`world.init()` 之前** acquire；`gracefulShutdown` / `fatal` / `process.on('exit')` 三条路径都 release。
+- 防线 `server/_verify/_verify_lock.js`（**38 断言**）：`pidAlive` / `decide` 全分支（take / refuse / steal / ours）/ 真实文件 acquire+release / 拒绝路径**不碰持有者的锁** / 文案要点齐全 / **真死 pid 的接管** / `MUD_ALLOW_MULTI` 旁路 / index.js 接线（require / acquire / refuseAndExit / release / acquire 早于 `world.init()`）。
+
+**C. 运营后台鉴权 fail-closed（`server/admin.js`，P0-4）**
+- 原先"未配 `MUD_ADMIN_TOKEN` 就只放行回环"，判据取自 **`req.ip`** ⇒ ①客户端伪造 `X-Forwarded-For` 可冒充回环；②反代与容器同 host network 时 `req.ip` 本就表现为回环 ⇒ **公网无令牌即可进后台**，而它能改 `hosting.policy`（`sustain/harsh` 下会死人）、翻时代门禁、踢人、全服广播。
+- 现在：回环判据改用 **socket 真实对端地址**（`req.socket.remoteAddress`，剥 `::ffff:` / 归一 `::1`）；监听非回环时若未配令牌，则**自动生成一次性十六进制令牌并打进启动日志**（fail-closed，不默认放行）。抽成纯函数 `decideAuth(state)`，便于验证器穷举分支。
+- 防线 `server/_verify/_verify_admin_auth.js`（**36 断言**）：`isLoopbackHost` 边界 / `peerAddress` **无视伪造 XFF** / `decideAuth` 八分支（含关键一条"监听 `0.0.0.0` + 对端 `127.0.0.1` + 无令牌 ⇒ 拒绝"）/ `mount` 在假 app 上的四种环境行为（自动令牌 / 已配令牌 / 回环绑定 / `MUD_ADMIN_DISABLE`）。
+
+**D. 镜像声明数据卷 + 启动横幅（`Dockerfile` / `index.js`，P0-1）**
+- `Dockerfile` 增 `ENV MUD_DATA_DIR=/app/server/.data` + `VOLUME ["/app/server/.data"]` 并附大段说明——**两者必须一致**，不一致即静默写到卷外、**首次重新部署抹掉整片荒原**。启动监听后打印数据目录横幅，明示"数据目录必须落在持久存储 / 实例数上限必须锁死"。
+- 防线 `server/_verify/_verify_deploy.js`（**15 断言**）：`VOLUME` 与 `MUD_DATA_DIR` 一致性 / `.dockerignore`、`.gitignore` 排除 `.data` / **行为级**验证 `dataRoot()` 认 `MUD_DATA_DIR` 且缺省回落 `server/.data` / 启动横幅关键词。
+
+**E. 优雅关闭与崩溃兜底（`index.js`）**
+- 新增 `flushAllState()`：**16 步具名**落盘（角色循环 / 全局资源 / 已完成洞 / 兽群 / 被困个体 / 尸体 / 粮仓冻窖 / 火塘熏沟 / 共享陷阱 / 拖架 / 石球堆 / 营地防御 / 身份层 / 文明阶段 / 全局生态 / 神经元），每步独立 try/catch，失败项汇总打日志——**不再只 flush 三个模块**。
+- 新增 `fatal(kind, err)` 挂 `uncaughtException` + `unhandledRejection`：打日志 → flush → release 锁 → `exit 1`。原先无任何兜底，进程崩掉即**全量丢档**。
+- 防线 `server/_verify/_verify_shutdown.js`（**19 断言**）：**自动发现**所有导出 `save` 的模块并断言其出现在 `index.js` 的 flush 列表里（新增持久化模块不可能被静默漏掉）/ 具名步骤存在 / 每步 try-catch / 信号与崩溃处理器 / 关闭与退出都 release 锁。
+
+**F. 顺带修复的两处真实缺陷**
+- **`world:arrived` 漏转发 `distanceWord`**：`world.js` 算好了相对方位词，`index.js` 转发事件时**手挑字段**只带 `distanceMeters` ⇒ 客户端（v0.7.17 起读 `distanceWord`）**永远只见兜底句**。修复后补 2 条契约断言（必须带 `distanceWord`、**不得**带 `distanceMeters`）。⚠️ 当时 61 项验证**全绿也没抓到**——因为无防线钉该字段，这就是"事件转发层最易静默丢字段"的又一实例。
+- **验证留档每跑一次污染工作树**：`_verify_commands_smoke.js` 把内嵌 `Date.now()` 的快照复制成**被 git 跟踪**的 `tools/commands_smoke_report.json` ⇒ 跑一次全套脏一次树。修复为归档前归零易变时间戳（含 JSON 字符串里嵌的 `craftState`），当前稳定哈希 `b937270a470a8612`。
+
+**G. 验证与收尾**
+- 验证器 **61 → 66 项**（+`_verify_store` / `_verify_lock` / `_verify_shutdown` / `_verify_admin_auth` / `_verify_deploy`），`cd server && node _verify/_run_all.js` **66 项 0 FAIL**。
+- 真实 `server/.data/world/players` 全程 **11 个文件、mtime 未变**（沙箱隔离有效，未污染生产数据）；临时沙箱已清理。
+- `package.json` 版本 0.7.10 → **0.7.18**（v0.7.11–v0.7.17 期间漏更，本次一并订正）。
+- **未做**（用户明确暂缓）：云平台控制台配置（持久卷挂载 / 实例数上限 = 1 / 设 `MUD_ADMIN_TOKEN`）、手机真机实测。代码侧已就绪，**部署侧仍是这 3 件事 + 备份**。
 
 ### v0.7.17 · 2026-09-23 · 新手引导不可跳过 + 分工后置 + 观察类技能由引导授予 + 皮囊工艺需被教
 
@@ -1432,7 +1522,9 @@ LLM 要求输出严格 JSON `{zh, en}`；调用失败自动降级为基于真实
 TheMudOnStone/
 ├── AGENTS.md           # 所有 AI 协作约束（铁律 / 目录约定 / 数据卫生 / 收工自检）
 ├── server/
-│   ├── index.js        # 服务入口：Express + Socket.IO + 1 小时生命循环 + 优雅关闭
+│   ├── index.js        # 服务入口：Express + Socket.IO + 1 小时生命循环 + 优雅关闭 + 崩溃兜底
+│   ├── store.js        # 持久化原语（v0.7.18：写 .tmp → fsync → rename 原子落盘；坏档留 .corrupt）
+│   ├── lock.js         # 单实例锁（v0.7.18：世界态是进程内存单例，第二个实例拒绝启动）
 │   ├── world.js        # 全局共享世界主脑（地图资源 / 玩家 / 托管 / 事件 / 组外指令）
 │   ├── commands/       # 指令分组（14 组，每组导出 dispatch(raw, playerId, worldRef)）
 │   │   ├── index.js    #   顺序委派入口（新指令组在此登记）
@@ -1468,8 +1560,8 @@ TheMudOnStone/
 │   ├── ai.js           # LLM 史记（可配置/模板降级）+ 文生图/SVG 占位
 │   ├── seed.js         # 固定测试角色「燧」
 │   ├── map.json        # 全局地图 2400×1488（Tiled 兼容；含 shelter 环境参数）
-│   ├── _verify/        # 可复现验证脚本 60 个（+ client/_verify_keys.js，共 61；cd server && node _verify/_run_all.js）
-│   └── package.json    # 依赖声明（version 0.7.10）
+│   ├── _verify/        # 可复现验证脚本 65 个（+ client/_verify_keys.js，共 66；cd server && node _verify/_run_all.js）
+│   └── package.json    # 依赖声明（version 0.7.18）
 ├── client/
 │   ├── index.html      # 文字终端主界面：角色建立（含分工遮罩）+ 荒原记事 + 状态栏
 │   ├── chronicle.html  # 世界史册页（/chronicle）

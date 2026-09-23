@@ -19,6 +19,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const persist = require('./store');
 const life = require('./life');
 const quant = require('./quant');   // 存量叙事口径（仓廪只说状态，不报份数）
 const { dataRoot } = require('./_dataRoot');
@@ -40,14 +41,14 @@ function ensureDir() { fs.mkdirSync(WORLD_DIR, { recursive: true }); }
 function save() {
   try {
     ensureDir();
-    fs.writeFileSync(LARDER_FILE, JSON.stringify({ savedAt: Date.now(), stores: state.stores }, null, 2));
+    persist.writeJsonAtomic(LARDER_FILE, { savedAt: Date.now(), stores: state.stores }, '[larder] 粮仓/冻窖');
   } catch (e) { console.error('[larder] 保存失败：', e.message); }
 }
 
 function restore() {
   if (!fs.existsSync(LARDER_FILE)) { save(); return; }
   try {
-    const data = JSON.parse(fs.readFileSync(LARDER_FILE, 'utf8'));
+    const data = persist.readJson(LARDER_FILE, '[larder] 粮仓/冻窖') || {};
     state.stores = Array.isArray(data.stores) ? data.stores : [];
     decay(Date.now(), true);
     console.log(`[larder] 粮仓已恢复（${state.stores.length} 处）`);

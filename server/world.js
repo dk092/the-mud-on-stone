@@ -6,6 +6,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const persist = require('./store');   // 持久化原语（原子写 + 读取不静默）；别名避开本文件既有的 `store` 局部量
 const life = require('./life');
 const explore = require('./explore');
 const fauna = require('./fauna');
@@ -499,14 +500,14 @@ let completedShelters = new Set();
 const SHELTERS_DONE_FILE = path.join(dataRoot(), 'world', 'shelters_done.json');
 function loadCompletedShelters() {
   try {
-    const data = JSON.parse(fs.readFileSync(SHELTERS_DONE_FILE, 'utf8'));
+    const data = persist.readJson(SHELTERS_DONE_FILE, '[world] 已完成洞') || {};
     completedShelters = new Set(data.ids || []);
   } catch { completedShelters = new Set(); }
 }
 function saveCompletedShelters() {
   try {
     fs.mkdirSync(path.dirname(SHELTERS_DONE_FILE), { recursive: true });
-    fs.writeFileSync(SHELTERS_DONE_FILE, JSON.stringify({ savedAt: Date.now(), ids: [...completedShelters] }, null, 2));
+    persist.writeJsonAtomic(SHELTERS_DONE_FILE, { savedAt: Date.now(), ids: [...completedShelters] }, '[world] 已完成洞');
   } catch (e) { console.error('[world] 保存已完成洞失败：', e.message); }
 }
 
@@ -730,7 +731,7 @@ function ensureDirs() {
 
 function saveResources() {
   ensureDirs();
-  fs.writeFileSync(RES_FILE, JSON.stringify({ savedAt: Date.now(), resources: state.resources }, null, 2));
+  persist.writeJsonAtomic(RES_FILE, { savedAt: Date.now(), resources: state.resources }, '[world] 全局资源');
 }
 
 function restoreResources() {
@@ -739,7 +740,7 @@ function restoreResources() {
     return;
   }
   try {
-    const data = JSON.parse(fs.readFileSync(RES_FILE, 'utf8'));
+    const data = persist.readJson(RES_FILE, '[world] 全局资源') || {};
     if (Array.isArray(data.resources) && data.resources.length) {
       // 以地图为基准合并（地图新增资源能生效），旧资源恢复生命周期
       const saved = new Map(data.resources.map(r => [r.id, r]));
@@ -793,7 +794,9 @@ function savePlayer(player) {
     identityToken: player.identityToken || null,
     createdAt: player.createdAt, lastSeen: Date.now()
   };
-  fs.writeFileSync(playerFile(player.id), JSON.stringify(data, null, 2));
+  // 原子写：写 .tmp → fsync → rename。直写目标文件时，进程若在写盘中途被杀
+  // （发版重启 / OOM / 容器被回收）就会留下半截 JSON，下次启动该角色凭空消失。
+  persist.writeJsonAtomic(playerFile(player.id), data, `[world] 角色存档 ${player.id}`);
 }
 
 // 施工/打制进度跨重启持久化：载入存档时把起始时间戳顺延"离线时长"，
@@ -812,7 +815,9 @@ function freezeWorkDuringOffline(saved, offlineMs) {
 function loadPlayer(id) {
   const f = playerFile(id);
   if (!fs.existsSync(f)) return null;
-  try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; }
+  // 解析失败不再静默返回 null：store.readJson 会打日志并把坏文件留档为 *.corrupt，
+  // 便于事后从截断的存档里捞人（原先连"有人丢了"都不知道）。
+  return persist.readJson(f, `[world] 角色存档 ${id}`);
 }
 
 // ============ 食物生命周期 ============
@@ -4038,9 +4043,8 @@ function loadAllPlayers() {
   let loaded = 0;
   for (const f of fs.readdirSync(PLAYERS_DIR)) {
     if (!f.endsWith('.json')) continue;
-    let saved;
-    try { saved = JSON.parse(fs.readFileSync(path.join(PLAYERS_DIR, f), 'utf8')); }
-    catch { continue; }
+    // 解析失败的存档：readJson 会留档 + 打日志后返回 null，此处按"跳过"处理（同旧行为，但不再无声）
+    const saved = persist.readJson(path.join(PLAYERS_DIR, f), `[world] 角色存档 ${f}`);
     if (!saved?.id || state.players.has(saved.id)) continue;
     if (saved?.life && saved.life.dead) continue; // 已故角色不再加载进世界（身份可另立新族）
     const online = !!saved.online;
@@ -6806,6 +6810,6 @@ module.exports = {
   get HELP_MENU() { return HELP_MENU; },
   get HELP_TEXT() { return HELP_TEXT; },
   describeFoodState, addFoodToBag,
-  saveResources, savePlayer,
+  saveResources, savePlayer, saveCompletedShelters,
   SEED_PLAYER_ID: SEED_PLAYER.id
 };

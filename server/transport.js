@@ -40,6 +40,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const persist = require('./store');
 const CONFIG = require('./config');
 const quant = require('./quant');   // 量感措辞（身体可说量感、不说裸数）
 const { dataRoot } = require('./_dataRoot');
@@ -75,7 +76,7 @@ function freePortions(t, kgPerPortion) {
 function save() {
   try {
     if (!fs.existsSync(WORLD_DIR)) fs.mkdirSync(WORLD_DIR, { recursive: true });
-    fs.writeFileSync(TRAVOIS_FILE, JSON.stringify(state.travois, null, 2));
+    persist.writeJsonAtomic(TRAVOIS_FILE, state.travois, '[transport] 拖架');
   } catch (e) {
     console.error('[transport] 保存失败：', e.message);
   }
@@ -84,7 +85,7 @@ function save() {
 function restore() {
   try {
     if (!fs.existsSync(TRAVOIS_FILE)) { state.travois = []; return; }
-    const arr = JSON.parse(fs.readFileSync(TRAVOIS_FILE, 'utf8'));
+    const arr = persist.readJson(TRAVOIS_FILE, '[transport] 拖架') || [];
     state.travois = Array.isArray(arr) ? arr.map(t => ({
       id: t.id,
       x: Number(t.x) || 0,

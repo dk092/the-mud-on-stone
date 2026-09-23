@@ -24,6 +24,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const persist = require('./store');
 const explore = require('./explore');
 const { dataRoot } = require('./_dataRoot');
 
@@ -42,7 +43,7 @@ function load() {
   traps = [];
   if (!fs.existsSync(TRAPS_FILE)) return;
   try {
-    const data = JSON.parse(fs.readFileSync(TRAPS_FILE, 'utf8'));
+    const data = persist.readJson(TRAPS_FILE, '[traps] 共享陷阱') || {};
     if (Array.isArray(data.traps)) traps = data.traps;
   } catch (e) {
     console.error('[traps] 共享陷阱加载失败：', e.message);
@@ -53,7 +54,7 @@ function load() {
 function save() {
   try {
     ensureDir();
-    fs.writeFileSync(TRAPS_FILE, JSON.stringify({ savedAt: Date.now(), traps }, null, 2));
+    persist.writeJsonAtomic(TRAPS_FILE, { savedAt: Date.now(), traps }, '[traps] 共享陷阱');
   } catch (e) {
     console.error('[traps] 共享陷阱落盘失败：', e.message);
   }

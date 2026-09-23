@@ -52,28 +52,91 @@ function readAudit(limit = 50) {
   } catch (e) { return []; }
 }
 
-// ============ 鉴权 ============
-function clientIp(req) {
-  return String(req.ip || (req.connection && req.connection.remoteAddress) || '')
-    .replace('::ffff:', '').replace('::1', '127.0.0.1');
+// ============ 鉴权（P0-4：fail-closed）============
+// 【原先的洞】未配置 MUD_ADMIN_TOKEN 时"只放行回环地址"，判据取自 `req.ip`：
+//   · `req.ip` 在 **开启 trust proxy** 时会变成 X-Forwarded-For 里的值，而那是**客户端可伪造**的
+//     ⇒ 伪造 `X-Forwarded-For: 127.0.0.1` 即可绕过；
+//   · 即便没开 trust proxy，只要反向代理/网关与容器处于**同一 host network 或作为侧车**，
+//     socket 的真实对端就**真的是** 127.0.0.1 ⇒ 公网任何人无令牌进后台。
+//   而后台能改 hosting.policy（决定离线角色死不死）、手动翻时代门禁、踢人、全服广播。
+//   这是上线检查里最高危的一条。
+//
+// 【现在两条，一起做才算修好】
+//   ① **回环判据改用 socket 的真实对端地址**（`req.socket.remoteAddress`）——
+//      它永远不受 trust proxy / XFF 影响。`req.ip` 一律不再参与鉴权。
+//   ② **不再"没令牌就默认放行本机"**。监听地址非回环（生产恒为 0.0.0.0）且未配
+//      MUD_ADMIN_TOKEN 时，本模块**自动生成一枚一次性令牌**并打进启动日志 ⇒ fail-closed：
+//      拿不到令牌就进不去，且故障方向偏向"多问一句"而不是"敞着门"。
+//
+// 【为什么生成而不是直接禁用】`HOST` 恒为 0.0.0.0（容器外访问需要），直接禁用会把本机
+//   开发一起锁死。自动生成既堵死匿名访问，又保留零配置可用性（前端本就有令牌输入框）。
+//   ⚠️ 若启动日志会外发（云平台日志服务），请改设 MUD_ADMIN_TOKEN —— 那才是生产姿势。
+//
+// 【开关】MUD_ADMIN_DISABLE=1 ⇒ 整个后台不挂载（不留任何入口）。
+
+const crypto = require('crypto');
+
+/** 一次性令牌（仅在"没配令牌 + 监听非回环"时生成） */
+let EPHEMERAL_TOKEN = '';
+/** 监听地址本身是否回环（只有这种情况下才允许"无令牌访问"） */
+let LOOPBACK_BIND = false;
+
+function isLoopbackHost(h) {
+  const s = String(h || '').trim().toLowerCase();
+  return s === '127.0.0.1' || s === 'localhost' || s === '::1' || s.startsWith('127.');
+}
+
+/**
+ * 请求的**真实对端地址**（TCP 层，不受任何代理头影响）。
+ * ⛔ 不要改回 `req.ip`：它会受 trust proxy / X-Forwarded-For 影响，客户端可伪造。
+ */
+function peerAddress(req) {
+  const a = (req.socket && req.socket.remoteAddress) || (req.connection && req.connection.remoteAddress) || '';
+  return String(a).replace('::ffff:', '').replace(/^::1$/, '127.0.0.1');
+}
+
+/**
+ * 纯鉴权决策（抽出来是为了**能确定性地测**每一条分支，见 _verify_admin_auth.js）。
+ * @param {{configuredToken?:string, ephemeralToken?:string, loopbackBind?:boolean, peer?:string, gotToken?:string}} s
+ * @returns {{allow:boolean, via?:string, reason?:string}}
+ */
+function decideAuth(s) {
+  const configured = s.configuredToken || '';
+  const expected = configured || s.ephemeralToken || '';
+  if (expected) {
+    if ((s.gotToken || '') === expected) return { allow: true, via: configured ? 'token' : 'ephemeral' };
+    return { allow: false, reason: configured ? 'bad-token' : 'need-ephemeral' };
+  }
+  if (s.loopbackBind && s.peer === '127.0.0.1') return { allow: true, via: 'loopback' };
+  return { allow: false, reason: s.loopbackBind ? 'remote-on-loopback-bind' : 'no-token-public-bind' };
+}
+
+/** 从请求里提取鉴权所需的全部输入。 */
+function authInput(req) {
+  return {
+    configuredToken: process.env.MUD_ADMIN_TOKEN || '',
+    ephemeralToken: EPHEMERAL_TOKEN,
+    loopbackBind: LOOPBACK_BIND,
+    peer: peerAddress(req),
+    gotToken: (typeof req.get === 'function' ? req.get('x-admin-token') : '') ||
+      (req.query && req.query.token) || ''
+  };
 }
 
 function allow(req) {
-  const token = process.env.MUD_ADMIN_TOKEN || '';
-  if (token) {
-    const got = req.get('x-admin-token') || (req.query && req.query.token) || '';
-    return got === token;
-  }
-  // 未配置令牌：只放行本机（自托管 / 本地开发），远程一律 403
-  return clientIp(req) === '127.0.0.1' || clientIp(req) === 'localhost';
+  return decideAuth(authInput(req)).allow;
 }
 
 function guard(req, res) {
   if (allow(req)) return true;
-  res.status(403).json({
-    ok: false,
-    error: process.env.MUD_ADMIN_TOKEN ? '管理员令牌无效' : '未配置 MUD_ADMIN_TOKEN，后台只允许本机访问'
-  });
+  const { reason } = decideAuth(authInput(req));
+  const MSG = {
+    'bad-token': '管理员令牌无效',
+    'need-ephemeral': '后台需要一次性令牌：请查看服务端启动日志里那串十六进制令牌（或配置 MUD_ADMIN_TOKEN 后重启）',
+    'no-token-public-bind': '后台未开放：监听地址不是回环且未配置 MUD_ADMIN_TOKEN',
+    'remote-on-loopback-bind': '后台只允许本机访问'
+  };
+  res.status(403).json({ ok: false, error: MSG[reason] || '无权访问后台' });
   return false;
 }
 
@@ -323,8 +386,48 @@ const OPS = {
 };
 
 // ============ 挂载 ============
-function mount(app, io) {
+/**
+ * @param {*} app  express app
+ * @param {*} io   socket.io server
+ * @param {{host?:string, port?:number}} [opts] 监听信息（决定是否需要一次性令牌）
+ */
+function mount(app, io, opts) {
   IO = io || null;
+
+  if (process.env.MUD_ADMIN_DISABLE === '1') {
+    console.warn('[admin] MUD_ADMIN_DISABLE 已开启 —— 运营后台**未挂载**（/admin 与 /api/admin/* 均不存在）');
+    return;
+  }
+
+  const host = (opts && opts.host) || process.env.MUD_ADMIN_HOST || '0.0.0.0';
+  const port = (opts && opts.port) || process.env.PORT || 3000;
+  LOOPBACK_BIND = isLoopbackHost(host);
+  EPHEMERAL_TOKEN = '';   // 每次挂载重新决定（避免上一次挂载的一次性令牌残留）
+
+  const configured = process.env.MUD_ADMIN_TOKEN || '';
+  if (!configured && !LOOPBACK_BIND) {
+    // fail-closed：生成一次性令牌，匿名访问一律进不来
+    EPHEMERAL_TOKEN = crypto.randomBytes(16).toString('hex');
+    const shownHost = host === '0.0.0.0' ? 'localhost' : host;
+    console.warn('');
+    console.warn('┌────────────────────────────────────────────────────────────────┐');
+    console.warn('│  ⚠️  运营后台：未配置 MUD_ADMIN_TOKEN，已生成一次性令牌          │');
+    console.warn('└────────────────────────────────────────────────────────────────┘');
+    console.warn(`  监听地址 ${host}:${port} 不是回环 ⇒ 不能"默认放行本机"（反向代理下`);
+    console.warn('  对端地址本身就是本机回环地址，那等于把后台敞开给公网）。');
+    console.warn('');
+    console.warn(`  本次令牌：${EPHEMERAL_TOKEN}`);
+    console.warn(`  访问方式：http://${shownHost}:${port}/admin`);
+    console.warn('            （打开后把上面那串令牌粘进"令牌"输入框）');
+    console.warn('');
+    console.warn('  ⛔ 生产环境请设 MUD_ADMIN_TOKEN：一次性令牌会打进日志，而日志可能外发。');
+    console.warn('  ⛔ 不想开后台：设 MUD_ADMIN_DISABLE');
+    console.warn('');
+  } else if (configured) {
+    console.log('[admin] 运营后台已启用（令牌保护）');
+  } else {
+    console.log('[admin] 运营后台已启用（监听回环，免令牌）');
+  }
 
   // 后台页面
   app.get('/admin', (req, res) => {
@@ -365,4 +468,8 @@ function mount(app, io) {
   });
 }
 
-module.exports = { mount, audit, readAudit, allow, overview, players };
+module.exports = {
+  mount, audit, readAudit, allow, overview, players,
+  // 鉴权内部件（供 _verify_admin_auth.js 做确定性测；勿在业务代码里依赖）
+  decideAuth, peerAddress, isLoopbackHost
+};

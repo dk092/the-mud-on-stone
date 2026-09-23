@@ -15,6 +15,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const persist = require('./store');
 const explore = require('./explore');
 const life = require('./life');
 const smoke = require('./smoke');
@@ -46,7 +47,7 @@ function load() {
   state.forts = {};
   if (!fs.existsSync(DEFENSE_FILE)) return;
   try {
-    const data = JSON.parse(fs.readFileSync(DEFENSE_FILE, 'utf8'));
+    const data = persist.readJson(DEFENSE_FILE, '[defense] 营地防御') || {};
     if (data.forts && typeof data.forts === 'object') state.forts = data.forts;
   } catch (e) {
     console.error('[defense] 营地防御加载失败：', e.message);
@@ -56,7 +57,7 @@ function load() {
 function save() {
   try {
     ensureDir();
-    fs.writeFileSync(DEFENSE_FILE, JSON.stringify({ savedAt: Date.now(), forts: state.forts }, null, 2));
+    persist.writeJsonAtomic(DEFENSE_FILE, { savedAt: Date.now(), forts: state.forts }, '[defense] 营地防御');
   } catch (e) {
     console.error('[defense] 营地防御落盘失败：', e.message);
   }

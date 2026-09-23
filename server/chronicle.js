@@ -13,6 +13,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const persist = require('./store');
 const ai = require('./ai');
 const { dataRoot } = require('./_dataRoot');
 
@@ -47,13 +48,13 @@ function ensureDirs() {
 // ============ 远征编号自增 ============
 function readMeta() {
   try {
-    return JSON.parse(fs.readFileSync(META_FILE, 'utf-8'));
+    return persist.readJson(META_FILE, '[chronicle] 远征编号') || { nextExpeditionNo: 1 };
   } catch {
     return { nextExpeditionNo: 1 };
   }
 }
 function writeMeta(meta) {
-  fs.writeFileSync(META_FILE, JSON.stringify(meta, null, 2), 'utf-8');
+  persist.writeJsonAtomic(META_FILE, meta, '[chronicle] 远征编号');
 }
 // 取下一个远征编号并持久化
 function nextExpeditionNo() {
@@ -67,11 +68,7 @@ function nextExpeditionNo() {
 // ============ 持久化 ============
 function saveEntry(entry) {
   ensureDirs();
-  fs.writeFileSync(
-    path.join(CHRONICLES_DIR, `${entry.id}.json`),
-    JSON.stringify(entry, null, 2),
-    'utf-8'
-  );
+  persist.writeJsonAtomic(path.join(CHRONICLES_DIR, `${entry.id}.json`), entry, `[chronicle] ${entry.id}`);
 }
 
 // ============ 世界事件编年史（Level D-1）============
@@ -107,7 +104,9 @@ function restoreAll() {
   const files = fs.readdirSync(CHRONICLES_DIR).filter(f => f.endsWith('.json') && f !== 'meta.json');
   for (const f of files) {
     try {
-      const entry = JSON.parse(fs.readFileSync(path.join(CHRONICLES_DIR, f), 'utf-8'));
+      // 单篇史记损坏不该拖垮整册：readJson 留档 *.corrupt 后返回 null，此处跳过该篇
+      const entry = persist.readJson(path.join(CHRONICLES_DIR, f), `[chronicle] ${f}`);
+      if (!entry || !entry.id) continue;
       // 进程崩溃在生成中途的条目标记为 interrupted，前端可显示"刻痕中断"
       if (entry.comic && entry.comic.status === 'generating') {
         entry.comic.status = 'interrupted';
@@ -157,7 +156,7 @@ function logFailedHunt(replay) {
   try {
     ensureDirs();
     const file = path.join(HUNT_LOGS_DIR, `${replay.huntId}.json`);
-    fs.writeFileSync(file, JSON.stringify({
+    persist.writeJsonAtomic(file, {
       huntId: replay.huntId,
       roomId: replay.roomId,
       result: 'failed',
@@ -171,7 +170,7 @@ function logFailedHunt(replay) {
       camouflage: replay.stages.prepare.camouflage,
       startleCount: replay.stages.confront.startleCount,
       eventCount: replay.eventLog.length
-    }, null, 2), 'utf-8');
+    }, `[chronicle] 失败对局 ${replay.huntId}`);
     console.log(`[chronicle] 失败对局仅记录日志：${replay.huntId}（${replay.failReason || 'unknown'}）`);
   } catch (err) {
     console.warn(`[chronicle] 失败日志写入失败：${err.message}`);

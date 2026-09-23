@@ -23,6 +23,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const persist = require('./store');
 const CONFIG = require('./config');
 const quant = require('./quant');
 const permit = require('./permit');
@@ -44,14 +45,14 @@ function ensureDir() { fs.mkdirSync(WORLD_DIR, { recursive: true }); }
 function save() {
   try {
     ensureDir();
-    fs.writeFileSync(FILE, JSON.stringify({ savedAt: Date.now(), caches: state.caches }, null, 2));
+    persist.writeJsonAtomic(FILE, { savedAt: Date.now(), caches: state.caches }, '[haul] 石球堆');
   } catch (e) { console.error('[haul] 保存失败：', e.message); }
 }
 
 function restore() {
   if (!fs.existsSync(FILE)) return;
   try {
-    const d = JSON.parse(fs.readFileSync(FILE, 'utf8'));
+    const d = persist.readJson(FILE, '[haul] 石球堆') || {};
     state.caches = Array.isArray(d.caches) ? d.caches : [];
     const n = state.caches.reduce((s, c) => s + countOf(c), 0);
     if (n) console.log(`[haul] 石球堆已恢复（${state.caches.length} 堆 / 共 ${n} 个石球）`);

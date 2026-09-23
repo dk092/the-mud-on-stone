@@ -194,7 +194,19 @@ process.on('exit', () => { try { fs.rmSync(SANDBOX, { recursive: true, force: tr
 
 > 关键约束：各模块在**加载期**就解析数据根（`server/_dataRoot.js` 的 `dataRoot()`，默认 `server/.data`），所以 `MUD_DATA_DIR` **必须在 require 之前设定**，晚设无效。
 > 若脚本内已有 `const fs/path = require(...)`，改用 `_vdFs` / `_vdPath` 之类前缀，避免 `const` 重复声明。
-> 当前 `server/_verify/` 下 11 个脚本已全部按此改造；跑完真实 `.data/world/players/` 应回到原状（可用文件数核对）。
+> **冒烟起服务同样必须带 `MUD_DATA_DIR`**（`_dataRoot.js` 在 require 期就读它）——否则一个冒烟脚本就可能改写真实世界。
+> `server/_verify/` 下全部脚本已按此改造；跑完真实 `.data/world/players/` 应回到原状（用文件数核对）。
+
+### 3.4 落盘纪律（v0.7.18 起，**与 §3.2/3.3 同级硬约束**）
+
+- **任何写 JSON 存档都必须走 `server/store.js`**（`persist.writeJsonAtomic` / `persist.readJson`），**禁止** `fs.writeFileSync(目标, JSON.stringify(...))` 直写。
+  - 原因：直写在中途被杀（SIGKILL / OOM）会**截断存档**；读取侧若静默 `return null`，角色会**无声消失**——这是最难排查的线上事故。
+  - `writeJsonAtomic` = 写 `<file>.tmp` → `fsync` → `rename` 覆盖（`fsync` **必须**早于 `rename`）；读取失败**不静默**，另存 `<file>.<ts>.corrupt`。
+  - ⚠️ 引入时**统一用别名 `persist`**：`store` 已是多个模块内的局部标识符（`world.js` / `larder.js` / `defense.js`），**同名局部变量遮蔽 require 进来的模块**在本项目有"verify 全绿但生产静默死"的前科。
+  - 防线：`_verify_store.js`（含全仓禁止直写 JSON 的源码扫描；确需例外用 `// store-exempt` 就地署名）。
+- **新增持久化模块（导出 `save()`）必须同步加进 `index.js` 的 `flushAllState()` 清单**。防线 `_verify_shutdown.js` 会**自动发现所有导出 `save` 的模块**并断言其在清单内——不加就红。
+- **禁止起第二个实例**：世界态是进程内存单例，两个进程共用一份 `.data` = 两片平行荒原并互相覆盖（违铁律 2/4）。启动时 `server/lock.js` 会写 `instance.lock`，持有者活着就**拒绝启动**（逃生口 `MUD_ALLOW_MULTI`，仅限本机调试且须自带 `MUD_DATA_DIR` 沙箱）。防线 `_verify_lock.js`。
+- **生产后台鉴权 fail-closed**：`server/admin.js` 的回环判据取自 **socket 真实对端地址**（`req.socket.remoteAddress`），**不得**改回 `req.ip`（可被 `X-Forwarded-For` 伪造）。防线 `_verify_admin_auth.js`。
 
 ---
 
@@ -232,3 +244,5 @@ process.on('exit', () => { try { fs.rmSync(SANDBOX, { recursive: true, force: tr
       ① 分清 `weights`（驱动力）与 `gates`（前提条件），"许可"不许写成正权重；
       ② 需求度类 dendrite（HUNGER/THIRST/SLEEP/HEALTH）用**正权**；
       ③ 跑了 `_verify_neuron_core.js`（含 [9][10][11][12] 生成端断言）与 `_verify_neuron_integration.js` §6
+- [ ] **落盘纪律（§3.4）**：新写入点走 `store.js`（别名 `persist`）；新增持久化模块已加进 `index.js` 的 `flushAllState()`；没引入直写 JSON
+- [ ] **发版纪律**：`git status` 干净；**清理未知改动前先看 diff**（别无脑 `checkout --`）——验证留档已归零时间戳，正常不会脏树；上线以 tag 为准，**只在低活跃时段发版**

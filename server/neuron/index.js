@@ -11,6 +11,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const persist = require('../store');
 const { dataRoot } = require('../_dataRoot');
 const { NeuronGraph, makeFireGuardNeuron, makeWaterSeekerNeuron, makeFoodGatherNeuron, makePlayerSleepNeuron, makePlayerWarmthNeuron, makePlayerHealthNeuron, makeCampDefenseNeuron, makeHunterPressureNeuron, makeTrapSetterNeuron, makeMeatProcessNeuron, makeShelterRepairNeuron, makeMedicalTreatNeuron, makeSeedCuriousNeuron } = require('./core');
 const { DENDRITES, normalize } = require('./dendrites');
@@ -29,17 +30,17 @@ let lastTick = null;
 
 function save() {
   try {
-    fs.writeFileSync(NEURON_FILE, JSON.stringify({
+    persist.writeJsonAtomic(NEURON_FILE, {
       savedAt: Date.now(),
       neurons: graph.toState(),
-    }, null, 2));
+    }, '[neuron] 神经元');
   } catch (e) { /* .data 目录可能不存在，第一次启动正常忽略 */ }
 }
 
 function restore() {
   try {
     if (fs.existsSync(NEURON_FILE)) {
-      const data = JSON.parse(fs.readFileSync(NEURON_FILE, 'utf8'));
+      const data = persist.readJson(NEURON_FILE, '[neuron] 神经元') || {};
       graph.restore(data.neurons || []);
       console.log(`[neuron] 神经元已恢复（${graph.size()} 个）`);
     }

@@ -12,6 +12,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const persist = require('./store');
 const ecology = require('./ecology');
 const explore = require('./explore');
 const CONFIG = require('./config');   // 运营调控（围猎人数曲线等）
@@ -240,11 +241,11 @@ function ensureDir() {
 function save() {
   try {
     ensureDir();
-    fs.writeFileSync(FAUNA_FILE, JSON.stringify({
+    persist.writeJsonAtomic(FAUNA_FILE, {
       savedAt: Date.now(),
       herds: state.herds,
       global: state.global,  // P1 Level C：全局压力 + 灭绝归因
-    }, null, 2));
+    }, '[fauna] 兽群');
   } catch (e) {
     console.error('[fauna] 保存失败：', e.message);
   }
@@ -256,7 +257,7 @@ function restore() {
     return;
   }
   try {
-    const data = JSON.parse(fs.readFileSync(FAUNA_FILE, 'utf8'));
+    const data = persist.readJson(FAUNA_FILE, '[fauna] 兽群') || {};
     // P1 Level C：恢复 global（如果存档里有）
     if (data.global) {
       state.global.pressure = {
@@ -1684,7 +1685,7 @@ const trapped = [];
 function loadTrapped() {
   if (!fs.existsSync(TRAPPED_FILE)) return;
   try {
-    const data = JSON.parse(fs.readFileSync(TRAPPED_FILE, 'utf-8'));
+    const data = persist.readJson(TRAPPED_FILE, '[fauna] 被困个体') || {};
     if (Array.isArray(data.trapped)) {
       // 清理已死亡/逃脱超过 1 天的（保留历史感但不膨胀）
       const now = Date.now();
@@ -1703,7 +1704,7 @@ function loadTrapped() {
 function saveTrapped() {
   try {
     ensureDir();
-    fs.writeFileSync(TRAPPED_FILE, JSON.stringify({ savedAt: Date.now(), trapped }, null, 2));
+    persist.writeJsonAtomic(TRAPPED_FILE, { savedAt: Date.now(), trapped }, '[fauna] 被困个体');
   } catch (e) {
     console.error('[fauna] 被困个体保存失败：', e.message);
   }

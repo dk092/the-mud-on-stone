@@ -53,6 +53,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const persist = require('./store');
 const CONFIG = require('./config');
 const life = require('./life');
 const quant = require('./quant');   // 存量叙事口径唯一出处（叶子模块，不成环）
@@ -71,7 +72,7 @@ function ensureDir() { fs.mkdirSync(WORLD_DIR, { recursive: true }); }
 function save() {
   try {
     ensureDir();
-    fs.writeFileSync(SMOKE_FILE, JSON.stringify({ savedAt: Date.now(), points: state.points }, null, 2));
+    persist.writeJsonAtomic(SMOKE_FILE, { savedAt: Date.now(), points: state.points }, '[smoke] 火塘/熏沟');
   } catch (e) { console.error('[smoke] 保存失败：', e.message); }
 }
 
@@ -84,7 +85,7 @@ function restore() {
     return;
   }
   try {
-    const data = JSON.parse(fs.readFileSync(SMOKE_FILE, 'utf8'));
+    const data = persist.readJson(SMOKE_FILE, '[smoke] 火塘/熏沟') || {};
     const arr = Array.isArray(data.points) ? data.points : [];
     state.points = arr.map(normalize);
     // 世界不会因为服务端停了就暂停：以存档时刻为起点补算火塘烧柴。

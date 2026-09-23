@@ -33,7 +33,10 @@ async function api(path, opts) {
     headers: token ? { 'x-admin-token': token } : {}
   }, opts || {}));
   if (res.status === 403) {
-    toast('没有权限：' + (token ? '令牌无效' : '未配置 MUD_ADMIN_TOKEN，后台只允许本机访问'), true);
+    // 服务端的 403 正文带了具体原因（令牌无效 / 需要一次性令牌 / 未开放），优先用它
+    let why = '';
+    try { const j = await res.json(); why = (j && j.error) || ''; } catch (e) {}
+    toast('没有权限：' + (why || (token ? '令牌无效' : '请填写管理员令牌')), true);
     throw new Error('403');
   }
   return res.json();
@@ -323,12 +326,12 @@ async function init() {
       $('admin-device').textContent = n.kind === 'phone' ? '手机' : (n.kind === 'tablet' ? '平板' : '桌面');
     });
   }
-  // 先探测一次：服务端没配 MUD_ADMIN_TOKEN 且来自本机 → 免密直连，不弹窗打扰
+  // 先探测一次：能直接拿到数据（监听回环的本机自托管）就不弹窗打扰
   if (!token) {
     let passed = false;
     try { const probe = await api('overview'); passed = !!(probe && probe.ok); } catch (e) { passed = false; }
     if (!passed) {
-      const t = prompt('管理员令牌（本机自托管且未设 MUD_ADMIN_TOKEN 可直接留空）：');
+      const t = prompt('管理员令牌（看服务端启动日志里那串十六进制；生产请配置 MUD_ADMIN_TOKEN）：');
       if (t === null) { $('admin-conn').textContent = '未授权'; $('admin-conn').className = 'admin-chip bad'; return; }
       token = t.trim();
       if (token) localStorage.setItem(TOKEN_KEY, token);

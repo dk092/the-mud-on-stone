@@ -15,6 +15,17 @@ const explore = require('./explore');
 const tutorial = require('./tutorial');
 const skills = require('./skills');   // 引导授予技能 / 工艺知识（与 world.js 同口径）
 const identities = require('./identities');
+const lock = require('./lock');     // 单实例锁（P0-2）：世界态是进程内存单例，多进程 = 多片荒原
+// 以下模块只为"关闭时把状态全部落盘"而引入（原先 gracefulShutdown 只存三样，见 flushAllState）
+const carcass = require('./carcass');
+const larder = require('./larder');
+const smoke = require('./smoke');
+const traps = require('./traps');
+const transport = require('./transport');
+const haul = require('./haul');
+const defense = require('./defense');
+const civilization = require('./civilization');
+const neuron = require('./neuron');
 
 // ============ 应用初始化 ============
 const app = express();
@@ -39,6 +50,16 @@ app.use(express.json({ limit: '2mb' }));
 // 端口：本地默认 3000；腾讯云 Cloud Run / TKE 注入 PORT 时自动适配
 const PORT = process.env.PORT || 3000;
 const HOST = '0.0.0.0'; // 必须 0.0.0.0，满足 Trae 预览与容器外访问
+
+// ============ 单实例锁（P0-2）============
+// 世界态是**进程内存里的单例**（world.state.players / fauna.state.herds），落盘只是快照。
+// 两个进程共用同一份 .data ⇒ 两片各跑各的荒原、互相覆盖存档（违铁律 2 / 4）。
+// 云平台弹性伸缩默认就是这个局面 ⇒ 必须挡在启动口上。
+// ⚠️ 必须在载入世界态（world.init）**之前**——否则存档已经读进内存了才拒绝，白读一趟。
+{
+  const r = lock.acquire({ host: HOST, port: Number(PORT) });
+  if (!r.ok) lock.refuseAndExit(r.holder);
+}
 
 // ============ 世界与编年史初始化 ============
 world.init();
@@ -103,7 +124,7 @@ app.get('/api/seed', (_req, res) => {
 // 运营后台：页面 /admin + 只读快照 /api/admin/:view + 令牌保护的高危操作 /api/admin/op
 // 令牌：环境变量 MUD_ADMIN_TOKEN；未配置时只允许本机回环访问。详见 server/admin.js
 const admin = require('./admin');
-admin.mount(app, io);
+admin.mount(app, io, { host: HOST, port: Number(PORT) });
 
 // 地图元数据（前端启动时一次拉全：世界尺寸、所有洞、区域、地标）
 app.get('/api/map-meta', (_req, res) => {
@@ -558,19 +579,75 @@ server.listen(PORT, HOST, () => {
   console.log(`监听: http://${HOST}:${PORT}`);
   console.log(`本地访问: http://localhost:${PORT}`);
   console.log(`资源点: ${world.state.resources.length} 个；兽群: ${fauna.state.herds.length} 个；角色: ${world.state.players.size} 名（含离线托管）`);
+
+  // —— 数据位置横幅（P0-1）——
+  // 整片荒原（角色档案 / 粮仓 / 兽群 / 编年史 / 逝者名录）都在这一个目录里。
+  // 容器/云平台上它若落在**临时盘**，一次重新部署就全没了 —— 每行日志都是在提醒这件事。
+  console.log('');
+  console.log(`数据目录: ${_dataRoot()}`);
+  console.log('  ⛔ 重新部署 / 缩容到零 / 实例被回收时，这个目录必须落在**持久存储**上，否则整片荒原归零。');
+  console.log('     · 容器：挂持久卷，并把 MUD_DATA_DIR 指向它（镜像已声明 VOLUME /app/server/.data）');
+  console.log('     · 自建：直接用带云硬盘的机器跑，默认路径即可');
+  console.log('  ⛔ 实例数上限必须锁死（只允许一个实例）：世界态是进程内存单例，多实例即多片互相覆盖的荒原。');
+  console.log('');
 });
 
 // ============ 优雅关闭：存档 ============
-function gracefulShutdown(signal) {
-  console.log(`\n[shutdown] 收到 ${signal}，开始保存世界状态...`);
-  for (const p of world.state.players.values()) world.savePlayer(p);
-  world.saveResources();
-  fauna.save();
+// 清单必须**覆盖所有持有状态的模块**。
+// 原先只 flush players / resources / fauna，其余靠各模块"改动即存"侥幸兜着——
+// 关机瞬间正好有一处没落盘，就是一次静默丢失（发版频繁时这种窗口会一次次出现）。
+// ⚠️ 新增持久化模块时，把它加到这里（`_verify_shutdown.js` 会核对清单完整性）。
+function flushAllState() {
+  const steps = [
+    ['角色', () => { for (const p of world.state.players.values()) world.savePlayer(p); }],
+    ['全局资源', () => world.saveResources()],
+    ['已完成洞', () => world.saveCompletedShelters()],
+    ['兽群', () => fauna.save()],
+    ['被困个体', () => fauna.saveTrapped()],
+    ['尸体', () => carcass.save()],
+    ['粮仓/冻窖', () => larder.save()],
+    ['火塘/熏沟', () => smoke.save()],
+    ['共享陷阱', () => traps.save()],
+    ['拖架', () => transport.save()],
+    ['石球堆', () => haul.save()],
+    ['营地防御', () => defense.save()],
+    ['身份层', () => identities.save()],
+    ['文明阶段', () => civilization.save()],
+    ['全局生态', () => ecology.save()],
+    ['神经元', () => neuron.save()]
+  ];
+  const failed = [];
+  for (const [name, fn] of steps) {
+    // 逐个隔离：一个模块存不下来，不该带崩整轮关机
+    try { fn(); } catch (e) { failed.push(`${name}(${e.message})`); }
+  }
+  if (failed.length) console.error('[shutdown] 以下模块保存失败：' + failed.join('、'));
+  return failed;
+}
+
+function gracefulShutdown(reason) {
+  console.log(`\n[shutdown] 收到 ${reason}，开始保存世界状态...`);
+  flushAllState();
+  lock.release();
   console.log('[shutdown] 保存完成，退出进程');
   process.exit(0);
 }
 process.on('SIGINT', () => gracefulShutdown('SIGINT'));
 process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+
+// 进程级兜底：定时器 / socket 回调里任何一处未捕获异常，原先都会让进程**直接死**，
+// 连 gracefulShutdown 都不走 ⇒ 最多丢掉自上一个分钟 tick 以来的世界态。
+// 现在先存盘再退（仍以非 0 退出，交给平台/进程管理器重启）——
+// ⛔ 不要改成"捕获后继续跑"：此时状态可能已经坏了。
+function fatal(kind, err) {
+  try { console.error(`\n[fatal] ${kind}：`, (err && err.stack) || err); } catch {}
+  try { flushAllState(); lock.release(); } catch {}
+  process.exit(1);
+}
+process.on('uncaughtException', (e) => fatal('未捕获异常', e));
+process.on('unhandledRejection', (r) => fatal('未处理的 Promise 拒绝', r));
+// 第二道：无论走哪条路退出，都确保锁被释放（release 幂等）
+process.on('exit', () => { try { lock.release(); } catch {} });
 
 // ============ 兜底：404 ============
 app.use((_req, res) => {
