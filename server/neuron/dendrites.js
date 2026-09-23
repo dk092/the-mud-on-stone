@@ -50,6 +50,9 @@ const DENDRITES = {
   POPULATION_PRESSURE: 'population_pressure', // **当前**狩猎强度（衰减量，不是累计量）(0=无人猎, 100=饱和)
   SEASONAL_SHIFT:     'seasonal_shift',       // 换季突变强度 (0=季中平稳, 100=正在换季)
   FIRST_SEED_TRY:     'first_seed_try',       // 近旁有从没见过的芽 (0=没有, 100=就在脚边)
+  // —— v0.7.21 坏食管理（food_rot_guard）——
+  FOOD_ROT:           'food_rot',             // 身边吃食的腐坏紧迫度 (0=都新鲜, 100=已经有坏的了)
+  FOOD_SAFETY:        'food_safety',          // 认不认得出吃食坏了 (0/100) —— 作**前提条件**用
 };
 
 // ======================================================================
@@ -129,6 +132,10 @@ function normalize(key, raw, ctx = {}) {
     case DENDRITES.FIRE_OUT:
     case DENDRITES.MEAT_ATTRACT:
     case DENDRITES.RECENT_RAID:
+    // FOOD_SAFETY 也是 0/100：**认不认得出吃食坏了**（技能 `food_safety`「辨食」）。
+    //   它不作权重（不驱动任何行为），只当**前提条件**（`gates`）——铁律 8 第一类：
+    //   看不出坏没坏的人，脑子里**没有"这肉要坏了"这回事**，那就不该起这个念头。
+    case DENDRITES.FOOD_SAFETY:
       return raw ? 100 : 0;
     case DENDRITES.HOSTED_COUNT: {
       // 托管族人数量 → 0=没人手, 4人=100
@@ -198,6 +205,20 @@ function normalize(key, raw, ctx = {}) {
       if (raw.berryNear) v += 15;                           // 附近有野果丛 → 知道这地能长东西
       return clamp0100(v);
     }
+    case DENDRITES.FOOD_ROT: {
+      // 身边吃食的腐坏紧迫度。
+      // 【为什么 raw 是一个对象】与 FIRST_SEED_TRY 同一条理由：**归一化的口径属于这里**。
+      //   调用方（world.foodRotRaw）只报事实——"最紧急那批还剩多少保质期""已经坏了几份"，
+      //   "多少算紧"由本函数定。⇒ 判据只有一处，验证器可以直接测 `normalize()`。
+      //   raw = { soonest: 0..1, spoiled: 份数 }；缺省 / 非对象 ⇒ 0（"没什么可担心的"）。
+      // ⚠️ 本项必须能**单独**把 drive 推过阈值：它是 `food_rot_guard` 唯一的正驱动
+      //   （见 schemes.js 那段"只留一个正驱动"的说明）。
+      if (!raw || typeof raw !== 'object') return 0;
+      if ((raw.spoiled || 0) > 0) return 100;              // 已经坏了：一票到底
+      const soonest = clamp01(raw.soonest == null ? 1 : raw.soonest);
+      // 还剩半个保质期 → 50；快到头 → 逼近 100。**新拿到的**（soonest=1）恒为 0。
+      return clamp0100((1 - soonest) * 100);
+    }
     default:
       return clamp0100(raw ?? 0);
   }
@@ -206,6 +227,12 @@ function normalize(key, raw, ctx = {}) {
 function clamp0100(v) {
   if (v < 0) return 0;
   if (v > 100) return 100;
+  return v;
+}
+
+function clamp01(v) {
+  if (!(v > 0)) return 0;      // 也挡住 NaN
+  if (v > 1) return 1;
   return v;
 }
 

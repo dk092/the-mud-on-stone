@@ -29,6 +29,9 @@ const AXONS = {
 
   // —— 营地防御（kind: camp_defense）
   CAMP_BARRICATE:     'camp_barricate',     // 洞口危险，该加固了（搬枯枝/石头）
+
+  // —— 坏食管理（kind: food_rot_guard，v0.7.21）
+  FOOD_ROT_GUARD:     'food_rot_guard',     // 身边吃食要坏了：在线提醒处置 / 托管自动清掉坏食
 };
 
 const KIND_TO_AXONS = {
@@ -39,6 +42,7 @@ const KIND_TO_AXONS = {
   player_warmth:  [AXONS.WARMTH_SEEK_GO],
   player_health:  [AXONS.HEALTH_SEEK_GO],
   camp_defense:   [AXONS.CAMP_BARRICATE],
+  food_rot_guard: [AXONS.FOOD_ROT_GUARD],
 };
 
 function pickFor(kind, strength) {

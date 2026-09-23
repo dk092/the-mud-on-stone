@@ -461,6 +461,12 @@ function makeMedicalTreatNeuron(neuronId, shelterId) {
 function makeSeedCuriousNeuron(neuronId, playerId) {
   return makeNeuronFromScheme('seed_curious', neuronId, { playerId });
 }
+/** N5 玩家级：坏食管理（v0.7.21）。
+ *  身边（腰间皮囊 + 脚下堆放点/冻窖）吃食快坏了：在线提醒处置、托管自动清掉已坏的。
+ *  唯一的触发前提是"会辨食"（FOOD_SAFETY 门控，铁律 8 第一类），不会辨食的人脑子里没这个念头。 */
+function makeFoodRotGuardNeuron(neuronId, playerId) {
+  return makeNeuronFromScheme('food_rot_guard', neuronId, { playerId });
+}
 
 // ======================================================================
 // 导出
@@ -484,5 +490,7 @@ module.exports = {
   makeMedicalTreatNeuron,
   // —— L1/L2 完备化 ——
   makeSeedCuriousNeuron,
+  // —— N5 坏食管理（v0.7.21）——
+  makeFoodRotGuardNeuron,
   makeNeuronFromScheme,
 };

@@ -86,6 +86,11 @@ function handle(axon, neuron, ctx) {
       return handler ? handler(neuron, ctx) : { ok: false, reason: `无 handler for ${axon}` };
     }
 
+    // ============ 坏食管理（v0.7.21 · food_rot_guard）============
+    case AXONS.FOOD_ROT_GUARD: {
+      return handleFoodRotGuard(neuron, ctx);
+    }
+
     // —— v0.7 P2：营地防御（绑定 shelterId）
     case AXONS.CAMP_BARRICATE: {
       return handleCampBarricate(neuron, ctx);
@@ -176,6 +181,40 @@ const PLAYER_CARE_HANDLERS = {
     };
   },
 };
+
+// ============ 坏食管理 handler（绑定 playerId，不是 shelterId） ============
+/**
+ * food_rot_guard 触发后：身边吃食快坏了。
+ *  - 在线玩家：只提醒处置（不代劳——"把临期鲜肉送去晾干/烤干"是 #28 保存法的活，本版不做）。
+ *  - 托管/离线玩家：把已经发馊的吃食清掉，免得回来误食闹肚子（"托管也不怕有问题"）。
+ *  - harsh 策略：既不动手也不催促（与明火/照料同口径——原始人做不到才该拦，这里只是"不替你操心"）。
+ * 门控（FOOD_SAFETY / FOOD_ROT≥50）已在神经元层把"不会辨食"和"还早着呢"挡在外面，
+ * 进到这里时本念头已合法 ⇒ 只分"在线提醒 / 托管清理"两路。
+ */
+function handleFoodRotGuard(neuron, ctx) {
+  if (ctx.hostingPolicy === 'harsh') {
+    return { ok: true, level: 'notice',
+      notice: '你腰间的吃食不耐放，得自己记得趁早吃掉或处理掉。' };
+  }
+  const player = getHostedPlayer(neuron, ctx);   // 离线(托管)玩家；在线 ⇒ null
+  if (!player) {
+    const p = ctx.world.state.players.get(neuron.playerId);
+    const name = p ? p.name : '族人';
+    return { ok: true, level: 'notice', action: null,
+      notice: `${name} 腰间的兽肉已经发馊变味——趁早处置，别留着误了肚子。` };
+  }
+  // 离线托管：先盘有多少已经坏的（决定文案），真动手交给 action（index.js 里 try/catch 执行）
+  const spoiled = ctx.world.countSpoiledFood ? ctx.world.countSpoiledFood(player, Date.now()) : 0;
+  if (spoiled <= 0) {
+    return { ok: true, level: 'notice', action: null,
+      notice: `托管的 ${player.name} 翻了翻腰间与脚边的存粮，还都新鲜，便照旧歇着。` };
+  }
+  return {
+    ok: true, level: 'notice',
+    action: () => { if (ctx.world.clearSpoiledFood) ctx.world.clearSpoiledFood(player, Date.now()); },
+    notice: `托管的 ${player.name} 把已经发馊的吃食清了出来，免得回来时误食闹肚子。`,
+  };
+}
 
 // ============ 营地防御 handler（绑定 shelterId，不是 playerId） ============
 

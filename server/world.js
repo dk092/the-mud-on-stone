@@ -2893,6 +2893,91 @@ function spoilOpts(target, now = Date.now()) {
   return { tempC: ambientHere(target, now) };
 }
 
+// ============ 坏食管理（v0.7.21 · 神经元 food_rot_guard 的喂线与清理）============
+/**
+ * 喂给 food_rot_guard 神经元的原始事实：身边吃食的腐坏紧迫度。
+ * 口径只落在此一处（dendrites.FOOD_ROT 的归一化在这里被调用方消费）：
+ *   raw = { soonest: 0..1, spoiled: 份数 }
+ *   - soonest = 最紧急那批还剩多少保质期（1=刚到手, 0=马上坏）；没有非坏批次时回落到 1（没事可担心）。
+ *   - spoiled  = 已经发馊的份数（>0 时 dendrite 直接判 100，一票到底）。
+ * 【范围】腰间皮囊（player.inventory 里的 food）+ 脚下堆放点/冻窖（storeAt(player).store）。
+ *   不含别人的行囊、不含远处的仓——"身边"才是这玩家的责任。
+ * @param {object} player
+ * @param {number} [now]
+ */
+function foodRotRaw(player, now = Date.now()) {
+  const opts = spoilOpts(player, now);
+  let minSoonest = 1;   // 最小"剩余保质期比例"
+  let spoiled = 0;
+  const consider = (kind, storedAt, portions) => {
+    if (!kind || typeof storedAt !== 'number') return;
+    const dur = life.spoilDurationMs(kind, opts.tempC);   // 未知类别 → Infinity，跳过
+    if (!isFinite(dur) || dur <= 0) return;
+    if (life.isFoodSpoiled(kind, storedAt, now, opts)) { spoiled += (portions || 0); return; }
+    const fracRemaining = Math.max(0, Math.min(1, (dur - (now - storedAt)) / dur));
+    if (fracRemaining < minSoonest) minSoonest = fracRemaining;
+  };
+  // 行囊
+  for (const it of (player.inventory || [])) {
+    if (it && it.type === 'food') consider(it.kind, it.storedAt, it.portions);
+  }
+  // 脚下堆放点 / 冻窖
+  const store = storeAt(player).store;
+  if (store && Array.isArray(store.items)) {
+    for (const it of store.items) consider(it.kind, it.storedAt, it.portions);
+  }
+  return { soonest: minSoonest, spoiled };
+}
+
+/**
+ * 统计身边已发馊的吃食份数（不修改任何状态，纯盘账）。供约束外壳在"动手前"决定文案。
+ */
+function countSpoiledFood(player, now = Date.now()) {
+  const opts = spoilOpts(player, now);
+  let spoiled = 0;
+  const bag = (player.inventory || []).filter(i => i && i.type === 'food');
+  for (const it of bag) if (life.isFoodSpoiled(it.kind, it.storedAt, now, opts)) spoiled += (it.portions || 0);
+  const store = storeAt(player).store;
+  if (store && Array.isArray(store.items)) {
+    for (const it of store.items) if (life.isFoodSpoiled(it.kind, it.storedAt, now, opts)) spoiled += (it.portions || 0);
+  }
+  return spoiled;
+}
+
+/**
+ * 清掉身边已经发馊的吃食（行囊 + 脚下仓）。这是托管自动处理的具体动作——
+ * "托管再久也不会误食馊肉"靠的就是这一下：坏的被丢掉，不等他咽下去。
+ * ⚠️ 资源无归属（铁律 7）：脚下的仓里别人的馊肉同样清掉——馊肉对谁都是馊肉，清了没坏处。
+ * @returns {number} 清掉的份数
+ */
+function clearSpoiledFood(player, now = Date.now()) {
+  const opts = spoilOpts(player, now);
+  let removed = 0;
+  // 1) 行囊
+  if (player.inventory && Array.isArray(player.inventory)) {
+    const kept = [];
+    for (const it of player.inventory) {
+      if (it && it.type === 'food' && life.isFoodSpoiled(it.kind, it.storedAt, now, opts)) {
+        removed += (it.portions || 0);
+      } else kept.push(it);
+    }
+    player.inventory = kept;
+  }
+  // 2) 脚下堆放点 / 冻窖
+  const store = storeAt(player).store;
+  if (store && Array.isArray(store.items)) {
+    const kept = [];
+    for (const it of store.items) {
+      if (life.isFoodSpoiled(it.kind, it.storedAt, now, opts)) removed += (it.portions || 0);
+      else kept.push(it);
+    }
+    store.items = kept;
+    larder.save();
+  }
+  if (removed > 0) savePlayer(player);
+  return removed;
+}
+
 // ============ 拖架联动（v0.5.2）============
 /**
  * 当前"拖运状态"：拖着什么、装了多少、走多快。
@@ -7053,7 +7138,8 @@ function tickDecay(now = Date.now()) {
       // 构造依赖（约束外壳需要）
       const deps = {
         smoke,
-        world: { state },
+        // 约束外壳需要：玩家集合（state）+ 坏食清理的两个函数（food_rot_guard 的托管自动处理动作）
+        world: { state, storeAt, spoilOpts, countSpoiledFood, clearSpoiledFood },
         defense,         // 【v0.7 P2 新增】给 camp_defense handler 用
         hostingPolicy: CONFIG.config.hosting.policy,
       };
@@ -7218,6 +7304,12 @@ function tickDecay(now = Date.now()) {
               seasonalShift: Math.round(seasonalShiftAt(p.y, nowMs) * 100)
             }
           : 0;
+        // —— v0.7.21 坏食管理（food_rot_guard 的输入）——
+        // FOOD_ROT：身边吃食的腐坏紧迫度（对象 → normalize 算 soonest/spoiled）。
+        // FOOD_SAFETY：认不认得出吃食坏了（辨食技能）——作**前提条件**门控，不驱动。
+        //   【铁律 8 第一类】看不出坏没坏的人，脑子里没有"这肉要坏了"这回事 ⇒ 不该起这个念头。
+        sig[D.FOOD_ROT] = require('./neuron/dendrites').normalize(D.FOOD_ROT, foodRotRaw(p, nowMs));
+        sig[D.FOOD_SAFETY] = skills.knowsFoodSafety(p) ? 100 : 0;
         return sig;
       };
       // getCampSignals：给每个完整洞防御神经元喂信号（OBSTACLE_GAP / FIRE_OUT / MEAT_ATTRACT / NIGHT / RECENT_RAID / HOSTED_COUNT）
@@ -7312,6 +7404,8 @@ module.exports = {
   permit,
   // 托管策略（config.hosting.policy）的两条离线路径：主循环逐 tick / 重启分段补算
   autoFeedOffline, autoDrinkOffline, settleOfflineLife,
+  // 坏食管理（v0.7.21 · food_rot_guard）：导出供 _verify 直接断言喂线 / 清理动作
+  foodRotRaw, countSpoiledFood, clearSpoiledFood,
   // 托管技能化（v0.7.18 · 报告 §5.4）：导出是为了 _verify_steward 能**逐档穷举**保护阶梯，
   //   而不是绕一大圈去猜。判据同"引导 → steward"这条不变量，别在别处再写一份。
   hostingPolicyFor, stewardAllowed, startCaretakerIfAllowed,

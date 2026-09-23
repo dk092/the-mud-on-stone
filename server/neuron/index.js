@@ -13,7 +13,7 @@ const fs = require('fs');
 const path = require('path');
 const persist = require('../store');
 const { dataRoot } = require('../_dataRoot');
-const { NeuronGraph, makeFireGuardNeuron, makeWaterSeekerNeuron, makeFoodGatherNeuron, makePlayerSleepNeuron, makePlayerWarmthNeuron, makePlayerHealthNeuron, makeCampDefenseNeuron, makeHunterPressureNeuron, makeTrapSetterNeuron, makeMeatProcessNeuron, makeShelterRepairNeuron, makeMedicalTreatNeuron, makeSeedCuriousNeuron } = require('./core');
+const { NeuronGraph, makeFireGuardNeuron, makeWaterSeekerNeuron, makeFoodGatherNeuron, makePlayerSleepNeuron, makePlayerWarmthNeuron, makePlayerHealthNeuron, makeCampDefenseNeuron, makeHunterPressureNeuron, makeTrapSetterNeuron, makeMeatProcessNeuron, makeShelterRepairNeuron, makeMedicalTreatNeuron, makeSeedCuriousNeuron, makeFoodRotGuardNeuron } = require('./core');
 const { DENDRITES, normalize } = require('./dendrites');
 const constraints = require('./constraints');
 
@@ -93,6 +93,10 @@ function ensurePlayerCareNeurons(playerId) {
   // L1/L2 完备化：seed_curious（农耕起源的好奇心；没有芽时永不 firing）
   if (!graph.get(`seed_curi_${playerId}`)) {
     graph.add(makeSeedCuriousNeuron(`seed_curi_${playerId}`, playerId));
+  }
+  // N5 坏食管理（v0.7.21）：身边吃食快坏 → 在线提醒 / 托管自动清掉坏食
+  if (!graph.get(`food_rot_${playerId}`)) {
+    graph.add(makeFoodRotGuardNeuron(`food_rot_${playerId}`, playerId));
   }
 }
 

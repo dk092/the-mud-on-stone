@@ -755,6 +755,9 @@ LLM 要求输出严格 JSON `{zh, en}`；调用失败自动降级为基于真实
 - **授予**：引导第 7 步「找点吃的」`grants: { type:'skill', key:'food_safety' }`
   （吃的动作不用教，**"认得出坏没坏"要教**）+ 长者「请教 辨食」补教（老档的补救路径）。
   老档存量由 `skills.backfillTutorialGrants()` 在同一不变量下补齐（`_verify_steward.js` §2.1 钉住）。
+- **坏食管理神经元 `food_rot_guard`（v0.7.21，同一定案的"管理"一半）**：`neuron/schemes.js` 新增，
+  绑玩家（scope=player）。**两道门必须同时开**才起念头——`FOOD_SAFETY ≥ 1`（认得辨食，**不会辨食的人脑子里没有"这肉要坏了"的念头，永不 firing**，铁律 8 第一类）+ `FOOD_ROT ≥ 50`（身边吃食确实临期/已坏，别去烦正常玩家）。
+  触发后：**在线 ⇒ 只提醒处置**；**托管/离线 ⇒ 自动清掉已发馊的吃食**（行囊 + 脚下仓，`clearSpoiledFood`，"托管再久也不误食馊肉"）；**harsh 策略 ⇒ 不代劳**（与明火/照料同口径）。判据只落门控、不动结算——`isFoodSpoiled` 照实算。喂线见 `world.foodRotRaw`、清理见 `world.clearSpoiledFood`/`countSpoiledFood`；验证 `_verify_neuron_food_rot.js`（27 断言全绿）。
 - **六处呈现站点全部按档门禁**（`_verify_food_spoil.js` §0 / `_verify_larder.js` §6 钉住）：
   行囊 scout `（发馊）` · 行囊 member"别吃" · 盘点 scout · 盘点 member · 取窖提示 ·
   以及 `eatFromBag` 的**两档文案**（认得的人下口前就点破；不认得的人**咽下去才尝出不对** ⇒ 染病 + 扣健康、不补饥）。
@@ -1859,7 +1862,7 @@ euron/constraints.js 里加 camp_defense 的 handler，再逐步把 defense.js �
 
 ### 5. 动力学：率模型 + 门控（v0.7.5 重写 · 2026-09-22）
 
-> 展开（公式推导 + 历史退化记录 + 13 个 neuron 现行全表 + 待议）见 `docs/03-神经中间件/神经元引擎已知的动力学退化-2026-09-22.md`；顶层一句话纪律在 `AGENTS.md` §1.5。
+> 展开（公式推导 + 历史退化记录 + 14 个 neuron 现行全表 + 待议）见 `docs/03-神经中间件/神经元引擎已知的动力学退化-2026-09-22.md`；顶层一句话纪律在 `AGENTS.md` §1.5。
 > ⚠️ v0.7.4 的旧版本节（"等效驱动阈 = `threshold × decay` / `strength` 上限 = `110 − threshold` / 单驱动原则"）描述的是**旧引擎**，已随 v0.7.5 换引擎而作废。
 
 | 现行事实 | 公式 | 含义 |
