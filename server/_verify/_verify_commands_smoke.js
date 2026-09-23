@@ -288,10 +288,30 @@ _vdFs.writeFileSync(_vdOut, JSON.stringify(ALL, null, 2), 'utf8');
 console.log(`\n完整快照 JSON：${_vdOut}`);
 
 // 保存到 tools/ 目录（方便下次对比）
+// ⚠️ 归档前务必抹掉易变字段（一切 *At 时间戳）。该文件被 git 跟踪，而快照里嵌着
+// Date.now()，若不归零，**每跑一次验证都会脏化工作树** —— "发版前工作树干净"这条
+// 纪律随即失效，人也会养成不看内容直接 checkout 的习惯（那正是误丢真实改动的开端）。
+// 归零后本文件只在**行为真变了**时才产生 diff，才配叫"方便下次对比"。
+// 完整快照（含真实时间戳）仍原样留在临时目录，需要复核时看上面那行打印的路径。
+function _vdStable(x) {
+  if (Array.isArray(x)) return x.map(_vdStable);
+  if (x && typeof x === 'object') {
+    const o = {};
+    for (const k of Object.keys(x)) {
+      o[k] = (/At$/.test(k) && typeof x[k] === 'number') ? 0 : _vdStable(x[k]);
+    }
+    return o;
+  }
+  // craftState 等以 JSON 字符串形式内嵌，展开后同样归零
+  if (typeof x === 'string' && /^[{[]/.test(x.trim())) {
+    try { return JSON.stringify(_vdStable(JSON.parse(x))); } catch { return x; }
+  }
+  return x;
+}
 const projToolsDir = require('path').join(_vdPath.join(__dirname, '..'), '..', 'tools');
 if (!_vdFs.existsSync(projToolsDir)) _vdFs.mkdirSync(projToolsDir, { recursive: true });
 const projOut = _vdPath.join(projToolsDir, 'commands_smoke_report.json');
-_vdFs.copyFileSync(_vdOut, projOut);
-console.log(`项目内留档：tools/commands_smoke_report.json`);
+_vdFs.writeFileSync(projOut, JSON.stringify(_vdStable(ALL), null, 2), 'utf8');
+console.log(`项目内留档：tools/commands_smoke_report.json（已抹去时间戳，可稳定对比）`);
 
 process.exit(0);
