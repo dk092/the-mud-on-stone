@@ -21,7 +21,7 @@ const identities = require('./identities'); // 一人一活角色身份层（无
 const death = require('./death'); // 非即时死亡：受创入口 + 叙事碑文
 const ecology = require('./ecology');
 const carcass = require('./carcass');   // 尸体实体（杀完之后：分割/变质/拾荒/冻透）
-const larder = require('./larder');     // 公共粮仓 / 冻窖（冬储）
+const larder = require('./larder');     // 储藏点：洞内堆放点 / 冻窖（冬储；**系统不发仓**）
 const smoke = require('./smoke');       // 火塘 / 熏沟 / 熏房（大型狩猎的后半场：保温 + 量产）
 const transport = require('./transport'); // 拖架 / 印第安雪橇（搬运工具：背 50kg → 拖 200kg）
 const neuron = require('./neuron');       // 神经中间件 v0.7（神经元引擎：状态机生物化的行为决策层）
@@ -708,7 +708,7 @@ function loadMap() {
     }
     // 把"已开凿完成"的半成品洞翻成完整洞（持久化在 shelters_done.json）
     for (const sh of state.shelters) {
-      if (completedShelters.has(sh.id)) { sh.halfBuilt = false; registerShelterStore(sh); }
+      if (completedShelters.has(sh.id)) sh.halfBuilt = false;
     }
     // 选主洞：优先 isPrimary=true；否则 has_hearth=true；否则第一个
     const primary = state.shelters.find(s => s.isPrimary)
@@ -736,27 +736,22 @@ function loadMap() {
 
 // 半成品洞施工完成：把该洞 halfBuilt 翻 false 并并入庇护所体系
 const pendingShelterNotices = [];
-function registerShelterStore(sh) {
-  if (!sh || !sh.width) return;
-  // 每处完整洞各有一座公共仓（与主洞 larder_cave 互不冲突），可就近存粮
-  larder.ensureStore({
-    id: 'larder_cave_' + sh.id, kind: 'cave', name: sh.name + '·公共仓',
-    x: sh.x + sh.width / 2, y: sh.y + sh.height / 2
-  });
-}
+// 【v0.7.21 已删 · registerShelterStore】洞开凿完成**不再自动发一座公共仓**。
+//   用户定案"游戏初期不设置公共粮仓"：系统不替玩家把仓建好，洞里只有**玩家自己堆出来的**
+//   那摊东西（`larder.ensurePile` 懒创建，容量小、无归属、人人可取）。
+//   ⛔ 别加回来 —— 缺粮的正面解法是冻窖（`construction.js` CACHE_PIT）与肉干（熏制 / 晾干）。
 function completeHalfBuiltShelter(shelterId) {
   const sh = state.shelters.find(s => s.id === shelterId);
   if (!sh || !sh.halfBuilt) return false;
   sh.halfBuilt = false;
   completedShelters.add(sh.id);
   saveCompletedShelters();
-  registerShelterStore(sh);
   // 重新同步各依赖"完整洞"的子系统（它们按 halfBuilt 过滤）
   caretaker.setShelters(state.shelters);
   defense.setShelters(state.shelters);
   pendingShelterNotices.push({
     type: 'shelter_open',
-    text: `【新据点】${sh.name}被族人开凿成了真正的庇护所——从此可在此归洞、存粮、抵御夜里的野兽。`
+    text: `【新据点】${sh.name}被族人开凿成了真正的庇护所——从此可在此归洞、避风、抵御夜里的野兽。`
   });
   console.log(`[world] 半成品洞「${sh.name}」施工完成，并入庇护所体系。`);
   return true;
@@ -1204,10 +1199,18 @@ function enterWorld(socket, { playerId, name, role, token } = {}) {
         }
         identities.clearCharacter(token, null); // 指针已失效（角色已死却没清干净），复位
       }
-      // 死因约束：恶意死亡 → 约束窗口内不许诞生新角色（自然死无冷却，直接放行）
+      // 【死因约束 / v0.7.21】恶意死亡 → 约束窗口内不许诞生新角色（自然死无冷却，直接放行）。
+      // ⚠️ `death.enforce === false`（当前定案）时 **一律放行**，并**就地解禁**残留限制：
+      //   否则"营运期打开过、后来关掉"会把当时的受限身份锁在门外，直到原窗口自然到期
+      //   （受限身份建不了号 ⇒ 死不了 ⇒ `clearCharacter` 那条归零路径永远走不到）。
+      // 真值唯一来源永远是 `config.death.enforce`；接口与调用**刻意保留**，
+      //   将来接运营策略（点卡）时这一段不必重写。
       const rs = identities.rebirthStatus(token);
       if (rs.restricted) {
-        return { ok: false, error: rebirthRestrictionText(rs.reason) };
+        if (CONFIG.config.death.enforce) {
+          return { ok: false, error: rebirthRestrictionText(rs.reason) };
+        }
+        identities.clearRestriction(token);
       }
     }
     // 新角色：在半成品洞（离群者的初始锚点）附近随机出生
@@ -2378,7 +2381,7 @@ const HELP_TEXT = [
   '屠宰 / 割肉 [份数] —— 从近旁尸体上割肉收进皮囊（一头巨兽成百上千份，一次装不下，得多跑几趟）',
   '拾荒 / 找尸体 —— 四处找找有没有自然死、陷困或被别的猎食者放倒的野兽（机会主义吃食）',
   '熏肉 / 风干 —— 把皮囊里的鲜肉熏成肉干：脱水耐放、能随身带，是扛过开春解冻期的主粮（约六个时辰，可托管）',
-  '存窖 / 存入粮仓 —— 把身上的吃食存进近旁的储藏点（岩洞公共仓 / 冻窖）',
+  '存窖 / 存入粮仓 —— 把身上的吃食就地码在地上（洞里阴凉，搁得住些时日；冻窖更久）',
   '取窖 / 取粮 [种类] —— 从近旁储藏点取吃食（先取最早存下的，免得老粮烂在底下）',
   '查看粮仓 / 盘点 —— 看近旁储藏点存着什么、窖口是否结霜（冬天冻得梆硬，放一冬不碍事）',
   '吃肉干 / 嚼肉干 —— 取一份肉干充饥（越嚼越渴，记得带水）',
@@ -2495,7 +2498,7 @@ const HELP_MENU = [
       { keys: ['挖熏沟'], desc: '熏沟工序链：定沟址→掘沟→砌石膛→架横杆→验沟（需紧邻火塘）' },
       { keys: ['建熏房'], desc: '熏房工序链：定房址→立柱→编墙→抹泥封顶→架熏杆→验房（需近岩洞背风）' },
       { keys: ['熏肉', '风干'], desc: '把鲜肉熏成肉干（约六个时辰，可托管）' },
-      { keys: ['存窖', '存入粮仓'], desc: '把吃食存进近旁储藏点（岩洞公共仓/冻窖）' },
+      { keys: ['存窖', '存入粮仓'], desc: '把吃食就地码在洞里 / 存进冻窖' },
       { keys: ['取粮', '取窖'], desc: '从近旁储藏点取吃食（先取最早存下的）' },
       { keys: ['盘点', '查看粮仓'], desc: '看近旁储藏点存着什么、窖口是否结霜' }
     ]
@@ -4330,18 +4333,31 @@ function settleOfflineLife(p, offlineMs) {
  *   替代"锁"的是社会机制（失去合作 → 撑不过夏天 → 第二个冬天必死）。所以本函数**只看死法**，
  *   绝不因为"谁拿了谁的东西"去惩罚任何人。
  *
- * 三种结论：
- *   - 自然死（饥荒 / 寿终 / 病痛 / 被兽或人所杀）→ 不受罚，可即刻重生。
- *   - **自绝**（neglect）：人在庇护区、近旁就有存粮，却因饥/渴而死 —— 有粮不吃、躺着等死。
- *   - **惯犯**（repeat）：同一身份在一个窗口内死了 N 次 —— 靠"死了重开"反复来去。
+ * 【2026-09-23（v0.7.21）用户定案：**本判定整体关闭**】
+ *   "先不做死因管理的系统，也不统计……因为以后要考虑收点卡，频繁死，也浪费玩家的钱。
+ *    所以用未来的营运策略来管理。"
+ *   ⇒ `config.death.enforce === false` 时**直接返回非恶意，连判据都不跑**（也就不产生任何统计）。
+ *     重生限制因此永不生效：没人被挡在门外。
+ *   ⛔ **墓志铭（别删这两段）**——下面两条判据不是错的，只是**现在不用**：
+ *     · 判定一 · 自绝（neglect）：人在庇护区、近旁就有存粮，却因饥/渴而死 —— 有粮不吃、躺着等死。
+ *     · 判定二 · 惯犯（repeat）：同一身份在一个窗口内死了 N 次 —— 靠"死了重开"反复来去。
+ *   ⚠️ 复活它们之前先读 `.workbuddy/memory/2026-09-23.md` 里记的两处冲突：
+ *     ① **repeat 没有死因过滤** ⇒ 72h 内三次**自然死**也会被判恶意，与铁律 7"自然死不受罚"直接冲突；
+ *     ② **harsh 托管档下"离线死在洞里 + 仓里有粮"是设计**（没人替你取粮），
+ *        而 neglect 恰好把这同一个情形判成"守着粮堆自绝"。
+ *     ⇒ 将来若要恢复，先修这两处，再打开开关。
  *
  * @param {object} p 已死角色（p.life.dead === true）
  * @param {string|null} token 身份 token
  * @param {number} [now]
- * @returns {{malicious:boolean, reason:string|null}}
+ * @returns {{malicious:boolean, reason:string|null, disabled?:boolean}}
  */
 function judgeDeath(p, token, now = Date.now()) {
   const D = CONFIG.config.death || {};
+
+  // ★ 总开关（默认关闭）：不判、不统计、不限制。见上方定案。
+  if (!D.enforce) return { malicious: false, reason: null, disabled: true };
+
   const cause = p.life.deathCause;
 
   // 被他人所伤致死 → 是受害者，绝不受罚
@@ -4366,7 +4382,12 @@ function judgeDeath(p, token, now = Date.now()) {
   return { malicious: false, reason: null };
 }
 
-/** 恶意死亡的重生限制的叙事（不出现任何数字） */
+/**
+ * 恶意死亡的重生限制的叙事（不出现任何数字）。
+ * ⚠️ **当前不可达**（`config.death.enforce === false` ⇒ `rebirthStatus.restricted` 恒 false）。
+ *    保留它是因为 `identity:cleared` 的载荷形状与 `rebirthStatus` 接口都还在
+ *    —— 将来接运营策略（点卡）时，这一句直接可用，不必重写文案。
+ */
 function rebirthRestrictionText(reason) {
   if (reason === 'neglect') {
     return '守着满仓的吃食把自己饿死，荒原不接纳这样的脚步——先让风冷一冷，再来。';
@@ -4399,16 +4420,22 @@ function finalizeDeath(p) {
   const epitaph = death.woundEpitaph(p.name, p.life, { lostAt });
   const token = identities.findTokenByCharacter(p.id);
   const verdict = judgeDeath(p, token);
+  // 【不统计（v0.7.21 定案）】关闭态下**一个判定字段都不写**：
+  //   不是"写成 false/null"，而是**根本不写这两个键** —— 于是 `identities.json` 里
+  //   连"某次死被看过一眼"的痕迹都没有。老档里已有的旧字段不受影响（读点一律 `|| 默认值`）。
+  const deathRecord = {
+    characterId: p.id, name: p.name, role: p.role,
+    epitaph, lostAt, deathSite: { x: p.x, y: p.y },
+    diedAt: Date.now(), cause: p.life.deathCause
+  };
+  if (!verdict.disabled) {
+    deathRecord.malicious = verdict.malicious;
+    deathRecord.judgedAs = verdict.reason;
+    deathRecord.restoreAt = verdict.malicious ? Date.now() + CONFIG.rebirthCooldownMs(true) : 0;
+  }
   let deceased = [];
   if (token) {
-    identities.clearCharacter(token, {
-      characterId: p.id, name: p.name, role: p.role,
-      epitaph, lostAt, deathSite: { x: p.x, y: p.y },
-      diedAt: Date.now(), cause: p.life.deathCause,
-      malicious: verdict.malicious,
-      judgedAs: verdict.reason,
-      restoreAt: verdict.malicious ? Date.now() + CONFIG.rebirthCooldownMs(true) : 0
-    });
+    identities.clearCharacter(token, deathRecord);
     // ⚠️ 下发给 socket 的一律走白名单（不带 cause / deathSite）；碑文本身也已不含死因与凶手
     deceased = identities.publicDeceased(token);
     const status = identities.rebirthStatus(token);
@@ -4444,19 +4471,56 @@ function init() {
   transport.restore(); // 恢复拖架层（谁拖着、架上还剩什么货，都要跨重启认人）
   smoke.restore();   // 恢复火与熏制层（火塘按真实时长补烧；离线无人守火自然烧尽）
   neuron.restore();  // 恢复神经中间件（神经元膜电位 + 守卫映射，重启无缝续上）
-  larder.init();     // 恢复公共粮仓 / 冻窖
+  larder.init();     // 恢复洞内堆放点 / 冻窖
   defense.load();    // 恢复营地防御层（洞口工事/夜袭记录）
   defense.setShelters(state.shelters);
-  initCaveLarder();  // 岩洞公共仓（按岩洞坐标登记一次）
+  migrateLegacyLarders();  // 老档迁移：系统发的「岩洞公共仓」降格（**不新建任何仓**）
 }
 
-/** 岩洞公共仓：全族共享的洞内储粮点（无面板，靠"说"约定，物理共享） */
-function initCaveLarder() {
-  const cave = (state.resources || []).find(r => r.subtype === 'cave');
-  if (!cave) return;
-  const cx = cave.x + (cave.width || 16) / 2;
-  const cy = cave.y + (cave.height || 16) / 2;
-  larder.ensureCaveStore(cx, cy);
+/**
+ * 老档迁移（v0.7.21）：把系统发过的「岩洞公共仓」降格成各洞的「洞内堆放点」。
+ * ---------------------------------------------------------------------------
+ * 【为什么要有它】用户定案"游戏初期不设置公共粮仓"，旧版由 `initCaveLarder()` 在世界启动时
+ *   自动登记、并由 `registerShelterStore()` 在洞开凿完成时自动登记。这两个入口都已删除；
+ *   但**老档里那几条记录还在**，不管它就会留下"系统发的仓"这个幽灵。
+ * 【做法】按坐标反查它落在哪个洞里，就地改格（`larder.rekindStore`）：
+ *   `kind: 'cave'` → `'ground'`、容量降到堆放点的量级、改名成该洞的堆放点、id 换成 `pile_<洞id>`
+ *   （换成同一套 id，避免"老仓 + 新堆"在同一洞里裂成两摊）。
+ *   **里面的吃食一份不动**（见 `rekindStore` 注释）。
+ * ⛔ 本函数**只改格、不创建** —— 迁移完 `larder.list()` 该是什么还是什么。
+ *   `_verify_larder.js` 钉住"启动后一处仓都没有"。
+ */
+function migrateLegacyLarders() {
+  let n = 0;
+  for (const s of larder.list().slice()) {
+    if (s.kind !== 'cave') continue;
+    const inCaveShelter = whichCave(s.x, s.y) || state.shelter || null;
+    larder.rekindStore(s.id, {
+      id: inCaveShelter ? ('pile_' + inCaveShelter.id) : ('pile_legacy_' + s.id),
+      kind: 'ground',
+      name: (inCaveShelter ? inCaveShelter.name : '洞内') + '·堆放点',
+      capacity: larder.CAPACITY.ground
+    });
+    n++;
+  }
+  if (n) console.log(`[world] 储藏点迁移：${n} 处「岩洞公共仓」降格为洞内堆放点（系统不再发仓）`);
+}
+
+/**
+ * 找"脚下这个储藏点"——面向玩家的存取指令共用入口。
+ * ---------------------------------------------------------------------------
+ * 【为什么要它，而不是 `larder.nearby(20)`】洞内堆放点登记在**洞心**，而洞是 130×150px 的矩形：
+ *   人站在洞口，离洞心 60–70px ⇒ 用 20px 半径**永远够不着自己洞里的那摊东西**。
+ *   旧版能用 20px，是因为旧版压根没有洞心堆放点这套设计。
+ * 【顺序】先"脚下 20px 内"（冻窖 / 任何贴身的点优先）；再"我在哪个洞里"⇒ 该洞的堆放点。
+ *   ⛔ 别只留一条：冻窖是靠走过去才摸得到的实体，不能因为"人在洞里"就被洞心那摊盖住。
+ * @returns {{store:object|null, cave:object|null}}
+ */
+function storeAt(player) {
+  const near = larder.nearby(player.x, player.y, 20)[0] || null;
+  const cave = whichCave(player.x, player.y);
+  const pile = cave ? larder.get('pile_' + cave.id) : null;
+  return { store: near || pile, cave, nearly: !!near };
 }
 
 /** 种子角色：.data 无存档时从 seed.js 创建，保证测试到正式版 ID 不变 */
@@ -6444,12 +6508,31 @@ function scavengeCmd(playerId) {
   return { ok: true, action: 'scout', title: '【拾荒】', lines, found: { x: c.x, y: c.y }, ...observe(playerId) };
 }
 
-/** 存窖 / 存入粮仓：把身上带的吃食存进近旁的储藏点 */
+/**
+ * 「在本洞腾出一处堆放点」——**懒创建**的唯一入口（v0.7.21）。
+ * ---------------------------------------------------------------------------
+ * 【用户定案】"游戏初期不设置公共粮仓，玩家自己的洞穴内的东西，任何人都可以拾取。"
+ *   ⇒ 世界启动时一处储藏点都没有；**这里是它唯一的诞生地**：
+ *     某人在某个**完整**岩洞里真的放下东西的那一刻。
+ * ⛔ 只有这一个入口（`storeToLarderCmd` / `unloadTravoisCmd` 共用）。
+ *   别在 `init()` / `completeHalfBuiltShelter` 里调它 —— 那两条正是 v0.7.21 删掉的"系统发仓"。
+ * @returns {object|null} 该洞的堆放点；人不在完整洞里 ⇒ null（半成品洞还不能存东西）
+ */
+function ensurePileHere(player) {
+  const cave = whichCave(player.x, player.y);
+  if (!cave || !cave.width) return null;
+  return larder.ensurePile(cave.id, cave.x + cave.width / 2, cave.y + cave.height / 2, cave.name);
+}
+
+/** 存窖 / 存入堆放点：把身上带的吃食存进脚下这处储藏点 */
 function storeToLarderCmd(playerId, arg) {
   const player = state.players.get(playerId);
-  const stores = larder.nearby(player.x, player.y, 20);
-  if (!stores.length) return { ok: false, error: '你不在仓（窖）边上——得先把东西搬到仓口。' };
-  const store = stores[0];
+  let store = storeAt(player).store;
+  // 【懒创建】洞里那摊东西是"有人真放下"才出现的；冻窖则必须已经挖好（走过去才有）
+  if (!store) store = ensurePileHere(player);
+  if (!store) {
+    return { ok: false, error: '你不在洞里——吃食撂在露天，日头一晒就要坏，得先回洞里放。' };
+  }
   const foods = (player.inventory || []).filter(i => i.type === 'food' && i.portions > 0);
   if (!foods.length) return { ok: false, error: '你身上没带着吃食，存什么？' };
   const isScout = player.role === 'scout';
@@ -6470,19 +6553,18 @@ function storeToLarderCmd(playerId, arg) {
   savePlayer(player);
   const lines = [];
   if (bits.length) {
-    lines.push(isScout ? `【入仓观测】你逐样码进去：${bits.join('、')}；仓内阴凉干燥，隔着一层衬草落定。`
+    lines.push(isScout ? `【堆放观测】你逐样码在地上：${bits.join('、')}；洞壁渗水，阴凉避光，比外头凉出一截。`
                        : `你把${bits.join('、')}码进了${store.name}。`);
   }
-  lines.push(full ? '仓快满了，剩下的只能自己背着。' : '存妥了。往后取用，记着先取早先存的，别让老肉烂在底下。');
-  return { ok: true, action: 'scout', title: '【入仓】', lines, ...observe(playerId) };
+  lines.push(full ? '这摊已经堆满了，剩下的只能自己背着。' : '搁下了。洞是阴凉的，搁得住些时日——不过也就这些日子。');
+  return { ok: true, action: 'scout', title: '【堆放】', lines, ...observe(playerId) };
 }
 
-/** 取窖 / 取粮：从近旁储藏点取吃食（先进先出） */
+/** 取窖 / 取粮：从脚下储藏点取吃食（先进先出） */
 function takeFromLarderCmd(playerId, arg) {
   const player = state.players.get(playerId);
-  const stores = larder.nearby(player.x, player.y, 20);
-  if (!stores.length) return { ok: false, error: '你不在仓（窖）边上。' };
-  const store = stores[0];
+  const store = storeAt(player).store;      // ⛔ 读取**不**创建（看一眼不该变出东西来）
+  if (!store) return { ok: false, error: '这洞里没堆着东西——先有人往里放下过，才有得取。' };
   const space = Math.max(0, BAG_FOOD_CAP - bagFoodPortions(player));
   if (space <= 0) return { ok: false, error: '你皮囊装不下了——先吃几口再取。' };
   const kind = /肉/.test(arg || '') ? 'meat' : /果/.test(arg || '') ? 'berry' : (/鱼/.test(arg || '') ? 'fish' : null);
@@ -6505,20 +6587,19 @@ function takeFromLarderCmd(playerId, arg) {
   savePlayer(player);
   const isScout = player.role === 'scout';
   const lines = [];
-  lines.push(isScout ? `【出仓观测】你从最靠里（最早存下）的那批里取出${quant.carveWord(r.portions)}${label}。`
+  lines.push(isScout ? `【取出观测】你从最靠里（最早堆下）的那批里取出${quant.carveWord(r.portions)}${label}。`
                      : `你从${store.name}里取出${quant.carveWord(r.portions)}${label}。`);
   if (anySpoiled) lines.push('有几份已经发馊变味——这样的别入口，吃了要闹肚子。');
-  return { ok: true, action: 'scout', title: '【出仓】', lines, ...observe(playerId) };
+  return { ok: true, action: 'scout', title: '【取出】', lines, ...observe(playerId) };
 }
 
-/** 查看粮仓 / 盘点：近旁储藏点的双档描述 */
+/** 查看堆放点 / 盘点：脚下储藏点的双档描述 */
 function inspectLarderCmd(playerId) {
   const player = state.players.get(playerId);
-  const stores = larder.nearby(player.x, player.y, 20);
-  if (!stores.length) return { ok: false, error: '你不在仓（窖）边上——走到仓口再看。' };
-  const lines = [];
-  for (const s of stores) lines.push(...larder.describe(s, player));
-  return { ok: true, action: 'scout', title: '【仓廪】', lines, ...observe(playerId) };
+  const store = storeAt(player).store;      // ⛔ 读取**不**创建
+  if (!store) return { ok: false, error: '这洞里还没堆东西——走到堆放点或窖口再看。' };
+  const lines = larder.describe(store, player);
+  return { ok: true, action: 'scout', title: '【堆放点】', lines, ...observe(playerId) };
 }
 
 // ============ 火塘 / 熏沟 / 熏房（v0.6.0）============
@@ -6853,7 +6934,9 @@ function unloadTravoisCmd(playerId) {
   if (!t) return { ok: false, error: '你身边没有拖架。' };
   if (!t.load || !t.load.length) return { ok: false, error: '架上是空的，卸什么？' };
 
-  const store = larder.nearby(player.x, player.y, 20)[0] || null;
+  // 【v0.7.21】仓没了"公共仓"，只有洞里的堆放点 ⇒ 卸在洞里就地腾出一摊（懒创建）；
+  //   不在洞里（也没有冻窖）⇒ 只能往皮囊里塞、塞不下就压回架上。
+  const store = storeAt(player).store || ensurePileHere(player);
   const batches = transport.takeAll(t);   // 先全取下，再按去处分配
   let toStore = 0, toBag = 0, back = 0;
   const bits = [];
@@ -7260,7 +7343,8 @@ module.exports = {
   scoutSurvey, scoutTrack, scoutTrail, scoutWind, scoutStealth, scoutLook, scoutWater, scoutEcology,
   recordNearby, drink, drinkWater,
   // larder group handlers（供 commands/larder.js lazy require 委托）
-  storeToLarderCmd, takeFromLarderCmd, inspectLarderCmd,
+  //   `storeAt` 一并导出：验证器要断言"人站在洞口也够得着洞里那摊"（旧版 20px 半径的坑）
+  storeToLarderCmd, takeFromLarderCmd, inspectLarderCmd, storeAt,
   // hosting group handlers（供 commands/hosting.js lazy require 委托）
   listHostingTasks, todayLog, stopCurrentWork,
   // 【这一趟 · 交代】主动歇下 + 「报告」回看（v0.7.19）。

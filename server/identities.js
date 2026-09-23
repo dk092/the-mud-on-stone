@@ -12,26 +12,36 @@
 //       [token]: {
 //         token,
 //         livingCharacterId,            // 当前活角色 id；无活角色为 null
-//         deceased: [ { characterId, name, role, epitaph, diedAt, cause, malicious, judgedAs } ],
+//         deceased: [ { characterId, name, role, epitaph, diedAt, cause,
+//                       malicious?, judgedAs? } ],   // ← 后两个**可选**，见下
 //         restoreAt,                    // >0 且未到 → 该身份不许诞生新角色（恶意死亡约束）
 //         restrictReason                // 'repeat' | 'neglect' | 'malicious'
 //       }
 //     }
 //   }
 //
+// 【`malicious` / `judgedAs` 是**可选**键（v0.7.21）】
+//   `config.death.enforce === false`（当前默认）时，调用方**不传**这两个键 ⇒ 记录里**根本不存在**
+//   —— 这就是用户定案里的"**也不统计**"：连"看过一眼"的痕迹都不留。
+//   ⇒ 本模块用 `'malicious' in deathRecord` 判"要不要写"，**不要**写成 `!!deathRecord.malicious`
+//     （那会把"没判过"写成"判过，是非恶意"，两种事被压成一种）。
+//   读取方一律按 `rec.malicious || false` 取值，老档（有键）与新档（无键）都安全。
+//
 // 【契约】
 //   claimIdentity(token) -> { token, living: livingCharacterId|null, deceased }
 //   bindCharacter(token, playerId)
-//   clearCharacter(token, deathRecord)      // deathRecord 可带 malicious/judgedAs/restoreAt
+//   clearCharacter(token, deathRecord)      // deathRecord **可带** malicious/judgedAs/restoreAt
 //   listDeceased(token) -> [{characterId,name,role,epitaph,lostAt,deathSite,diedAt,cause,
-//                            malicious,judgedAs}]
+//                            malicious?,judgedAs?}]
 //     ⚠️ **本函数返回的是完整记录，只能给服务端内部用**。要下发客户端一律走
 //        `publicDeceased()`（白名单）——`cause` 与 `deathSite` 绝不出现在线路上。
 //   publicDeceased(token) -> [{name, role, lostAt, diedAt}]                    // 下发白名单
 //   death 名录的完整记录（含 cause / deathSite）在那里被挡住。
 //   peekIdentity(token) -> 只读查表 | null                                // 无副作用
 //   rebirthStatus(token, now) -> { restricted, until, reason, recentDeaths }   // 死因约束入口
-//   deathsWithin(token, windowMs, now) -> number                              // 惯犯判定
+//                               （关闭态下 `restoreAt` 恒 0 ⇒ `restricted` 恒 false）
+//   clearRestriction(token) -> boolean          // 就地解禁（只清限制字段，不动名录）
+//   deathsWithin(token, windowMs, now) -> number            // 惯犯判定（当前无人消费，留作运营恢复）
 // ============================================================================
 
 const fs = require('fs');
@@ -121,7 +131,7 @@ function clearCharacter(token, deathRecord) {
   rec.livingCharacterId = null;
   if (deathRecord) {
     if (!Array.isArray(rec.deceased)) rec.deceased = [];
-    rec.deceased.push({
+    const entry = {
       characterId: deathRecord.characterId || null,
       name: deathRecord.name || '无名族人',
       role: deathRecord.role || 'member',
@@ -132,15 +142,47 @@ function clearCharacter(token, deathRecord) {
         ? { x: Math.round(deathRecord.deathSite.x), y: Math.round(deathRecord.deathSite.y) }
         : null,
       diedAt: deathRecord.diedAt || Date.now(),
-      cause: deathRecord.cause || null,
-      malicious: !!deathRecord.malicious,
-      judgedAs: deathRecord.judgedAs || null
-    });
+      cause: deathRecord.cause || null
+    };
+    // 【不统计（v0.7.21）】死因管理关闭时，调用方**根本不传**这两个键
+    //   ⇒ 这里就**一个字段都不写**（不是写成 false/null）。
+    //   判据是"键在不在"（`in`），而不是"值是不是真"—— 两者混用会把"没判过"写成"判过，是非恶意"。
+    if ('malicious' in deathRecord) entry.malicious = !!deathRecord.malicious;
+    if ('judgedAs' in deathRecord) entry.judgedAs = deathRecord.judgedAs || null;
+    rec.deceased.push(entry);
     // 死因约束：只有"恶意死亡"才写重生限制；自然死传 0 → 清掉旧限制
+    //   （关闭态下调用方不传 restoreAt ⇒ `until = 0` ⇒ 这一次死亡顺手把旧档残留的限制清掉。）
+    // ⚠️ 但**只在"还能死"的前提下成立**：受限身份根本建不了号 ⇒ 死不了 ⇒ 等不到这一次。
+    //   "开关一关就解禁"由 `clearRestriction()` + `enterWorld` 的出生门禁负责，别指望这里。
     const until = deathRecord.restoreAt || 0;
     rec.restoreAt = until > Date.now() ? until : 0;
     rec.restrictReason = rec.restoreAt ? (deathRecord.restrictReason || deathRecord.judgedAs || 'malicious') : null;
   }
+  save();
+  return true;
+}
+
+/**
+ * 就地解禁：把 `restoreAt` / `restrictReason` 清成 0 / null（幂等；真清掉了才落盘）。
+ * ---------------------------------------------------------------------------
+ * 【为什么需要它（v0.7.21）】`config.death.enforce === false` 时 `enterWorld` 的出生门禁
+ *   会先调本函数再放行。否则"营运期打开过、后来关掉"会把当时的受限身份**锁在门外**
+ *   直到原窗口自然到期——`clearCharacter` 只在**死亡**时才有机把 `restoreAt` 归零，
+ *   而受限身份建不了号 ⇒ 死不了 ⇒ 永远等不到那一次（`maliciousCooldownMs` 之内自愈，但没人知道为什么）。
+ * ⛔ 与 `clearCharacter` 的分工：本函数**只碰限制字段**，不动 `deceased` 名录、
+ *   不动 `livingCharacterId`、不写碑文。
+ * @param {string} token
+ * @returns {boolean} 是否真的清掉了东西
+ */
+function clearRestriction(token) {
+  if (!token) return false;
+  claimIdentity(token);
+  const rec = identities[token];
+  if (!rec) return false;
+  const had = (Number(rec.restoreAt) || 0) > 0 || !!rec.restrictReason;
+  if (!had) return false;
+  rec.restoreAt = 0;
+  rec.restrictReason = null;
   save();
   return true;
 }
@@ -230,7 +272,7 @@ function findTokenByCharacter(characterId) {
 module.exports = {
   claimIdentity, bindCharacter, clearCharacter, listDeceased, publicDeceased,
   peekIdentity,
-  rebirthStatus, deathsWithin,
+  rebirthStatus, clearRestriction, deathsWithin,
   findTokenByCharacter,
   load, save,
   FILE: IDENTITIES_FILE

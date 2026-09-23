@@ -715,7 +715,7 @@ function flushAllState() {
     ['兽群', () => fauna.save()],
     ['被困个体', () => fauna.saveTrapped()],
     ['尸体', () => carcass.save()],
-    ['粮仓/冻窖', () => larder.save()],
+    ['储藏点', () => larder.save()],
     ['火塘/熏沟', () => smoke.save()],
     ['共享陷阱', () => traps.save()],
     ['拖架', () => transport.save()],

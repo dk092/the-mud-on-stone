@@ -7,7 +7,7 @@ const SANDBOX = _vdFs.mkdtempSync(_vdPath.join(_vdOs.tmpdir(), 'mud-verify-'));
 process.env.MUD_DATA_DIR = SANDBOX;
 process.on('exit', () => { try { _vdFs.rmSync(SANDBOX, { recursive: true, force: true }); } catch {} });
 
-// _verify_larder.js —— 公共粮仓 / 冻窖：容量 / 存取 / 先进先出 / 温度保鲜
+// _verify_larder.js —— 储藏点（洞内堆放点 / 冻窖）：容量 / 存取 / 先进先出 / 温度保鲜 / **系统不发仓**
 const life = require('../life');
 const larder = require('../larder');
 
@@ -21,14 +21,74 @@ const Jan = new Date(2026, 0, 15, 12).getTime();
 
 console.log('== _verify_larder ==');
 
-// 1) 登记两类储藏点
+// 0) 【v0.7.21 用户定案】游戏初期**不设置公共粮仓**
+//    原话："游戏初期不设置公共粮仓，玩家自己的洞穴内的东西，任何人都可以拾取。"
+//    ⇒ 世界启动时一处都不该有；唯一诞生地是"有人在完整洞里真放下东西"那一刻。
+//    本段只做**纯逻辑 + 源码**两层断言（不启 world，免得被别的初始化掩盖）。
 {
-  const cave = larder.ensureCaveStore(330, 340);
-  ok('岩洞公共仓已登记（kind=cave）', cave.kind === 'cave');
-  ok('岩洞恒温（≈年均气温 2℃，阴凉但非冻窖）', larder.storeTempC(cave, Jan) === 2, 'got ' + larder.storeTempC(cave, Jan));
+  ok('模块刚加载时一处储藏点都没有', larder.list().length === 0, 'len=' + larder.list().length);
+  ok('larder 不再导出 ensureCaveStore（系统发仓的入口已删）',
+    typeof larder.ensureCaveStore === 'undefined');
+  ok('larder 导出 ensurePile / rekindStore（懒创建 + 老档改格）',
+    typeof larder.ensurePile === 'function' && typeof larder.rekindStore === 'function');
+
+  const srcWorld = _vdFs.readFileSync(_vdPath.join(__dirname, '..', 'world.js'), 'utf8');
+  const noComments = srcWorld.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^[ \t]*\/\/.*$/gm, '');
+  ok('world.js 里没有 initCaveLarder 了（启动时不再发仓）', !/initCaveLarder\s*\(/.test(noComments));
+  ok('world.js 里没有 registerShelterStore 了（挖成洞也不发仓）',
+    !/registerShelterStore\s*\(/.test(noComments));
+  ok('world.js 不再调用 larder.ensureStore / ensureCaveStore（唯一入口是 ensurePile）',
+    !/larder\.ensureStore\s*\(/.test(noComments) && !/larder\.ensureCaveStore\s*\(/.test(noComments));
+  ok('懒创建入口只有一个（ensurePileHere）',
+    (noComments.match(/function ensurePileHere\s*\(/g) || []).length === 1);
+  ok('迁移函数只"改格"不"新建"（migrateLegacyLarders 里没有 ensure* 调用）',
+    (() => {
+      const m = noComments.match(/function migrateLegacyLarders[\s\S]*?\n}/);
+      return !!m && !/larder\.ensure/.test(m[0]);
+    })());
+}
+
+// 0b) 懒创建：一洞一堆、可重复调用；不在洞里就什么都不建
+{
+  const pile = larder.ensurePile('verify_cave', 330, 340, '验证洞');
+  ok('ensurePile 建出洞内堆放点（kind=ground）', !!pile && pile.kind === 'ground', JSON.stringify(pile && pile.kind));
+  ok('id 是一洞一档（pile_<洞id>）', pile.id === 'pile_verify_cave', pile.id);
+  ok('默认名带洞名', /验证洞/.test(pile.name) && /堆放点/.test(pile.name), pile.name);
+  ok('重复调用**不**多建一处', larder.ensurePile('verify_cave', 999, 999, '别的名字') === pile
+    && larder.list().filter(s => s.kind === 'ground').length === 1);
+  ok('无归属字段 / 无配额字段（铁律 7：这是设计不是欠债）',
+    !('owner' in pile) && !('ownerName' in pile) && !('quota' in pile) && !('lock' in pile));
+  ok('洞内堆放点容量远小于冻窖（逼出冻窖/肉干工艺）',
+    larder.CAPACITY.ground < larder.CAPACITY.cache,
+    'ground=' + larder.CAPACITY.ground + ' cache=' + larder.CAPACITY.cache);
+  ok('洞内堆放点恒温（≈年均气温 2℃，阴凉但非冻窖）', larder.storeTempC(pile, Jan) === 2, 'got ' + larder.storeTempC(pile, Jan));
+}
+
+// 1) 登记另一类：冻窖（玩家挖出来的，仍走老路径）
+{
   const cache = larder.registerCache('cache_test_1', 544, 100, '冻窖');
   ok('冻窖已登记（kind=cache）', cache.kind === 'cache');
   ok('冻窖追随环境气温（严冬 ≤ 0）', larder.storeTempC(cache, Jan) <= 0, 'got ' + larder.storeTempC(cache, Jan));
+}
+
+// 1b) 老档迁移：系统发的「岩洞公共仓」降格成堆放点，**里面的吃食一份不动**
+{
+  const legacy = larder.ensureStore({ id: 'larder_cave_old', kind: 'cave', name: '旧洞·公共仓', x: 0, y: 0, capacity: 6000 });
+  larder.deposit(legacy.id, 'meat', 3000, Jan);
+  const kept = larder.usedCapacity(legacy);
+  const out = larder.rekindStore(legacy.id, { id: 'pile_old', kind: 'ground',
+    name: '旧洞·堆放点', capacity: larder.CAPACITY.ground });
+  ok('改格成功且换了 id', !!out && out.id === 'pile_old' && larder.get('larder_cave_old') === null);
+  ok('容量降到堆放点量级', out.capacity === larder.CAPACITY.ground, 'cap=' + out.capacity);
+  ok('**存量一份没丢**（迁移不是删档）', larder.usedCapacity(out) === kept, 'kept=' + kept + ' now=' + larder.usedCapacity(out));
+  ok('超容的堆放点自然"塞不下了"（不再往里存）',
+    larder.deposit(out.id, 'meat', 1, Jan).ok === false);
+  ok('目标 id 已被占用时不覆盖（宁可留原名，也不让两摊变一摊）', (() => {
+    const a = larder.ensurePile('clash_a', 0, 0, 'A');
+    const b = larder.ensurePile('clash_b', 0, 0, 'B');
+    larder.rekindStore(b.id, { id: a.id });
+    return larder.get(a.id) === a && larder.get(b.id) === b;
+  })());
 }
 
 // 2) 存入 / 容量
@@ -64,7 +124,7 @@ console.log('== _verify_larder ==');
   const Feb = new Date(2026, 1, 14, 12).getTime();   // 深冬（Jan 15 + 30 天，仍在冬）
   const Mar = new Date(2026, 2, 6, 12).getTime();    // 开春（Jan 15 + 50 天，已回零上）
   const cache = larder.registerCache('cache_winter', 0, 100);   // 北境：冬 ≈ −24℃、春 ≈ +1℃
-  const cave = larder.ensureCaveStore(330, 340);                // 洞内恒温 2℃
+  const cave = larder.ensurePile('verify_cave_temp', 330, 340, '验证洞');  // 洞内恒温 2℃
   larder.deposit(cache.id, 'meat', 100, Jan);
   larder.deposit(cave.id, 'meat', 100, Jan);
 

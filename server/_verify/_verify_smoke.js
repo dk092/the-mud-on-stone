@@ -474,7 +474,8 @@ function tendersAt(x, y, n, prefix = 'w') {
   }
 
   // 仓廪：公共物**只说状态、不报存量**（A2 的治理前提就是"不给账"）
-  const store = larder.ensureCaveStore(330, 340);
+  // 【v0.7.21】系统不再预置公共仓 ⇒ 这里自己造一摊（kind:'ground'），口径与洞内堆放点一致
+  const store = larder.ensureStore({ id: 'pile_verify_smoke', kind: 'ground', name: '验证洞·堆放点', x: 330, y: 340 });
   larder.deposit(store.id, 'meat', 37, Date.now());
   const txtStore = larder.describe(store, scout).concat(larder.describe(store, member)).join(' ');
   ok('查看粮仓（scout + member）不含裸"份"', !NAKED.test(txtStore), txtStore.slice(0, 140));

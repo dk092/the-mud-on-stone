@@ -181,17 +181,24 @@ const H = CONFIG.config.hunt;
   ok('背包里的 100 份转到架上', transport.loadSummary(t).meat === 100 && bagAfter === 0,
      `bag ${bagBefore}->${bagAfter}, 架=${JSON.stringify(transport.loadSummary(t))}`);
 
-  // 走到岩洞公共仓旁 → 卸架
+  // 走到岩洞里 → 卸架（洞里的堆放点是"卸架"这一下就地腾出来的，v0.7.21 起不再有公共仓）
   const cave = world.getShelter();
   ok('岩洞坐标可用', !!cave && typeof cave.x === 'number' && typeof cave.y === 'number', JSON.stringify(cave));
   p.x = cave.x; p.y = cave.y;
+  ok('（前置）洞挖好了，但里面还没有堆放点（系统不发仓）',
+    !larder.get('pile_' + cave.id),
+    JSON.stringify(larder.list().map(s => s.id)));
   const rUn = world.command(p.id, '卸架');
   ok('卸架成功', rUn.ok === true, JSON.stringify(rUn).slice(0, 180));
   ok('架上清空', transport.loadSummary(t).meat === undefined && transport.loadKg(t) === 0,
      JSON.stringify(transport.loadSummary(t)));
-  const store = larder.nearby(cave.x, cave.y, 20)[0];
-  ok('岩洞公共仓里收到了 100 份', !!store && larder.stockSummary(store).meat === 100,
+  // ⚠️ 判据用 `world.storeAt(p)` 而不是 `larder.nearby(...,20)`：堆放点登记在**洞心**，
+  //   人站在洞角离洞心 60–70px，旧版那种"20px 半径"的写法在这里永远找不到自己的东西。
+  const store = world.storeAt(p).store;
+  ok('洞里那摊（卸架时懒建成）收到了 100 份', !!store && larder.stockSummary(store).meat === 100,
      store ? JSON.stringify(larder.stockSummary(store)) : 'no store');
+  ok('它是"洞内堆放点"（kind=ground，无归属、人人可取）',
+    !!store && store.kind === 'ground' && /^pile_/.test(store.id), store && store.id);
 
   // 空架卸货 → 明确报错，不是静默
   const rEmpty = world.command(p.id, '卸架');
