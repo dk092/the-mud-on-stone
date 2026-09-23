@@ -87,6 +87,22 @@ function relativeBearingText(facing, fx, fy, tx, ty, opts = {}) {
   return word + note;
 }
 
+/**
+ * 把「世界方向角」说成原始人听得懂的话 —— **绝不出现罗盘词**（本文件头注释的硬约束）。
+ * 用太阳与星斗做参照，把一圈分成四份。用途：回答"他往哪个方向去了"这类**没有朝向参照**的问题
+ * （「逝者名录」就是这么说话的 —— 见 `death.woundEpitaph` 的 `lostAt`）。
+ * ⛔ 别改成"东/南/西/北"：那是 P2 明令不许出现在玩家文案里的词。
+ * @param {number} angle 世界角度（东=90，与 explore.DIRECTIONS.angle 同约定）
+ * @returns {string}
+ */
+function naturalQuarter(angle) {
+  const a = normalizeAngle(angle);
+  if (a >= 45 && a < 135) return '太阳升起的那一边';
+  if (a >= 135 && a < 225) return '正午日头当顶的那一边';
+  if (a >= 225 && a < 315) return '日头落下的那一边';
+  return '夜里星斗最密的那一边';
+}
+
 /** 仅返回左右/前后方位词（不含附注），用于"足迹通向哪边"这类短句 */
 function sideWord(facing, bearingAngle) {
   const d = normalizeAngle(bearingAngle - facingAngle(facing));
@@ -135,6 +151,7 @@ module.exports = {
   sunDirection,
   rotateFacing,
   relativeBearingText,
+  naturalQuarter,
   sideWord,
   describeTravel,
   parseRelativeDirection

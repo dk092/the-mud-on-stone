@@ -778,6 +778,12 @@ function savePlayer(player) {
     manualCraft: player.manualCraft || null,
     // 学习状态机（S1 §4.1）：谁在哪道工序上做成过几次——**只增不减、不遗忘**
     craftState: player.craftState || {},
+    // ⚠️⚠️ 必须落盘（v0.7.18 补）：`skills`（观察类 + steward）与 `learnedCrafts`（被教过的工艺）。
+    //   漏了它们的后果是一条 P0：`skills.requireSkill` 的判据是"引导已完成且未授予 ⇒ 拦"，
+    //   于是**发版重启一次，全体已完成引导的玩家失明**（观察/踏勘/兽迹/瞭望/找水全被拦），
+    //   而且永远学不回来（引导已走完）。见 skills.backfillTutorialGrants 的注释。
+    skills: player.skills || {},
+    learnedCrafts: player.learnedCrafts || {},
     // 离线许可（S4 §3.7）：哪些可托管项被授权"一个人离线接着干"——**只增不减、不回收**
     offlinePermit: player.offlinePermit || {},
     // ⚠️ S5 狩猎侧**离合**托管（repairTask / ballHaulTask / allocTask）**有意不落盘**：
@@ -1015,6 +1021,13 @@ function enterWorld(socket, { playerId, name, role, token } = {}) {
   if (saved) {
     // 兜底回归：按存档重建并补算离线代谢（策略感知，与 loadAllPlayers 同一条路径）
     const offlineMs = Date.now() - (saved.lastSeen || Date.now());
+    // ⚠️ 与 loadAllPlayers 同序：技能/教程缺省 + 补齐必须**早于** settleOfflineLife ——
+    //   托管策略要读 `skills.steward`，顺序反了就会按错的策略补算离线代谢。
+    saved.skills = saved.skills || {};
+    saved.learnedCrafts = saved.learnedCrafts || {};
+    saved.craftState = saved.craftState || {};
+    saved.offlinePermit = saved.offlinePermit || {};
+    skills.backfillTutorialGrants(saved);
     settleOfflineLife(saved, offlineMs);
     freezeWorkDuringOffline(saved, offlineMs); // 施工/打制进度冻结停机时长
     player = {
@@ -1030,6 +1043,8 @@ function enterWorld(socket, { playerId, name, role, token } = {}) {
       craft: saved.craft || null,
       manualCraft: saved.manualCraft || null,
       craftState: saved.craftState || {},   // 学习状态机（老存档缺省空）
+      skills: saved.skills || {},           // 观察类技能 + steward（老存档缺省空，已在上方补齐）
+      learnedCrafts: saved.learnedCrafts || {},  // 被教过的工艺（老存档缺省空）
       offlinePermit: saved.offlinePermit || {},   // 离线许可（S4；老存档缺省空 = 全未解锁）
       carveAt: saved.carveAt || 0,   // 割肉限速的起点（1:1 真实时间；离线期间照样在攒额度）
       tutorial: saved.tutorial || null,
@@ -1190,10 +1205,10 @@ function leaveWorld(playerId) {
   player.offlineSnapshot = life.snapshot(player.life);
   // 【学习系统 S4 §3.7 第 5 条】离线许可：**未解锁的玩家指派活计，人一走即中止**（未完成作废）。
   //   已解锁的不动 —— 留给下面的 caretaker 接着推进，那才是"线下托管"本身。
-  //   ⚠️ 顺序要紧：必须在 caretaker.start 之前 —— 它的 `finish_task` 分支判的是 `player.task` 在不在，
+  //   ⚠️ 顺序要紧：必须在启动托管之前 —— 它的 `finish_task` 分支判的是 `player.task` 在不在，
   //      先中止再启动，它才会正确地转成"归洞 / 休息"，而不是接着跑一趟本该撂下的路。
   permit.suspendUnpermitted(player, (text) => life.recordLifeEvent(player.life, 'event', text));
-  caretaker.start(player);
+  startCaretakerIfAllowed(player);   // 【基础托管】没托付给族里 ⇒ 不启动（见 hostingPolicyFor）
   savePlayer(player);
   return player;
 }
@@ -1397,7 +1412,11 @@ function roleName(r) {
   return { scout: '追踪者', crafter: '工匠', spearer: '矛手', leader: '首领', member: '族人' }[r] || '族人';
 }
 
-// 逝者名录：列出本身份已故角色名与碑文（member 直白 / scout 附死因）
+// 逝者名录：列出本身份已故角色"往哪边去了、再没回来"
+// 【死了白死 · 报告 §11.4】⛔ 这里**不再有"死因"那一行**。
+//   原来 scout 档会附「死因：starvation」——那等于把名录变成一份公开的死因表，
+//   而用户第四轮明确否掉了（`_verify_death_sight.js` 钉住这条）。
+//   两档现在给的是同一件事：**名字 + 分工 + 失去踪迹的方向**（部落常识，人人可知）。
 function listDeceasedCmd(playerId) {
   const player = state.players.get(playerId);
   const token = player.identityToken;
@@ -1408,11 +1427,7 @@ function listDeceasedCmd(playerId) {
   if (!deadList.length) {
     return { ok: true, action: 'message', message: '这一世族还没有人倒下去。石头上只刻着你一个人的记号。' };
   }
-  const isScout = isVeteranScout(player);
-  const lines = deadList.map((d, i) => {
-    const base = (i + 1) + '. ' + d.name + '（' + roleName(d.role) + '）——' + d.epitaph;
-    return isScout ? base + ' 死因：' + (d.cause || '不详') + '。' : base;
-  });
+  const lines = deadList.map((d, i) => (i + 1) + '. ' + d.name + '（' + roleName(d.role) + '）——' + d.epitaph);
   return { ok: true, action: 'scout', title: '【逝者名录】', lines, ...observe(playerId) };
 }
 
@@ -1435,7 +1450,11 @@ function conflictCmd(playerId) {
   const narrative = lit
     ? '夜色里你认不出对面是谁，只当是来抢火堆的。你低吼一声扑上去，手里那块石头照着他要紧处就去了。'
     : '你心里那股火压不住了，低吼一声朝他撞过去，照着他要紧的地方就下了手。';
-  const res = death.inflictWound(target.life, { cause: 'wound', severity: 'grave', sourceName: player.name });
+  // 【死了白死】`sourceSeen` = 挨打的人**当场看清了没有**：白天 + 一步之遥（≤25px）⇒ 看得清；
+  //   夜色里 ⇒ 看不清（与上面那句"夜色里你认不出对面是谁"是同一个物理事实，只是从两边各说一次）。
+  const res = death.inflictWound(target.life, {
+    cause: 'wound', severity: 'grave', sourceName: player.name, sourceSeen: !lit
+  });
   if (target.socket) {
     target.socket.emit('world:notice', { type: 'wound', text: life.woundPremonition(target.life, isVeteranScout(target)) || res.text });
   }
@@ -1471,12 +1490,17 @@ function throwStoneCmd(playerId, targetName) {
   }
   player.materials.pebble -= 1;
   // 轻伤：severity=light → woundProgress 起步 0.15（≈45 分钟无人管才恶化到 1.0）
-  const res = death.inflictWound(target.life, { cause: 'wound', severity: 'light', sourceName: player.name });
+  // 【死了白死】远程投掷 **不给名字**：`sourceSeen: false`（十几米外、石块擦着风来，认不出是谁）。
+  const res = death.inflictWound(target.life, {
+    cause: 'wound', severity: 'light', sourceName: player.name, sourceSeen: false
+  });
   life.addFatigue(player.life, 2);
   savePlayer(player);
   if (target.socket) {
+    // ⛔ 受创者面板里**不写投掷者的名字**（原来写的是 `${player.name}朝你扔了块石头！`）。
+    //    那是"系统替玩家认出了凶手"——与 `sourceSeen: false` 自相矛盾，也违死了白死。
     target.socket.emit('world:notice', { type: 'combat',
-      text: `${player.name}朝你扔了块石头！${res.text}` });
+      text: `有东西擦着风声砸过来——${res.text}` });
   }
   savePlayer(target);
   const worldNotice = {
@@ -3577,6 +3601,9 @@ function tickCaretaker(dtMs = 5000) {
   };
   for (const p of state.players.values()) {
     if (p.online) continue;
+    // 【基础托管】没把家里的事托给族里 ⇒ 没人替他张罗：不归洞、不取粮、也不替他添柴。
+    //   （跳过 = 留在原地、按真实时间消耗；代谢那一侧的 policy 由 hostingPolicyFor 同步为 harsh）
+    if (!stewardAllowed(p)) continue;
     caretaker.step(p, dtMs, ctx);
     // ===== 托管专属：火堆自动补燃（每 ~30s 才检查一次，节流）=====
     tickAutoRefuel(p, dtMs);
@@ -3778,6 +3805,49 @@ function randomSpawnAgeMs() {
   }
 }
 
+// ============================================================================
+// 【基础托管】"把家里的事托付给族里" —— 托管技能化（报告 §5.4 / §11.1）
+// ----------------------------------------------------------------------------
+// 【要解决的那处内部矛盾】用户的两句诉求放在一起是互相拆台的：
+//   ① "托管做成一个技能，让族长教授给玩家"
+//   ② "目的是在玩家突然断网后，托管可以负责角色不死在资源消耗殆尽前"
+//   "意外"之所以叫意外，就是它发生在玩家还没学到的时候 ⇒ 若托管要学过才生效，
+//   一个刚建号就断网的人会站桩等死 —— 而那**正是托管要防的那件事**。
+// 【解法】把两件事分开：**基础托管（活着）走引导必授；进阶托管（干活）走 S4 许可**。
+//   · 有 `steward` ⇒ 走 `config.hosting.policy`（sustain：仓里有粮就不死）
+//   · 引导还没走完 ⇒ **服务器侧一律 protect 兜底**（正常玩家此时确实还没被教到）
+//   · 老档 / 测试造的角色（没有 tutorial 字段）⇒ **兼容放行**，走 config（零回归）
+//   · 引导走完了却没有 steward（异常态）⇒ `harsh`：原地不动，按真实时间消耗
+// ⛔ 这条安全的**全部依据是"引导必授"**（`tutorial.js` 第 9 步的 grants）。
+//    删掉那一步 ⇒ 保护会**静默落空、且没有任何验证器会因此报警** ——
+//    所以 `_verify_steward.js` 专门钉住"引导完成 ⇒ 必有 steward"。
+// ⛔ 判据是「**原始人做不到**」：一个人没学会"可以把活托付给族里"这份社会知识，
+//    黑夜里就没人替他张罗。**不是**"防现代人挂机"（§1.6：防挂机是白费力气）。
+// ============================================================================
+function hostingPolicyFor(p) {
+  const base = CONFIG.config.hosting.policy;
+  if (skills.hasSkill(p, 'steward')) return base;        // 会了 ⇒ 按运营配的那一档
+  if (!p || !p.tutorial) return base;                    // 老档 / 测试角色 ⇒ 兼容放行
+  if (p.tutorial.finished !== true) return 'protect';    // 引导中 ⇒ 兜底
+  return 'harsh';                                        // 没学会 ⇒ 没人替他张罗
+}
+
+/**
+ * 基础托管（归洞 / 就近取粮 / 替他添柴）对他生效吗？
+ * ⚠️ 与 `hostingPolicyFor` 共用**同一把尺子**——别各写一套，否则两处迟早漂开。
+ */
+function stewardAllowed(p) { return hostingPolicyFor(p) !== 'harsh'; }
+
+/**
+ * 启动托管 —— **只在"托付族里"这件事成立时**。
+ * 不成立 ⇒ 留在原地、按真实时间消耗。**这是有意的，不是 bug**（报告 §5.4 末段），
+ * 三个月后不要有 AI 把它当 bug"修"掉 ⇒ 判据见上面的 hostingPolicyFor。
+ */
+function startCaretakerIfAllowed(player) {
+  if (!stewardAllowed(player)) { player.caretaker = null; return null; }
+  return caretaker.start(player);
+}
+
 // ============ 生命 tick（每 60 秒由 index.js 调用） ============
 // 对全体角色推进 24h 仿真生命体系。
 // **托管策略由 config.hosting.policy 决定**（v0.5.1：默认 sustain——"下线逃避"不再免费）：
@@ -3791,11 +3861,12 @@ function randomSpawnAgeMs() {
 function tickLife() {
   const night = explore.isNight();
   const now = Date.now();
-  const policy = CONFIG.config.hosting.policy;
   const newlyDead = [];
   for (const p of state.players.values()) {
     if (p.life.dead) continue;
     const offline = !p.online;
+    // 【基础托管】逐人取策略，不再是全服一个常量：没把家里的事托给族里 ⇒ harsh（见 hostingPolicyFor）
+    const policy = hostingPolicyFor(p);
     const inShelter = !!p.life.inShelter || inCave(p.x, p.y)
       || (offline && CONFIG.config.hosting.shelterWhileOffline);   // 下线≈回洞歇着
     // 先把状态推进到"现在"，再决定要不要代食——否则拿的是上一次 tick 的陈旧饥饿值，会误判
@@ -3860,7 +3931,7 @@ function autoDrinkOffline(p, now = Date.now()) {
  */
 function settleOfflineLife(p, offlineMs) {
   const h = CONFIG.config.hosting;
-  const policy = h.policy;
+  const policy = hostingPolicyFor(p);
   const CHUNK = 30 * 60 * 1000;
   const inShelter = policy === 'protect'
     ? true
@@ -3933,23 +4004,37 @@ function rebirthRestrictionText(reason) {
 /**
  * 角色真死后的收尾：写碑文 → 判死因 → 身份清空并通知该 socket → 从世界摘除。
  * marks/物品随角色文件留在盘上（标 dead），不再加载进 state.players，也不带到新角色。
+ *
+ * 【死了白死 · 报告 §11.3 / §11.4】
+ *   碑文与名录只回答"**谁不在了、往哪个方向去了**"：
+ *     · `lostAt`   —— 依尸身相对**主洞（家）**的方向，说成"日出那边 / 日落那边"这类自然参照
+ *                     （⛔ 绝不出现"东/南/西/北"：那是 `bearing.js` 头注释明令禁止的玩家可见词）；
+ *     · `deathSite` —— 内部像素坐标，**只落档、永不回传**（留给将来判定"是不是又死在同一个地方"）；
+ *     · **死因与凶手都不进碑文**：玩家要弄清只能走到现场去看（L2 勘察）。
  */
 function finalizeDeath(p) {
   if (!p || !p.life || !p.life.dead) return false;
   const sock = p.socket || null;
-  const epitaph = death.woundEpitaph(p.name, p.life);
+  // 失去踪迹的方向：以主洞为原点。人是从家里出发的 ⇒ "往哪边去了"本来就该这么量。
+  const home = state.shelter
+    ? { x: state.shelter.x + (state.shelter.width || 0) / 2, y: state.shelter.y + (state.shelter.height || 0) / 2 }
+    : { x: WORLD_W / 2, y: WORLD_H / 2 };
+  const lostAt = bearing.naturalQuarter(Math.atan2(p.y - home.y, p.x - home.x) * 180 / Math.PI);
+  const epitaph = death.woundEpitaph(p.name, p.life, { lostAt });
   const token = identities.findTokenByCharacter(p.id);
   const verdict = judgeDeath(p, token);
   let deceased = [];
   if (token) {
     identities.clearCharacter(token, {
       characterId: p.id, name: p.name, role: p.role,
-      epitaph, diedAt: Date.now(), cause: p.life.deathCause,
+      epitaph, lostAt, deathSite: { x: p.x, y: p.y },
+      diedAt: Date.now(), cause: p.life.deathCause,
       malicious: verdict.malicious,
       judgedAs: verdict.reason,
       restoreAt: verdict.malicious ? Date.now() + CONFIG.rebirthCooldownMs(true) : 0
     });
-    deceased = identities.listDeceased(token);
+    // ⚠️ 下发给 socket 的一律走白名单（不带 cause / deathSite）；碑文本身也已不含死因与凶手
+    deceased = identities.publicDeceased(token);
     const status = identities.rebirthStatus(token);
     if (sock) sock.emit('identity:cleared', {
       epitaph, deceased,
@@ -4029,7 +4114,7 @@ function ensureSeedPlayer() {
   };
   state.players.set(player.id, player);
   savePlayer(player);
-  caretaker.start(player);
+  startCaretakerIfAllowed(player);   // 种子角色无 tutorial ⇒ 兼容放行（与老档同一条口径）
   console.log(`[world] 种子角色已创建：${player.id}（${player.name}）`);
 }
 
@@ -4050,6 +4135,15 @@ function loadAllPlayers() {
     const online = !!saved.online;
     // 离线时长（自上次存档算）：用于补算代谢 + 冻结施工/打制进度
     const offlineMs = Date.now() - (saved.lastSeen || Date.now());
+    // ⚠️ 这几行**必须在 settleOfflineLife / caretaker.start 之前**：
+    //   托管策略（hostingPolicyFor）要读 `skills`（steward）与 `tutorial`，
+    //   而这两样在 v0.7.18 之前**没有落盘** —— 顺序反了就会按错误的策略补算离线代谢。
+    saved.craftState = saved.craftState || {};   // 学习状态机：老存档缺省空（在线/离线都要补）
+    saved.offlinePermit = saved.offlinePermit || {};   // 离线许可（S4）：老存档缺省空 = 全未解锁
+    // 技能 / 被教过的工艺：老档缺省空，并按"引导不可跳过 ⇒ 完成即必授"补齐
+    saved.skills = saved.skills || {};
+    saved.learnedCrafts = saved.learnedCrafts || {};
+    skills.backfillTutorialGrants(saved);
     if (!online) {
       // 离线补算代谢（策略感知：protect 免疫 / sustain 粮尽真死 / harsh 同在线）
       settleOfflineLife(saved, offlineMs);
@@ -4067,10 +4161,8 @@ function loadAllPlayers() {
       //   ⚠️ 与 leaveWorld 同序：必须先中止、再 caretaker.start（它按 player.task 在不在决定去留）。
       //   兜的是"老存档 / 停机前没走 leaveWorld"的边角；正常路径下 leaveWorld 早已清过。
       permit.suspendUnpermitted(saved, (text) => life.recordLifeEvent(saved.life, 'event', text));
-      caretaker.start(saved);
+      startCaretakerIfAllowed(saved);
     }
-    saved.craftState = saved.craftState || {};   // 学习状态机：老存档缺省空（在线/离线都要补）
-    saved.offlinePermit = saved.offlinePermit || {};   // 离线许可（S4）：老存档缺省空 = 全未解锁
     freezeWorkDuringOffline(saved, offlineMs); // 不论上线/离线，停机期间进度冻结
     state.players.set(saved.id, saved);
     loaded++;
@@ -6748,6 +6840,9 @@ module.exports = {
   permit,
   // 托管策略（config.hosting.policy）的两条离线路径：主循环逐 tick / 重启分段补算
   autoFeedOffline, autoDrinkOffline, settleOfflineLife,
+  // 托管技能化（v0.7.18 · 报告 §5.4）：导出是为了 _verify_steward 能**逐档穷举**保护阶梯，
+  //   而不是绕一大圈去猜。判据同"引导 → steward"这条不变量，别在别处再写一份。
+  hostingPolicyFor, stewardAllowed, startCaretakerIfAllowed,
   tickTracking: (players) => tracking.tickTracking(players),
   applyTrackingEvent,
   tickConstruction: (players) => construction.tickConstruction(players),

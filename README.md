@@ -425,8 +425,9 @@ smoke: {
 
 | 事件 | Payload | 行为 |
 |---|---|---|
-| `player:enter` | `{ playerId?, name, role }` | 建立角色 / 重连顶替 / 离线托管回归（playerId 由客户端 localStorage 持久化） |
-| `player:command` | `{ text }` | 文字指令（观察 / 移动托管 / 采集 / 饮水 / 捕鱼 / 搜索 / 记录 / 说 / 停止 / 帮助） |
+| `player:enter` | `{ playerId?, name, role, token? }` | 建立角色 / 重连顶替 / 离线托管回归（playerId 由客户端 localStorage 持久化；`token` 用于玩家层记事簿识别身份，缺省时服务端反查） |
+| `player:command` | `{ text }` | 文字指令（观察 / 移动托管 / 采集 / 饮水 / 捕鱼 / 搜索 / 记录 / 说 / 停止 / 帮助）。**记事簿指令在此处被提前拦截**，不进世界层 |
+| `notebook:cmd` | `{ token?, text }` | 玩家层记事簿（`记事簿` / `记 <一行>` / `划掉 <序号>` / `擦掉`）。走独立通道，因为**角色还没进世界时也要能用** |
 | `player:confirm` | `{ choice }` | 托管途中发现的决断：继续 / 采集 / 饮水 / 记录 / 停止 |
 | `player:cancel` | `{}` | 取消正在进行的托管行动 |
 | `player:chooseRole` | `{ role }` | 选定 / 转换分工（引导收尾或打「转职」后发送，`role` ∈ scout/crafter/spearer/leader/member） |
@@ -444,16 +445,17 @@ smoke: {
 | `world:message` | `{ text }` | 系统/叙事消息 |
 | `world:event` | `{ discovery }` | 途中发现 / 洞狼事件（需抉择，`discovery.choices` 为选项） |
 | `world:log` | `{ logs }` | 托管日志增量 |
-| `world:arrived` | `{ distanceMeters }` | 托管赶路抵达 |
+| `world:arrived` | `{ distanceWord }` | 托管赶路抵达（**只给相对方位词**，不给米数——铁律 1） |
 | `world:help` | `{ text, menu }` | 指令清单：`menu` 为 `[{ group, commands:[{ keys, desc }] }]` 结构化折叠菜单，`text` 为纯文本兜底 |
 | `world:task_started` / `world:task_ended` | `{ task }` / `{}` | 托管任务起止（`task` = `{ direction, purpose, durationMs, distanceMeters, startedAt, status }`） |
 | `world:scout` | `{ title, lines }` | 侦查 / 工序面板（追踪者收原始观测，族人收结论） |
-| `life:death` | `{ name, cause, text }` | 在线角色长眠广播（终端置灰并锁住输入） |
-| `identity:cleared` | `{ epitaph, deceased }` | 自己的活角色死亡：打出碑文，回到「睁眼」创建遮罩 |
+| `life:death` | `{ name, text }` | 在线角色长眠广播（终端置灰并锁住输入）。⛔ **不带 `cause`**：只发本人 socket 的现场观测句（死了白死 · 报告 §11.2 通道 2） |
+| `identity:cleared` | `{ epitaph, deceased, restricted, notice }` | 自己的活角色死亡：打出碑文，回到「睁眼」创建遮罩。`deceased` 是**白名单**（`name / role / lostAt / diedAt`）：⛔ 无死因、无死亡坐标 |
+| `notebook:update` | `{ action, ok, lines, message?, error?, needConfirm?, legend? }` | 玩家层记事簿的读写结果。`lines` = `[{ no, text }]`（`no` 是显示序号）。**仅当"角色不在场上"时才有内容**；角色在线时回 `error` 说明原因 |
 | `tutorial:update` | `{ finished, currentStep, rewardText, completedSteps, totalSteps, allSteps }` | 新手引导进度卡（v0.7.17：十步、双轨驱动；卡片与气泡统一署「族中长者」） |
 | `tutorial:neuron_hint` | `{ stepId, hintText, … }` | 神经元辅助触发的轻量气泡，10 秒后自动淡出 |
 | `role:prompt` | `{ current }` | 新手引导收尾（或玩家打「转职」）时弹出分工选择遮罩，`current` = 当前分工 |
-| `life:briefing` | `{ status, source, title, offlineDuration, timeline, summary, suggestion }` | 回归简报（育婴日志） |
+| `life:briefing` | `{ status, source, title, offlineDuration, timeline, summary, suggestion, notebookHint? }` | 回归简报（育婴日志）。`notebookHint` 只是"你走之前留下过一段话"这一句**存在性提醒**，**不含薄子内容**（那份文本机器永不读取） |
 | `chronicle:update` | `{ id, expeditionNo, zh, en, comic, ... }` | 史记 / 四格漫画逐格进度 |
 
 ### Socket.IO 内建连接事件（客户端同样监听）
@@ -694,6 +696,47 @@ LLM 要求输出严格 JSON `{zh, en}`；调用失败自动降级为基于真实
 ---
 
 ## 十三、开发日志（Changelog）
+
+### v0.7.19 · 2026-09-23 · 玩家层记事簿 + 托管技能化（保护阶梯）+「死了白死」告知通道
+
+> 来源：用户定案「交战窗口现在不做，恶名也不做，先补其他功能的代码」。本版落地《玩家记事簿·托管分层·恶名记录-设计评审-2026-09-23.md》§11.7 落地顺序里**不依赖那两个搁置问题**的全部条目：新增两个模块（`notebook.js` / 一条 `skills` 技能线不是模块）、改 6 个模块、补 3 个验证器、往 `AGENTS.md` 写进 3 条不变量。**不做**新玩法（交战窗口时限 / 恶名衰减仍待定夺）。
+
+**A. 玩家层 · 记事簿（新模块 `server/notebook.js` + 客户端面板）**
+- **三层模型落地**：角色层（会死）→ 身份层（`identities.js`，**被游戏规则读取**）→ **玩家层（记事簿，★机器永不读取）**。承认"玩家有记忆"与"铁律 4 知识不跨角色继承"**同时成立**，靠的就是这道墙。
+- ★ **唯一的不变量**（已写进 `AGENTS.md` 铁律 4）：**玩家层的文本，游戏逻辑永不读取**。允许的调用方只有三类：记事簿自己的 `list`/`add`/`removeAt`/`clear`、可见性门禁 `canAccess`（只看身份与在线态，**不看文本**）、以及"存在性"判断 `hasAny`（**只回布尔**）。
+- 指令（MUD 约定形状）：`记事簿` / `记 <一行>` / `划掉 <序号>` / `擦掉`（**二次确认** = `擦掉 确定`，无状态、可离线重放、入口页也能用）。⚠️ `记` 的判据要求**空白分隔**，否则会吞掉世界指令「记录」。
+- **可见性**：仅当"此刻没有玩家正在操控的在线活角色"时可读可写——**这不是惩罚，是合法性来源**（角色不在场时，玩家看到的任何东西都污染不了角色的认知）。UX 上没有额外摩擦：角色转入托管后，**同一个页面**上的薄子就解锁（入口页 + 抽屉各一个入口）。
+- **曝光点**（报告 §4.4）：回归简报上附一句"你走之前留下过一段话"——依据是 `hasAny()` 的**布尔值**，简报永远不知道薄子里写了什么。
+- **隔离**：独立文件 `.data/world/notebooks.json`（**刻意不塞进 `identities.json`**——身份层被 `judgeDeath` 读，本层机器永不读，物理隔离最省心）；只在 `index.js`（装配处）require。
+- 顺带新增 `identities.peekIdentity(token)`：**无副作用**只读查表。`claimIdentity` 会给未知 token **建记录并落盘** ⇒ 门禁若用它，"随便发个 token 来问事"就能往身份层灌垃圾。
+- 防线 `server/_verify/_verify_notebook.js`（**48 断言**）：★**扫全仓**（只允许 `index.js` 装配该模块、且只允许调 `hasAny`；`world/life/death/commands` 一律不许出现 `notebook`）· 门禁六情形穷举 · 指令解析含撞名排查 · 完整流程（添/看/去/清 + 二次确认 + 越界 + 超长 + 写满 + 多行压一行）· **指令名不许进 `HELP_MENU`** · 落盘往返。
+
+**B. 托管技能化（`steward`「托付族里」+ 保护阶梯）**
+- 新增技能 `steward`（叙事名「托付族里」），**由新手引导第 9 步授予**（`cmd: []` ⇒ 不拦任何指令；`neuron: null` ⇒ 不劫持引导的双轨触发）。
+- 保护阶梯 `world.hostingPolicyFor`：会了 ⇒ 照 `config.hosting.policy`；**没有 `tutorial` 字段**（更老的档 / 测试角色）⇒ 兼容放行；引导中 ⇒ `protect` 兜底；引导已完却**没学会** ⇒ `harsh`（无人代劳，留在原地按真实时间消耗，**这是有意的，不是 bug**）。`stewardAllowed` 共用同一把尺子。
+- ★ **不变量：引导完成 ⇒ 必有 `steward`**。引导不可跳过（v0.7.17）+ 完成即必授 ⇒ 保护网没有缺口；`loadAllPlayers` / `enterWorld` 两处调 `skills.backfillTutorialGrants()` 做**存量补齐**（老档升级）。
+- ★ **顺序是硬要求**：`backfillTutorialGrants()` 必须早于 `settleOfflineLife` / `startCaretakerIfAllowed`（`hostingPolicyFor` 读 `skills`；补发晚一步，本轮离线补算按"没学会"跑完，而**重启补算只跑一次** ⇒ 永久错过）。
+- ⛔ 删除 `caretaker.resumeAll()`：全仓 0 处调用，却是一条**绕过 `steward` 门禁的后门**。恢复托管统一走 `world.loadAllPlayers` ⇒ `startCaretakerIfAllowed`。
+- 防线 `server/_verify/_verify_steward.js`（**40 断言**）：引导交付 · 补齐幂等 / 不误补 / 不抛 · ★**源码顺序**（匹配**调用语法**而非裸 `indexOf`——否则会命中注释）· 阶梯逐档穷举 · 托管启动口 · 存档带 `skills`/`learnedCrafts`。
+
+**C. 「死了白死」——四条告知通道只给现场观测**
+- **死因照算照落档**（`life.deathCause` 留在服务端、名录里的 `cause` 留给判定与后台），**只是不给玩家**。玩家想弄清，只能走到现场去认（`观察` / `踏勘` / `观察兽迹`）。
+- 新增 `life.deathSightText({ inShelter, self, name })` —— ⛔ **签名里刻意没有 `cause`**，从接口上堵死"给它一个结论"；`deathText` 保留为**内部** `deathCause → 中文` 映射（只给后台/运维），头注释明写"本函数已不再面向玩家"。
+- 四条通道逐条收口：① 濒死预兆（scout 档**只有看清了才点名**，否则"可你始终没看清对面是谁"）② `life:death` 载荷**去掉 `cause`**，只发本人 socket ③ 回归简报时间线改为现场观测（**不再**"已长眠于荒原——他是饿死的"）④ 碑文 `woundEpitaph` 改为**只回答"往哪边去了"**，⛔ 根本不读 `deathCause`/`woundSource`。
+- **信息在"世界"里，不在"弹窗"里**：`identities.publicDeceased(token)` 白名单（`name` / `role` / `lostAt` / `diedAt`）——⛔ **无死因、无 `deathSite` 内部坐标**；`naturalQuarter()` 给出"太阳升起的那一边 / 正午日头当顶的那一边 / 日头落下的那一边 / 夜里星斗最密的那一边"，**绝不出罗盘词**。
+- 防线 `server/_verify/_verify_death_sight.js`（**37 断言**）：静态扫四条通道的下发面（带 `stripComments()`——本项目源码里到处是"⛔ 刻意不带 cause"这类注释，裸扫描会把注释当真）· 运行时抓 `identity:cleared` 载荷 · `deathSightText` 传 `cause` 被无视 · 碑文不点名凶手 · 濒死预兆双档 · 名录白名单形状 · 方位不出罗盘词。
+
+**D. 顺带挖出并修掉的一个 P0（`world.savePlayer` 不存 `skills`）**
+- `savePlayer` **完全不落盘 `skills` / `learnedCrafts`**，而 `skills.requireSkill` 只拦"引导已完成且未授予" ⇒ **一次发版重启后，所有做完引导的玩家永久失去观察 / 踏勘 / 观察兽迹 / 瞭望 / 探查水源**，且引导已完成 ⇒ **再也学不回来**。
+- 修复：`savePlayer` 补两个字段；`loadAllPlayers` / `enterWorld` 两条加载路径都调 `backfillTutorialGrants`（"引导不可跳过 ⇒ 完成即必授"是这个补救合法的**唯一**依据）；`_verify_steward` 第 6 节读盘断言。
+- ⚠️ 发现时机：本轮要在 `skills` 上新建 `steward` 才顺手查了落盘——**在这之前它一直静默存在**。
+
+**E. 验证与收尾**
+- 验证器 **66 → 69 项**（`_verify_notebook` / `_verify_steward` / `_verify_death_sight`），全套 **0 FAIL**。
+- `README §五` 事件契约表：新增 `notebook:cmd` / `notebook:update`；订正 `life:death`（去 `cause`）、`identity:cleared`、`life:briefing`（`notebookHint?`）、`player:enter`（`token?`）；**修掉 `world:arrived` 一行陈旧登记**（仍写 `distanceMeters`，而代码只发 `distanceWord`）。
+- `AGENTS.md`：铁律 4 追加三层模型与"玩家层文本机器永不读"；铁律 6 追加托管技能化的两条不变量。
+- `package.json` 0.7.18 → **0.7.19**。
+- **仍未做**（用户明确搁置）：交战窗口时限、恶名是否衰减 ⇒ 依赖它们的 `inflictWound(sourceId)` / `notoriety.js` / 后台恶名视图**均未动**。
 
 ### v0.7.18 · 2026-09-23 · 上线阻断项（P0）代码侧修复：原子写 + 单实例锁 + 后台鉴权 fail-closed + 数据卷
 

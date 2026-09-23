@@ -23,7 +23,13 @@
 //   claimIdentity(token) -> { token, living: livingCharacterId|null, deceased }
 //   bindCharacter(token, playerId)
 //   clearCharacter(token, deathRecord)      // deathRecord 可带 malicious/judgedAs/restoreAt
-//   listDeceased(token) -> [{characterId,name,role,epitaph,diedAt,cause,malicious,judgedAs}]
+//   listDeceased(token) -> [{characterId,name,role,epitaph,lostAt,deathSite,diedAt,cause,
+//                            malicious,judgedAs}]
+//     ⚠️ **本函数返回的是完整记录，只能给服务端内部用**。要下发客户端一律走
+//        `publicDeceased()`（白名单）——`cause` 与 `deathSite` 绝不出现在线路上。
+//   publicDeceased(token) -> [{name, role, lostAt, diedAt}]                    // 下发白名单
+//   death 名录的完整记录（含 cause / deathSite）在那里被挡住。
+//   peekIdentity(token) -> 只读查表 | null                                // 无副作用
 //   rebirthStatus(token, now) -> { restricted, until, reason, recentDeaths }   // 死因约束入口
 //   deathsWithin(token, windowMs, now) -> number                              // 惯犯判定
 // ============================================================================
@@ -102,8 +108,11 @@ function bindCharacter(token, playerId) {
 /**
  * 角色真死：清空活角色指针，并把死亡记录压入已故名录。
  * @param {string} token
- * @param {object|null} deathRecord { characterId, name, role, epitaph, diedAt, cause,
- *                                    malicious, judgedAs, restoreAt, restrictReason }
+ * @param {object|null} deathRecord { characterId, name, role, epitaph, lostAt, deathSite, diedAt,
+ *                                    cause, malicious, judgedAs, restoreAt, restrictReason }
+ *   - `lostAt`   失去踪迹的大致方向词（**可回传**：部落常识，"有人往那边去了"）
+ *   - `deathSite` **内部像素坐标**（⛔ **永不回传客户端**）：只留给判定代码用
+ *     （例如将来判"第二次是不是又死在同一个地方"）。见报告 §11.4 的分层修正。
  */
 function clearCharacter(token, deathRecord) {
   if (!token) return false;
@@ -117,6 +126,11 @@ function clearCharacter(token, deathRecord) {
       name: deathRecord.name || '无名族人',
       role: deathRecord.role || 'member',
       epitaph: deathRecord.epitaph || '长眠于荒原。',
+      // 失去踪迹的方向（玩家可见）与身死处的内部坐标（永不外传）分开存
+      lostAt: deathRecord.lostAt || null,
+      deathSite: deathRecord.deathSite
+        ? { x: Math.round(deathRecord.deathSite.x), y: Math.round(deathRecord.deathSite.y) }
+        : null,
       diedAt: deathRecord.diedAt || Date.now(),
       cause: deathRecord.cause || null,
       malicious: !!deathRecord.malicious,
@@ -165,10 +179,43 @@ function deathsWithin(token, windowMs, now = Date.now()) {
   return list.filter(d => (d.diedAt || 0) >= since).length;
 }
 
-/** 本身份已故名录（只读副本） */
+/** 本身份已故名录（**完整记录，只给服务端内部用**，见文件头注释） */
 function listDeceased(token) {
   if (!token || !identities[token]) return [];
   return (identities[token].deceased || []).slice();
+}
+
+/**
+ * 下发客户端的已故名录 —— **白名单**。
+ * ---------------------------------------------------------------------------
+ * 【死了白死 · 报告 §11.4】只回答问题："谁不在了、往哪个方向去了"。
+ * ⛔ 绝不带 `cause`（死因）与 `deathSite`（内部像素坐标）、也不带 `epitaph` 之外的自由文本。
+ *   原因：角色不能复活 ⇒ 死因与凶手对死者毫无价值；而"有人往那边去了、没回来"
+ *   是**部落常识**，本来就该人人知道。
+ * 这也是 `_verify_death_sight.js` 钉住的那条不变量的落点：**玩家侧只看得到白名单里的字段**。
+ * @param {string} token
+ * @returns {Array<{name:string, role:string, lostAt:string|null, diedAt:number}>}
+ */
+function publicDeceased(token) {
+  return listDeceased(token).map(d => ({
+    name: d.name,
+    role: d.role,
+    lostAt: d.lostAt || null,
+    diedAt: d.diedAt || null
+  }));
+}
+
+/**
+ * 只读查表（**无副作用**）：拿某个 token 的身份记录。
+ * ⚠️ 与 `claimIdentity` 的区别：claimIdentity 会给未知 token **建记录并落盘**
+ *   —— 于是"随便发个 token 来问事"就会污染身份层。凡是**只想知道"他有没有活角色"**
+ *   的调用方（例如玩家层记事簿的可见性门禁）一律用本函数。
+ * @param {string} token
+ * @returns {object|null} 原始记录（**内部用**，别直接下发）
+ */
+function peekIdentity(token) {
+  if (!token) return null;
+  return identities[String(token).trim()] || null;
 }
 
 /** 反查：哪个身份正指着这个活角色（死亡收尾时用） */
@@ -181,7 +228,8 @@ function findTokenByCharacter(characterId) {
 }
 
 module.exports = {
-  claimIdentity, bindCharacter, clearCharacter, listDeceased,
+  claimIdentity, bindCharacter, clearCharacter, listDeceased, publicDeceased,
+  peekIdentity,
   rebirthStatus, deathsWithin,
   findTokenByCharacter,
   load, save,

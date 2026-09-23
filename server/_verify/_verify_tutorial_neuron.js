@@ -33,7 +33,7 @@ check('make_fire → player_warmth', tut.TUTORIAL_STEPS[7].neuronTrigger === 'pl
 check('hosting_intro → player_sleep', tut.TUTORIAL_STEPS[8].neuronTrigger === 'player_sleep');
 check('carry_water 无 neuronTrigger', tut.TUTORIAL_STEPS[9].neuronTrigger === null);
 
-console.log('\n[1c] 授予（grants）分布：观察类 5 项技能 + 末步工艺；进食/状态/火/托管不授予');
+console.log('\n[1c] 授予（grants）分布：观察类 5 项技能 + 托管（steward） + 末步工艺；进食/状态/火不授予');
 check('step1 observe → skill:observe', tut.grantForStep('observe') && tut.grantForStep('observe').type === 'skill' && tut.grantForStep('observe').key === 'observe');
 check('step2 survey → skill:survey', tut.grantForStep('survey').key === 'survey');
 check('step3 track → skill:track', tut.grantForStep('track').key === 'track');
@@ -42,7 +42,16 @@ check('step5 find_water → skill:findwater', tut.grantForStep('find_water').key
 check('step6 self_state → 无授予', tut.grantForStep('self_state') === null);
 check('step7 find_food → 无授予（吃东西不用教）', tut.grantForStep('find_food') === null);
 check('step8 make_fire → 无授予', tut.grantForStep('make_fire') === null);
-check('step9 hosting_intro → 无授予', tut.grantForStep('hosting_intro') === null);
+
+// 【托管技能化 · v0.7.18】step9 从"无授予"改成授予 `steward`（叙事名"托付族里"）。
+//   为什么必须由**引导**授予：`world.hostingPolicyFor` 用 `skills.steward` 决定这名角色
+//   离线时走哪一档保护。若它不由引导授予，就会出现"引导已完成、却永远学不到 steward"的死角
+//   ——老档玩家（引导早在旧版本就做完）离线后会**直接暴露在 sustain 的饿死之下**。
+//   引导不可跳过（v0.7.17）+ 完成即必授 = 这条保护网没有缺口。
+//   `skills.backfillTutorialGrants()` 是同一不变量的**存量补齐**入口（老档升级时补发）。
+check('step9 hosting_intro → skill:steward（托管保护网由引导授予，缺了会饿死老档）',
+  tut.grantForStep('hosting_intro') && tut.grantForStep('hosting_intro').type === 'skill'
+  && tut.grantForStep('hosting_intro').key === 'steward');
 check('step10 carry_water → craft:water_skin（搬运水工具要别人教）',
   tut.grantForStep('carry_water') && tut.grantForStep('carry_water').type === 'craft' && tut.grantForStep('carry_water').key === 'water_skin');
 

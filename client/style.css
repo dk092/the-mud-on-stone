@@ -1588,3 +1588,73 @@ select {
 }
 
 
+
+/* ============ 玩家层 · 记事簿（报告 §四）============ */
+/* 复用 login-overlay / login-card 的遮罩骨架（与「归来」「睁眼」同一层），仅补内部样式。
+   ⚠️ 颜色一律走 :root 变量——本项目有过"变量漏定义 ⇒ 浏览器静默丢弃整条声明"的前科
+      （见 --color-ok / --color-border 的注释），所以这里不引入任何新变量。 */
+.notebook-card { width: 420px; max-width: 92vw; }
+
+/* 次级按钮（薄子入口 / 擦掉）：不做成一整条实心主按钮，避免与"回到荒原"抢注意力 */
+.login-card button.ghost-btn {
+  background: transparent;
+  color: var(--color-text-dim);
+  border: 1px solid var(--color-border);
+  font-size: 13px;
+  margin-top: 8px;
+  padding: 8px;
+}
+.login-card button.ghost-btn:hover { color: var(--color-accent); border-color: var(--color-accent); }
+
+.notebook-write { display: flex; gap: 6px; margin: 12px 0 10px; }
+.notebook-write input {
+  flex: 1 1 auto; min-width: 0;
+  padding: 8px 10px;
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid var(--color-border);
+  border-radius: 4px;
+  color: var(--color-text);
+  font-family: var(--font-cn);
+  font-size: 13px;
+}
+.notebook-write input:focus { outline: none; border-color: var(--color-accent); }
+.notebook-write button { width: auto; flex: 0 0 auto; margin-top: 0; padding: 8px 14px; font-size: 13px; }
+
+.notebook-list { max-height: 40dvh; overflow-y: auto; margin: 4px 0; }
+.notebook-item {
+  display: flex; align-items: baseline; gap: 8px;
+  padding: 6px 8px;
+  margin-bottom: 4px;
+  border-left: 2px solid var(--color-border);
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--color-text);
+}
+.notebook-item .nb-no { color: var(--color-text-dim); flex: 0 0 auto; }
+.notebook-item .nb-text { flex: 1 1 auto; word-break: break-word; }
+.notebook-item .nb-del {
+  flex: 0 0 auto;
+  background: transparent;
+  border: none;
+  color: var(--color-text-dim);
+  cursor: pointer;
+  font-size: 12px;
+  padding: 0 4px;
+}
+.notebook-item .nb-del:hover { color: var(--color-warn); }
+.notebook-empty { color: var(--color-text-dim); font-size: 13px; line-height: 1.8; margin: 8px 0; }
+.notebook-legend { color: var(--color-text-dim); font-size: 12px; margin: 6px 0 0; line-height: 1.7; }
+
+@media (max-width: 640px) {
+  .notebook-list { max-height: 32dvh; }
+}
+
+/* 薄子的开场白 / 回归简报上那句「你走之前留下过一段话」 */
+.notebook-intro { line-height: 1.8; margin: 4px 0 0; }
+.briefing-notebook {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--color-border);
+  color: var(--color-text-dim);
+  font-size: 12px;
+}

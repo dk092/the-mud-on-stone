@@ -30,6 +30,18 @@ const els = {
   loginNote: $('login-note'),
   loginAge: $('login-age'),
   deceasedList: $('deceased-list'),
+  // 玩家层 · 记事簿（报告 §四）：入口页与抽屉各一个入口，共用同一块遮罩
+  btnNotebook: $('btn-notebook'),
+  drawerNotebookBtn: $('drawer-notebook-btn'),
+  notebookOverlay: $('notebook-overlay'),
+  notebookList: $('notebook-list'),
+  notebookInput: $('notebook-input'),
+  notebookAdd: $('notebook-add'),
+  notebookClear: $('notebook-clear'),
+  notebookClose: $('notebook-close'),
+  notebookLegend: $('notebook-legend'),
+  notebookError: $('notebook-error'),
+  notebookSub: $('notebook-sub'),
   lifeStatus: $('life-status'),
   lifeOverall: $('life-overall'),
   lifeStage: $('life-stage'),
@@ -731,6 +743,13 @@ function connect() {
     }
   });
 
+  // 玩家层 · 记事簿：门禁与文案**全部由服务端给**（前端不写第二份判据，免得两处漂开）
+  socket.on('notebook:update', (res) => {
+    if (!res) return;
+    if (res.action === 'clear' && res.ok && !res.needConfirm) notebookAskClear = false;
+    renderNotebook(res);
+  });
+
   // 育婴简报
   socket.on('life:briefing', (briefing) => {
     if (!briefing) return;
@@ -743,6 +762,7 @@ function connect() {
         <div>${esc(briefing.summary || '')}</div>
         <div class="briefing-timeline">${timeline}</div>
         <div class="briefing-tip">${esc(briefing.suggestion || '')}</div>
+        ${briefing.notebookHint ? `<div class="briefing-notebook">${esc(briefing.notebookHint)}</div>` : ''}
       </div>`, 'briefing');
     if (briefing.life) updateLife(briefing.life);
   });
@@ -831,7 +851,9 @@ function connect() {
   }
 
   // 长眠（在线角色死亡广播）
-  socket.on('life:death', ({ name, cause, text }) => {
+  // 【死了白死】载荷里**没有 cause**（服务端刻意不发，见 server/index.js）——
+  //   所以这里绝不解构它：一旦解构，读到的永远是 undefined，还给了下一个人"接回去"的错觉。
+  socket.on('life:death', ({ name, text }) => {
     termAdd(`<b class="death">【长眠】</b>${esc(text || (name + ' 已长眠于荒原。'))}`, 'death');
     els.commandText.disabled = true;
     els.btnCommand.disabled = true;
@@ -914,7 +936,9 @@ function showCreate(/* deceased */) {
   els.createError.hidden = true;
 }
 
-// 折叠区：列出逝者碑文
+// 折叠区：列出逝者"往哪边去了"
+// 【死了白死】服务端下发的名单是**白名单**（name / role / lostAt / diedAt）——
+//   里面**没有**死因、也没有凶手，所以这里也拼不出来。别"顺手"去读 d.epitaph / d.cause。
 function renderDeceased(list) {
   const box = els.deceasedList;
   box.innerHTML = '';
@@ -926,10 +950,95 @@ function renderDeceased(list) {
     const div = document.createElement('div');
     div.className = 'deceased-item';
     const died = d.diedAt ? `<div class="muted">卒于 ${esc(d.diedAt)}</div>` : '';
-    div.innerHTML = `<span class="d-name">${esc(d.name)}</span>（${esc(roleName(d.role))}）<br/>${esc(d.epitaph || '长眠于荒原。')}${died}`;
+    const line = d.lostAt ? `往${esc(d.lostAt)}去了，再没回来。` : '长眠于荒原，再没回到火堆旁。';
+    div.innerHTML = `<span class="d-name">${esc(d.name)}</span>（${esc(roleName(d.role))}）<br/>${line}${died}`;
     box.appendChild(div);
   }
 }
+
+// ============ 玩家层 · 记事簿（报告 §四）============
+// ★ 可见性门禁**只在服务端**（"此刻有没有玩家正在操控的在线活角色"）。
+//   前端**不做**第二次判断——两处判据迟早漂开，而且是"能看/不能看"这种安全相关的分叉。
+//   前端只负责把服务端回来的 lines / message / error 画出来。
+// ★ 薄子里的字一律 `textContent` 落 DOM，**绝不用 innerHTML**：那是玩家的自由输入。
+// ★ 它不产生任何世界影响（不占物资、不计工时、不出现在「观察」里），只本人可见。
+let notebookAskClear = false;   // 二次确认：第一次点「擦掉」只警告，带了「确定」那次才真清
+
+function sendNotebook(text) {
+  if (!socket) return;
+  socket.emit('notebook:cmd', { token: identityToken, text });
+}
+
+function openNotebook() {
+  notebookAskClear = false;
+  els.notebookError.hidden = true;
+  els.notebookOverlay.classList.remove('hidden');
+  sendNotebook('记事簿');
+}
+
+function closeNotebook() {
+  els.notebookOverlay.classList.add('hidden');
+  els.notebookError.hidden = true;
+  notebookAskClear = false;
+}
+
+function renderNotebook(res) {
+  const box = els.notebookList;
+  box.innerHTML = '';
+  const lines = res.lines || [];
+  if (!lines.length) {
+    const p = document.createElement('p');
+    p.className = 'notebook-empty';
+    // 空簿子的说明由服务端给（`res.message`）；只在连说明都没有时才兜底
+    p.textContent = res.message || '薄子上还什么都没有。';
+    box.appendChild(p);
+  } else {
+    for (const l of lines) {
+      const row = document.createElement('div');
+      row.className = 'notebook-item';
+      const no = document.createElement('span');
+      no.className = 'nb-no';
+      no.textContent = l.no + '.';
+      const tx = document.createElement('span');
+      tx.className = 'nb-text';
+      tx.textContent = l.text;
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'nb-del';
+      del.textContent = '划掉';
+      del.addEventListener('click', () => sendNotebook('划掉 ' + l.no));
+      row.append(no, tx, del);
+      box.appendChild(row);
+    }
+  }
+  els.notebookLegend.textContent = res.legend || '';
+  if (res.ok) {
+    els.notebookSub.textContent = res.message || '';
+    els.notebookError.hidden = true;
+  } else {
+    els.notebookSub.textContent = '';
+    els.notebookError.textContent = res.error || '';
+    els.notebookError.hidden = false;
+  }
+}
+
+els.btnNotebook?.addEventListener('click', openNotebook);
+els.drawerNotebookBtn?.addEventListener('click', () => { closeDrawer(); openNotebook(); });
+els.notebookClose?.addEventListener('click', closeNotebook);
+els.notebookAdd?.addEventListener('click', () => {
+  const v = (els.notebookInput.value || '').trim();
+  if (!v) return;
+  sendNotebook('记 ' + v);
+  els.notebookInput.value = '';
+});
+els.notebookInput?.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') { e.preventDefault(); els.notebookAdd?.click(); }
+});
+// 「擦掉」两步：第一次只警告（服务端回 needConfirm），第二次才真清
+els.notebookClear?.addEventListener('click', () => {
+  sendNotebook(notebookAskClear ? '擦掉 确定' : '擦掉');
+  notebookAskClear = true;
+});
 
 // "回到荒原"：续用活角色进世界
 els.btnResume.addEventListener('click', () => {

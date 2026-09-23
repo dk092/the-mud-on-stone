@@ -15,6 +15,7 @@ const explore = require('./explore');
 const tutorial = require('./tutorial');
 const skills = require('./skills');   // 引导授予技能 / 工艺知识（与 world.js 同口径）
 const identities = require('./identities');
+const notebook = require('./notebook');   // 玩家层 · 记事簿（**机器永不读它的文本**，见模块头）
 const lock = require('./lock');     // 单实例锁（P0-2）：世界态是进程内存单例，多进程 = 多片荒原
 // 以下模块只为"关闭时把状态全部落盘"而引入（原先 gracefulShutdown 只存三样，见 flushAllState）
 const carcass = require('./carcass');
@@ -63,6 +64,9 @@ const HOST = '0.0.0.0'; // 必须 0.0.0.0，满足 Trae 预览与容器外访问
 
 // ============ 世界与编年史初始化 ============
 world.init();
+// 玩家层 · 记事簿：**刻意在 world.init() 之外载入**。
+//   世界层不认识它（也永远不该认识）——它属于玩家层，只有本文件这个"装配处"同时看得见两边。
+notebook.load();
 // 恢复历史编年史记与漫画归档
 chronicle.restoreAll();
 // 编年史流水线进度：全局广播（围猎系统下一轮以文字形态接回）
@@ -149,9 +153,39 @@ app.get('/api/map-meta', (_req, res) => {
 io.on('connection', (socket) => {
   console.log(`[+] ${socket.id} 已连接`);
 
+  /**
+   * 玩家层 · 记事簿的可见性门禁 —— **只看身份与在线态，绝不读薄子里的文本**。
+   * 这是记事簿唯一的不变量（`AGENTS.md`）允许的例外之②：判断"要不要显示"。
+   * 用 `peekIdentity`（无副作用）而不是 `claimIdentity`：后者会给未知 token 建记录，
+   * 于是"随便发个 token 来问事"就能往身份层里灌垃圾。
+   */
+  function notebookGate(token) {
+    const rec = identities.peekIdentity(token);
+    if (!rec) return { ok: false, reason: 'no_identity' };
+    const p = rec.livingCharacterId
+      ? (world.state.players.get(rec.livingCharacterId) || loadPlayerSafe(rec.livingCharacterId))
+      : null;
+    return notebook.canAccess({ living: rec.livingCharacterId || null }, p);
+  }
+
+  /** 执行一条记事簿指令并广播结果（两条入口共用：指令框拦截 / 入口页薄子面板） */
+  function runNotebook(socket, text, token, ack) {
+    const t = (typeof token === 'string' && token.trim()) ? token.trim() : (socket.data.token || null);
+    const parsed = notebook.parseCommand(text);
+    if (!parsed) return false;                    // 不是薄子指令 ⇒ 交回世界层
+    const gate = t ? notebookGate(t) : { ok: false, reason: 'no_identity' };
+    // 身份层里查不到这个 token ⇒ 当"没有主"处理（不要拿一个不认识的身份去开门，
+    // 否则任何随手编的 token 都能在玩家层里留下无主的薄子）。
+    const res = notebook.execute(parsed, gate.reason === 'no_identity' ? null : t, gate.ok);
+    socket.emit('notebook:update', res);
+    if (typeof ack === 'function') ack({ ok: !!res.ok, notebook: true, error: res.error || null });
+    return true;
+  }
+
   // 身份认领：client 连上后 emit { token|null }；server 查/建身份，回活角色与已故名录
   socket.on('identity:claim', ({ token } = {}, ack) => {
     const rec = identities.claimIdentity(token);
+    socket.data.token = rec.token;   // 玩家层（记事簿）要它；后续 player:enter 也复用
     let living = null;
     if (rec.living) {
       const p = world.state.players.get(rec.living)
@@ -169,7 +203,10 @@ io.on('connection', (socket) => {
     }
     if (typeof ack === 'function') ack({
       ok: true, token: rec.token, living,
-      deceased: rec.deceased.map(d => ({ name: d.name, role: d.role, epitaph: d.epitaph, diedAt: d.diedAt }))
+      // 【死了白死 · 报告 §11.4】白名单下发：只有 名字 / 分工 / 失去踪迹的方向 / 时间。
+      //   ⛔ 曾经回传的是整条记录（含 `epitaph` 里的凶手名 + `cause`）⇒ 入口页的碑文列表
+      //      等于一个公开的红名榜 + 死因表。用户第四轮已否掉。
+      deceased: identities.publicDeceased(rec.token)
     });
   });
 
@@ -192,6 +229,11 @@ io.on('connection', (socket) => {
     }
     socket.data.playerId = result.player.id;
     socket.join('world');
+    // 身份 token 回填：记事簿等**玩家层**功能需要它。
+    //   优先用客户端这次带来的；缺了就反查（"断线重连后自动回归"与"回到荒原"两条路径
+    //   都不会再带 token —— 前者根本不重发 identity:claim，后者只发 playerId）。
+    if (typeof token === 'string' && token.trim()) socket.data.token = token.trim();
+    if (!socket.data.token) socket.data.token = identities.findTokenByCharacter(result.player.id) || null;
     // 新玩家：初始化新手引导
     if (result.isNew) {
       const p = world.state.players.get(result.player.id);
@@ -231,7 +273,12 @@ io.on('connection', (socket) => {
     });
     // 生存简报（育婴日志）
     if (result.briefing) {
-      socket.emit('life:briefing', result.briefing);
+      // 【玩家记事簿 · 报告 §4.4 曝光点】回归简报上附一句"你走之前留下过一段话"。
+      //   ⚠️ 这里用的是 `hasAny()` —— 它**只回布尔**，简报永远不知道薄子里写了什么。
+      //      这正是那条不变量的例外之③（存在性判断），别改成把条目内容塞进简报。
+      socket.emit('life:briefing', notebook.hasAny(socket.data.token)
+        ? { ...result.briefing, notebookHint: notebook.T.briefHint }
+        : result.briefing);
       // 离线期间的托管记录，记入 offline 日志
       world.appendLog(result.player.id, 'offline', (result.briefing.summary || '托管简报') + ' ' + (result.briefing.timeline || []).map(t => t.text).join(' / '));
     }
@@ -245,6 +292,13 @@ io.on('connection', (socket) => {
 
   // 文字指令：观察 / 向东走1小时 托管 / 采集 / 捕鱼 / 搜索 / 说 / 记录 / 停止 / 帮助
   socket.on('player:command', ({ text } = {}, ack) => {
+    // 【玩家层 · 记事簿（v0.7.18）】★ 必须在 `world.command()` **之前**拦截。
+    //   为什么在最前：`world.command` 末尾有一段**很宽**的方向解析（含"东/南/西/北"就当移动），
+    //   本项目"菜单写了没接"的复发病根因全是它 ⇒ 任何带自由文本的新指令都必须早于它 return。
+    //   记事簿干脆**不进世界层**（它属于玩家层，世界层不认识它）。
+    //   附带好处：角色不在世上（离线托管中 / 还没进世界）时，这一条照样能用。
+    if (runNotebook(socket, text, null, ack)) return;
+
     const playerId = socket.data.playerId;
     if (!playerId) {
       if (typeof ack === 'function') ack({ ok: false, error: '请先建立角色' });
@@ -311,6 +365,16 @@ io.on('connection', (socket) => {
       socket.emit('role:prompt', { current: player.role });
     }
     if (typeof ack === 'function') ack(result);
+  });
+
+  // 玩家层 · 记事簿：入口页薄子面板走这条独立通道。
+  //   为什么不复用 player:command？因为薄子**要在"还没进世界"时就能用**——
+  //   那正是"角色离线托管中"的窗口，也正是它唯一合法的可读可写时刻（报告 §4.1）。
+  //   两条入口（指令框 / 本事件）共用 `runNotebook`，门禁与文案只有一份实现。
+  socket.on('notebook:cmd', ({ token, text } = {}, ack) => {
+    if (!runNotebook(socket, text, token, ack) && typeof ack === 'function') {
+      ack({ ok: false, error: notebook.T.usage });
+    }
   });
 
   // 途中发现的决断：继续 / 采集 / 饮水 / 记录 / 停止
@@ -456,7 +520,14 @@ setInterval(() => {
   // 返回本 tick 新死亡角色用于广播（tickLife 内部按 now-lastTick 补算，不会与动作刷新重复计时）
   const newlyDead = world.tickLife();
   for (const d of newlyDead) {
-    if (d.socket) d.socket.emit('life:death', { name: d.name, cause: d.life.deathCause, text: life.deathText(d.life.deathCause) });
+    // 【死了白死 · 报告 §11.2 通道 2】本人只收到**现场观测句**，不再收到死因结论。
+    //   ⛔ 载荷里**刻意不带 `cause`**（死因留在服务端 `life.deathCause` 给后台）——
+    //      带上就等于"改个客户端就能读出来"，防线见 `_verify_death_sight.js`。
+    //   ✅ 这条通道本来就只发本人 socket、**没有全服广播**（现状比预想保守，保持住）。
+    if (d.socket) d.socket.emit('life:death', {
+      name: d.name,
+      text: life.deathSightText({ self: true, inShelter: !!d.life.inShelter })
+    });
   }
 }, life.LIFE_CYCLE_MS);
 
@@ -612,6 +683,7 @@ function flushAllState() {
     ['石球堆', () => haul.save()],
     ['营地防御', () => defense.save()],
     ['身份层', () => identities.save()],
+    ['玩家记事簿', () => notebook.save()],
     ['文明阶段', () => civilization.save()],
     ['全局生态', () => ecology.save()],
     ['神经元', () => neuron.save()]

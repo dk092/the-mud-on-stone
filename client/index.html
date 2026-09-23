@@ -54,6 +54,8 @@
       <p class="muted">荒原没有忘记你。</p>
       <p class="living-line">你是 <b id="login-name">—</b>（<span id="login-role">—</span> · <span id="login-note">—</span>），<br/>已在荒原上活了约 <b id="login-age">—</b> 年。</p>
       <button id="btn-resume" type="button">回到荒原</button>
+      <!-- 玩家层 · 记事簿：此刻角色不在世上（离线托管中），正是薄子唯一可读可写的窗口 -->
+      <button id="btn-notebook" class="ghost-btn" type="button">你的薄子（趁他不在）</button>
       <details class="deceased-fold">
         <summary>看看逝者</summary>
         <div id="deceased-list" class="deceased-list"></div>
@@ -93,6 +95,32 @@
       </div>
       <button id="btn-choose-role" type="button">定下活计</button>
       <p class="login-error" id="role-error" hidden></p>
+    </div>
+  </div>
+
+  <!--
+    玩家层 · 记事簿（报告《玩家记事簿·托管分层·恶名记录-设计评审-2026-09-23.md》§四）
+    ⚠️ 这不是留言板、不是邮件、不是 noteboard：**只本人可见** ⇒ 不碰铁律 5（无组队面板）。
+    ⚠️ 内容只在"角色不在场上"时可读可写；在场时服务端会拒绝并说明原因。
+       那句话由服务端给（`notebook.T.online`），前端不另写一份，免得两处漂开。
+  -->
+  <div class="login-overlay hidden" id="notebook-overlay">
+    <div class="login-card notebook-card">
+      <h2>你的薄子</h2>
+      <p class="muted notebook-intro">他自己不认得这里的东西——这是你的记性，不是他的。</p>
+      <p class="muted" id="notebook-sub"></p>
+
+      <div class="notebook-write">
+        <input type="text" id="notebook-input" maxlength="100" placeholder="记一笔：明天要带什么、哪处有坑、谁拿走了什么" />
+        <button id="notebook-add" type="button">记下</button>
+      </div>
+
+      <div class="notebook-list" id="notebook-list"></div>
+      <p class="notebook-legend" id="notebook-legend"></p>
+      <p class="login-error" id="notebook-error" hidden></p>
+
+      <button id="notebook-clear" class="ghost-btn" type="button">擦掉</button>
+      <button id="notebook-close" type="button">收起来</button>
     </div>
   </div>
 
@@ -200,6 +228,7 @@
     <div class="drawer-section">
       <div class="drawer-section-title">其它</div>
       <button class="drawer-btn" data-cmd="帮助" type="button">帮助</button>
+      <button class="drawer-btn" id="drawer-notebook-btn" type="button">你的薄子</button>
       <button class="drawer-btn" id="drawer-keys-btn" type="button" hidden>键位设置</button>
       <button class="drawer-btn" id="drawer-log-btn" type="button">下载记录</button>
       <a class="drawer-btn" href="chronicle.html">世界史册</a>
