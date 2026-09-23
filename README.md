@@ -39,7 +39,7 @@
 
 ## 二、当前实现情况
 
-> 阶段：**共享世界重构版（v0.7 · 2026-09-21）**。在 v0.6.4（半成品洞施工状态机）基础上，v0.7 落地**神经中间件 12 神经元全链**（5 player_care + 3 fire_guard + 3 camp_defense + constraints 约束外壳）与**需求-响应回路补全**（见 `docs/03-神经中间件/需求-响应回路补全-2026-09-21.md`），并启动 **G1 需求仲裁层**设计（`docs/03-神经中间件/架构蓝图.md` §2.2 + 回路补全 §3）。玩家需求三层九条反推文档见 `docs/02-玩法设计/玩家需求三层九条-2026-09-21.md`。完整 v0.3–v0.6 演进见下。
+> 阶段：**v0.7.17（2026-09-23）**。在 v0.6.4（半成品洞施工状态机）基础上，v0.7 落地**神经中间件 12 神经元全链**（5 player_care + 3 fire_guard + 3 camp_defense + constraints 约束外壳）与**需求-响应回路补全**（见 `docs/03-神经中间件/需求-响应回路补全-2026-09-21.md`），并启动 **G1 需求仲裁层**设计（`docs/03-神经中间件/架构蓝图.md` §2.2 + 回路补全 §3）。玩家需求三层九条反推文档见 `docs/02-玩法设计/玩家需求三层九条-2026-09-21.md`。完整 v0.3–v0.6 演进见下。
 
 | 维度 | 状态 | 说明 |
 |---|---|---|
@@ -63,7 +63,9 @@
 | 陷阱与施工状态机 | ✅ 已实现 | `construction.js` 手动选址备料 + `托管 建陷阱` 续作；猛犸陷坑（塌壁分支）/ 落石陷阱（误触发分支）；`traps.js` 共享物理层，离线也触发，含 wounded/captured 捕获态 |
 | 一人一活身份层 | ✅ 已实现 | `identities.js`：localStorage token 认领身份、`livingCharacterId` 一时一活；活着不能新建，死后可重建且**不继承** marks |
 | 非即时濒死窗口 + 逝者名录 | ✅ 已实现 | `death.js`：health 见底不立死，按真实时间恶化、窗口内可救；耗尽长眠并入碑文（「逝者名录」可查） |
-| 新手教程 | ✅ 已实现（v0.7 v2） | `tutorial.js` 引导；v2 改为**神经元驱动的 6 步教程**（按 neuron firing 推进，而非固定脚本），前端气泡样式见 `client/style.css` |
+| 新手引导（v0.7.17：十步·不可跳过） | ✅ 已实现 | `server/tutorial.js` 十步线性引导：观察 → 踏勘 → 观察兽迹 → 瞭望 → 找水 → 生命状态 → 找吃的 → 点火 → 托管 → 学做皮囊。**双轨触发**（指令主动完成 + 神经元辅助 hint）；**不可跳过**（`跳过引导 / 跳过新手 / 跳过教程` 三条已删）。由系统代「族中长者」讲述、**不生成任何 NPC**；收尾弹分工选择 |
+| 观察类技能由引导授予 + 技能门禁 | ✅ 已实现（v0.7.17） | 新模块 `server/skills.js`（**刻意独立于 `learn.js` 的 madeCount 红线**）：`观察 / 踏勘 / 观察兽迹 / 瞭望 / 探查水源` 五技在引导对应步**完成时**由族长授予；门禁仅在"引导已完成且尚未习得"时拦截，新玩家 / 引导中 / 老档一律放行（向后兼容） |
+| 活计（角色分工）后置 + 转职 | ✅ 已实现（v0.7.17） | 创建遮罩不再选分工；引导收尾经新增 `role:prompt` 事件弹选，之后 `转职 / 转换分工 / 换分工` 随时可改、**无代价**（`world.setRole` 校验 5 档：追踪者 / 工匠 / 矛手 / 首领 / 族人）。⚠️ 与 §4.x 的**围猎分工**（滚石组等，`huntRole`）是两回事 |
 | 驱赶（呐喊 / 投放滚石） | ✅ 已实现 | `world.js` 呐喊（30px 内 5 秒窗口多人叠加，强度上限 1.1）+ 投放滚石（强度 1.0）→ `fauna.triggerStampede`：兽群**远离声源**惊逃（玩家站哪一侧即决定把兽群往哪赶），并对坑边救援象群设置 `deterUntil` 逼退 |
 | 落坑判定 | ✅ 已实现 | `fauna.checkPitCollisions`：正面踏空 85% / 擦边踩塌 30%；命中后 `trapFromHerd` 从兽群分离出被困个体，陷坑触发即报废 |
 | 围困三阶段 + 象群救援 | ✅ 已实现 | 愤怒 6h → 疲惫 18h → 绝望 24h，`fauna.tickTrapped` 由 `index.js` 每分钟推进；象群进入 `rescuing` 模式推土填坑（`rescueProgress` 满则脱困），愤怒期有小概率自行挣脱 |
@@ -189,6 +191,7 @@ server/.data/
 | `搜索` | 搜索灌木，可能发现物资 / 触发事件 |
 | `记录` | 把当前地点（泉眼/浆果丛等）记入经验地图，供离线托管寻路 |
 | `说 <话>` | 世界频道广播 |
+| `转职` | 改换活计（角色分工）：追踪者 / 工匠 / 矛手 / 首领 / 族人。**无代价，随时可改**（v0.7.17；别名 `转换分工` / `换分工`） |
 | `停止` | 取消正在进行的托管行动 |
 | `帮助` | 返回指令清单 |
 
@@ -441,7 +444,7 @@ smoke: {
 | `world:scout` | `{ title, lines }` | 侦查 / 工序面板（追踪者收原始观测，族人收结论） |
 | `life:death` | `{ name, cause, text }` | 在线角色长眠广播（终端置灰并锁住输入） |
 | `identity:cleared` | `{ epitaph, deceased }` | 自己的活角色死亡：打出碑文，回到「睁眼」创建遮罩 |
-| `tutorial:update` | `{ finished, currentStep, rewardText, completedSteps, totalSteps, allSteps }` | 新手引导进度卡（v2 由神经元 firing 驱动） |
+| `tutorial:update` | `{ finished, currentStep, rewardText, completedSteps, totalSteps, allSteps }` | 新手引导进度卡（v0.7.17：十步、双轨驱动；卡片与气泡统一署「族中长者」） |
 | `tutorial:neuron_hint` | `{ stepId, hintText, … }` | 神经元辅助触发的轻量气泡，10 秒后自动淡出 |
 | `role:prompt` | `{ current }` | 新手引导收尾（或玩家打「转职」）时弹出分工选择遮罩，`current` = 当前分工 |
 | `life:briefing` | `{ status, source, title, offlineDuration, timeline, summary, suggestion }` | 回归简报（育婴日志） |
@@ -1458,17 +1461,23 @@ TheMudOnStone/
 │   ├── identities.js   # 一人一活身份层 + 逝者名录 + 死因约束
 │   ├── neuron/         # L2 神经中间件（v0.7）：core / dendrites / axons / schemes
 │   │                   #   / constraints / arbiter / index —— 六环生命回路
-│   ├── tutorial.js     # 新手教程（v0.7 v2：神经元驱动的 6 步引导）
+│   ├── tutorial.js     # 新手引导（v0.7.17：十步·不可跳过·系统代「族中长者」讲）
+│   ├── skills.js       # 观察类技能 + 工艺"被教过"状态（v0.7.17；独立于 learn.js 的 madeCount 红线）
+│   ├── bearing.js      # 相对方位词（v0.7.17；托管起行 / 到达不报距离与时长数字）
 │   ├── chronicle.js    # 复盘→史记→四格漫画 异步流水线 + 归档
 │   ├── ai.js           # LLM 史记（可配置/模板降级）+ 文生图/SVG 占位
 │   ├── seed.js         # 固定测试角色「燧」
 │   ├── map.json        # 全局地图 2400×1488（Tiled 兼容；含 shelter 环境参数）
-│   ├── _verify/        # 可复现验证脚本 52 个（cd server && node _verify/_run_all.js）
-│   └── package.json    # 依赖声明（version 0.7.5）
+│   ├── _verify/        # 可复现验证脚本 60 个（+ client/_verify_keys.js，共 61；cd server && node _verify/_run_all.js）
+│   └── package.json    # 依赖声明（version 0.7.10）
 ├── client/
-│   ├── index.html      # 文字终端主界面：角色建立 + 荒原记事 + 状态栏
+│   ├── index.html      # 文字终端主界面：角色建立（含分工遮罩）+ 荒原记事 + 状态栏
 │   ├── chronicle.html  # 世界史册页（/chronicle）
+│   ├── admin.html      # 运营后台（/admin；`admin.js` 同目录）
 │   ├── style.css       # 岩画/荒原低饱和风格
+│   ├── device.js       # 三档设备判定（phone / tablet / desktop；粗指针 + 视口宽 + UA 交叉）
+│   ├── keys.js         # 快捷键 / 手柄（一键一功能、一功能至多两键）
+│   ├── _verify_keys.js # 键位系统约束测试（node client/_verify_keys.js）
 │   └── app.js          # Socket、UI、文字渲染、相机化地图 Canvas 叠层
 ├── tools/
 │   ├── playthrough.js  # 试玩脚本：模拟 scout 从出生到首次围猎（输出对话框）
