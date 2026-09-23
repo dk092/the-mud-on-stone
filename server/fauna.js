@@ -40,10 +40,10 @@ const BEASTTRAIL_PX = { bend: 18, trail: 30 };  // ≈90m / ≈150m
 // 象群生命周期（v0.4.8 起步）：种群随季节生灭，受狩猎压力（生态情绪）抑制
 // 内部用整数 count 建模；玩家文案绝不出现数字，status 仅驱动叙事
 const LIFECYCLE_STEP_MS = 30 * 24 * 3600 * 1000;   // 评估节奏：每 1 个游戏月推演一次
-const HERD_DEFAULT_COUNT = { mammoth: 12, deer: 8, rhino: 6 };
+const HERD_DEFAULT_COUNT = { mammoth: 12, deer: 8, rhino: 6, wild_horse: 10, wild_ass: 10, aurochs: 10, antelope: 12, wolf: 7, hyena: 7, lynx: 2, cave_bear: 2 };
 // 承载量 K：每群独立 K 值；整体承载力随 map.json 尺寸放大
 // 2400×1488 ≈ 89.3km²，≈1.2 头/km² → 3 群猛犸 (K=12/12/8) + 2 群鹿 (K=8/6)
-const HERD_CAPACITY = { mammoth: 12, deer: 8, rhino: 6 };
+const HERD_CAPACITY = { mammoth: 12, deer: 8, rhino: 6, wild_horse: 12, wild_ass: 12, aurochs: 12, antelope: 16, wolf: 10, hyena: 10, lynx: 4, cave_bear: 4 };
 // B: 栖息地收缩 → 承载量 K 动态化（grasslandRatio 从 ecology 读；每 tick 由 tickLifecycle 重算）
 const MIN_CAPACITY = 0.5;  // 承载量下限（草原比例有 minRatio 兜底，这里再夹一道，防归零）
 function effectiveCapacity(kind, now = Date.now()) {
@@ -107,6 +107,88 @@ const KINDS = {
     sight: 18, sound: 44, sign: 80,
     boltTrigger: 26,         // 玩家进入 130m 内即惊逃
     boltDistance: [60, 100]
+  },
+  wild_horse: {
+    label: '野马群',                // 普氏野马：开阔草原奔跑（docs/10/03）
+    roamRadius: 140,
+    grazeSpeedPxMin: 4.8,
+    boltSpeedPxMin: 42,
+    sight: 22, sound: 46, sign: 90,
+    boltTrigger: 30,
+    boltDistance: [80, 130],
+    hasMemory: false
+  },
+  wild_ass: {
+    label: '野驴群',               // 蒙古野驴：草原（docs/10/03）
+    roamRadius: 130,
+    grazeSpeedPxMin: 4.2,
+    boltSpeedPxMin: 38,
+    sight: 20, sound: 44, sign: 85,
+    boltTrigger: 30,
+    boltDistance: [75, 120],
+    hasMemory: false
+  },
+  aurochs: {
+    label: '野牛群',               // 原始牛（东北野牛）：草原/河滩，护崽（docs/10/03）
+    large: true,
+    roamRadius: 110,
+    grazeSpeedPxMin: 2.2,
+    boltSpeedPxMin: 26,
+    sight: 16, sound: 44, sign: 80,
+    boltTrigger: 26,
+    boltDistance: [60, 100],
+    hasMemory: false
+  },
+  antelope: {
+    label: '羚羊群',               // 普氏羚羊：草原小型有蹄，最易惊（docs/10/03）
+    roamRadius: 100,
+    grazeSpeedPxMin: 5.0,
+    boltSpeedPxMin: 46,
+    sight: 24, sound: 40, sign: 70,
+    boltTrigger: 32,
+    boltDistance: [90, 140],
+    hasMemory: false
+  },
+  wolf: {
+    label: '狼群',                 // 全域游荡、夜间巡猎（docs/10/03）
+    roamRadius: 180,
+    grazeSpeedPxMin: 6.0,
+    boltSpeedPxMin: 44,
+    sight: 26, sound: 52, sign: 110,
+    boltTrigger: 14,
+    boltDistance: [60, 90],
+    hasMemory: true
+  },
+  hyena: {
+    label: '斑鬣狗群',             // 最后斑鬣狗：群体掠食/捡食尸体（docs/10/03）
+    roamRadius: 170,
+    grazeSpeedPxMin: 5.2,
+    boltSpeedPxMin: 42,
+    sight: 22, sound: 50, sign: 120,
+    boltTrigger: 16,
+    boltDistance: [60, 90],
+    hasMemory: true
+  },
+  lynx: {
+    label: '猞猁',                 // 林地岩石偷袭小兽，独居（docs/10/03）
+    roamRadius: 110,
+    grazeSpeedPxMin: 3.6,
+    boltSpeedPxMin: 38,
+    sight: 24, sound: 42, sign: 60,
+    boltTrigger: 30,
+    boltDistance: [50, 80],
+    hasMemory: true
+  },
+  cave_bear: {
+    label: '洞熊',                 // 岩洞栖息、占洞；独居（docs/10/03）
+    large: true,
+    roamRadius: 90,
+    grazeSpeedPxMin: 1.8,
+    boltSpeedPxMin: 24,
+    sight: 18, sound: 46, sign: 70,
+    boltTrigger: 30,
+    boltDistance: [40, 70],
+    hasMemory: false
   }
 };
 
@@ -231,6 +313,116 @@ function loadFromMap() {
   } catch (e) {
     console.error('[fauna] 地图加载失败：', e.message);
   }
+}
+
+// ============ F9 族群生成（docs/10/02 §一/§二/§三）：服务器凭空生成新族群 ============
+// 生成卡 = 允许落点 box + 排除区 + 水源要求 + 密度/威胁/猎法/掉落（时代硬门=只在清单内）
+const GENERATION_CARDS = {
+  mammoth:    { boxes: [[0,0,2400,480],[0,480,2400,744]], exclude: [[1950,650,2200,900]], needsWater: true, density: 'group',    danger: '🟠', hunt: '多人协作+V型陷阱',   loot: ['长毛','厚皮','象牙','大量肉脂'] },
+  rhino:      { boxes: [[0,0,2400,480],[0,480,2400,744]], exclude: [],                    needsWater: true, density: 'solitary', danger: '🟠', hunt: '厚皮攻坚+陷阱',     loot: ['厚皮','角','肉脂'] },
+  deer:       { boxes: [[0,744,2400,992],[1950,650,2200,900],[150,1150,1200,1488]],        exclude: [],    needsWater: true, density: 'group',    danger: '🟢', hunt: '单人弓猎',         loot: ['肉','皮','角'] },
+  wild_horse: { boxes: [[0,744,2400,992],[0,480,2400,744]], exclude: [],                    needsWater: true, density: 'group',    danger: '🟢', hunt: '围追+绊索',         loot: ['肉','皮','鬃'] },
+  wild_ass:   { boxes: [[0,744,2400,992],[0,480,2400,744]], exclude: [],                    needsWater: true, density: 'group',    danger: '🟢', hunt: '围追+绊索',         loot: ['肉','皮'] },
+  aurochs:    { boxes: [[0,744,2400,992],[400,1100,2400,1488]], exclude: [],                needsWater: true, density: 'group',    danger: '🟡', hunt: '多人协作+陷阱',     loot: ['肉','皮','角'] },
+  antelope:   { boxes: [[400,744,2200,992]], exclude: [],                                  needsWater: true, density: 'group',    danger: '🟢', hunt: '弓猎',               loot: ['肉','皮'] },
+  wolf:       { boxes: [[0,0,2400,1488]], exclude: [],                                     needsWater: false, density: 'pack',     danger: '🔴', hunt: '对峙+火把驱赶',     loot: ['皮','骨'] },
+  hyena:      { boxes: [[0,0,2400,1488]], exclude: [],                                     needsWater: false, density: 'pack',     danger: '🔴', hunt: '捡食不猎',           loot: ['皮','骨'] },
+  lynx:       { boxes: [[1950,650,2200,900],[1000,780,1400,1000]], exclude: [],            needsWater: false, density: 'solitary', danger: '🟡', hunt: '陷阱诱捕',         loot: ['皮'] },
+  cave_bear:  { boxes: [[0,0,2400,1488]], exclude: [],                                     needsWater: false, nearCave: true, density: 'solitary', danger: '🔴', hunt: '洞穴围堵', loot: ['皮','脂'] }
+};
+// 80% 目标：现图仅 3 种（mammoth/deer/rhino），补 8 种到 11（docs/10/02 §五）
+const TARGET80 = ['wild_horse', 'wild_ass', 'aurochs', 'antelope', 'wolf', 'hyena', 'lynx', 'cave_bear'];
+const GEN_SIZE_TEXT = {
+  wild_horse: '一小群十来匹', wild_ass: '一小群十来匹', aurochs: '一大群十来头',
+  antelope: '一大群十几只', wolf: '一小群六七只', hyena: '一小群六七只',
+  lynx: '独自一只', cave_bear: '独自一只'
+};
+
+/** 读取 map.json elements 层洞穴（洞熊近洞穴锚点用） */
+let _caves = null;
+function caveAnchors() {
+  if (_caves) return _caves;
+  try {
+    const raw = JSON.parse(fs.readFileSync(MAP_FILE, 'utf8'));
+    const el = raw.layers.find(l => l.name === 'elements');
+    _caves = (el?.objects || []).filter(o => o.type === 'cave')
+      .map(o => ({ x: o.x + (o.width || 16) / 2, y: o.y + (o.height || 16) / 2 }));
+  } catch { _caves = []; }
+  return _caves;
+}
+
+function inAnyRect(x, y, rects) { return rects.some(r => x >= r[0] && x <= r[2] && y >= r[1] && y <= r[3]); }
+function nearWater(x, y, range) { return state.springs.some(s => explore.distancePx(x, y, s.x, s.y) <= range); }
+function nearCaveAny(x, y, range) { return caveAnchors().some(c => explore.distancePx(x, y, c.x, c.y) <= range); }
+function nearCamp(x, y) {
+  try {
+    const w = require('./world');
+    const shelters = (w.state && w.state.shelter) || [];
+    const CAMP_MIN = 120;   // 600m 内不刷在玩家营地上
+    return shelters.some(s => s && explore.distancePx(x, y, s.x || 0, s.y || 0) <= CAMP_MIN);
+  } catch { return false; }
+}
+function herdNear(x, y, range) {
+  for (const h of state.herds) {
+    if (explore.distancePx(x, y, h.x, h.y) <= range) return true;
+  }
+  return false;
+}
+
+/**
+ * 生成卡选点：box 内随机（真随机，供玩家增长；map.json 预置位由脚本冻结后再注入）。
+ * 校验：时代硬门（卡存在）→ box → exclude → 水源（needsWater，饮水锚点=state.springs）→
+ *       洞熊近洞穴 → 不与既有兽群重叠过近 → 避玩家营地。
+ */
+function pickSpawn(species) {
+  const card = GENERATION_CARDS[species];
+  const RANGE = card.needsWater ? 150 : 0;
+  for (let i = 0; i < 80; i++) {
+    const b = card.boxes[Math.floor(Math.random() * card.boxes.length)];
+    const px = b[0] + Math.random() * (b[2] - b[0]);
+    const py = b[1] + Math.random() * (b[3] - b[1]);
+    if (card.exclude && inAnyRect(px, py, card.exclude)) continue;
+    if (card.nearCave && !nearCaveAny(px, py, 200)) continue;
+    if (card.needsWater && !nearWater(px, py, RANGE)) continue;
+    if (herdNear(px, py, 60)) continue;   // 不与既有兽群重叠过近（60px=300m）
+    if (nearCamp(px, py)) continue;
+    return { x: px, y: py };
+  }
+  return null;
+}
+
+/**
+ * 凭空生成一个新族群（docs/10/02 §三 数据结构实例化）。
+ * K 校验：该物种当前总头数 < 承载量 effectiveCapacity 才生成。
+ * @returns {object|null} 新兽群实体；时代不符 / 满载 / 无落点 → null
+ */
+function spawnHerd(species, opts = {}) {
+  const card = GENERATION_CARDS[species];
+  const cfg = KINDS[species];
+  if (!card || !cfg) return null;                       // 时代硬门：不在清单内不生成
+  const cur = state.herds.filter(h => h.kind === species).reduce((s, h) => s + (h.count || 0), 0);
+  if (cur >= effectiveCapacity(species)) return null;   // 承载量 K：已满
+  const pos = pickSpawn(species);
+  if (!pos) return null;
+  const count = opts.count || HERD_DEFAULT_COUNT[species] || 8;
+  const id = `herd_gen_${species}_${state.herds.length}_${Date.now()}`;
+  const herd = {
+    id, kind: species, generated: true,
+    name: cfg.label,
+    sizeText: GEN_SIZE_TEXT[species] || (cfg.large ? '一大群' : '一小群'),
+    x: Math.round(pos.x), y: Math.round(pos.y),
+    homeX: Math.round(pos.x), homeY: Math.round(pos.y),
+    roamRadius: opts.roamRadius || cfg.roamRadius,
+    mode: 'grazing', targetX: Math.round(pos.x), targetY: Math.round(pos.y),
+    nextMoveAt: Date.now() + Math.floor(Math.random() * 3600 * 1000),
+    updatedAt: Date.now(),
+    count, capacity: effectiveCapacity(species),
+    ages: initAges(count), accum: {}, young: 0,
+    status: 'stable', lifeCheckedAt: Date.now(),
+    stressedUntil: 0, goneAt: 0, lastBirthAt: 0, lastDeathAt: 0
+  };
+  state.herds.push(herd);
+  return herd;
 }
 
 // ============ 持久化 ============
@@ -2034,6 +2226,9 @@ module.exports = {
   HERD_CAPACITY,
   effectiveCapacity,
   HERD_DEFAULT_COUNT,
+  GENERATION_CARDS,
+  spawnHerd,
+  TARGET80,
   HERD_THRIVING,
   HERD_STABLE,
   HERD_STRESSED,

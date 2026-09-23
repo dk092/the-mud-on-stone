@@ -2055,6 +2055,270 @@
               "value": "主河南岸河滩卵石间的水声掩护点。"
             }
           ]
+        },
+        {
+          "width": 16,
+          "height": 16,
+          "id": 1101,
+          "name": "北地浆果丛",
+          "type": "berry",
+          "x": 550,
+          "y": 320,
+          "stock": 4,
+          "desc": "冻原低矮处的红色浆果丛，覆着薄霜。",
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "resource"
+            },
+            {
+              "name": "stock",
+              "type": "int",
+              "value": 4
+            },
+            {
+              "name": "max_stock",
+              "type": "int",
+              "value": 4
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "冻原低矮处的红色浆果丛，覆着薄霜。"
+            }
+          ]
+        },
+        {
+          "width": 16,
+          "height": 16,
+          "id": 1102,
+          "name": "北坡燧石脉",
+          "type": "flint",
+          "x": 1880,
+          "y": 520,
+          "stock": 5,
+          "desc": "裸露岩壁上的燧石脉，敲打可剥出石片。",
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "resource"
+            },
+            {
+              "name": "stock",
+              "type": "int",
+              "value": 5
+            },
+            {
+              "name": "max_stock",
+              "type": "int",
+              "value": 5
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "裸露岩壁上的燧石脉，敲打可剥出石片。"
+            }
+          ]
+        },
+        {
+          "width": 16,
+          "height": 16,
+          "id": 1103,
+          "name": "中北青灰岩石",
+          "type": "rock",
+          "x": 330,
+          "y": 620,
+          "stock": 6,
+          "desc": "青灰色整岩，质地致密，可作锤石与坯料。",
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "resource"
+            },
+            {
+              "name": "stock",
+              "type": "int",
+              "value": 6
+            },
+            {
+              "name": "max_stock",
+              "type": "int",
+              "value": 6
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "青灰色整岩，质地致密，可作锤石与坯料。"
+            }
+          ]
+        },
+        {
+          "width": 16,
+          "height": 16,
+          "id": 1104,
+          "name": "草原浆果丛",
+          "type": "berry",
+          "x": 980,
+          "y": 820,
+          "stock": 4,
+          "desc": "疏林草原上的浆果灌丛，果小味酸。",
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "resource"
+            },
+            {
+              "name": "stock",
+              "type": "int",
+              "value": 4
+            },
+            {
+              "name": "max_stock",
+              "type": "int",
+              "value": 4
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "疏林草原上的浆果灌丛，果小味酸。"
+            }
+          ]
+        },
+        {
+          "width": 16,
+          "height": 16,
+          "id": 1105,
+          "name": "草原灌丛",
+          "type": "bush",
+          "x": 1560,
+          "y": 900,
+          "stock": 3,
+          "desc": "低矮灌丛，枝条柔韧可编可烧。",
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "resource"
+            },
+            {
+              "name": "stock",
+              "type": "int",
+              "value": 3
+            },
+            {
+              "name": "max_stock",
+              "type": "int",
+              "value": 3
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "低矮灌丛，枝条柔韧可编可烧。"
+            }
+          ]
+        },
+        {
+          "width": 16,
+          "height": 16,
+          "id": 1106,
+          "name": "河滩鱼群",
+          "type": "fish",
+          "x": 2200,
+          "y": 1320,
+          "stock": 5,
+          "desc": "浅水滩的鱼群，可徒手围堵或投叉。",
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "resource"
+            },
+            {
+              "name": "stock",
+              "type": "int",
+              "value": 5
+            },
+            {
+              "name": "max_stock",
+              "type": "int",
+              "value": 5
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "浅水滩的鱼群，可徒手围堵或投叉。"
+            }
+          ]
+        },
+        {
+          "width": 16,
+          "height": 16,
+          "id": 1107,
+          "name": "河岸枯木",
+          "type": "wood",
+          "x": 800,
+          "y": 1250,
+          "stock": 6,
+          "desc": "河岸冲刷出的枯木，干透易折。",
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "resource"
+            },
+            {
+              "name": "stock",
+              "type": "int",
+              "value": 6
+            },
+            {
+              "name": "max_stock",
+              "type": "int",
+              "value": 6
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "河岸冲刷出的枯木，干透易折。"
+            }
+          ]
+        },
+        {
+          "width": 16,
+          "height": 16,
+          "id": 1108,
+          "name": "滩地灌丛",
+          "type": "bush",
+          "x": 1600,
+          "y": 1120,
+          "stock": 3,
+          "desc": "南境滩地灌丛，枝条坚硬可削作工具。",
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "resource"
+            },
+            {
+              "name": "stock",
+              "type": "int",
+              "value": 3
+            },
+            {
+              "name": "max_stock",
+              "type": "int",
+              "value": 3
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "南境滩地灌丛，枝条坚硬可削作工具。"
+            }
+          ]
         }
       ]
     },
@@ -2319,6 +2583,174 @@
               "name": "roam_radius",
               "type": "int",
               "value": 150
+            }
+          ]
+        },
+        {
+          "width": 16,
+          "height": 16,
+          "id": 1201,
+          "name": "中北野马群",
+          "type": "wild_horse",
+          "x": 962,
+          "y": 651,
+          "properties": [
+            {
+              "name": "size",
+              "type": "string",
+              "value": "一小群十来匹"
+            },
+            {
+              "name": "roam_radius",
+              "type": "int",
+              "value": 200
+            }
+          ]
+        },
+        {
+          "width": 16,
+          "height": 16,
+          "id": 1202,
+          "name": "中南野驴群",
+          "type": "wild_ass",
+          "x": 1928,
+          "y": 972,
+          "properties": [
+            {
+              "name": "size",
+              "type": "string",
+              "value": "一小群十来匹"
+            },
+            {
+              "name": "roam_radius",
+              "type": "int",
+              "value": 200
+            }
+          ]
+        },
+        {
+          "width": 16,
+          "height": 16,
+          "id": 1203,
+          "name": "南境野牛群",
+          "type": "aurochs",
+          "x": 1954,
+          "y": 1283,
+          "properties": [
+            {
+              "name": "size",
+              "type": "string",
+              "value": "一大群十来头"
+            },
+            {
+              "name": "roam_radius",
+              "type": "int",
+              "value": 180
+            }
+          ]
+        },
+        {
+          "width": 16,
+          "height": 16,
+          "id": 1204,
+          "name": "中南羚羊群",
+          "type": "antelope",
+          "x": 1784,
+          "y": 846,
+          "properties": [
+            {
+              "name": "size",
+              "type": "string",
+              "value": "一大群十几只"
+            },
+            {
+              "name": "roam_radius",
+              "type": "int",
+              "value": 160
+            }
+          ]
+        },
+        {
+          "width": 16,
+          "height": 16,
+          "id": 1205,
+          "name": "南境狼群",
+          "type": "wolf",
+          "x": 30,
+          "y": 1259,
+          "properties": [
+            {
+              "name": "size",
+              "type": "string",
+              "value": "一小群六七只"
+            },
+            {
+              "name": "roam_radius",
+              "type": "int",
+              "value": 240
+            }
+          ]
+        },
+        {
+          "width": 16,
+          "height": 16,
+          "id": 1206,
+          "name": "北境斑鬣狗群",
+          "type": "hyena",
+          "x": 1383,
+          "y": 298,
+          "properties": [
+            {
+              "name": "size",
+              "type": "string",
+              "value": "一小群六七只"
+            },
+            {
+              "name": "roam_radius",
+              "type": "int",
+              "value": 230
+            }
+          ]
+        },
+        {
+          "width": 16,
+          "height": 16,
+          "id": 1207,
+          "name": "东坡猞猁",
+          "type": "lynx",
+          "x": 2126,
+          "y": 840,
+          "properties": [
+            {
+              "name": "size",
+              "type": "string",
+              "value": "独自一只"
+            },
+            {
+              "name": "roam_radius",
+              "type": "int",
+              "value": 150
+            }
+          ]
+        },
+        {
+          "width": 16,
+          "height": 16,
+          "id": 1208,
+          "name": "南境洞熊",
+          "type": "cave_bear",
+          "x": 1724,
+          "y": 1130,
+          "properties": [
+            {
+              "name": "size",
+              "type": "string",
+              "value": "独自一只"
+            },
+            {
+              "name": "roam_radius",
+              "type": "int",
+              "value": 130
             }
           ]
         }
