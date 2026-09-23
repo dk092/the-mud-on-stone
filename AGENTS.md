@@ -15,6 +15,7 @@
 > 　　　　　2026-09-23（v0.7.18）：**玩家层记事簿**（新模块 `server/notebook.js`）——**铁律 4 追加三层模型与"玩家层文本机器永不读"的不变量**；**托管技能化**（`steward` 由引导第 9 步授予 + 保护阶梯）——**铁律 6 追加两条不变量**；「死了白死」四条告知通道改为**只给现场观测**（`deathSightText`，死因与凶手不下发）。
 > 　　　　　2026-09-23（v0.7.20）：新增 **§1.8「布景不是角色」与「在线门禁」**（族中长者 `elder.js` + `世界.command` 的 `player.online` 检查）；主动下线「托付族里」+「这一趟 · 交代」报告（`server/report.js`）；「请教」教学入口**只给知识、不碰 `madeCount`**。
 > 　　　　　2026-09-23（v0.7.21）：**死因管理整体关闭**（`config.death.enforce = false`——不判 / 不统计 / 不限制，改由营运策略接管，**铁律 7 已更新**）；**系统不再设公共粮仓**（唯一自动登记点取消 ⇒ 洞内堆放点人人可取，见铁律 7 的"资源无归属"）；新增技能「辨食」（坏掉的食物要**吃下去才知道**）；新增食物保存工艺（晾干 `air_dry` 背阴通风不靠火 + 烤干 `dried_meat` 火制；二者皆 `eraGate:2` 文明门禁解锁 + 须被教过，知识私有）与坏食神经元。
+> 　　　　　2026-09-24（新架构 Phase 1 适配）：新增 **§2.1「大文件分割纪律」**（单文件上限 1500 行 / 80 KB；`world.js` 7524 行必须切）与 **§3.5「运行架构纪律」**（周期定时器只走 `tickDispatcher` / 关闭顺序不可颠倒 / 审计入口唯一 / ★**审计 vs 快照冲突** / 回滚是运维操作且后果由玩家承担 / `snapshot.save` 是刻意留的空存根 / 别写死模块数量）。完整评估与切分蓝图见 `docs/00-定档与spec/新架构适配评估与开发思路-2026-09-24.md`。
 
 ---
 
@@ -258,6 +259,19 @@
 | 运行时数据 | `server/.data/` | **绝不手改、绝不提交**，由代码再生（见第 3 节） |
 | 项目记忆 | `.workbuddy/memory/YYYY-MM-DD.md` | 追加式；重大决策/踩坑写这里 |
 
+### 2.1 大文件分割纪律（2026-09-24 起 · **超线就必须切，不许继续堆**）
+
+- **单文件上限：1500 行 / 80 KB。** 当前超线：`world.js`（**7524 行 · 412 KB · 211 个顶层函数**）、`fauna.js`（2498 行）。
+  `construction.js`(1349) / `life.js`(1261) / `index.js`(834) 接近上限，加功能前先看一眼。
+- **一次只切一个域**，切完**立刻**跑全套 `_verify` 确认 0 FAIL，再切下一个
+  （⚠️ 全套约 4 分钟且前台会超时 ⇒ 后台跑：`for f in _verify/_verify_*.js; do node "$f"; done`）。
+- **`world.js` 的对外 `module.exports` 形状一个字段都不能变**——`_verify` 是直接打在导出面上的；
+  切出去的模块由 `world.js` 装配并**原样再导出**（先切内部、最后再考虑动导出面）。
+- **先切依赖最少的**（会话报告 / 医疗 / 维修），把互相引用最多的（狩猎簇 5484–6429，约 945 行）留到最后。
+- 切前先确认目标域**没有**已存在的同名模块（`commands/` 下已有 17 个、`report.js` / `carcass.js` / `smoke.js` /
+  `transport.js` 都可能与之重叠）——**别切出第二个真相源**。
+- 蓝图与行号见 `docs/00-定档与spec/新架构适配评估与开发思路-2026-09-24.md` §五（行号会漂，切完同步更新）。
+
 ---
 
 ## 3. 临时文件与数据卫生（**本文件最重要的部分**）
@@ -307,6 +321,33 @@ process.on('exit', () => { try { fs.rmSync(SANDBOX, { recursive: true, force: tr
 - **禁止起第二个实例**：世界态是进程内存单例，两个进程共用一份 `.data` = 两片平行荒原并互相覆盖（违铁律 2/4）。启动时 `server/lock.js` 会写 `instance.lock`，持有者活着就**拒绝启动**（逃生口 `MUD_ALLOW_MULTI`，仅限本机调试且须自带 `MUD_DATA_DIR` 沙箱）。防线 `_verify_lock.js`。
 - **生产后台鉴权 fail-closed**：`server/admin.js` 的回环判据取自 **socket 真实对端地址**（`req.socket.remoteAddress`），**不得**改回 `req.ip`（可被 `X-Forwarded-For` 伪造）。防线 `_verify_admin_auth.js`。
 
+### 3.5 运行架构纪律（Phase 1 · 调度 / 审计 / 快照；2026-09-23 起）
+
+- **周期定时器一律走 `server/tickDispatcher.js`**，⛔ 业务模块里不许再出现 `setInterval`。
+  命名用 `<周期>:<职责>`（现三个：`5s:tasks+caretaker` / `1h:life` / `60s:world+flush`）。
+  允许例外：`setImmediate` **不是**周期定时器（`chronicle.js` 的异步流水线、`audit.js` 的缓冲 flush 属此类）。
+  理由：散落的 `setInterval` 在优雅关闭时会被漏清 ⇒ Node 进程挂起退不出去。
+- **关闭顺序不可颠倒**：`gracefulShutdown` = `tickDispatcher.stopAll()` → `flushAllState()` → `lock.release()` → `exit`。
+  ⚠️ **先停 tick 再 flush**（否则 flush 途中又进新 tick 改状态）。`fatal()`（uncaughtException）路径同样要 `stopAll()`。
+- **指令审计入口唯一**：审计只挂在 `index.js` 里那一次 `world.command()` 上。
+  新增任何"玩家指令"入口（HTTP / 后台 / 脚本）⇒ 必须同步决定它进不进审计。
+  ⛔ **记事簿不进审计**（玩家层，机器不读其文本）；系统内部 tick / neuron firing 也不进
+  （那是"世界自己在动"，不是玩家发的指令）。
+- ★ **审计 vs 快照：已定案 A（2026-09-24 · 用户选定）——快照排除 `audit.log`**。
+  冲突：审计是 **append-only、永不回退**；而快照若把 `audit.log` 一起拷走，`rollbackTo()` 会把审计历史**倒退抹掉**
+  （"崩了能追溯因果"是审计唯一的立身之本），且 12 份快照各存一份只增不减的 log ⇒ 磁盘线性膨胀。
+  落地三条**缺一不可**（`snapshot.js` 的 `EXCLUDE_FROM_SNAPSHOT`）：
+  ① `copyDirSync` 跳过 ⇒ 快照里没有它；② `computeHash` 用**同一张排除表** ⇒ 哈希里也没有（防"拷贝改了、哈希没改"的分裂）；
+  ③ ⚠️ `rollbackTo` **必须把当前 `audit.log` 原样带回**新 `world/`——**少了这条会变成"回滚后审计直接消失"，比回退更糟**。
+  ⛔ 别加回来；要改先读 `docs/00-定档与spec/新架构适配评估与开发思路-2026-09-24.md` P1。
+- **回滚是运维操作、后果由玩家承担**：⛔ 禁止玩家触发；回滚 ⇒ 必须重启 ⇒ 等于一次全体离线补算
+  ⇒ **只在低活跃时段回滚**，且回滚前全服广播预告、回滚后说明"世界回到了 X 时刻"。
+- **`snapshot.save` 是刻意留的空存根**（`() => {}`）——快照由 `index.js` 定期触发，**不该**由 `flushAllState` 触发。
+  ⛔ 别"顺手补全"它：那会让每 10 分钟 flush 都生成一份完整快照（磁盘灾难）。
+- **别写死模块数量**：`flushAllState` 的步骤数随新增模块变化（现 **18** 步）。
+  日志/注释要写就读 `steps.length`，⛔ 不要写"17 模块全绿"这种会漂的常量
+  （运维会照着它判断"全绿"，而它其实是个过期数字——本项目反复栽的"说了没做"）。
+
 ---
 
 ## 4. 验证脚本规范
@@ -332,6 +373,9 @@ process.on('exit', () => { try { fs.rmSync(SANDBOX, { recursive: true, force: tr
 - [ ] 没有 `_tmp_*` / 临时文件散落在 `server/` 或项目根
 - [ ] `server/.data/world/players/` 没有多余的测试角色（跑完 verify 应回到原状）
 - [ ] 改动逻辑 → 跑过对应 `_verify/*`，全绿
+- [ ] 新增周期定时器 → 走 `tickDispatcher`（⛔ 裸 `setInterval`）；新增持久化模块 → 已进 `flushAllState`（§3.5）
+- [ ] 没把大文件堆过 1500 行 / 80 KB（§2.1）；动过 `world.js` 导出面 ⇒ 全套 `_verify` 已跑
+- [ ] 日志/注释里没有写死"模块数量"这类会漂的常量（§3.5）
 - [ ] 全部 `node --check` 通过（含 `client/app.js`）
 - [ ] 已 commit（中文 message）
 - [ ] 有设计/接口变更 → 更新 README / docs
