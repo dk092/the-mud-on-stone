@@ -69,6 +69,16 @@
               "name": "landmark_density",
               "type": "string",
               "value": "low"
+            },
+            {
+              "name": "elev_m_min",
+              "type": "int",
+              "value": 1400
+            },
+            {
+              "name": "elev_m_max",
+              "type": "int",
+              "value": 1650
             }
           ]
         },
@@ -105,6 +115,16 @@
               "name": "landmark_density",
               "type": "string",
               "value": "mid"
+            },
+            {
+              "name": "elev_m_min",
+              "type": "int",
+              "value": 1100
+            },
+            {
+              "name": "elev_m_max",
+              "type": "int",
+              "value": 1400
             }
           ]
         },
@@ -141,6 +161,16 @@
               "name": "landmark_density",
               "type": "string",
               "value": "mid"
+            },
+            {
+              "name": "elev_m_min",
+              "type": "int",
+              "value": 800
+            },
+            {
+              "name": "elev_m_max",
+              "type": "int",
+              "value": 1100
             }
           ]
         },
@@ -177,6 +207,16 @@
               "name": "landmark_density",
               "type": "string",
               "value": "high"
+            },
+            {
+              "name": "elev_m_min",
+              "type": "int",
+              "value": 400
+            },
+            {
+              "name": "elev_m_max",
+              "type": "int",
+              "value": 800
             }
           ]
         }
@@ -2567,17 +2607,17 @@
         },
         {
           "id": 206,
-          "name": "南境披毛犀群",
+          "name": "北境披毛犀群",
           "type": "rhino",
-          "x": 1500,
-          "y": 1200,
+          "x": 2020,
+          "y": 210,
           "width": 16,
           "height": 16,
           "properties": [
             {
               "name": "size",
               "type": "string",
-              "value": "三四头"
+              "value": "两三头"
             },
             {
               "name": "roam_radius",

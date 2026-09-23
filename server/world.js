@@ -680,7 +680,9 @@ function loadMap() {
     state.regions = (regionLayer?.objects || []).map(o => {
       const p = propsOf(o);
       return { id: o.id, name: o.name, type: o.type, x: o.x, y: o.y, width: o.width, height: o.height, color: p.color, tag: p.tag,
-        elevation: p.elevation, water: p.water, landmarkDensity: p.landmark_density };
+        elevation: p.elevation, water: p.water, landmarkDensity: p.landmark_density,
+        // —— F8 军事级地形：数值海拔（docs/09 §一 建设海拔，map.json regions 层）——
+        elevMmin: p.elev_m_min ?? null, elevMmax: p.elev_m_max ?? null };
     });
     // 命名地标（白骨河谷、双乳丘…）：无交互功能，承担"先听说、后点亮"的探索成就层
     state.landmarks = (landmarkLayer?.objects || []).map(o => {
