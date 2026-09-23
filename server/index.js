@@ -315,7 +315,11 @@ io.on('connection', (socket) => {
         const doneStepId = player.tutorial.completedSteps[player.tutorial.completedSteps.length - 1];
         applyTutorialGrant(player, doneStepId);
         // 引导收尾 → 提示选择分工（P4）
-        if (tutResult.completed) player._promptRole = true;
+        // ⚠️ 必须加 `!player.roleChosen`（v0.7.19）：引导**可以整段重走**（「请教 引导」，
+        //   族中长者常驻）—— 没这道门，一个走了三趟荒原的老玩家重走一遍引导，
+        //   照样会被当成新人再问一次"你在族里干什么"。分工是"定过就不该再问"的东西。
+        //   （「转职」是玩家主动要改，走的是另一条路 —— 那条**不该**被这道门挡住。）
+        if (tutResult.completed && !player.roleChosen) player._promptRole = true;
         const nextStep = tutResult.step
           ? { id: tutResult.step.id, step: tutResult.step.step, title: tutResult.step.title, hint: tutResult.step.hint }
           : null;
@@ -330,6 +334,23 @@ io.on('connection', (socket) => {
       }
     }
 
+    // 「请教 引导」（v0.7.19）：新手引导**整段重走**（族中长者常驻，这一步永久作数）。
+    //   世界层已经把 `player.tutorial` 重置回第一步 —— 必须把**重置后**的状态推回前端，
+    //   否则只有服务端在走，玩家手里的引导卡片还停在"已结束"，点了也没反应。
+    //   ⚠️ 不能图省事复用上面那块"按步推进"：那是"又走了一步"（`completedSteps` 递增），
+    //      这是"整段回到开头"（`completedSteps` 清空）—— 混用会让前端进度点一直全亮。
+    if (result.action === 'tutorial_restart' && player && player.tutorial) {
+      const step = tutorial.getCurrentStep(player.tutorial);
+      socket.emit('tutorial:update', {
+        finished: !!player.tutorial.finished,
+        currentStep: step ? { id: step.id, step: step.step, title: step.title, hint: step.hint } : null,
+        rewardText: null,
+        completedSteps: player.tutorial.completedSteps,
+        totalSteps: tutorial.TUTORIAL_STEPS.length,
+        allSteps: tutorial.getAllSteps(),
+      });
+    }
+
     if (result.report) socket.emit('world:report', { ...result.report, life: result.life, marks: result.marks, shelter: world.getShelter() });
     if (result.help) socket.emit('world:help', { text: result.help, menu: result.menu || null });
     if (result.message) { socket.emit('world:message', { text: result.message }); world.appendLog(playerId, 'online', result.message); }
@@ -338,6 +359,24 @@ io.on('connection', (socket) => {
       world.appendLog(playerId, 'online', (result.title || '') + ' ' + (result.lines || []).join(' / '));
     }
     if (result.action === 'task_started') socket.emit('world:task_started', { task: result.task });
+    // 【这一趟 · 交代】(v0.7.19)：
+    //   · 主动歇下（「托付族里」）→ 弹「歇下」卡片（mode='left'）+ 名册变更；
+    //   · 「报告」回看 → 同一张卡片（mode='review'）。
+    //   两条共用一个事件，前端只写一套渲染；`mode` 决定它是盖住屏幕的卡片还是终端里的一栏。
+    //   ⚠️ `lines` / `mode` 必须有（前端靠它们判断"有交代"还是"还没歇下过"），
+    //      这条由 `_verify_contract.js` 第②层钉住。
+    if (result.action === 'left_world' && result.card) {
+      socket.emit('session:report', {
+        mode: 'left', at: result.card.at, title: result.card.title,
+        lines: result.card.lines || [], note: null
+      });
+      io.emit('world:roster', roster());
+    } else if (result.action === 'session_report') {
+      socket.emit('session:report', {
+        mode: 'review', at: result.at || null, title: result.title || '',
+        lines: result.lines || [], note: result.note || null
+      });
+    }
     // 聊天广播：说者本人也会收到自己的话（统一呈现）
     if (result.action === 'chat') io.emit('world:chat', result.chat);
     // 世界级公告（如投放滚石的轰鸣）：全体在线族人都能听到

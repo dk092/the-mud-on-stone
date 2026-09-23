@@ -42,6 +42,13 @@ const els = {
   notebookLegend: $('notebook-legend'),
   notebookError: $('notebook-error'),
   notebookSub: $('notebook-sub'),
+  // 【这一趟 · 交代】主动歇下后的「歇下」卡片（内容全由服务端给）
+  restOverlay: $('rest-overlay'),
+  restTitle: $('rest-title'),
+  restLines: $('rest-lines'),
+  restResume: $('rest-resume'),
+  restNotebook: $('rest-notebook'),
+  restStay: $('rest-stay'),
   lifeStatus: $('life-status'),
   lifeOverall: $('life-overall'),
   lifeStage: $('life-stage'),
@@ -750,6 +757,9 @@ function connect() {
     renderNotebook(res);
   });
 
+  // 【这一趟 · 交代】「托付族里」歇下（mode='left' → 盖屏卡片）／「报告」回看（mode='review' → 终端一栏）
+  socket.on('session:report', (p) => renderSessionReport(p));
+
   // 育婴简报
   socket.on('life:briefing', (briefing) => {
     if (!briefing) return;
@@ -763,6 +773,7 @@ function connect() {
         <div class="briefing-timeline">${timeline}</div>
         <div class="briefing-tip">${esc(briefing.suggestion || '')}</div>
         ${briefing.notebookHint ? `<div class="briefing-notebook">${esc(briefing.notebookHint)}</div>` : ''}
+        ${briefing.reportHint ? `<div class="briefing-notebook">${esc(briefing.reportHint)}</div>` : ''}
       </div>`, 'briefing');
     if (briefing.life) updateLife(briefing.life);
   });
@@ -1042,6 +1053,52 @@ els.notebookClear?.addEventListener('click', () => {
   notebookAskClear = true;
 });
 
+// ============ 这一趟 · 交代（主动下线「托付族里」+ 「报告」回看）============
+// ★ 内容一律 `textContent` 落 DOM（**不用 innerHTML**）：交代里夹着玩家自己输入过的原话。
+// ★ 这里**不做**任何"该不该显示"的判断——服务端发来什么就画什么。
+function renderSessionReport(p) {
+  if (!p) return;
+  const lines = p.lines || [];
+  if (p.mode === 'left') {
+    // 歇下：盖住屏幕的卡片（此时角色已离线，终端上的指令基本都不受理了）
+    els.restTitle.textContent = p.title || '托付族里 · 这一趟';
+    els.restLines.textContent = '';
+    const rows = lines.length ? lines : (p.note ? [p.note] : []);
+    for (const l of rows) {
+      const d = document.createElement('div');
+      d.className = 'rest-line';
+      d.textContent = l;
+      els.restLines.appendChild(d);
+    }
+    els.restOverlay.classList.remove('hidden');
+    return;
+  }
+  // 回看：落在终端里的一栏（在线离线都能敲「报告」）
+  if (!lines.length) {
+    termAdd(`<div class="report-card"><div class="report-note">${esc(p.note || '还没有可看的交代。')}</div></div>`, 'report');
+    return;
+  }
+  const body = lines.map(l => `<div class="report-line">${esc(l)}</div>`).join('');
+  termAdd(`<div class="report-card"><div class="report-title">${esc(p.title || '这一趟 · 交代')}</div>${body}</div>`, 'report');
+}
+
+// 回到荒原：让这个（已经歇下的）角色重新接管身体。与登录页的「回到荒原」是同一条路。
+function resumeFromRest() {
+  els.restOverlay.classList.add('hidden');
+  if (!socket) return;
+  if (!playerId) { termAdd('<span class="cmd-error">页面状态丢了——刷新一下再回来。</span>', 'error'); return; }
+  socket.emit('player:enter', { playerId, token: identityToken }, (res) => {
+    if (res && !res.ok) termAdd(`<span class="cmd-error">${esc(res.error || '回到荒原失败')}</span>`, 'error');
+  });
+}
+
+els.restResume?.addEventListener('click', resumeFromRest);
+els.restNotebook?.addEventListener('click', () => {
+  els.restOverlay.classList.add('hidden');
+  openNotebook();
+});
+els.restStay?.addEventListener('click', () => els.restOverlay.classList.add('hidden'));
+
 // "回到荒原"：续用活角色进世界
 els.btnResume.addEventListener('click', () => {
   if (!currentLiving) return;
@@ -1099,10 +1156,19 @@ function chooseRole() {
 }
 
 // ============ 指令 ============
+// 「回到荒原」是一条**客户端指令**（不是服务端世界指令）：歇下之后这个角色已经离线，
+//   世界层只会回一句"他已经歇下了"。所以它在这里被截住，改走 `player:enter` 那条回归路径。
+//   ⇒ 玩家有两条路回荒原：歇下卡片上的按钮，或者直接敲这四个字。
+const REST_CMDS = ['回到荒原', '回荒原', '重返荒原'];
 function sendCommand(text) {
   const t = (text ?? els.commandText.value).trim();
   if (!t || !socket) return;
   termAdd(`<span class="cmd-echo">${esc(t)}</span>`, 'echo');
+  if (REST_CMDS.includes(t)) {
+    els.commandText.value = '';
+    resumeFromRest();
+    return;
+  }
   socket.emit('player:command', { text: t }, (res) => {
     if (res && !res.ok) termAdd(`<span class="cmd-error">${esc(res.error || '指令无效')}</span>`, 'error');
   });

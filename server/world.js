@@ -33,6 +33,12 @@ const haul = require('./haul');         // 搬运石球（S5：石球堆缓存 +
 const bearing = require('./bearing');     // 相对方位系统（P2：身位/自然/地标参照，内部坐标不变只翻译出口）
 const tutorial = require('./tutorial');
 const skills = require('./skills');   // 观察类技能 + 工艺"被教"知识（独立于 learn.js 的 madeCount 红线）
+const elder = require('./elder');     // 族中长者（**布景**，不是角色：有位置、不可杀、不动、不落盘）
+// ⚠️ 别名 `sessionReport` 而不是 `report`：本文件 `observe()` 里有一个**同名的局部量**
+//    （`const report = explore.generateVisibleReport(...)`，1490 行附近）。
+//    模块与局部量同名 = 本项目栽过的隐形 P0（`store` 那次全仓改名 `persist`，见 store.js 头注释）：
+//    遮蔽之后读到的永远是局部量，不报错、不告警，验证器也测不出来。别再改回 `report`。
+const sessionReport = require('./report');   // 「这一趟 · 交代」（主动下线卡片 + 「报告」回看）；纯函数，无环
 const { SEED_PLAYER } = require('./seed');
 const { dataRoot } = require('./_dataRoot');
 
@@ -95,14 +101,129 @@ function appendLog(playerId, channel, text) {
     const file = path.join(LOGS_ROOT, `${playerId}_${todayStamp()}_${channel}.txt`);
     fs.appendFileSync(file, `[${stamp}] ${text}\n`, 'utf8');
   } catch (e) { /* 日志落盘失败不影响游戏 */ }
+  // 【这一趟 · 交代】亲手做的事同步记进**会话缓冲**（不落盘，只活到角色歇下为止）。
+  //   ⚠️ 刻意放在 `appendLog` 内部，而不是在 index.js 的 5 处调用点各加一行：
+  //      "登记一处 ≠ 改一处"是本项目的老病（AGENTS.md §1.6）——调用点迟早会漏一个，
+  //      而漏掉的那个就是往后"交代里少了一件事"却没人发现的地方。
+  if (channel === 'online') noteSessionEvent(playerId, text);
 }
-function readLogFile(playerId, channel) {
+
+/** 读原始日志正文（无表头）；文件不存在/读失败都返回空串 */
+function readLogBody(playerId, channel) {
   try {
     const file = path.join(LOGS_ROOT, `${playerId}_${todayStamp()}_${channel}.txt`);
-    if (!fs.existsSync(file)) return '（今日暂无记录）';
-    const body = fs.readFileSync(file, 'utf8');
-    return `The Mud on Stone · ${channel === 'online' ? '亲手记录' : '托管记录'} · ${todayStamp()}\n${'='.repeat(40)}\n${body}`;
-  } catch (e) { return '（读取日志失败）'; }
+    if (!fs.existsSync(file)) return '';
+    return fs.readFileSync(file, 'utf8');
+  } catch (e) { return ''; }
+}
+function readLogFile(playerId, channel) {
+  const body = readLogBody(playerId, channel);
+  if (!body) return '（今日暂无记录）';
+  return `The Mud on Stone · ${channel === 'online' ? '亲手记录' : '托管记录'} · ${todayStamp()}\n${'='.repeat(40)}\n${body}`;
+}
+
+// ============ 这一趟 · 交代（主动下线的行动报告）============
+// 会话缓冲：**只在内存里活着**，角色一歇下就取走、不落盘。
+//   ⚠️ 有意进 `savePlayer` 的白名单之外（那个白名单是逐字段列的）——
+//      "这一趟"是**一次在线会话**的概念，跨重启没有意义；重登即新的一趟。
+const SESSION_EVENTS_MAX = 40;
+function noteSessionEvent(playerId, text) {
+  const p = state.players.get(playerId);
+  if (!p) return;
+  const first = String(text == null ? '' : text).split(' / ')[0].replace(/\s+/g, ' ').trim();
+  if (!first) return;
+  const buf = p._sessionEvents || (p._sessionEvents = []);
+  const last = buf[buf.length - 1];
+  // 连着敲同一条（连着两次「观察」）就并成一条，免得交代里全是重复
+  if (last && last.text === first && Date.now() - last.at < 60000) return;
+  buf.push({ at: Date.now(), text: first.length > 80 ? first.slice(0, 80) + '…' : first });
+  if (buf.length > SESSION_EVENTS_MAX) buf.splice(0, buf.length - SESSION_EVENTS_MAX);
+}
+
+/** 这一趟记下的动静（副本；给 report.build 用） */
+function sessionEventsOf(player) {
+  return (player && player._sessionEvents) ? player._sessionEvents.slice() : [];
+}
+
+/**
+ * 手上正跑着的活计 → `{ carried: [...], dropped: [...] }`（都是**措辞**，不是内部 key）。
+ * 分档判据只有一条：**这份活计离线能不能接着做**（`permit.hasPermit`，S4 §3.7）。
+ *   - 能 ⇒ 族里接着替你推（`carried`）；
+ *   - 不能 ⇒ 人一走就撂下（`dropped`）。
+ * ⚠️ 必须在 `leaveWorld` **之前**算：`suspendUnpermitted` 会把不能做的那几样就地清掉，
+ *    清完之后再问"你留下了什么"就问不出来了。
+ */
+function describeRunningWork(player) {
+  const carried = [], dropped = [];
+  const put = (key, label) => {
+    if (!key || !label) return;
+    if (permit.hasPermit(player, key)) carried.push(label);
+    else dropped.push(label);
+  };
+  if (player.task && player.task.status === 'moving') put(permit.TRAVEL, '这一趟远路');
+  if (player.fireTask) put(permit.FIRE, '守着的那堆火');
+  if (player.craft) {
+    const c = CRAFTS[player.craft.type];
+    put(permit.craftKeyOf(player.craft.type), c ? `托管打制${c.label}` : '手头那件石器');
+  }
+  if (player.manualCraft) {
+    const c = CRAFTS[player.manualCraft.craftType];
+    const k = permit.craftKeyOf(player.manualCraft.craftType);
+    put(k, c ? `分步打制${c.label}` : '手头那件石器');
+  }
+  if (player.building) {
+    const k = permit.constructionKeyOf(player.building.type);
+    put(k, '没干完的那处施工');
+  }
+  // S5 狩猎侧三件是**离合项**（在线专属、再挣也不给离线做）⇒ 一律落 dropped
+  if (player.repairTask) dropped.push('修坑的活计');
+  if (player.ballHaulTask) dropped.push('搬石球的活计');
+  if (player.allocTask) dropped.push('分肉的活计');
+  return { carried, dropped };
+}
+
+/** 拼"这一趟"的交代卡片（纯拼装；取数都在这里，文案都在 report.js） */
+function buildSessionReport(player, startedAt, work) {
+  const d = life.describeLife(player.life);
+  return sessionReport.build({
+    durText: life.formatDuration(Math.max(0, Date.now() - (startedAt || Date.now()))),
+    events: sessionEventsOf(player),
+    survival: d.overall,
+    shelterText: d.shelterText,
+    keptWork: (work && work.carried) || [],
+    droppedWork: (work && work.dropped) || [],
+    policy: hostingPolicyFor(player)
+  });
+}
+
+/**
+ * 主动下线（叙事名「托付族里」）。
+ * 顺序要紧：**先算活计归属 → 再离场 → 最后把交代刻在角色身上**。
+ *   · 活计归属必须在 `leaveWorld` 之前（`suspendUnpermitted` 会清掉中止的那几样）；
+ *   · `leaveWorld` 之后再拼卡片，卡片里才会是"离场后"的真实光景（托管已起、活计已定格）。
+ * @returns {{ok:boolean, error?:string, action?:string, card?:object}}
+ */
+function stewardLeave(playerId) {
+  const player = state.players.get(playerId);
+  if (!player) return { ok: false, error: 'not_in_world' };
+  if (!player.online) return { ok: false, error: '他已经歇下了——要接着走，敲「回到荒原」。' };
+  const startedAt = player.onlineSince || player.lastSeen || Date.now();
+  const work = describeRunningWork(player);
+  const left = leaveWorld(playerId);
+  if (!left) return { ok: false, error: 'not_in_world' };
+  const card = buildSessionReport(left, startedAt, work);
+  left.lastSessionReport = { at: card.at, title: card.title, lines: card.lines };
+  savePlayer(left);
+  return { ok: true, action: 'left_world', card };
+}
+
+/** 「报告」：把上一次的交代翻出来（没有则给一句说明，**不是**错误） */
+function sessionReportFor(playerId) {
+  const player = state.players.get(playerId);
+  if (!player) return { ok: false, error: 'not_in_world' };
+  const r = sessionReport.review(player.lastSessionReport);
+  if (!r.ok) return { ok: true, action: 'session_report', note: r.error };
+  return { ok: true, action: 'session_report', at: r.at, title: r.title, lines: r.lines };
 }
 
 // 食物生命周期（1:1 真实时间；可用 WORLD_TIME_SCALE 加速用于测试）
@@ -792,6 +913,11 @@ function savePlayer(player) {
     // 割肉时刻（v0.5.1）：分割按真实时间限速，故须跨重启保留
     carveAt: player.carveAt || 0,
     tutorial: player.tutorial || null,
+    // 【这一趟 · 交代】上一次主动歇下时留下的那张卡片（「报告」靠它回看）。
+    //   它是**角色**的记录（来源就是本文件的日志），不是玩家层的薄子——别混。
+    //   ⚠️ 这里连"玩家层那个模块"的名字都不要写出来：有一条防线断言本文件**一个字都不提它**
+    //      （层间不渗透）。写注释也不行——那条断言扫的是整份源码，它不认识注释。
+    lastSessionReport: player.lastSessionReport || null,
     online: !!player.online,
     offlineSince: player.offlineSince || null,
     offlineSnapshot: player.offlineSnapshot || null,
@@ -983,6 +1109,10 @@ function enterWorld(socket, { playerId, name, role, token } = {}) {
     exist.pendingConfirm = null;
     exist.online = true;
     exist.socket = socket;
+    // 【这一趟 · 交代】回归 = 新的一趟开始：会话起点与动静缓冲一起重开。
+    //   上一趟的交代已经刻在 `lastSessionReport` 里（由 stewardLeave 落定），不受影响。
+    exist.onlineSince = Date.now();
+    exist._sessionEvents = [];
     // 对比已记录食物资源的状态变化，生成变迁提醒；回写 foodState 防止重复提醒
     const notices = [];
     let foodStateChanged = false;
@@ -1001,6 +1131,9 @@ function enterWorld(socket, { playerId, name, role, token } = {}) {
     const briefing = life.generateBriefing(exist.life, {
       offlineMs, name: exist.name, before: exist.offlineSnapshot || null, advanced: meatStocked
     });
+    // 【这一趟 · 交代】回归简报上捎半句提示：走之前交代过的事，敲「报告」能翻回来。
+    //    （与玩家层那条 `Hint` 同一个位置、同一个用意：把入口教给玩家，不靠他自己发现。）
+    if (exist.lastSessionReport) briefing.reportHint = sessionReport.T.reviewHint;
     exist.offlineSince = null;
     exist.offlineSnapshot = null;
     if (foodStateChanged) savePlayer(exist);
@@ -1051,7 +1184,10 @@ function enterWorld(socket, { playerId, name, role, token } = {}) {
       caretaker: null,
       offlineSince: null,
       offlineSnapshot: null,
-      pendingNotices: []
+      pendingNotices: [],
+      // 【这一趟 · 交代】兜底回归同样是"新的一趟"（老存档没有这两个字段，缺省即可）
+      onlineSince: Date.now(),
+      _sessionEvents: []
     };
     state.players.set(player.id, player);
     // 【S4 §3.7 第 5 条】兜底回归：存档里带来的"未解锁活计"一律中止——与 leaveWorld 同一条口径。
@@ -1158,6 +1294,10 @@ function enterWorld(socket, { playerId, name, role, token } = {}) {
       offlineSnapshot: null,
       pendingNotices: [],
       online: true,
+      // 【这一趟 · 交代】会话起点 + 动静缓冲（不落盘；见 noteSessionEvent 注释）
+      onlineSince: Date.now(),
+      _sessionEvents: [],
+      lastSessionReport: null,
       createdAt: Date.now(),
       lastSeen: Date.now(),
       socket
@@ -1397,6 +1537,18 @@ function observe(playerId) {
   // 追加：岩洞壁画（纯视觉装饰，不承担知识同步）
   if (shelter) {
     report.tactical.push('洞壁上画着历代族人的记号——手掌、奔鹿、曲折的河流。');
+  }
+
+  // 追加：族中长者（v0.7.19 · 用户定案 b 案：**有位置、不可杀**）
+  //   ⚠️ 他是**布景**，不是角色 ⇒ 在这里"补一句"就够了，⛔ 别把他塞进 state.players。
+  //      塞进去会同时引发四件事、且一件都不报错：名册多一个人 / tickLife 把他饿死并走 finalizeDeath /
+  //      trapTrigger 与冲突指令把他当目标（"不可杀"当场作废）/ 给他写一份角色存档。
+  //      完整判据见 `server/elder.js` 头注释。
+  //   ⚠️ 传的是 `shelter`（"人在不在洞里"这个**布尔**，与上面壁画同源），**不是** `rangePx`：
+  //      拿荒原的可视距离去量洞内的火塘边，入夜就会把"同在一洞里的人"判成看不见。
+  {
+    const elderLine = elder.describeNear(player.x, player.y, state.shelter, shelter);
+    if (elderLine) report.tactical.push(elderLine);
   }
 
   // 濒死预兆：member 直白警告 / scout 原始伤口观测（不暴露数值）
@@ -1807,6 +1959,167 @@ function regrindEdgeCmd(playerId) {
 }
 
 // ============ 文字指令 ============
+// ============ 族中长者 · 教学入口（v0.7.19）============
+// 用户定案：**b 案**（有位置、不可杀）＋ **永久可以学新手引导任务** ＋ **NPC 不代工**。
+// 实体与位置在 `elder.js`（纯函数，不 require 本文件）；这里只做"给知识"这件事。
+//
+// 教什么？**数据源只有一处**：引导声明的授予（`TUTORIAL_STEPS[].grants`），
+//   外加"挂了 `eraGate` 且这个年月已解锁"的工序。
+//   后一条就是"**未来时代解锁也走同一入口**"的落点：将来新东西只要在 `CRAFTS` 里挂上 eraGate，
+//   时代一到，玩家照旧敲「请教 <名目>」即可 —— 不必新挖一条入口，也不必再写一份清单。
+//   ⛔ **别在这里另写一份"可教清单"**：两处清单迟早漂开（"菜单写了、代码没接"的同一个病）。
+//
+// ⛔ 本函数**不产物、不推进任何工序、不动背包与材料** —— 他只给"被教过"这份知识，
+//    做不做得出、做成什么样，是玩家自己动手的事（`learn.js` 的 madeCount 红线：唯一写入点
+//    是 `markMade`，且只由 CRAFTS 完工调用）。`_verify_elder.js` 钉住了这两条。
+const ELDER_GUIDE = '引导';
+
+/** 长者教的名目表：`[{ type:'skill'|'craft', key, name }]`（**表驱动**，见上） */
+function elderTeachables() {
+  const out = [];
+  const seen = new Set();
+  const add = (type, key, name) => {
+    if (!key || !name) return;
+    const id = type + ':' + key;
+    if (seen.has(id)) return;
+    seen.add(id);
+    out.push({ type, key, name });
+  };
+  for (const s of tutorial.TUTORIAL_STEPS) {
+    const g = s.grants;
+    if (!g) continue;
+    if (g.type === 'skill' && skills.SKILLS[g.key]) add('skill', g.key, skills.SKILLS[g.key].label);
+    else if (g.type === 'craft' && CRAFTS[g.key]) add('craft', g.key, CRAFTS[g.key].label);
+  }
+  // 「未来时代解锁也走同一入口」：挂了 eraGate 的工序，年月一到自动进清单
+  for (const key of Object.keys(CRAFTS)) {
+    const c = CRAFTS[key];
+    if (!c || !c.eraGate) continue;   // ⚠️ CRAFTS 里有 nil 占位项（如 stone_whistle），必须挡住
+    if (!CONFIG.eraUnlocked(c.eraGate)) continue;
+    add('craft', key, c.label);
+  }
+  return out;
+}
+
+/** 这个人会了吗（技能看 skills；工艺看"被教过 / 亲手做成过"——skills.hasCraftKnowledge） */
+function elderKnows(player, t) {
+  return t.type === 'skill' ? skills.hasSkill(player, t.key) : skills.hasCraftKnowledge(player, t.key);
+}
+
+/** 名目去括号后缀：`皮囊（水袋）` → `皮囊` */
+function bareName(s) { return String(s == null ? '' : s).replace(/[（(][^）)]*[）)]/g, '').trim(); }
+
+/** 在世界工序表里按名字找一门手艺（放宽到"存在但不在长者手上"，好把拒绝的话说准） */
+function findCraftByName(ask) {
+  const a = bareName(ask);
+  for (const key of Object.keys(CRAFTS)) {
+    const c = CRAFTS[key];
+    if (!c) continue;   // nil 占位项（未开工的工序）跳过，别在 `.label` 上崩
+    if (key === ask || bareName(c.label) === a || c.label === ask) return { key, craft: c };
+  }
+  return null;
+}
+
+/**
+ * 「请教 <名目>」/「请教 引导」。
+ * @returns result（与其它指令同形状；受理时是 `action:'scout'`，进日志 ⇒ 也进"这一趟"的交代）
+ */
+function askElder(playerId, what) {
+  const player = state.players.get(playerId);
+  if (!player) return { ok: false, error: 'not_in_world' };
+  // 前置：人得在他跟前（他不是一块能随身带走的面板）
+  const gate = elder.askGate(player.x, player.y, state.shelter);
+  if (!gate.ok) return { ok: false, error: gate.error };
+
+  const ask = String(what == null ? '' : what).trim();
+
+  // —— 不带宾语：列出"他眼下还能教你什么" ——
+  if (!ask) {
+    const todo = elderTeachables().filter(t => !elderKnows(player, t));
+    const lines = [`${elder.NAME}抬眼看你，把手里的石片往膝上一搁。`];
+    if (todo.length) {
+      lines.push(`他眼下还能教你的：${todo.map(t => t.name).join('、')}。`);
+      lines.push('开口就是——敲「请教 <名目>」。学会一样，这儿就少一样。');
+    } else {
+      lines.push('他摇了摇头：该会的你都学去了。剩下的，荒原上摔打几回自然就懂。');
+    }
+    lines.push(`想从头再走一遍新手引导，就说「请教 ${ELDER_GUIDE}」——这一步什么时候都作数。`);
+    return { ok: true, action: 'scout', title: '【请教 · 他还能教你的】', lines, ...observe(playerId) };
+  }
+
+  // —— 「请教 引导」：新手引导**永久可重走**（用户定案：族长在，这一步一直作数）——
+  if (ask === ELDER_GUIDE) {
+    const t = player.tutorial;
+    if (!t || t.finished) {
+      // 已完成 / 老档无引导 ⇒ **整段重走**。已授予的技能不会被重复授予（grantSkill 幂等），
+      //   所以"重走"不会变成"重发一遍奖励"，也不会动 madeCount。
+      player.tutorial = tutorial.initTutorial();
+      savePlayer(player);
+      return {
+        ok: true, action: 'tutorial_restart', tutorial: player.tutorial,
+        message: `${elder.NAME}把手里的石片搁下，往火塘边挪了挪：也好，从头再走一遍——这回你听着。`
+      };
+    }
+    // 正在走 ⇒ **不重置**（进度不能丢），接着往下走就是
+    return {
+      ok: true, action: 'tutorial_restart', tutorial: t,
+      message: `${elder.NAME}说：接着往下走便是——你上回停在哪，我还记着。`
+    };
+  }
+
+  // —— 名目解析 ——
+  const hit = elderTeachables().find(t =>
+    t.key === ask || t.name === ask || bareName(t.name) === bareName(ask));
+  if (!hit) {
+    const c = findCraftByName(ask);
+    if (c) {
+      const era = elder.canTeach(CONFIG, c.craft);
+      if (!era.ok) return { ok: false, error: era.error };
+      return {
+        ok: false,
+        error: '这门手艺不在长者手上——他会看，不会教。得跟族里做得成的族人当面学：他做给你看（教），'
+          + '你看过门道（观摩），再自己动手做一遍（试做）。'
+      };
+    }
+    return { ok: false, error: '长者没听过这门手艺——你说的是什么？' };
+  }
+  if (elderKnows(player, hit)) {
+    return {
+      ok: true, action: 'scout', title: `【请教 · ${hit.name}】`,
+      lines: [`${elder.NAME}看了看你：这个你已经会了——去用它，别在这儿杵着。`],
+      ...observe(playerId)
+    };
+  }
+
+  if (hit.type === 'skill') {
+    skills.grantSkill(player, hit.key, elder.NAME);
+    savePlayer(player);
+    return {
+      ok: true, action: 'scout', title: `【请教 · ${hit.name}】`,
+      lines: [
+        `${elder.NAME}没多说什么，就着地上的浮土，一笔一笔给你比划了一遍。`,
+        `「${hit.name}」——看会了不算，得自己动几回手才算你的。去罢。`
+      ],
+      ...observe(playerId)
+    };
+  }
+
+  const era = elder.canTeach(CONFIG, CRAFTS[hit.key]);
+  if (!era.ok) return { ok: false, error: era.error };
+  // ⛔ 只给"被教过"这份知识（learnedCrafts），**不写 madeCount**：
+  //    做不做得成是玩家自己动手的事（learn.js 的唯一写入点红线）。`_verify_elder.js` 钉住这条。
+  skills.setCraftTaught(player, hit.key, elder.NAME);
+  savePlayer(player);
+  return {
+    ok: true, action: 'scout', title: `【请教 · ${hit.name}】`,
+    lines: [
+      `${elder.NAME}取过一张生皮摊在膝上，一边比划一边说：这么裁，这么缝，口子留活。`,
+      '记住了？记在脑子里不算数——等你得了生皮，自己动手做一只出来。做成了才算你会。'
+    ],
+    ...observe(playerId)
+  };
+}
+
 /**
  * 处理文字指令
  * 观察 / 向东走1小时 托管 目的找水 / 采集 / 饮水 / 记录 / 帮助
@@ -1815,6 +2128,20 @@ function command(playerId, text) {
   const player = state.players.get(playerId);
   if (!player) return { ok: false, error: 'not_in_world' };
   const raw = text.trim();
+
+  // ===== 【这一趟 · 交代】「报告」必须**早于**下面的在线门禁 =====
+  // 为什么：这张卡片就是"歇下之后"才要看的东西 —— 挡在门禁后面等于永远看不到。
+  //   它是**只读**的（翻自己上一趟的交代，不改任何世界状态），所以放在门禁前是安全的。
+  if (sessionReport.isReportCmd(raw)) return sessionReportFor(playerId);
+
+  // ===== 在线门禁（v0.7.19）=====
+  // 主动歇下（「托付族里」）之后，这个角色的这条连接**还在**（socket.data.playerId 没清），
+  //   于是不加这道门，玩家敲什么都会被照常执行 —— 等于"歇下"根本没生效。
+  //   （在此之前 `command()` 从没查过 `player.online`：因为离场只发生在断线时，
+  //     断线了自然没人再发指令，这个洞就一直是隐形的。）
+  if (!player.online) {
+    return { ok: false, error: '他已经歇下了，把这一摊托给了族里——要接着走，敲「回到荒原」。（想看这一趟的交代，敲「报告」）' };
+  }
 
   // 技能门禁（v0.7.17）：观察类技能须先被教（引导授予）；教程进行中 / 无教程态 / 老档一律放行
   const skillGate = skills.requireSkill(player, raw);
@@ -2078,7 +2405,15 @@ const HELP_TEXT = [
   '试做 <工序> —— 学习者自己动手做一遍；做成了才算真会（托管跑成的也算）',
   '练 <工序> —— 自己一个人练手（得先前做过一次；没人纠错，手底下更容易走样）',
   '停止教学 —— 收手；学习者敲则退出这一场',
-  '提示：手艺只能当面学——隔着荒原，本事传不过去。',
+  '【请教 · 族中长者（就在岩洞火塘边，得走到跟前）】',
+  '请教 —— 开口问长者；他会把你还没学会的入门技能与手艺数给你听（也会告诉你哪样已学会）',
+  '请教 <名目> —— 跟他学一样入门技能或手艺：他把门道演示一遍，动手做仍是你自己的事',
+  '请教 引导 —— 新手引导从头再走一遍（族中长者一直在，这一步什么时候都作数）',
+  '提示：长者只教，不代工——他从不替你做哪怕一锤子；手艺只能当面学，隔着荒原本事传不过去。',
+  '【歇下 · 交代】',
+  '托付族里 —— 主动歇下：把这一摊（活计 / 火 / 仓里的粮）交代给族里，随后离线由族人照看；想回荒原随时回来',
+  '报告 —— 翻看上一次歇下时留下的交代：这一趟做了什么、留了哪些活计、往后谁替你张罗',
+  '当日日志 / 查看日志 —— 把今天的亲手记录与托管记录并成一份，按时辰排好',
   '帮助 —— 显示本指南',
   '提示：食物有荣枯周期，兽群会迁徙，入夜后有洞狼；你不记录，世界不会替你记住。'
 ].join('\n');
@@ -2207,6 +2542,24 @@ const HELP_MENU = [
       { keys: ['试做 石斧'], desc: '学习者自己动手做一遍，做成了才算真会（托管跑成的也算）' },
       { keys: ['练 石斧'], desc: '自己一个人练手（得先前做过一次；没人纠错，手底下更容易走样）' },
       { keys: ['停止教学'], desc: '收手；学习者敲则退出这一场' }
+    ]
+  },
+  {
+    // 族中长者（v0.7.19）：**布景**，不是角色（见 elder.js 头注）；他**只教不代工**。
+    // 单列一组而不是并进上面那组：上面是"族人之间面对面学"，这里是"向长者学"——
+    //   对象不同（长者不可杀、不落盘），失败的话也不一样（他会说"这门手艺不在我手上"）。
+    group: '🧑🏫 请教 · 族中长者',
+    commands: [
+      { keys: ['请教'], desc: '走到族中长者跟前开口——他会把你还没学会的入门技能与手艺，一样一样数给你听' },
+      { keys: ['请教 皮囊'], desc: '跟他学一样手艺（他把门道演示一遍，做还得你自己动手；他从不代做）' },
+      { keys: ['请教 引导'], desc: '新手引导从头再走一遍——长者一直在洞里，这一步什么时候都作数' }
+    ]
+  },
+  {
+    group: '🌙 歇下 · 交代',
+    commands: [
+      { keys: ['托付族里'], desc: '把这一摊交代给族里，主动歇下——角色留在世上由族人照看；想回来随时「回到荒原」' },
+      { keys: ['报告', '查看报告'], desc: '翻看上一次歇下时留下的那份交代（这一趟做了什么、留了哪些活计、往后谁替你张罗）' }
     ]
   },
   {
@@ -2895,16 +3248,33 @@ function listHostingTasks(playerId) {
   return { ok: true, action: 'scout', title: '【托管任务列表】', lines, ...observe(playerId) };
 }
 
-/** 当日劳作日志：查 chronicle 里最近 N 条 */
+/**
+ * 当日劳作日志：把当天的两份日志（亲手记录 / 托管记录）按时间并成一份。
+ *
+ * ⚠️ 这里**曾经**写的是 `chronicle.recent(player.id, { limit: 12 })` —— 可 world.js 既没 require
+ *    chronicle，chronicle 模块也**根本没有 `recent()`**。也就是说「当日日志」「查看日志」
+ *    这两条从接线那天起一敲就抛 ReferenceError（托盘在 `commands/hosting.js` 里挂了好几个版本，
+ *    没有验证器驱动过它，因此一直没人发现）。
+ *    日志**本来就在**（`appendLog` 落的那两份 txt，格式就是 `[HH:MM:SS] 文本`），只是没人去读。
+ *    ⇒ 直接按时间合并两份文件即可，不必再引一个不存在的接口。
+ */
 function todayLog(playerId) {
   const player = state.players.get(playerId);
-  const events = chronicle.recent(player.id, { limit: 12 });
-  if (!events || !events.length) {
+  if (!player) return { ok: false, error: 'not_in_world' };
+  const rows = [];
+  for (const channel of ['online', 'offline']) {
+    for (const line of readLogBody(playerId, channel).split('\n')) {
+      const m = /^\[(\d{2}:\d{2}:\d{2})\]\s*(.*)$/.exec(line.trim());
+      if (m) rows.push({ t: m[1], text: m[2] });
+    }
+  }
+  if (!rows.length) {
     return { ok: true, action: 'scout', title: '【当日日志】',
       lines: [ '今天没记下什么，可能是太闲，也可能是还没怎么动。' ], ...observe(playerId) };
   }
-  const lines = events.map(ev => `· ${new Date(ev.at).toLocaleTimeString()}  ${ev.text || ev.event}`);
-  return { ok: true, action: 'scout', title: '【当日劳作日志】', lines, ...observe(playerId) };
+  rows.sort((a, b) => (a.t < b.t ? -1 : a.t > b.t ? 1 : 0));
+  const shown = rows.slice(-40).map(r => `· ${r.t}  ${r.text}`);
+  return { ok: true, action: 'scout', title: '【当日劳作日志】', lines: shown, ...observe(playerId) };
 }
 
 /** 停止当前劳作：清 craft / manualCraft / moving task / 狩猎侧离合托管 */
@@ -3415,6 +3785,12 @@ function chat(playerId, text) {
 
 function cancelTask(playerId) {
   const player = state.players.get(playerId);
+  // 【主动歇下】离线（托付族里）后不再受理"停下脚步"：活计已按离线许可定格
+  //   （未许可的当场中止、许可的留给 caretaker 接着推）。
+  //   ⚠️ 这里不是重复门禁：`player:confirm` 那条**天然安全**（`leaveWorld` 把
+  //   `pendingConfirm` 清了 ⇒ 走到 "没有待决断的发现"），而这一条不然 —— 许可内
+  //   的赶路是**活着的**，不管的话离线也能被一条 `player:cancel` 叫停。
+  if (player && !player.online) return { ok: false, error: '他已经歇下了——族里正替他推着这一摊。' };
   if (player.task || player.fireTask) {
     player.task = null;
     player.pendingConfirm = null;
@@ -6887,6 +7263,13 @@ module.exports = {
   storeToLarderCmd, takeFromLarderCmd, inspectLarderCmd,
   // hosting group handlers（供 commands/hosting.js lazy require 委托）
   listHostingTasks, todayLog, stopCurrentWork,
+  // 【这一趟 · 交代】主动歇下 + 「报告」回看（v0.7.19）。
+  //   导出是为了 `_verify_report.js` 能直接穷举"歇下 → 交代 → 回看 → 离线门禁"这条链，
+  //   而不是去绕 socket 层。`describeRunningWork` 一并导出，好逐档验"留下/撂下"的分档。
+  stewardLeave, sessionReportFor, describeRunningWork,
+  // 族中长者（v0.7.19）：教学入口 + 名目表 + 实体（`elder` 一并导出，好让验证器直接断言
+  //   "他不在 state.players 里""位置随主洞现算"这类布景性质）
+  askElder, elderTeachables, elder,
   // state/inventory group handlers（供 commands/state.js lazy require 委托）
   viewLifeStatus, markResource, queryCraftProgress, querySceneEnv, queryHideStatus, listCraftCommands,
   viewInventory, listDeceasedCmd, conflictCmd,

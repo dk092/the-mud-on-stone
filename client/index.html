@@ -124,6 +124,23 @@
     </div>
   </div>
 
+  <!--
+    【这一趟 · 交代】主动歇下（「托付族里」）之后盖住屏幕的那张卡片。
+    ⚠️ 这里**只负责画**服务端算好的 lines —— 交代属于哪一层（角色层，不是玩家层记事簿）、
+       什么时候能看，判据**全在服务端**（world.stewardLeave / world.sessionReportFor）。
+       前端不另写一份可见性判断（同记事簿那条纪律：两处判据迟早漂开）。
+  -->
+  <div class="login-overlay hidden" id="rest-overlay">
+    <div class="login-card rest-card">
+      <h2 id="rest-title">托付族里 · 这一趟</h2>
+      <p class="muted">这一摊已经交代给族里了。他人还在荒原上，只是眼下没人替他拿主意。</p>
+      <div class="rest-lines" id="rest-lines"></div>
+      <button id="rest-resume" type="button">回到荒原</button>
+      <button id="rest-notebook" class="ghost-btn" type="button">你的薄子</button>
+      <button id="rest-stay" class="ghost-btn" type="button">就这样歇着</button>
+    </div>
+  </div>
+
   <!-- 主区：文字终端为主界面 -->
   <main class="main-grid">
     <section class="panel terminal-panel main-terminal">

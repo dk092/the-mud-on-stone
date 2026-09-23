@@ -3,6 +3,11 @@
 'use strict';
 
 const HANDLERS = [
+  // 【这一趟 · 交代】主动歇下（叙事名「托付族里」）。
+  //   ⚠️ 排在最前：它返回的是 `action:'left_world'`，index.js 靠这个值弹「歇下」卡片并广播名册。
+  //      与下面 `raw.startsWith('托管 ')` 不共享前缀（托付 ≠ 托管），不会互相吞掉。
+  { test: (raw) => raw === '托付族里',
+    run: (w, pid) => w.stewardLeave(pid) },
   { test: (raw) => raw === '查看托管任务列表' || raw === '托管任务' || raw === '当前托管',
     run: (w, pid) => w.listHostingTasks(pid) },
   { test: (raw) => raw === '查询当日劳作日志' || raw === '当日日志' || raw === '查看日志',

@@ -1658,3 +1658,39 @@ select {
   color: var(--color-text-dim);
   font-size: 12px;
 }
+
+/* ============ 这一趟 · 交代（主动下线「托付族里」+「报告」回看）============ */
+/* 同样复用 login-overlay / login-card 的遮罩骨架，只补内部样式。
+   颜色一律走 :root 变量——本项目有过"变量漏定义 ⇒ 整条声明被浏览器静默丢弃"的前科，
+   所以这里**不引入任何新变量**（`--color-ok` / `--color-border` 的教训，见 :root 注释）。 */
+.rest-card { width: 460px; max-width: 92vw; }
+
+.rest-lines {
+  max-height: 46dvh;
+  overflow-y: auto;
+  margin: 10px 0 4px;
+  padding: 8px 10px;
+  border-left: 2px solid var(--color-border);
+  background: rgba(0, 0, 0, 0.18);
+}
+.rest-line {
+  font-size: 13px;
+  line-height: 1.9;
+  color: var(--color-text);
+  word-break: break-word;
+}
+
+/* 「报告」回看：落在文字终端里的一栏（不盖屏，与歇下卡片共用同一份 lines） */
+.report-card {
+  margin: 8px 0;
+  padding: 8px 10px;
+  border-left: 2px solid var(--color-accent);
+  background: rgba(0, 0, 0, 0.18);
+}
+.report-title { color: var(--color-accent); font-size: 13px; margin-bottom: 6px; }
+.report-line { font-size: 13px; line-height: 1.9; color: var(--color-text); word-break: break-word; }
+.report-note { font-size: 13px; line-height: 1.9; color: var(--color-text-dim); }
+
+@media (max-width: 640px) {
+  .rest-lines { max-height: 38dvh; }
+}
