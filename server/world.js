@@ -918,7 +918,7 @@ function savePlayer(player) {
   const data = {
     id: player.id, name: player.name, role: player.role,
     x: player.x, y: player.y,
-    life: player.life, marks: player.marks, materials: player.materials || { pebble: 0, flint: 0, wood: 0, rope: 0 },
+    life: player.life, marks: player.marks, materials: player.materials || { pebble: 0, flint: 0, wood: 0, rope: 0, shell: 0, lime: 0, fiber: 0, clay: 0, mortar: 0 },
     inventory: player.inventory || [],
     task: player.task || null,
     building: player.building || null,
@@ -1818,7 +1818,9 @@ function command(playerId, text) {
     smoke, life, explore, transport, carcass, larder,
     traps, trapTrigger, construction, tracking, fauna, ecology,
     CONFIG, quant, FOOD_LABEL,
-    startFire: startFireCmd, igniteFireCmd: startFireCmd
+    startFire: startFireCmd, igniteFireCmd: startFireCmd,
+    // —— F6 增强材料（docs/08）：拾贝/割草/取土/磨粉/和泥 ——
+    pickShell, cutFiber, pickClay, grindLime, mixMortar,
   };
 
   // commands/ 目录下的 dispatch 模块（先尝试，不匹配返回 null 则继续硬编码分支）
@@ -3692,7 +3694,7 @@ function loadAllPlayers() {
       saved.building = saved.building || null;
       saved.craft = saved.craft || null;
       saved.inventory = saved.inventory || [];   // 老存档无背包字段，缺省空
-      saved.materials = saved.materials || { pebble: 0, flint: 0, wood: 0, rope: 0 };
+      saved.materials = saved.materials || { pebble: 0, flint: 0, wood: 0, rope: 0, shell: 0, lime: 0, fiber: 0, clay: 0, mortar: 0 };
       saved.materials.wood = saved.materials.wood || 0;
       saved.materials.rope = saved.materials.rope || 0;
       // 【S4 §3.7 第 5 条】重启后仍是离线的角色：未解锁的玩家指派活计一律中止。
@@ -3719,7 +3721,7 @@ function twistRope(playerId) {
   if (!meatItem) return { ok: false, error: '腰间没有肉。得先猎一份小兽，取它的皮筋，才搓得出皮绳。' };
   meatItem.portions -= 1;
   if (meatItem.portions <= 0) player.inventory.splice(player.inventory.indexOf(meatItem), 1);
-  player.materials = player.materials || { pebble: 0, flint: 0, wood: 0, rope: 0 };
+  player.materials = player.materials || { pebble: 0, flint: 0, wood: 0, rope: 0, shell: 0, lime: 0, fiber: 0, clay: 0, mortar: 0 };
   player.materials.rope = (player.materials.rope || 0) + 1;
   life.addFatigue(player.life, 3);
   savePlayer(player);
@@ -3749,7 +3751,7 @@ function gatherMaterial(playerId, kind) {
   const res = near.r;
   const d = near.d * explore.PX_PER_METER;
   if (d > 30) return { ok: false, error: `离「${res.name}」还有约 ${Math.round(d)}m，走过去再采。` };
-  player.materials = player.materials || { pebble: 0, flint: 0, wood: 0, rope: 0, bark: 0 };
+  player.materials = player.materials || { pebble: 0, flint: 0, wood: 0, rope: 0, bark: 0, shell: 0, lime: 0, fiber: 0, clay: 0, mortar: 0 };
   if (kind === 'flint' && res.stock <= 0) {
     return { ok: false, error: '这处燧石已被敲得七零八落，露在外面的差不多了，过些日子风化出新的再来。' };
   }
@@ -3777,9 +3779,143 @@ function gatherMaterial(playerId, kind) {
   return { ok: true, action: 'scout', title, lines: [text], ...observe(playerId) };
 }
 
+// ============ F6 增强材料（docs/08：拾贝/割草/取土/磨粉/和泥）============
+// 现代知识增强子技能：只增强、不出现代物、不弹数字（docs/08 README 立场）。
+// 采集判定走世界坐标资源点（fish/spring/pebble 近水、bush 草甸、clay_slope 缓坡黏地）；
+// 这些子技能不在新手引导内，属玩家自己琢磨；产物档位：土泥 < 草筋泥 < 钙粉泥(原始混凝土)。
+function _nearestBySubtype(playerId, subtypes) {
+  const player = state.players.get(playerId);
+  if (!player) return null;
+  const center = r => ({ x: (r.x || 0) + ((r.width || 16) / 2), y: (r.y || 0) + ((r.height || 16) / 2) });
+  const near = state.resources
+    .filter(r => subtypes.includes(r.subtype))
+    .map(r => { const c = center(r); return { r, d: Math.hypot(player.x - c.x, player.y - c.y) }; })
+    .sort((a, b) => a.d - b.d)[0];
+  return near || null;
+}
+
+function pickShell(playerId) {
+  const player = state.players.get(playerId);
+  if (!player) return { ok: false, error: '没有这个角色。' };
+  if (player.life.fatigue > 85) return { ok: false, error: '你累得腰都直不起来，摸不动河底的贝了。' };
+  if (fauna.seasonOf(Date.now()) === 'winter') {
+    return { ok: false, error: '水面冻得硬邦邦，河床上的贝摸不到——开春化冻再来。' };
+  }
+  const near = _nearestBySubtype(playerId, ['fish', 'spring', 'pebble']);
+  if (!near) return { ok: false, error: '这里没有河滩，贝类栖在近水的河床卵石间。' };
+  const d = near.d * explore.PX_PER_METER;
+  if (d > 30) return { ok: false, error: `离水边还有约 ${Math.round(d)}m，走近些再摸。` };
+  player.materials = player.materials || {};
+  player.materials.shell = (player.materials.shell || 0) + 2;
+  life.addFatigue(player.life, 3);
+  const title = '【摸贝】';
+  const lines = [
+    '你挽起裤腿踩进浅水，在卵石缝里摸出两只河蚌，壳厚肉实。',
+    '（身上有 ' + player.materials.shell + ' 只贝）'
+  ];
+  return { ok: true, action: 'scout', title, lines, ...observe(playerId) };
+}
+
+function cutFiber(playerId) {
+  const player = state.players.get(playerId);
+  if (!player) return { ok: false, error: '没有这个角色。' };
+  if (player.life.fatigue > 85) return { ok: false, error: '你累得抬不起胳膊，割不动草秆了。' };
+  if (fauna.seasonOf(Date.now()) === 'winter') {
+    return { ok: false, error: '雪把草甸盖死了，连秆子都拔不出来——等雪化了再说。' };
+  }
+  const near = _nearestBySubtype(playerId, ['bush']);
+  if (!near) return { ok: false, error: '这里没有草甸，禾秆生在近水的湿土上。' };
+  const d = near.d * explore.PX_PER_METER;
+  if (d > 30) return { ok: false, error: `离那片草甸还有约 ${Math.round(d)}m，走近些再割。` };
+  player.materials = player.materials || {};
+  player.materials.fiber = (player.materials.fiber || 0) + 2;
+  life.addFatigue(player.life, 3);
+  const title = '【割草筋】';
+  const lines = [
+    '你蹲下身，用石刃贴着地皮割下一把禾秆，又软又韧，能拧能编。',
+    '（身上有 ' + player.materials.fiber + ' 捆草筋）'
+  ];
+  return { ok: true, action: 'scout', title, lines, ...observe(playerId) };
+}
+
+function pickClay(playerId) {
+  const player = state.players.get(playerId);
+  if (!player) return { ok: false, error: '没有这个角色。' };
+  if (player.life.fatigue > 85) return { ok: false, error: '你累得蹲都蹲不住，刨不动胶泥了。' };
+  const near = _nearestBySubtype(playerId, ['clay_slope']);
+  if (!near) return { ok: false, error: '这里的地太干太硬，挖不出能和的黏土。' };
+  const d = near.d * explore.PX_PER_METER;
+  if (d > 30) return { ok: false, error: `那片软乎乎的胶泥地离你还有约 ${Math.round(d)}m，走过去再刨。` };
+  player.materials = player.materials || {};
+  player.materials.clay = (player.materials.clay || 0) + 2;
+  life.addFatigue(player.life, 3);
+  const title = '【取黏土】';
+  const lines = [
+    '河边一片踩上去软乎乎的胶泥地——你扒开表层，挖出两大团黏土，能捏能塑。',
+    '（身上有 ' + player.materials.clay + ' 团黏土）'
+  ];
+  return { ok: true, action: 'scout', title, lines, ...observe(playerId) };
+}
+
+function grindLime(playerId) {
+  const player = state.players.get(playerId);
+  if (!player) return { ok: false, error: '没有这个角色。' };
+  player.materials = player.materials || {};
+  if ((player.materials.shell || 0) < 2) {
+    return { ok: false, error: '你手边没有贝壳——先去河滩摸几只贝来。' };
+  }
+  if (player.life.fatigue > 75) {
+    // 粗磨判废（docs/08 §三 失败分支：磨太粗不凝结→废料）：磨废一只贝，不产出
+    player.materials.shell -= 1;
+    life.addFatigue(player.life, 3);
+    return { ok: false, error: '你手抖得厉害，磨出的粉又粗又碎——这种粉掺进泥里不凝结，白糟蹋了一只贝。' };
+  }
+  player.materials.shell -= 2;
+  player.materials.lime = (player.materials.lime || 0) + 1;
+  life.addFatigue(player.life, 4);
+  const title = '【磨钙粉】';
+  const lines = [
+    '你把贝砸碎，就着凹石一圈圈研磨，筛出细粉——白里泛灰，掺进泥里能凝得硬邦邦。',
+    '（身上有 ' + player.materials.lime + ' 捧钙粉）'
+  ];
+  return { ok: true, action: 'scout', title, lines, ...observe(playerId) };
+}
+
+function mixMortar(playerId, grade) {
+  const player = state.players.get(playerId);
+  if (!player) return { ok: false, error: '没有这个角色。' };
+  player.materials = player.materials || {};
+  if (player.life.fatigue > 85) return { ok: false, error: '你累得和不动泥了，先歇口气。' };
+  if ((player.materials.clay || 0) < 1) return { ok: false, error: '没有黏土——去河边软胶泥地刨两团来。' };
+  if (grade === 'straw' && (player.materials.fiber || 0) < 1) {
+    return { ok: false, error: '没有草筋——掺不进秆子，和不出草筋泥。' };
+  }
+  if (grade === 'lime' && (player.materials.lime || 0) < 1) {
+    return { ok: false, error: '没有钙粉——拌不进贝粉，和不出钙粉泥。' };
+  }
+  const near = _nearestBySubtype(playerId, ['spring', 'fish', 'clay_slope']);
+  if (!near) return { ok: false, error: '和泥要水——离泉河太远，土干得捏不成团。' };
+  const d = near.d * explore.PX_PER_METER;
+  if (d > 30) return { ok: false, error: `离水还有约 ${Math.round(d)}m，就近取水再和。` };
+  player.materials.clay -= 1;
+  if (grade === 'straw') player.materials.fiber -= 1;
+  if (grade === 'lime') player.materials.lime -= 1;
+  player.materials.mortar = (player.materials.mortar || 0) + 1;
+  const GRADE_NAME = { mud: '土泥', straw: '草筋泥', lime: '钙粉泥' };
+  player.materials.mortarGrade = GRADE_NAME[grade];
+  life.addFatigue(player.life, 2);
+  const title = grade === 'lime' ? '【和钙粉泥】' : grade === 'straw' ? '【和草筋泥】' : '【和泥】';
+  const lines = grade === 'lime'
+    ? ['黏土兑水拌开，掺进磨细的贝粉——泥浆发灰，干透了会凝得像石头一样硬，还防水。', '（这团是钙粉泥·原始混凝土）']
+    : grade === 'straw'
+      ? ['黏土兑水拌开，把草筋一把把揉进泥里——秆子拉结着，干后不容易裂。', '（这团是草筋泥）']
+      : ['黏土兑水拌开，揉成一团湿泥，能糊能抹。', '（这团是土泥）'];
+  return { ok: true, action: 'scout', title, lines, ...observe(playerId) };
+}
+
 // 物料 → 量词短语（**唯一出处**）：原先 `startCraft` 与 `dispatchManualCraft` 各写了一份，
 //   "登记一处 ≠ 改一处"——文案整治时就漏掉了一份。现统一到这里。
-const MATERIAL_LABEL = { pebble: '块卵石', flint: '块燧石', wood: '根直木柄', rope: '条皮绳', bark: '块树皮纤维', fat: '份兽脂', sinew: '条兽筋' };
+const MATERIAL_LABEL = { pebble: '块卵石', flint: '块燧石', wood: '根直木柄', rope: '条皮绳', bark: '块树皮纤维', fat: '份兽脂', sinew: '条兽筋', shell: '只贝', lime: '捧钙粉', fiber: '捆草筋', clay: '团黏土', mortar: '团砂浆' };
 
 // ============ 打制石器（托管等待，1:1 真实工时）============
 // 统一入口：开工扣料扣体力，工序节点按概率崩裂废品，崩了真实再耗料；
@@ -3969,7 +4105,7 @@ function advanceCraft(player, now, events) {
     const st = cfg.stages[c.stage];
     if (Math.random() < cfg.failChance * failMul) {
       c.failures += 1;
-      player.materials = player.materials || { pebble: 0, flint: 0, wood: 0, rope: 0 };
+      player.materials = player.materials || { pebble: 0, flint: 0, wood: 0, rope: 0, shell: 0, lime: 0, fiber: 0, clay: 0, mortar: 0 };
       // 该工序返工用料：默认卵石+燧石（石斧旧行为），石矛按 st.redo 声明
       const redo = st.redo || { pebble: 1, flint: 1 };
       const redoOk = Object.entries(redo).every(([k, v]) => (player.materials[k] || 0) >= v);
@@ -5279,7 +5415,7 @@ function startFireCmd(playerId, opts = {}) {
   if (player.fireTask) {
     return { ok: false, error: '你已经拢好柴在生火了，别急——火得慢慢引。' };
   }
-  player.materials = player.materials || { pebble: 0, flint: 0, wood: 0, rope: 0 };
+  player.materials = player.materials || { pebble: 0, flint: 0, wood: 0, rope: 0, shell: 0, lime: 0, fiber: 0, clay: 0, mortar: 0 };
   const near = smoke.nearby(player.x, player.y, 12, ['fire']);
   if (near && smoke.isLit(near)) {
     return { ok: false, error: '脚边这堆火还烧着——要它更久，就「添柴」。' };
@@ -5425,6 +5561,7 @@ module.exports = {
   CRAFTS,   // 工序表（学习系统 learn.js 用来解析工序名 / 查"现场备料"）
   dispatchManualCraft, eatFromBag, startCraftFromHosting,
   gatherMaterial, filterWater,
+  pickShell, cutFiber, pickClay, grindLime, mixMortar,
   // scout group handlers（供 commands/scout.js lazy require 委托）
   scoutSurvey, scoutTrack, scoutTrail, scoutWind, scoutStealth, scoutLook, scoutWater, scoutEcology,
   recordNearby, drink, drinkWater,

@@ -17,7 +17,7 @@
 | F3 | 无归属可见化 | docs/07 §六P1 | `world.js` surveyTrapLines **补 boulder 分支**（world.js:2669/2682）；`trap_repair.js` 去 owner（trap_repair.js:114） | P1 | 大型工事全服可见、无归属；滚石不再被误读成小型落石 |
 | F4 | 滚石一拉即放+三级警告 | docs/07 决策 | `construction.js` releaseBoulder（construction.js:1307）：**去 owner 锁**；放行时三级警告（提醒在场"有人来了不知恶意"/警告接近者"勿站落石路径"/人数多于恶意者可武力威慑） | P1 | 无锁；一拉即放；三级警告文案就位 |
 | F5 | 编年史视频化+一键导出 | docs/07 §八P4 | 复用 `ai.js` 岩画提示词资产；前端"一键导出 10s 豆包视频" | P4 | 只记录可文生视频关键节点；导出可用 |
-| F6 | 增强材料/原始混凝土 | docs/08 | `config.js` carry + 新材料账本（`shell/lime/fiber/clay` 只加不改名）+ 采集/加工/应用/研究四类状态机 | P2 | 原始混凝土三档（土泥<草筋泥<钙粉泥）链路可跑；新指令需求 |
+| F6 | 增强材料/原始混凝土 | docs/08 | `config.js` carry + 新材料账本（`shell/lime/fiber/clay` 只加不改名）+ 采集/加工/应用/研究四类状态机 | P2 | **已完成（采集+加工+账本）**：world.js 新增 pickShell/cutFiber/pickClay/grindLime/mixMortar + 账本键 shell/lime/fiber/clay/mortar（只加不改名）；采集判定走世界坐标资源点（fish/spring/pebble 近水摸贝、bush 草甸割草筋、clay_slope 缓坡黏地取土）；冬季门（seasonOf=winter 冰面/雪覆禁采）；磨粉 2贝→1钙粉、疲劳>75 粗磨判废；和泥三档组分校验（土泥<草筋泥<钙粉泥·原始混凝土）；commands/enhance.js 注册（拾贝/割草/取土/磨粉/和泥/和草筋泥/和钙粉泥）；_verify_f6_materials 24 项。**plaster 应用与研究延后至 F7（私有技能）** |
 | F7 | 私有技能生成 | docs/07/08 | 自然语言→私有配方（试错门槛+超纲否决）+ 私有技能可传播教学 | P3 | 玩家可把自然语言研究成私有技能并教学 |
 | F8 | 地形/河道/栖息地 | docs/09 | `map.json` 地形属性（海拔带/河道/高程）+ 栖息地合规修正 | P2 | **已完成**：regions 层补数值海拔（四带 ASL）+ world 映射 elevMmin/elevMmax；披毛犀北移北境岩泉旁、南境改野牛；_verify_f8_terrain 17 项 |
 | F9 | 族群生成 + 80% | docs/10 | `fauna.js` 生成卡（boxes/roam/water/K 校验）+ 补 8 物种到 11 | P1 | **已完成**：GENERATION_CARDS+spawnHerd（时代/K/box/水源/洞穴/避重叠校验）；map.json 补 8 兽群到 11 种、资源节点 64→72；_verify_fauna_gen 20 项 |
@@ -30,7 +30,7 @@
 - **阶段 A（P0，先行）**：**F2 选址映射层**——最根基。真实地形高程替换 detRand，后续 F3/F4/F9 的地图/坐标/工事都依赖它。
 - **阶段 B（P1）**：**F3 无归属可见化 + F4 滚石三级警告**——工事可见性 + 去 owner + 触发规则。依赖 A 的真实地形定位。
 - **阶段 C（P1）**：**F9 族群生成 80%**——fauna 生成卡 + 新物种 + K 校验。数据源直取 `docs/10/02`。
-- **阶段 D（P2）**：**F1 前端详情卡 + F8 地形栖息地修正 + F6 增强材料**（⚡ F1/F8 可并行）。
+- **阶段 D（P2）**：**F1 前端详情卡 + F8 地形栖息地修正 + F6 增强材料**（⚡ F1/F8 可并行）。F8 ✅、F6 采集/加工/账本 ✅（应用部分随 F7）；剩 F1 未开。
 - **阶段 E（P3）**：**F7 私有技能生成**——依赖 F6 材料账本与状态机。
 - **阶段 F（P4，⚡ 独立可并行）**：**F5 编年史视频化 + 导出**。
 - **阶段 G（P2，可并 F5）**：**F10 地标坐标 + 标准地图落地**。
