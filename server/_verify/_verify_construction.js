@@ -92,5 +92,39 @@ assert(q.marks.confirmed.some(m => m.type === 'landmark' && m.name === '落石�
 assert(learn.madeCountOf(q, 'deadfall') >= 1,
   'deadfall 完工 → markMade 进 craftState（madeCount ≥ 1）');
 
+
+console.log('== 8. F2 选址映射：冻窖/熏沟/熏房 judge 直测 ==');
+{
+  const construction = require('../construction');
+  const T = construction.TYPES;
+  const cacheJ = T.cache_pit.survey.judge;
+  const trenchJ = T.smoke_trench.survey.judge;
+  const houseJ = T.smoke_house.survey.judge;
+  const noDigits = (obj) => !/[0-9]/.test(obj.member + obj.scout.join(''));
+
+  // 冻窖：陡坎急坡(1166,480 坡27°) → ok=false；北境缓坡(200,150 坡11°) → ok=true
+  p.x = 1166; p.y = 480;
+  const cBad = cacheJ(p, {});
+  assert(cBad.ok === false, '冻窖：陡坎急坡选址 ok=false（坡太急）');
+  assert(noDigits(cBad), '冻窖反例文案无裸阿拉伯数字 :: ' + cBad.scout.join('|'));
+  p.x = 200; p.y = 150;
+  const cGood = cacheJ(p, {});
+  assert(cGood.ok === true, '冻窖：北境缓坡选址 ok=true');
+  assert(noDigits(cGood), '冻窖正例文案无裸阿拉伯数字 :: ' + cGood.scout.join('|'));
+
+  // 熏沟：白骨河谷低地(1000,540 低洼=1) → ok=true
+  p.x = 1000; p.y = 540;
+  const tOk = trenchJ(p, {});
+  assert(tOk.ok === true, '熏沟：河谷低地选址 ok=true（低洼）');
+  assert(noDigits(tOk), '熏沟文案无裸阿拉伯数字 :: ' + tOk.scout.join('|'));
+
+  // 熏房：无洞遮蔽 → ok=false；洞近旁遮蔽 → ok=true
+  const hNo = houseJ(p, {});
+  assert(hNo.ok === false, '熏房：远离岩洞 ok=false');
+  const hOk = houseJ(p, { shelters: [{ x: p.x - 5, y: p.y - 5, width: 12, height: 12 }] });
+  assert(hOk.ok === true, '熏房：岩洞近旁背风处 ok=true');
+  assert(noDigits(hOk), '熏房正例文案无裸阿拉伯数字 :: ' + hOk.scout.join('|'));
+}
+
 console.log('\nRESULT: ' + (fail === 0 ? 'ALL OK ✅' : fail + ' FAILED'));
 process.exit(fail === 0 ? 0 : 1);
