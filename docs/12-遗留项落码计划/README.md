@@ -132,6 +132,6 @@
 
 | 功能 | 状态 |
 |---|---|
-| G1 plaster 应用 | ⏳ 未开始 |
+| G1 plaster 应用 | ✅ 已完成（world.js plasterCmd/tickPlaster + commands/plaster.js + detailCards plaster 卡；未持私有技能/无砂浆/工事不在旁→拒绝；养护雨雪冲刷失败可重抹；硬化后实体 enhanced 全服可见无归属） |
 | G2 兽群持久化 | ✅ 已完成：spawnPointValid 抽取 + restore 恢复 generated 群（K/坐标双校验），17 项验证 |
 | G3 AI 图修正 | ✅ 已完成（0d4f176）：文字清单+重画 4 张+本地落档+README 更新 |

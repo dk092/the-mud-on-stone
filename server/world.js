@@ -637,7 +637,7 @@ CRAFTS.stone_whistle = null; // 预留：骨哨/石哨（以后做声学信号�
 const RESOURCE_NAMES = {
   spring: '泉眼', berry: '浆果丛', flint: '燧石矿脉',
   wood: '枯木堆', bush: '灌木丛', rock: '岩石', pit: '凹地', cave: '岩洞', fish: '鱼汛',
-  pebble: '卵石滩', clay_slope: '缓坡黏土地'
+  pebble: '卵石滩', clay_slope: '缓坡黏土地', shell_bank: '河滩贝滩'
 };
 
 // ============ 世界状态 ============
@@ -874,8 +874,21 @@ function ensureEcology() {
   const woodAdd = [{ x: 500, y: 350 }, { x: 1600, y: 1000 }, { x: 2100, y: 650 }, { x: 300, y: 1100 }];
   woodAdd.forEach((b, i) => pushOnce({ id: `res_eco_wood_${i}`, mapId: `eco_wood_${i}`, subtype: 'wood',
     type: 'material', name: i === 1 ? '直木林' : '枯木丛', fragment: '坡上一片顺直的枯枝干', x: b.x, y: b.y, stock: 99999, maxStock: 99999, infinite: true }));
+  // (5) 河滩贝滩（F6 拾贝，docs/08 §一）：贝类栖于近水的河床卵石间，沿主河布置；取之不尽（冲积/再生长）。
+  //     坐标世界共享、无归属——谁都能来摸，地点全服可见（docs/07 方案 A）。
+  const shellXs = [280, 560, 880, 1160, 1460, 1740, 2020, 2280];
+  shellXs.forEach((x, i) => {
+    pushOnce({ id: `res_eco_shell_${i}`, mapId: `eco_shell_${i}`, subtype: 'shell_bank', type: 'material',
+      name: '河滩贝滩', fragment: '河水缓处的卵石滩，贝类栖在石缝里', x, y: Math.round(riverY(x)) + 8, stock: 99999, maxStock: 99999, infinite: true });
+  });
+  // (6) 河滩草甸（F6 割草筋，docs/08 §二）：禾秆类纤维生于近水湿土，沿河补草甸（bush 子类，草年年生）。
+  const meadowXs = [150, 420, 720, 1010, 1320, 1620, 1930, 2240];
+  meadowXs.forEach((x, i) => {
+    pushOnce({ id: `res_eco_meadow_${i}`, mapId: `eco_meadow_${i}`, subtype: 'bush', type: 'material',
+      name: '河滩草甸', fragment: '河边一片齐腰的禾秆草甸子', x, y: Math.round(riverY(x)) + 26, stock: 99999, maxStock: 99999, infinite: true });
+  });
 
-  console.log(`[world] 生态程序化补点：河 ${riverSegs} 段水面、卵石 ${pebbleXs.length}、鱼汛 ${fishXs.length}、缓坡黏地 ${clayXs.length}、象群水洼+草甸、散灌 ${bushAdd.length}、野果 ${berryAdd.length}、直木/枯木 ${woodAdd.length}`);
+  console.log(`[world] 生态程序化补点：河 ${riverSegs} 段水面、卵石 ${pebbleXs.length}、鱼汛 ${fishXs.length}、缓坡黏地 ${clayXs.length}、贝滩 ${shellXs.length}、河滩草甸 ${meadowXs.length}、象群水洼+草甸、散灌 ${bushAdd.length}、野果 ${berryAdd.length}、直木/枯木 ${woodAdd.length}`);
 }
 
 // ============ 持久化 ============
@@ -4163,8 +4176,8 @@ function twistRope(playerId) {
   savePlayer(player);
   const isScout = player.role === 'scout';
   const text = isScout
-    ? `【制绳观测】\n你撕下小兽皮筋，浸软后两股反向拧搓，越搓越紧成一条细皮绳。\n材质：兽皮筋，韧性够缠扎石片。\n（你带了 ${player.materials.rope} 条皮绳）`
-    : `你把猎获小兽的皮筋撕下来，浸软了两股反向拧，搓成一条细皮绳。（现在 ${player.materials.rope} 条）`;
+    ? `【制绳观测】\n你撕下小兽皮筋，浸软后两股反向拧搓，越搓越紧成一条细皮绳。\n材质：兽皮筋，韧性够缠扎石片。\n（你带了 ${quant.cnNum(player.materials.rope)} 条皮绳）`
+    : `你把猎获小兽的皮筋撕下来，浸软了两股反向拧，搓成一条细皮绳。（现在 ${quant.cnNum(player.materials.rope)} 条）`;
   return { ok: true, action: 'scout', title: '【搓皮绳】', lines: [text], ...observe(playerId) };
 }
 
@@ -4198,19 +4211,19 @@ function gatherMaterial(playerId, kind) {
   const text =
     kind === 'wood'
       ? (isScout
-        ? `【直木取材观测】\n你从枯木丛折下一根顺直的枝干，剥去侧枝毛刺。\n木理：直顺，年轮细密，可削成趁手的矛柄。\n（你带了 ${player.materials.wood} 根）`
-        : `你从枯木丛里折下一根顺直的枝干，剥掉侧枝——正好做根矛柄。（现在 ${player.materials.wood} 根）`)
+        ? `【直木取材观测】\n你从枯木丛折下一根顺直的枝干，剥去侧枝毛刺。\n木理：直顺，年轮细密，可削成趁手的矛柄。\n（你带了 ${quant.cnNum(player.materials.wood)} 根）`
+        : `你从枯木丛里折下一根顺直的枝干，剥掉侧枝——正好做根矛柄。（现在 ${quant.cnNum(player.materials.wood)} 根）`)
     : kind === 'pebble'
       ? (isScout
-        ? `【河滩采石观测】\n你从浅滩捞起一块磨圆的卵石。\n石质：致密，分量趁手，可作锤石/手斧坯。\n河床：卵石层层叠叠、冲积不断——整族上百人来取也够。\n（你带了 ${player.materials.pebble} 块）`
-        : `你在河边捡到一块趁手的圆卵石。河滩上这样的石头有的是，够全族打造工具。（现在 ${player.materials.pebble} 块）`)
+        ? `【河滩采石观测】\n你从浅滩捞起一块磨圆的卵石。\n石质：致密，分量趁手，可作锤石/手斧坯。\n河床：卵石层层叠叠、冲积不断——整族上百人来取也够。\n（你带了 ${quant.cnNum(player.materials.pebble)} 块）`
+        : `你在河边捡到一块趁手的圆卵石。河滩上这样的石头有的是，够全族打造工具。（现在 ${quant.cnNum(player.materials.pebble)} 块）`)
     : kind === 'bark'
       ? (isScout
-        ? `【树皮采集观测】\n你从灌木上剥下一片柔韧的树皮，手撕搓成纤维。\n纤维：长而密，可做捆绑材料。\n（你带了 ${player.materials.bark} 捆）`
-        : `你从灌木上剥下一片树皮，撕成纤维——捆得动东西。（现在 ${player.materials.bark} 捆）`)
+        ? `【树皮采集观测】\n你从灌木上剥下一片柔韧的树皮，手撕搓成纤维。\n纤维：长而密，可做捆绑材料。\n（你带了 ${quant.cnNum(player.materials.bark)} 捆）`
+        : `你从灌木上剥下一片树皮，撕成纤维——捆得动东西。（现在 ${quant.cnNum(player.materials.bark)} 捆）`)
       : (isScout
-        ? `【燧石开采观测】\n你在岩壁上敲下一块燧石。\n石质：贝壳状断口，可打出锋利石刃。\n露头：本处有限，采一点少一点，靠风化缓慢补充。\n（你带了 ${player.materials.flint} 块）`
-        : `你从岩壁上敲下一块燧石，能打出锋利的石刃。（现在 ${player.materials.flint} 块）`);
+        ? `【燧石开采观测】\n你在岩壁上敲下一块燧石。\n石质：贝壳状断口，可打出锋利石刃。\n露头：本处有限，采一点少一点，靠风化缓慢补充。\n（你带了 ${quant.cnNum(player.materials.flint)} 块）`
+        : `你从岩壁上敲下一块燧石，能打出锋利的石刃。（现在 ${quant.cnNum(player.materials.flint)} 块）`);
   const title = kind === 'pebble' ? '【采石】' : kind === 'wood' ? '【取木柄】' : kind === 'bark' ? '【剥树皮】' : '【取燧石】';
   return { ok: true, action: 'scout', title, lines: [text], ...observe(playerId) };
 }
@@ -4247,7 +4260,7 @@ function pickShell(playerId) {
   if (fauna.seasonOf(Date.now()) === 'winter') {
     return { ok: false, error: '水面冻得硬邦邦，河床上的贝摸不到——开春化冻再来。' };
   }
-  const near = _nearestBySubtype(playerId, ['fish', 'spring', 'pebble']);
+  const near = _nearestBySubtype(playerId, ['shell_bank', 'fish', 'spring', 'pebble']);
   if (!near) return { ok: false, error: '这里没有河滩，贝类栖在近水的河床卵石间。' };
   const d = near.d * explore.PX_PER_METER;
   if (d > 30) return { ok: false, error: `离水边还有约 ${Math.round(d)}m，走近些再摸。` };
@@ -4258,7 +4271,7 @@ function pickShell(playerId) {
   const title = '【摸贝】';
   const lines = [
     '你挽起裤腿踩进浅水，在卵石缝里摸出两只河蚌，壳厚肉实。',
-    '（身上有 ' + player.materials.shell + ' 只贝）'
+    '（身上有 ' + quant.cnNum(player.materials.shell) + ' 只贝）'
   ];
   return { ok: true, action: 'scout', title, lines, ...observe(playerId) };
 }
@@ -4281,7 +4294,7 @@ function cutFiber(playerId) {
   const title = '【割草筋】';
   const lines = [
     '你蹲下身，用石刃贴着地皮割下一把禾秆，又软又韧，能拧能编。',
-    '（身上有 ' + player.materials.fiber + ' 捆草筋）'
+    '（身上有 ' + quant.cnNum(player.materials.fiber) + ' 捆草筋）'
   ];
   return { ok: true, action: 'scout', title, lines, ...observe(playerId) };
 }
@@ -4301,7 +4314,7 @@ function pickClay(playerId) {
   const title = '【取黏土】';
   const lines = [
     '河边一片踩上去软乎乎的胶泥地——你扒开表层，挖出两大团黏土，能捏能塑。',
-    '（身上有 ' + player.materials.clay + ' 团黏土）'
+    '（身上有 ' + quant.cnNum(player.materials.clay) + ' 团黏土）'
   ];
   return { ok: true, action: 'scout', title, lines, ...observe(playerId) };
 }
@@ -4326,7 +4339,7 @@ function grindLime(playerId) {
   const title = '【磨钙粉】';
   const lines = [
     '你把贝砸碎，就着凹石一圈圈研磨，筛出细粉——白里泛灰，掺进泥里能凝得硬邦邦。',
-    '（身上有 ' + player.materials.lime + ' 捧钙粉）'
+    '（身上有 ' + quant.cnNum(player.materials.lime) + ' 捧钙粉）'
   ];
   return { ok: true, action: 'scout', title, lines, ...observe(playerId) };
 }
