@@ -24,8 +24,9 @@ const detail = require('./detail');     // F1 状态机详情卡：查看详情 
 const landmark = require('./landmark'); // F10 地标坐标：查看地标（docs/10/04）
 const research = require('./research'); // F7 私有技能：研究 <做法> / 教 <技能名>（docs/07）
 const exp = require('./export'); // F5 编年史视频化：导出视频 [编号]（docs/11 F5）
+const plaster = require('./plaster'); // G1 plaster 增强施工：抹墙/砌面/筑火塘壁（docs/12）
 
 // 顺序：高频常用 → 低频运维 → 医疗/维修 → 营地防御 → 冲突（最后匹配，避免覆盖）
 //   learn 紧跟在 craft 后：`教 / 观摩 / 试做 / 停止教学` 与打制同族，且不与其他组抢字头
 //   elderCmd 紧跟 learn：`请教 …` 是"向 NPC 学"，与"向族人学"同一族语义，同样不抢别人的字头
-module.exports = [smoke, transport, hunt, haul, craft, learn, elderCmd, scout, larder, hosting, state, trap, medical, repair, defense, conflict, enhance, detail, landmark, research, exp];
+module.exports = [smoke, transport, hunt, haul, craft, learn, elderCmd, scout, larder, hosting, state, trap, medical, repair, defense, conflict, enhance, detail, landmark, research, exp, plaster];

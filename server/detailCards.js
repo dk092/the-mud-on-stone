@@ -213,6 +213,22 @@ const CARDS = {
     ]
   },
 
+  plaster: {
+    key: 'plaster',
+    title: '抹墙 · 增强施工（自家琢磨的浆）',
+    body: [
+      '这不是长者教的工序，是你研究出来的：把和好的浆（土泥、草筋泥或钙粉泥）一捧捧抹上洞壁、火塘壁或坑壁，手压实、缝里塞满。',
+      '刚抹完的浆还湿着：压平、再晾干才结实；没干透遇上雪水会被冲开，挨着明火会烤裂——白抹一场，得再和一团浆重抹。',
+      '抹完的墙谁看都认得这浆，可会不会做这浆，只有你自己知道——知识不跨角色，要别人会抹，得当面教。'
+    ],
+    materials: [
+      { name: '砂浆', source: '和泥加工（土泥/草筋泥/钙粉泥，见「材料」）' },
+      { name: '可抹对象', source: '洞壁 / 火塘壁 / 坑壁（世界坐标工事，近旁）' }
+    ],
+    steps: ['和泥', '抹浆', '压平', '晾干（养护）', '增强生效'],
+    hint: '没干透遇雪水冲开、挨明火烤裂，都得重抹；墙是全服的墙，浆是你的手艺。'
+  },
+
   materials: {
     key: 'materials',
     title: '泥灰灰的土方活（自家琢磨的料）',
@@ -248,7 +264,8 @@ const ALIAS = {
   '追踪': 'tracking', '跟踪': 'tracking', '尾随': 'tracking',
   '文明': 'civilization', '时代': 'civilization', '年月': 'civilization',
   '工艺': 'craft', '手艺': 'craft', '打制': 'craft', '学习': 'craft',
-  '材料': 'materials', '土方': 'materials', '泥灰': 'materials', '混凝土': 'materials', '增强料': 'materials'
+  '材料': 'materials', '土方': 'materials', '泥灰': 'materials', '混凝土': 'materials', '增强料': 'materials',
+  '抹墙': 'plaster', '砌面': 'plaster', '筑火塘壁': 'plaster', '抹浆': 'plaster', '增强施工': 'plaster'
 };
 
 function detailCard(name) {

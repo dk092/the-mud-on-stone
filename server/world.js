@@ -1578,6 +1578,13 @@ function observe(playerId) {
     report.tactical.push('洞壁上画着历代族人的记号——手掌、奔鹿、曲折的河流。');
   }
 
+  // G1 plaster 增强处境：全服可见、无归属（方案 A）——谁 scout 都看得到这墙抹过浆
+  for (const sh of state.shelters) {
+    if (sh.enhanced && shelterDist(player.x, player.y, sh) <= rangePx) {
+      report.tactical.push(`「${sh.name}」的洞壁抹着${plasterGradeLabel(sh.enhanced.grade)}的浆——比单用土泥结实得多。`);
+    }
+  }
+
   // 追加：族中长者（v0.7.19 · 用户定案 b 案：**有位置、不可杀**）
   //   ⚠️ 他是**布景**，不是角色 ⇒ 在这里"补一句"就够了，⛔ 别把他塞进 state.players。
   //      塞进去会同时引发四件事、且一件都不报错：名册多一个人 / tickLife 把他饿死并走 finalizeDeath /
@@ -1942,6 +1949,115 @@ ${prompt}
   };
 }
 
+// ============ G1 plaster 增强施工（docs/08/02 §一 / docs/12 G1）============
+// 抹墙/砌面/筑火塘壁：持私有技能 raw_concrete + 有砂浆 → 对近旁世界坐标工事
+// 走 applying→smoothing→curing→hardened；增强全服可见、无归属（方案 A）。
+const PLASTER_APPLY_MS = 25 * 1000 * TIME_SCALE;
+const PLASTER_SMOOTH_MS = 20 * 1000 * TIME_SCALE;
+const PLASTER_CURE_MS = 60 * 1000 * TIME_SCALE;
+
+function plasterGradeLabel(g) { return g === 'lime' ? '钙粉泥' : g === 'straw' ? '草筋泥' : '土泥'; }
+
+function plasterTarget(playerId, text) {
+  const player = state.players.get(playerId);
+  if (!player) return null;
+  const t = String(text || '').trim();
+  const R = 30;
+  if (/火塘|灶/.test(t)) {
+    const sh = state.shelters.filter(x => x.env.hasHearth)
+      .map(x => ({ x, d: shelterDist(player.x, player.y, x) }))
+      .filter(o => o.d <= R).sort((a, b) => a.d - b.d)[0];
+    if (sh) return { kind: 'shelter', entity: sh.x, label: sh.x.name + '的火塘壁' };
+  }
+  if (/坑|陷阱/.test(t)) {
+    const tr = traps.nearby(player.x, player.y, R)
+      .filter(x => x.type === 'big_pit' || x.type === 'deadfall')
+      .sort((a, b) => explore.distancePx(player.x, player.y, a.x, a.y) - explore.distancePx(player.x, player.y, b.x, b.y))[0];
+    if (tr) return { kind: 'trap', entity: tr, label: (tr.name || '陷坑') + '的坑壁' };
+  }
+  const sh = state.shelters
+    .map(x => ({ x, d: shelterDist(player.x, player.y, x) }))
+    .filter(o => o.d <= R).sort((a, b) => a.d - b.d)[0];
+  if (sh) return { kind: 'shelter', entity: sh.x, label: sh.x.name + '的洞壁' };
+  return null;
+}
+
+function plasterCmd(playerId, text) {
+  const player = state.players.get(playerId);
+  if (!player) return { ok: false, error: '没有这个角色。' };
+  if (player.plaster && player.plaster.stage !== 'hardened') {
+    return { ok: false, error: '上一处的浆还没晾干——先去看着它，等它干透再说。' };
+  }
+  const ps = player.privateSkills || {};
+  if (!ps.raw_concrete) {
+    return { ok: false, error: '你还没琢磨出能抹的浆——先「研究」或当面找人教「掺草筋的钙粉泥」。' };
+  }
+  if ((player.materials.mortar || 0) < 1) {
+    return { ok: false, error: '手头没有和好的浆——先和一团泥。' };
+  }
+  const target = plasterTarget(playerId, text);
+  if (!target) {
+    return { ok: false, error: '近旁没有可以抹的工事——洞壁、火塘壁、坑壁，挑一处世界里的实墙。' };
+  }
+  // F6 mixMortar 把档位存成中文标签（土泥/草筋泥/钙粉泥），这里反查键值
+  const GRADE_KEY = { '土泥': 'mud', '草筋泥': 'straw', '钙粉泥': 'lime' };
+  const grade = GRADE_KEY[player.materials && player.materials.mortarGrade] || 'mud';
+  player.materials.mortar -= 1;
+  player.plaster = { kind: target.kind, entityId: target.entity.id, grade, stage: 'applying', stageStartedAt: Date.now(), label: target.label };
+  return {
+    ok: true, action: 'scout', title: '【抹墙】',
+    lines: [
+      `你把和好的${plasterGradeLabel(grade)}浆一捧捧抹上${target.label}——手压实，缝里也塞满。`,
+      '刚抹完的浆还湿着，得压平、再晾干才结实；没干透遇上雪水会被冲开，挨着明火会烤裂。',
+      '这墙是大家的墙——抹完谁看都认得这浆，可会不会做这浆，只有你自己知道。'
+    ]
+  };
+}
+
+function plasterCureFail(player, pl) {
+  if (pl.kind === 'trap' && fauna.seasonOf(Date.now()) === 'winter') {
+    return '坑壁的浆还没干透，落雪就被雪水冲开了——白抹一场，得再和一团浆重抹。';
+  }
+  if (player.fireTask) {
+    return '浆没干透，挨着明火烤裂了——白抹一场，得再和一团浆重抹。';
+  }
+  return null;
+}
+
+function tickPlaster(players) {
+  const events = [];
+  for (const player of players) {
+    const pl = player.plaster;
+    if (!pl || pl.stage === 'hardened') continue;
+    const now = Date.now();
+    const DUR = pl.stage === 'applying' ? PLASTER_APPLY_MS : pl.stage === 'smoothing' ? PLASTER_SMOOTH_MS : PLASTER_CURE_MS;
+    if (now - pl.stageStartedAt < DUR) continue;
+    if (pl.stage === 'applying') {
+      pl.stage = 'smoothing'; pl.stageStartedAt = now;
+      events.push({ player, title: '【抹墙】', lines: ['浆抹匀了，你拿手把它压平压实。'] });
+      continue;
+    }
+    if (pl.stage === 'smoothing') {
+      pl.stage = 'curing'; pl.stageStartedAt = now;
+      events.push({ player, title: '【抹墙】', lines: ['墙面压平了，剩下的交给风——晾干这一阵才算数。'] });
+      continue;
+    }
+    const fail = plasterCureFail(player, pl);
+    if (fail) {
+      player.plaster = null;
+      events.push({ player, title: '【抹墙】', lines: [fail] });
+      continue;
+    }
+    const entity = pl.kind === 'shelter'
+      ? state.shelters.find(x => x.id === pl.entityId)
+      : traps.getTrap(pl.entityId);
+    if (entity) entity.enhanced = { grade: pl.grade, hardenedAt: now };
+    player.plaster = null;
+    events.push({ player, title: '【抹墙】', lines: [`${pl.label}上的浆晾干了——${plasterGradeLabel(pl.grade)}的墙，比单用土泥结实得多。`] });
+  }
+  return events;
+}
+
 // F1 状态机详情卡（docs/06）：按别名查注册表，返回 { action:'detail', card }；查不到给名字清单
 function detailCardCmd(name) {
   const card = detailCards.detailCard(String(name || '').trim());
@@ -1987,9 +2103,10 @@ function command(playerId, text) {
     landmarkListCmd,
     // —— F7 私有技能（docs/07）——
     researchCmd, teachSkillCmd,
-  chronicleVideoPromptCmd,
     // —— F5 编年史视频化（docs/11）——
     chronicleVideoPromptCmd,
+    // —— G1 plaster 增强施工（docs/12）——
+    plasterCmd, tickPlaster, plasterGradeLabel,
     // —— F6 增强材料（docs/08）：拾贝/割草/取土/磨粉/和泥 ——
     pickShell, cutFiber, pickClay, grindLime, mixMortar,
   detailCardCmd, landmarkListCmd,
@@ -2343,7 +2460,8 @@ const HELP_MENU = [
       { keys: ['查看详情 材料'], desc: '贝/草筋/黏土/钙粉——自家琢磨的土方料怎么来' },
       { keys: ['查看地标'], desc: '六大命名地标在哪个方向、离得多远（白骨河谷/双乳丘/西风岩画/东坡松林/古战场/长白余脉）' },
       { keys: ['研究 <做法>'], desc: '把自家琢磨的做法说给荒原听——试错够数、料都摸过才算数，成了就是你的私有手艺；可当面教人' },
-      { keys: ['导出视频'], desc: '把最近一场成功远征做成约十秒的豆包视频提示词，一键复制拿去生成' }
+      { keys: ['导出视频'], desc: '把最近一场成功远征做成约十秒的豆包视频提示词，一键复制拿去生成' },
+      { keys: ['抹墙'], desc: '持私有技能+砂浆，给近旁的洞壁/火塘壁/坑壁抹浆增强——全服可见、无归属' }
     ]
   },
   {
@@ -2668,6 +2786,15 @@ function hasHerdKnowledge(player) {
 // scout 无象群知识：给更细的原始观测但不下结论；
 // scout 有象群知识：可推断用途（仍不知 owner 是谁）。
 function surveyTrapLines(player, t) {
+  // G1 plaster 增强处境：坑壁抹过浆，谁 scout 都看得到（全服可见、无归属，方案 A）
+  const lines = surveyTrapLinesBase(player, t);
+  if (t && t.enhanced) {
+    lines.push(`> 坑壁抹着${plasterGradeLabel(t.enhanced.grade)}的浆——比单用土泥结实得多。`);
+  }
+  return lines;
+}
+
+function surveyTrapLinesBase(player, t) {
   // P1-2（docs/07）：普通玩家不再一律"地面异常黑盒"——能看出是人工工事、看不出用途/归属。
   if (!isVeteranScout(player)) {
     if (t.type === 'boulder') {
@@ -5774,6 +5901,8 @@ module.exports = {
   detailCardCmd, landmarkListCmd,
   researchCmd, teachSkillCmd,
   chronicleVideoPromptCmd,
+  // —— G1 plaster 增强施工（docs/12）——
+  plasterCmd, tickPlaster, plasterGradeLabel,
   // scout group handlers（供 commands/scout.js lazy require 委托）
   scoutSurvey, scoutTrack, scoutTrail, scoutWind, scoutStealth, scoutLook, scoutWater, scoutEcology,
   recordNearby, drink, drinkWater,

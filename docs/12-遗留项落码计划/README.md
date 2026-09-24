@@ -10,7 +10,7 @@
 
 | 编号 | 功能 | 依据文档 | 落点 | 优先级 | 验收标准 |
 |---|---|---|---|---|---|
-| G1 | plaster 应用·抹墙/砌面/筑火塘壁 → 工事增强处境 | `docs/08/02` §一（状态机 idle→mortar_ready→applying→smoothing→curing→hardened）；`docs/07` §四（私有技能生命周期末段）；`docs/06·02`（工事详情） | `server/world.js`（plasterCmd）+ `server/construction.js`（增强阶段挂接，若需）+ `server/detailCards.js`（增强标签）+ 客户端详情渲染 | P0 | 持私有技能者携砂浆可对近旁世界坐标工事（洞壁/火塘壁/坑壁）发起抹墙，走真实时长养护，成功后工事获得"增强"处境（**全服可见、无归属**）；未持技能者抹不出增强；养护期雨雪冲刷失败可重抹；前端详情卡显示增强标签 |
+| G1 | plaster 应用·抹墙/砌面/筑火塘壁 → 工事增强处境 | `docs/08/02` §一（状态机 idle→mortar_ready→applying→smoothing→curing→hardened）；`docs/07` §四（私有技能生命周期末段）；`docs/06·02`（工事详情） | `server/world.js`（plasterCmd）+ `server/detailCards.js`（增强卡）+ 客户端详情渲染 | P0 | **已完成**：plasterCmd「抹墙/砌面/筑火塘壁/抹浆」（前置=私有技能 raw_concrete + 砂浆≥1 + 近旁 30px 工事【shelters 洞壁/火塘壁、traps 坑壁】；砂浆消耗一团）；状态机 applying→smoothing→curing→hardened（真实时长）；失败分支=户外坑壁冬季雪水冲刷 / 养护期守火烤裂，可重抹；硬化后实体写 enhanced{grade,hardenedAt}——**全服可见**（他人踏勘/瞭望可见增强行）、**无归属**（无 owner）；detailCards 新增 plaster 卡+别名；commands/plaster.js 注册；tick 接线；_verify_g1_plaster 24 项 |
 | G2 | 运行时新兽群持久化 | `docs/10`（族群生成卡）；`server/fauna.js` save()@433 / restore()@446 | `server/fauna.js` restore() | P1 | 运行时 spawnHerd 生成的 `herd_gen_*` 兽群（`generated:true`）随 save 落盘，重启 restore 后**按物种 K 与选址规则**重新推入；已达 K 的物种不再重复生成；存档无 generated 字段时行为不变（兼容旧档） |
 | G3 | 4 张 AI 信息图文字漂移修正 | 生成记录（REFERENCED_IMAGES #1–4） | 图片资产（docs/10 `_preview` 与产物图） | P2 | 锁定文字清单 → 逐张修正：①世界舆图总览（"吉古河-努河"→"吉古河"、"西瓦丘"→核对地标名）；②海拔剖面（"珠穆朗玛峰/全球最高峰"→本地山峰、"双辽丘/东麓松林"→"双乳丘/东坡松林"）；③动物栖息地（"北非/南非/中南美洲/雨林"→本地四带：北境苔原/东坡针叶林/中南草原/南境疏林）；④核心猎物图鉴（"无固定·无家圈"→"无驯化·无家畜·只猎不养"）。方向待定：image_edit 逐张修 / 重画③ / 先锁文字清单统一重画 |
 
@@ -22,7 +22,7 @@
 
 | 阶段 | 功能 | 提交策略 | 验证 |
 |---|---|---|---|
-| H（P0） | G1 plaster 应用 | 一提交；先改 `docs/08/02`（若状态机有出入）再改代码 | 新增 `_verify_g1_plaster.js` |
+| H（P0） | G1 plaster 应用 | ✅ 已完成（world.js plasterCmd/tickPlaster + commands/plaster.js + detailCards plaster 卡） | `_verify_g1_plaster.js` 24 项 |
 | I（P1） | G2 兽群持久化 | 一提交；只动 `fauna.js` restore() 与 save() 相关 | 新增 `_verify_g2_fauna_persist.js` |
 | J（P2） | G3 AI 图修正 | 一提交（图片资产 + 修正说明）；文字清单先行锁定 | 渲染复查（resvg_py）+ 文字对照清单 |
 

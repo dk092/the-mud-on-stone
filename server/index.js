@@ -570,6 +570,10 @@ tickDispatcher.start('5s:tasks+caretaker', 5000, () => {
   }
   // 被困个体阶段推进（愤怒→疲惫→绝望）
   world.tickTrapped();
+  // G1 plaster 增强施工推进（抹墙/砌面/筑火塘壁：压平→养护→增强生效/冲刷烤裂失败）
+  for (const ev of world.tickPlaster([...world.state.players.values()])) {
+    if (ev.player && ev.player.socket) ev.player.socket.emit('world:scout', { title: ev.title || '', lines: ev.lines || [] });
+  }
   // 轮换歇着的族人按真实时间把力气攒回来
   world.tickHuntRest();
   // 托管角色位置持续变化，广播全员（含在线/离线状态）
