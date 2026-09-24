@@ -216,7 +216,7 @@
 | H10 离散度查表系统 | ✅ 已完成：`lut.js`（register/build/lookup/补表/统计/持久化）+ `lutTables.js`（4 表）+ 三处接线（滚石/掷矛/惊扰）+ 管理工具 `tools/lut_inspect.js`；顺带修正 H8 比例尺换算 bug（米=px×5，原误用除法导致射程判定差 25 倍） |
 | W1 知识中心后端接口 | ✅ 已完成：`workshop.js` 数据聚合（physics/species/materials/landmarks/tutorial + skills/discovery token 门禁）+ `/api/workshop/*` REST 路由 + 110 项验证；提交 `e445957` |
 | W2 知识中心前端页面 | ✅ 已完成：`client/workshop.html` 独立页（物理教学/族群图鉴/地图地标/材料工具/私有手艺/研究台/报告记事 七 tab）+ 游戏页 `index.html`「知识中心·独立页」入口（新标签打开，旧弹层保留）+ 内容完整性核对（十类物理、十一物种、六地标、材料来源聚合全渲染；铁律 1 数字转汉字；材料 key 中文化）；新增 `_verify_workshop_ui.js` 九十九项验证 |
-| W3 工作室发起研究 | ✅ 已完成：研究台选主题/扣料/计时/领取报告，落盘 `workshop-research.json`；报告记事独立 tab 回看；`_verify_workshop_research.js` 五十三项验证 |
+| W3 工作室发起研究 | ✅ 已完成：研究台选主题/扣料/计时/领取报告，落盘 `workshop-research.json`；报告记事独立 tab 回看；`_verify_workshop_research.js` 五十三项验证。P3 收尾：线上默认钳制 `durationMs` 不短于主题默认时长（堵 verify 留的 1s 口子），`RESEARCH_ALLOW_SHORT=1` 测试环境放开到 [1s,10min] |
 
 ---
 
