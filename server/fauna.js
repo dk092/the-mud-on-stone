@@ -1823,6 +1823,7 @@ function triggerStampede(src) {
   // 逼退救援：对受影响兽群的被困个体设置 deterUntil
   // 逼退时长：基础 15 分钟 × 强度，最强滚石约 15 分钟
   let rescuedDeterred = 0;
+  // physics-ok: 威慑时长基准 15 分钟（惊扰后兽群避让的节奏参数，非物理结果量；强度由 src.strength 物理缩放）
   const deterMs = 15 * 60 * 1000 * Math.min(1.5, src.strength);
   const now = Date.now();
   for (const t of trapped) {

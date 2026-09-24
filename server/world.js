@@ -2985,7 +2985,7 @@ function clearSpoiledFood(player, now = Date.now()) {
  */
 function haulerState(player) {
   const t = transport.attachedOf(player.id);
-  if (!t) return { t: null, loaded: false, speedMul: 1, fatigueMul: 1 };
+  if (!t) return { t: null, loaded: false, speedMul: 1, fatigueMul: 1 }; // physics-ok: 无拖架=原速；拖曳速度倍率(0.6)物理锚点(极地人力拖曳 2-3km/h)在 config
   const loaded = !!(t.load && t.load.length);
   return {
     t, loaded,
@@ -5606,12 +5606,14 @@ function throwSpearCmd(playerId) {
   const hitP = Math.max(0.12, Math.min(0.9, 0.9 * (1 - targetDistM / rangeM) + 0.12));
   const hit = Math.random() < hitP;
 
-  // 惊扰：命中=打击+挣扎（0.5）/ 落空=擦地入土（0.35）
+  // 惊扰：命中=打击+挣扎（强度由**投掷动能×穿透**物理映射——刺得越深越惊；
+  //   厚皮（猛犸）刺不深→惊扰弱；落空=擦地入土→掠过弱扰，走最小惊扰 0.3）
   let stampedeResult = null;
   try {
+    const penDamage = hit ? physics.throwDamage(v0, target.kind) : 0;
     stampedeResult = fauna.triggerStampede({
       x: target.x, y: target.y,
-      strength: hit ? 0.5 : 0.35, type: 'boulder',
+      strength: Math.max(0.3, Math.min(0.8, 0.3 + penDamage * 0.02)), type: 'boulder',
       sourceName: player.name
     });
   } catch (e) {}
@@ -5626,8 +5628,8 @@ function throwSpearCmd(playerId) {
       flight,
       '矛尖擦着兽群的边儿插进土里，扬起一小撮草屑。它们被惊得跳了一下，没伤着。'
     ];
-  } else if (damage >= 12) {
-    // 动能穿透到位（皮薄中型兽：鹿/马/驴/羚/狼/猞猁）→ 放倒一头
+  } else if (damage >= physics.THROW_KILL_THRESHOLD) {
+    // 动能穿透到位（皮薄中型兽：鹿/马/驴/羚/狼/猞猁）→ 放倒一头；致死线见 physics.THROW_KILL_THRESHOLD
     target.count = Math.max(0, (target.count || 1) - 1);
     lines = [
       '你抡圆了胳膊，把石矛朝着' + kindLabel + '掷了出去——矛尖划出一道弧，噗地扎中一头，',

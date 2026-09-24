@@ -18,6 +18,9 @@ const BOULDER_MASS_KG = 600;  // 猎象滚石质量（上位坡可撬可滚的�
 const ROLL_FRICTION = 0.05;   // 圆石滚于土坡的滚动阻力系数
 const BOULDER_RUN_LEN_M = 140; // 上位坡有效滚程（坡面倾角下滚至坡底）
 const QUALITY_SPEED = { fine: 1.12, fair: 1.0, rough: 0.88 };
+// 掷矛**致死线**（伤害档阈值）：= damageFromImpact(ke) × 0.6 —— 皮薄中型兽（鹿/马/驴/羚，pen 0.8）
+//   打到 16 档 > 12 → 放倒；狼/鬣狗（pen 0.6）正好 12 临界；厚皮（猛犸 pen 0.12 → 2 档）只添伤。
+const THROW_KILL_THRESHOLD = Math.round(20 * 0.6); // 12
 // 目标体型 → 穿透率（投掷动能打到身上实际造成伤害的比例）：
 //   皮薄中型兽（鹿/马/驴/羚/狼）大半动能入体；野牛厚皮减半；猛犸/披毛犀厚皮吸收，几乎无伤
 const PENETRATION = {
@@ -190,7 +193,7 @@ function scareStrengthFromKe(keJ, min = 0.3, max = 1.2) {
 
 module.exports = {
   G, THROW_SPEED_BASE, SPEAR_MASS_KG, BOULDER_MASS_KG, ROLL_FRICTION, BOULDER_RUN_LEN_M,
-  PENETRATION,
+  THROW_KILL_THRESHOLD, PENETRATION,
   projectile, projectileIntegrate, angleForRange, maxRange,
   rollOnSlope, rollIntegrate, throwSpeed, spearKinetic, damageFromImpact, throwDamage,
   scareStrengthFromKe,
