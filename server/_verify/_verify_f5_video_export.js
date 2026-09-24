@@ -54,14 +54,14 @@ const wp = chronicle.buildVideoPrompt({ text: '一场成功的围猎，荒原记
 ok('无 zh/无分镜也能导出', wp.includes('一场成功的围猎') && !wp.includes('分镜：undefined'));
 
 console.log('== 3 导出指令：空史册拒绝 ==');
-const r0 = world.enterWorld({ name: '史官', role: 'member' });
-const pid = r0.player.id;
-let res = world.chronicleVideoPromptCmd(pid, '');
+// T2 起：enterWorld 创建新角色会记一条「新族人降临」世界事件（type:world）。
+// 因此"空史册"只能在 enterWorld 之前测——用种子角色 id 直接调命令（命令本身不查在线门禁）。
+let res = world.chronicleVideoPromptCmd(world.SEED_PLAYER_ID, '');
 ok('空史册被拒（提示先完成狩猎）', res.ok === false && /史册上还没有/.test(res.error), res.error || '');
-res = world.command(pid, '导出视频');
-ok('「导出视频」经 command() 可达（空史册拒绝）', res.ok === false && /史册上还没有/.test(res.error), res.error || '');
 
 console.log('== 4 注入条目后可导出 ==');
+const r0 = world.enterWorld({ name: '史官', role: 'member' });
+const pid = r0.player.id;
 chronicle.recordWorldEvent({ type: 'hunt_success', text: '一场成功的围猎，荒原记下了这一笔。' });
 res = world.chronicleVideoPromptCmd(pid, '');
 ok('导出成功（含前缀 + 提示词本体）', res.ok === true && res.message.includes('【导出·豆包视频提示词】') && res.message.includes('岩画'), (res.error || '').slice(0, 60));
