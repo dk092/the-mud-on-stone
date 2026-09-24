@@ -114,8 +114,29 @@ app.get('/health', (_req, res) => {
   });
 });
 
-app.get('/api/chronicle', (_req, res) => {
-  res.json({ ok: true, entries: chronicle.listEntries() });
+// 世界史册列表：支持 ?type= 分类过滤（hunt / world_event / exploration / season / world）。
+// lightEntry 会把 world_event 剥成 {id, createdAt}，这里经 getEntry 补回 kind/type/text/ts/meta，
+// 并给狩猎条目补 kind:'hunt' 鉴别字段（纯增量，旧前端忽略未知字段即向后兼容）。
+app.get('/api/chronicle', (req, res) => {
+  let rows = chronicle.listEntries().map(le => {
+    const full = chronicle.getEntry(le.id);
+    if (full && full.kind === 'world_event') {
+      return { ...le, kind: 'world_event', type: full.type, text: full.text, ts: full.ts, meta: full.meta };
+    }
+    return { kind: 'hunt', ...le };
+  });
+  const type = String((req.query && req.query.type) || '').toLowerCase();
+  if (type) {
+    if (type === 'hunt') rows = rows.filter(e => e.kind === 'hunt');
+    else if (type === 'world_event') rows = rows.filter(e => e.kind === 'world_event');
+    else if (type === 'exploration') rows = rows.filter(e => e.kind === 'world_event' && String(e.type || '').includes('exploration'));
+    else if (type === 'season') rows = rows.filter(e => e.kind === 'world_event' && e.type === 'season');
+    else if (type === 'world') rows = rows.filter(e => e.kind === 'world_event' && e.type === 'world');
+    // 未知 type 不过滤，保持向后兼容
+  }
+  // 统一时间线：新条目在前（狩猎条目无 ts，用 createdAt 兜底）
+  rows.sort((a, b) => (b.ts || b.createdAt) - (a.ts || a.createdAt));
+  res.json({ ok: true, entries: rows });
 });
 
 app.get('/api/chronicle/:id', (req, res) => {
