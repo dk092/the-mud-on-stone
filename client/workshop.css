@@ -363,3 +363,67 @@ body {
 .ws-matsrc ul { margin: 0; padding-left: 0; list-style: none; }
 .ws-matsrc li { margin: 3px 0; line-height: 1.5; }
 .ws-matsrc b { color: var(--ws-text); font-weight: 600; }
+
+/* ---------- 研究台补强（f3：进度叙事 / 探索联动 / 报告折叠） ---------- */
+/* 底部探索进度面板横跨两列 */
+.ws-discovery-col { grid-column: 1 / -1; min-height: 0; }
+.ws-discovery-sum { margin: 0 0 8px; color: var(--ws-text); font-size: 14px; }
+.ws-discovery-sum b { color: var(--ws-neon); font-weight: 700; margin: 0 2px; }
+.ws-discovery-list {
+  list-style: none; margin: 6px 0 0; padding: 0;
+  display: flex; flex-wrap: wrap; gap: 6px 18px;
+}
+.ws-discovery-list li { font-size: 13px; color: var(--ws-text); }
+.ws-discovery-list .ws-dot {
+  display: inline-block; width: 6px; height: 6px; border-radius: 50%;
+  background: var(--ws-neon); margin-right: 6px; vertical-align: middle;
+  box-shadow: 0 0 6px rgba(94,234,212,.7);
+}
+
+/* 主题卡片上的探索联动提醒 */
+.ws-topic-hint {
+  margin-top: 6px; padding: 5px 8px; font-size: 12px; color: var(--ws-amber);
+  border-left: 2px solid var(--ws-amber);
+  background: rgba(217,164,65,.08); border-radius: 0 4px 4px 0; line-height: 1.5;
+}
+
+/* 进行中条目：叙事时间行 + 可领取高亮 */
+.ws-time { font-size: 12px; color: var(--ws-dim); margin: 4px 0; }
+.ws-time-done { color: var(--ws-neon); font-weight: 600; }
+.ws-active-item .ws-tag { margin: 0 6px 0 0; }
+.ws-active-item.ready {
+  border-color: var(--ws-neon);
+  box-shadow: 0 0 12px rgba(94,234,212,.25);
+  background: linear-gradient(180deg, rgba(94,234,212,.08), var(--ws-panel-2));
+}
+.ws-cat-physics  { color: var(--ws-amber); border-color: rgba(217,164,65,.45); }
+.ws-cat-species  { color: var(--ws-moss); border-color: rgba(138,154,123,.55); }
+.ws-cat-landmark { color: var(--ws-neon); border-color: rgba(94,234,212,.45); }
+
+/* 进度条平滑增长（覆盖旧 .5s，让三次轮询之间的推进有呼吸感） */
+.ws-progress > i { transition: width .8s ease-in-out; }
+
+/* 报告记事：折叠列表（默认收起，点标题展开） */
+.ws-report-item {
+  border: 1px solid var(--ws-border); border-radius: 6px;
+  margin-bottom: 6px; background: var(--ws-panel-2); overflow: hidden;
+}
+.ws-report-head {
+  width: 100%; display: flex; align-items: center; gap: 8px;
+  background: transparent; border: none; color: var(--ws-text);
+  font-family: inherit; font-size: 14px; padding: 9px 12px;
+  cursor: pointer; text-align: left;
+}
+.ws-report-head:hover { background: rgba(94,234,212,.06); }
+.ws-caret {
+  display: inline-block; color: var(--ws-dim); font-size: 12px;
+  transition: transform .15s ease;
+}
+.ws-report-item.open .ws-caret { transform: rotate(90deg); color: var(--ws-neon); }
+.ws-report-title { flex: 1; }
+.ws-report-body {
+  display: none; padding: 4px 14px 12px;
+  border-top: 1px dashed var(--ws-border);
+}
+.ws-report-item.open .ws-report-body { display: block; }
+.ws-report-body p { margin: 4px 0; font-size: 13px; color: var(--ws-text); }
