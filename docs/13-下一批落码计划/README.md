@@ -209,8 +209,8 @@
 | H3 公共储藏 + 冬季防腐 | ✅ 已完成：`larder.js` 洞内堆放点/冻窖存取（先进先出），腐坏接季节×温度；G1 plaster 洞壁抹浆提容量档（mud600/straw900/lime1200，只升不降）；`_verify_h3_storage.js` 14 项 |
 | H4 冻窖 / 熏制工序 | ✅ 已完成：`construction.js` 冻窖/熏沟/熏房多工序状态机（已存在）+ `larder.registerCache` 冻窖冬存夏腐；肉干保质60天≫生肉1天；`_verify_h4_preserve.js` 18 项 |
 | H5 军事级图层 | ✅ 已完成：layers.js 四图层 + siteRules/worldScout 接线 + map_inspect 调试工具，26 项验证 |
-| H6 拾荒 + 季节代谢 | ⏳ deferred 至下一批（P2；自然死亡留尸入口 H2 已接 `source:'natural'`，季节体温/代谢未做） |
-| H7 托管补齐 | ⏳ deferred 至下一批（P2；butcher:allocate 分配已在 carcass.js，repair:trap/haul:stone_ball 托管成链未做） |
+| H6 拾荒 + 季节代谢 | ✅ 已完成：新增「捡食」指令（仅 natural carcass，当场生啃+小概率闹肚子）；自然死亡出肉×0.6（NATURAL_YIELD_MUL）；季节化代谢（冬饥饿×1.3/夏×0.9/春秋×1.0，冬口渴×0.8，与 shelterMul 叠加）；`_verify_h6_scavenge.js` 15 项。参数为推荐默认值待用户确认 |
+| H7 托管补齐 | ✅ 已完成：repair:trap/haul:stone_ball/butcher:allocate 三件托管主体自 v0.7.11(be29b6d) 已落地；本次修分肉成数铁律1裸数（"3成"→"三成"）+ 新增跨项 `_verify_h7_trustee.js` 38 项（含与 H1 EDIBLE_PORTIONS 口径对齐） |
 | H8 落石/石矛物理 | ✅ 已完成：`physics.js` 抛体积分+滚石能量积分；releaseBoulder 物理化（惊扰强度由动能决定）；掷矛指令（射程/命中/穿透）；45 项验证；全套 90 verify 零失败 |
 | H9 物理机制完善 | ✅ 已完成：声学球面扩散（惊扰 1/r² 衰减）、滚石撞击伤害、掷矛带风+飞行时间；教学提纲文档《物理与微积分机制提纲-教学参考》 |
 | H10 离散度查表系统 | ✅ 已完成：`lut.js`（register/build/lookup/补表/统计/持久化）+ `lutTables.js`（4 表）+ 三处接线（滚石/掷矛/惊扰）+ 管理工具 `tools/lut_inspect.js`；顺带修正 H8 比例尺换算 bug（米=px×5，原误用除法导致射程判定差 25 倍） |
