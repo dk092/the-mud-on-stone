@@ -12,7 +12,7 @@
 |---|---|---|---|---|---|
 | G1 | plaster 应用·抹墙/砌面/筑火塘壁 → 工事增强处境 | `docs/08/02` §一（状态机 idle→mortar_ready→applying→smoothing→curing→hardened）；`docs/07` §四（私有技能生命周期末段）；`docs/06·02`（工事详情） | `server/world.js`（plasterCmd）+ `server/detailCards.js`（增强卡）+ 客户端详情渲染 | P0 | **已完成**：plasterCmd「抹墙/砌面/筑火塘壁/抹浆」（前置=私有技能 raw_concrete + 砂浆≥1 + 近旁 30px 工事【shelters 洞壁/火塘壁、traps 坑壁】；砂浆消耗一团）；状态机 applying→smoothing→curing→hardened（真实时长）；失败分支=户外坑壁冬季雪水冲刷 / 养护期守火烤裂，可重抹；硬化后实体写 enhanced{grade,hardenedAt}——**全服可见**（他人踏勘/瞭望可见增强行）、**无归属**（无 owner）；detailCards 新增 plaster 卡+别名；commands/plaster.js 注册；tick 接线；_verify_g1_plaster 24 项 |
 | G2 | 运行时新兽群持久化 | `docs/10`（族群生成卡）；`server/fauna.js` save()@433 / restore()@446 | `server/fauna.js` restore() | P1 | 运行时 spawnHerd 生成的 `herd_gen_*` 兽群（`generated:true`）随 save 落盘，重启 restore 后**按物种 K 与选址规则**重新推入；已达 K 的物种不再重复生成；存档无 generated 字段时行为不变（兼容旧档） |
-| G3 | 4 张 AI 信息图文字漂移修正 | 生成记录（REFERENCED_IMAGES #1–4） | 图片资产（docs/10 `_preview` 与产物图） | P2 | 锁定文字清单 → 逐张修正：①世界舆图总览（"吉古河-努河"→"吉古河"、"西瓦丘"→核对地标名）；②海拔剖面（"珠穆朗玛峰/全球最高峰"→本地山峰、"双辽丘/东麓松林"→"双乳丘/东坡松林"）；③动物栖息地（"北非/南非/中南美洲/雨林"→本地四带：北境苔原/东坡针叶林/中南草原/南境疏林）；④核心猎物图鉴（"无固定·无家圈"→"无驯化·无家畜·只猎不养"）。方向待定：image_edit 逐张修 / 重画③ / 先锁文字清单统一重画 |
+| G3 | 4 张 AI 信息图文字漂移修正 | 生成记录（原 REFERENCED_IMAGES #1–4，CDN 已 404） | **已完成**：`docs/10/06-信息图文字清单.md` 锁定基准 → image_gen 统一重画 4 张（16:9 岩画风）→ OCR+本地 Read 双通道逐字核验零漂移 → 本地落档 `docs/10/07-信息图-01~04.jpg`（防再失效）→ README 引用更新 | P2 | ①世界舆图：北境/中北/中南/南境+主河/古河谷（7 词全对）；②海拔剖面：北境/古河谷/中南/南境/长白余脉（6 词全对，山峰名走底部图注位）；③栖息地：四带+猛犸/披毛犀/大角鹿/野马/狼（9 词全对）；④图鉴：猛犸/披毛犀/大角鹿+“无驯化·无家畜·只猎不养”（长句全对）。地标专名（双乳丘/西风岩画）文生必漂移→由 05-标准地图.svg+04 承担（已注明） |
 
 ---
 
@@ -24,7 +24,7 @@
 |---|---|---|---|
 | H（P0） | G1 plaster 应用 | ✅ 已完成（world.js plasterCmd/tickPlaster + commands/plaster.js + detailCards plaster 卡） | `_verify_g1_plaster.js` 24 项 |
 | I（P1） | G2 兽群持久化 | 一提交；只动 `fauna.js` restore() 与 save() 相关 | 新增 `_verify_g2_fauna_persist.js` |
-| J（P2） | G3 AI 图修正 | 一提交（图片资产 + 修正说明）；文字清单先行锁定 | 渲染复查（resvg_py）+ 文字对照清单 |
+| J（P2） | G3 AI 图修正 | ✅ 已完成（0d4f176） | OCR+本地 Read 逐字核验，零漂移 |
 
 > G3 与 G1/G2 互不依赖，可在任何阶段并行；G3 产出是图片资产，不触碰服务端验证基线。
 
@@ -134,4 +134,4 @@
 |---|---|
 | G1 plaster 应用 | ⏳ 未开始 |
 | G2 兽群持久化 | ⏳ 未开始 |
-| G3 AI 图修正 | ⏳ 未开始（方向待定：逐张修 / 重画③ / 统一重画） |
+| G3 AI 图修正 | ✅ 已完成（0d4f176）：文字清单+重画 4 张+本地落档+README 更新 |
