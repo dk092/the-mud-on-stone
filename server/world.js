@@ -4930,7 +4930,7 @@ function allocCmd(playerId, raw) {
   carcass.setShare(c, who, tenths);
   savePlayer(player);
   return { ok: true, action: 'scout', title: '【分配】',
-    lines: [`你们说定了：${who} 分 ${tenths} 成。`, ...carcass.describeAlloc(c, player)],
+    lines: [`你们说定了：${who} 分 ${quant.cnNum(tenths)} 成。`, ...carcass.describeAlloc(c, player)],
     ...observe(playerId) };
 }
 

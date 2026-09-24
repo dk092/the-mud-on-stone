@@ -319,8 +319,16 @@ function costText(cost) {
     .map(([k, v]) => (v > 1 ? cnSmall(v) + ' 份' : '') + (MATERIAL_LABEL[k] || k))
     .join('、');
 }
-const DURATION_MIN = 1000;      // 允许 start 时指定的最短时长（verify 用）
+// 时长钳制策略：
+//   线上（默认，不设 RESEARCH_ALLOW_SHORT）：玩家不能靠 body.durationMs 把研究压短于该主题默认时长。
+//     这是为了堵 verify 留的口子——客户端乱填 durationMs=1000 会一秒完成研究。
+//     短于默认一律钳回默认；允许把时长拉长到 DURATION_MAX（10 分钟）。
+//   测试/verify 环境（RESEARCH_ALLOW_SHORT=1）：放开到 [DURATION_MIN=1s, DURATION_MAX=10min]，
+//     便于 _verify_workshop_research.js 1 秒跑通一桩全流程。
+// 注意：start 仍接受 durationMs 字段（API 契约不变），线上只是把它钳制到合理下限。
+const DURATION_MIN = 1000;      // 测试模式下允许的最短时长（verify 用）
 const DURATION_MAX = 600000;    // 最长 10 分钟，防客户端乱填
+const RESEARCH_ALLOW_SHORT = process.env.RESEARCH_ALLOW_SHORT === '1';
 
 let _researchStore = null;
 function loadResearch() {
@@ -417,7 +425,13 @@ function researchStart(player, body, now) {
   if (dup) return { ok: false, error: '这个主题你已经在研究了——等这一桩落了笔再说。', status: 409 };
 
   let durationMs = Number(body.durationMs) > 0 ? Number(body.durationMs) : topic.durationMs;
-  durationMs = Math.max(DURATION_MIN, Math.min(DURATION_MAX, Math.round(durationMs)));
+  if (RESEARCH_ALLOW_SHORT) {
+    // 测试模式：窄区间覆盖（[1s, 10min]），verify 用 1s 秒完成
+    durationMs = Math.max(DURATION_MIN, Math.min(DURATION_MAX, Math.round(durationMs)));
+  } else {
+    // 线上：不能短于该主题默认时长（防客户端压到 1 秒秒完成），但允许拉长到上限
+    durationMs = Math.max(topic.durationMs, Math.min(DURATION_MAX, Math.round(durationMs)));
+  }
 
   const mats = materialsOf(player);
   for (const [k, v] of Object.entries(topic.cost)) {

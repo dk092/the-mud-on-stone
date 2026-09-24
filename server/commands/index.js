@@ -6,6 +6,7 @@
 const smoke = require('./smoke');
 const transport = require('./transport');
 const hunt = require('./hunt');
+const scavenge = require('./scavenge'); // H6 捡食：就地生啃自然死尸（docs/03 §四）
 const haul = require('./haul');
 const craft = require('./craft');
 const learn = require('./learn');
@@ -29,4 +30,4 @@ const plaster = require('./plaster'); // G1 plaster 增强施工：抹墙/砌面
 // 顺序：高频常用 → 低频运维 → 医疗/维修 → 营地防御 → 冲突（最后匹配，避免覆盖）
 //   learn 紧跟在 craft 后：`教 / 观摩 / 试做 / 停止教学` 与打制同族，且不与其他组抢字头
 //   elderCmd 紧跟 learn：`请教 …` 是"向 NPC 学"，与"向族人学"同一族语义，同样不抢别人的字头
-module.exports = [smoke, transport, hunt, haul, craft, learn, elderCmd, scout, larder, hosting, state, trap, medical, repair, defense, conflict, enhance, detail, landmark, research, exp, plaster];
+module.exports = [smoke, transport, hunt, scavenge, haul, craft, learn, elderCmd, scout, larder, hosting, state, trap, medical, repair, defense, conflict, enhance, detail, landmark, research, exp, plaster];

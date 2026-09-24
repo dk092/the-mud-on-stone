@@ -6,6 +6,7 @@ const os = require('os');
 const path = require('path');
 const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'ws-research-'));
 process.env.MUD_DATA_DIR = sandbox;
+process.env.RESEARCH_ALLOW_SHORT = '1'; // 测试环境放开短时长（1s 完成一桩），与线上默认钳制区分
 process.on('exit', () => { try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch {} });
 
 let pass = 0, fail = 0;
