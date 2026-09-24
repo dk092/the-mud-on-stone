@@ -15,6 +15,7 @@ const explore = require('./explore');
 const tutorial = require('./tutorial');
 const skills = require('./skills');   // 引导授予技能 / 工艺知识（与 world.js 同口径）
 const identities = require('./identities');
+const identityClaim = require('./identityClaim');   // 身份公共摘要层（socket 与工作室 REST 同口径）
 const notebook = require('./notebook');   // 玩家层 · 记事簿（**机器永不读它的文本**，见模块头）
 const lock = require('./lock');     // 单实例锁（P0-2）：世界态是进程内存单例，多进程 = 多片荒原
 // 以下模块只为"关闭时把状态全部落盘"而引入（原先 gracefulShutdown 只存三样，见 flushAllState）
@@ -39,6 +40,12 @@ const io = new SocketIOServer(server, {
   // 允许 Trae 预览 / 腾讯云容器化跨域接入
   cors: { origin: '*', methods: ['GET', 'POST'] },
   path: '/socket.io/'
+});
+
+// B 方案（工作室 = 主登录界面）：根路径进工作室；游戏本体仍在 /index.html，
+// 由工作室的「游戏入口」头像跳过去。线下演示时第一屏是知识橱窗，而非游戏登录页。
+app.get('/', (_req, res) => {
+  res.sendFile(path.join(__dirname, '..', 'client', 'workshop.html'));
 });
 
 // 静态托管前端：从项目根的 client 目录
@@ -160,6 +167,20 @@ app.get('/api/map-meta', (_req, res) => {
 // ============ 知识中心（工作室）：只读查询接口 ============
 // 双开设计：本组接口纯 REST（不建 Socket.IO、不 enterWorld）——游戏页保持唯一角色
 // 控制连接，工作室页用第二个 web 只读查知识，互不顶替（docs/13 README「知识中心」计划）。
+// B 方案：工作室 = 主登录界面 → 工作室页不建 Socket.IO，用 REST 完成密钥认领/归来。
+//   probe = 只读（对不上明说，不建号）；claim = 认领/新建（与 socket identity:claim 同口径）。
+app.post('/api/identity/probe', (req, res) => {
+  const body = req.body || {};
+  const sum = identityClaim.probeSummary(body.token);
+  res.json({ ok: true, exists: sum.exists, token: sum.token, living: sum.living, message: sum.message, deceased: sum.deceased });
+});
+
+app.post('/api/identity/claim', (req, res) => {
+  const body = req.body || {};
+  const sum = identityClaim.claimSummary(body.token || null);
+  res.json({ ok: true, token: sum.token, living: sum.living, testKey: sum.testKey, deceased: sum.deceased });
+});
+
 const workshop = require('./workshop');
 function workshopAuth(token) {
   if (typeof token !== 'string' || !token.trim()) return { ok: false, reason: 'no_token' };
@@ -243,57 +264,29 @@ io.on('connection', (socket) => {
 
   // 身份认领：client 连上后 emit { token|null }；server 查/建身份，回活角色与已故名录
   socket.on('identity:claim', ({ token } = {}, ack) => {
-    const rec = identities.claimIdentity(token);
-    socket.data.token = rec.token;   // 玩家层（记事簿）要它；后续 player:enter 也复用
-    let living = null;
-    if (rec.living) {
-      const p = world.state.players.get(rec.living)
-        || (loadPlayerSafe(rec.living));
-      if (p && p.life && !p.life.dead) {
-        living = {
-          id: p.id, name: p.name, role: p.role,
-          age: Math.floor((p.life.ageMs || 0) / life.YEAR_MS),
-          note: p.life.wounded ? '气息奄奄，正在荒原上等你回去救' : (p.online ? '在荒原上' : '在族中托管')
-        };
-      } else {
-        // 活角色指针已失效：复位
-        identities.clearCharacter(rec.token, null);
-      }
-    }
+    // 公共摘要层（identityClaim）：与工作室 REST /api/identity/claim 完全同口径
+    const sum = identityClaim.claimSummary(token);
+    socket.data.token = sum.token;   // 玩家层（记事簿）要它；后续 player:enter 也复用
     if (typeof ack === 'function') ack({
-      ok: true, token: rec.token, living,
+      ok: true, token: sum.token, living: sum.living,
       // 内部测试入口：仅当 config.test.enabled 时下发固定密钥，前端据此显示「载入测试密钥」
-      testKey: (require('./config').config.test || {}).enabled ? (require('./config').config.test.identityKey || '') : '',
+      testKey: sum.testKey,
       // 【死了白死 · 报告 §11.4】白名单下发：只有 名字 / 分工 / 失去踪迹的方向 / 时间。
       //   ⛔ 曾经回传的是整条记录（含 `epitaph` 里的凶手名 + `cause`）⇒ 入口页的碑文列表
       //      等于一个公开的红名榜 + 死因表。用户第四轮已否掉。
-      deceased: identities.publicDeceased(rec.token)
+      deceased: sum.deceased
     });
   });
 
   // 凭密钥回来：只读探测某串密钥是否已知（用 peekIdentity，**不建号**——未知密钥直接告知对不上，
   //   绝不静默新建身份。密钥丢了就是丢了，荒原不提供找回。）
   socket.on('identity:probe', ({ token } = {}, ack) => {
-    const t = (typeof token === 'string' && token.trim()) ? token.trim() : null;
-    let rec = t ? identities.peekIdentity(t) : null;
-    // 测试固定密钥：首次还没建号也算"已知"——前端据此走 claimIdentity 建号（带 isTest 标记）
-    if (!rec && t && identities.isTestKey(t)) rec = { token: t, livingCharacterId: null, deceased: [] };
-    if (!rec) {
-      if (typeof ack === 'function') ack({ ok: true, exists: false, message: '这串密钥对不上任何已知身份——是不是记岔了？' });
-      return;
-    }
-    let living = null;
-    if (rec.living) {
-      const p = world.state.players.get(rec.living) || (loadPlayerSafe(rec.living));
-      if (p && p.life && !p.life.dead) {
-        living = {
-          id: p.id, name: p.name, role: p.role,
-          age: Math.floor((p.life.ageMs || 0) / life.YEAR_MS),
-          note: p.life.wounded ? '气息奄奄，正在荒原上等你回去救' : (p.online ? '在荒原上' : '在族中托管')
-        };
-      }
-    }
-    if (typeof ack === 'function') ack({ ok: true, exists: true, token: t, living, deceased: identities.publicDeceased(t) });
+    // 公共探测层（identityClaim）：与工作室 REST /api/identity/probe 同口径
+    const sum = identityClaim.probeSummary(token);
+    if (typeof ack === 'function') ack({
+      ok: true, exists: sum.exists, token: sum.token,
+      living: sum.living, message: sum.message, deceased: sum.deceased
+    });
   });
 
   // 引导步完成时授予技能 / 工艺知识（系统代族长；非面对面教学流）

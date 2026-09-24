@@ -167,3 +167,27 @@ body::after {
   .ws-main { padding: 16px 14px 24px; }
   .grid { grid-template-columns: 1fr; }
 }
+
+/* ---- 身份区（B 方案：工作室 = 主登录界面；头像 = 游戏入口） ---- */
+.ws-identity { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; justify-content: flex-end; max-width: 560px; }
+.ws-loading-identity { font-size: 13px; color: var(--bone-dim); }
+.ws-id-note { width: 100%; font-size: 12px; color: var(--bone-dim); }
+.ws-btn { font-family: inherit; background: linear-gradient(135deg, rgba(36,224,200,0.12), rgba(255,179,71,0.10)); border: 1px solid rgba(36,224,200,0.45); color: var(--bone); padding: 6px 12px; border-radius: 4px; cursor: pointer; font-size: 13px; letter-spacing: 1px; }
+.ws-btn:hover { box-shadow: 0 0 8px rgba(36,224,200,0.35); }
+.ws-btn-ghost { background: transparent; border-color: rgba(36,224,200,0.28); color: var(--bone-dim); }
+.ws-btn-enter { border-color: rgba(255,179,71,0.6); color: var(--amber); }
+.ws-id-row { display: flex; gap: 6px; }
+.ws-key-input { background: var(--stone-0); border: 1px solid rgba(36,224,200,0.3); color: var(--bone); padding: 6px 8px; border-radius: 4px; font-size: 12px; min-width: 220px; }
+.ws-key-input::placeholder { color: var(--bone-dim); }
+.ws-avatar { background: radial-gradient(circle at 35% 30%, var(--stone-2), var(--stone-0)); border: 2px solid rgba(255,179,71,0.65); border-radius: 50% 50% 50% 50% / 60% 60% 40% 40%; width: 56px; height: 56px; cursor: pointer; padding: 0; box-shadow: 0 0 12px rgba(255,179,71,0.25); flex-shrink: 0; }
+.ws-avatar:hover { box-shadow: 0 0 16px rgba(255,179,71,0.5); }
+.ws-avatar-face { font-size: 24px; color: var(--amber); line-height: 52px; text-align: center; }
+.ws-id-info { display: flex; flex-direction: column; gap: 4px; font-size: 13px; min-width: 0; }
+.ws-id-name { font-size: 15px; font-weight: 700; color: var(--bone); }
+.ws-id-sub { font-size: 12px; color: var(--bone-dim); }
+.ws-id-key { font-size: 12px; color: rgba(255,179,71,0.85); }
+.ws-key-line { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.ws-key-code { font-family: ui-monospace, Consolas, monospace; font-size: 12px; background: var(--stone-0); border: 1px dashed rgba(36,224,200,0.3); color: var(--cyan); padding: 3px 6px; border-radius: 3px; word-break: break-all; max-width: 360px; }
+@media (max-width: 720px) {
+  .ws-identity { justify-content: flex-start; max-width: 100%; }
+}

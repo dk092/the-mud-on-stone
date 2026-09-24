@@ -68,6 +68,7 @@ function stripComments(src) {
   return out;
 }
 const idxCode = stripComments(fs.readFileSync(path.join(SERVER_DIR, 'index.js'), 'utf8'));
+const idClaimCode = stripComments(fs.readFileSync(path.join(SERVER_DIR, 'identityClaim.js'), 'utf8')); // 身份公共摘要层（claim/probe 同源）
 const worldCode = stripComments(fs.readFileSync(path.join(SERVER_DIR, 'world.js'), 'utf8'));
 const deathCode = stripComments(fs.readFileSync(path.join(SERVER_DIR, 'death.js'), 'utf8'));
 
@@ -88,7 +89,7 @@ ok(!/io\.emit\(\s*'life:death'/.test(idxCode),
 {
   const i = idxCode.indexOf("socket.on('identity:claim'");
   const block = idxCode.slice(i, idxCode.indexOf("socket.on('player:enter'", i));
-  ok(/publicDeceased\s*\(/.test(block), 'identity:claim 用 publicDeceased()（白名单）');
+  ok(/publicDeceased\s*\(/.test(block + idClaimCode), 'identity:claim 用 publicDeceased()（白名单，经 identityClaim 公共层）');
   ok(!/identities\.listDeceased\s*\(/.test(block),
     'identity:claim 不用 listDeceased()（那是完整记录，含 cause / deathSite）');
 }

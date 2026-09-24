@@ -46,6 +46,118 @@
   }
   function token() { try { return localStorage.getItem(TOKEN_KEY) || ''; } catch (e) { return ''; } }
 
+  // ============ 身份区（B 方案：工作室 = 主登录界面）============
+  // 工作室页不建 Socket.IO，登录走 REST：probe 只读（对不上明说），claim 认领/新建。
+  var identityEl = document.getElementById('ws-identity');
+  var CLAIM_URL = '/api/identity/claim';
+  var PROBE_URL = '/api/identity/probe';
+  var testKeyCache = '';
+
+  function postJSON(url, body) {
+    return fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body || {}),
+      credentials: 'same-origin'
+    }).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); });
+  }
+  function setToken(t) { try { localStorage.setItem(TOKEN_KEY, t); } catch (e) {} }
+  function roleLabel(r) { return ({ scout: '追踪者', crafter: '工匠', spearer: '矛手', leader: '首领', member: '族人' })[r] || '族人'; }
+  function copyText(t, btn) {
+    navigator.clipboard.writeText(t).then(function () {
+      btn.textContent = '已抄下';
+      setTimeout(function () { btn.textContent = '抄下'; }, 1800);
+    }).catch(function () { btn.textContent = '抄不了，请手动复制'; });
+  }
+
+  function renderIdentityGuest(msg) {
+    identityEl.textContent = '';
+    identityEl.appendChild(el('p', 'ws-id-note', msg || '这里是身份门槛：没有密钥，就没有你这个人。密钥即身份，丢了就没了。'));
+    var btnNew = el('button', 'ws-btn', '新建密钥');
+    btnNew.type = 'button';
+    btnNew.addEventListener('click', function () {
+      postJSON(CLAIM_URL, { token: null }).then(function (j) {
+        if (!j.ok) { renderIdentityGuest('认领失败，稍后再试。'); return; }
+        testKeyCache = j.testKey || '';
+        setToken(j.token);
+        renderIdentityHome(j);
+      }).catch(function () { renderIdentityGuest('认领失败，稍后再试。'); });
+    });
+    identityEl.appendChild(btnNew);
+    var row = el('div', 'ws-id-row');
+    var input = el('input', 'ws-key-input');
+    input.type = 'text';
+    input.placeholder = '凭密钥归来：贴进那串密钥';
+    var btnGo = el('button', 'ws-btn', '归来');
+    btnGo.type = 'button';
+    function go() { resumeKey(input.value); }
+    btnGo.addEventListener('click', go);
+    input.addEventListener('keydown', function (e) { if (e.key === 'Enter') go(); });
+    row.appendChild(input); row.appendChild(btnGo);
+    identityEl.appendChild(row);
+    var tb = el('button', 'ws-btn ws-btn-ghost', '载入测试密钥（内部）');
+    tb.type = 'button';
+    tb.hidden = !testKeyCache;
+    tb.addEventListener('click', function () { if (testKeyCache) resumeKey(testKeyCache); });
+    identityEl.appendChild(tb);
+  }
+
+  function resumeKey(k) {
+    k = (k || '').trim();
+    if (!k) { renderIdentityGuest('把你存下的那串密钥贴进来。'); return; }
+    postJSON(PROBE_URL, { token: k }).then(function (j) {
+      if (!j.ok || !j.exists) { renderIdentityGuest((j && j.message) || '这串密钥对不上任何已知身份——是不是记岔了？'); return; }
+      return postJSON(CLAIM_URL, { token: j.token }).then(function (c) {
+        if (!c.ok) throw new Error('claim fail');
+        testKeyCache = c.testKey || '';
+        setToken(c.token);
+        renderIdentityHome(c);
+      });
+    }).catch(function () { renderIdentityGuest('归来失败，稍后再试。'); });
+  }
+
+  function renderIdentityHome(sum) {
+    identityEl.textContent = '';
+    // 头像 = 游戏入口（B 方案核心：点头像回荒原）
+    var avatar = el('button', 'ws-avatar', '');
+    avatar.type = 'button';
+    avatar.title = '游戏入口：点这里回荒原';
+    avatar.addEventListener('click', function () { window.location.href = 'index.html'; });
+    avatar.appendChild(el('div', 'ws-avatar-face', sum.living ? (sum.living.name || '族').slice(0, 1) : '新'));
+    identityEl.appendChild(avatar);
+    var info = el('div', 'ws-id-info');
+    if (sum.living) {
+      info.appendChild(el('p', 'ws-id-name', sum.living.name));
+      info.appendChild(el('p', 'ws-id-sub', '分工：' + roleLabel(sum.living.role) + ' · ' + (sum.living.note || '')));
+    } else {
+      info.appendChild(el('p', 'ws-id-name', '还没有角色'));
+      info.appendChild(el('p', 'ws-id-sub', '点开头像，去荒原上睁眼立契。'));
+    }
+    info.appendChild(el('p', 'ws-id-key', '密钥已定，抄下留好——丢了就是没了：'));
+    var keyline = el('div', 'ws-key-line');
+    keyline.appendChild(el('code', 'ws-key-code', sum.token));
+    var btnCopy = el('button', 'ws-btn ws-btn-ghost', '抄下');
+    btnCopy.type = 'button';
+    btnCopy.addEventListener('click', function () { copyText(sum.token, btnCopy); });
+    keyline.appendChild(btnCopy);
+    info.appendChild(keyline);
+    var enter = el('button', 'ws-btn ws-btn-enter', sum.living ? '进入荒原 →' : '去荒原立契 →');
+    enter.type = 'button';
+    enter.addEventListener('click', function () { window.location.href = 'index.html'; });
+    info.appendChild(enter);
+    identityEl.appendChild(info);
+  }
+
+  function initIdentity() {
+    var t = token();
+    if (!t) { renderIdentityGuest(); return; }
+    postJSON(CLAIM_URL, { token: t }).then(function (j) {
+      if (!j.ok) { renderIdentityGuest('身份确认失败，稍后再试。'); return; }
+      testKeyCache = j.testKey || '';
+      renderIdentityHome(j);
+    }).catch(function () { renderIdentityGuest('身份确认失败，稍后再试。'); });
+  }
+
   function fetchJSON(url) {
     return fetch(url, { credentials: 'same-origin' }).then(function (r) {
       if (!r.ok) throw new Error('HTTP ' + r.status);
@@ -243,4 +355,5 @@
 
   setNav('physics');
   loadPhysics();
+  initIdentity();   // B 方案：工作室打开即确认身份（未登录 → 身份门槛；已登录 → 头像游戏入口）
 })();
