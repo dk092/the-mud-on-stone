@@ -1236,7 +1236,7 @@ function enterWorld(socket, { playerId, name, role, token } = {}) {
       ...saved,
       online: true,
       socket,
-      marks: saved.marks || { confirmed: [], suspected: [], path: [] },
+      marks: { seenSpecies: [], confirmed: [], suspected: [], path: [], ...(saved.marks || {}) },
       beastTrail: saved.beastTrail || { samples: [], confirmed: false, bends: [], trail: [], herdId: null },
       pendingConfirm: null,
       task: null,
@@ -1353,7 +1353,8 @@ function enterWorld(socket, { playerId, name, role, token } = {}) {
       marks: {
         confirmed: initialConfirmed,
         suspected: [],
-        path: [{ x: spawn.x, y: spawn.y }]
+        path: [{ x: spawn.x, y: spawn.y }],
+        seenSpecies: []
       },
       pendingConfirm: null,
       task: null,
@@ -1619,6 +1620,15 @@ function observe(playerId) {
       const recognized = confirmSuspected(player, lm.id);
       report.tactical.push(`${bearing.relativeBearingText(player.facing, player.x, player.y, lm.x + 8, lm.y + 8, { now: Date.now() })}：你来到了「${lm.name}」。${lm.desc || ''}`);
       if (recognized) report.survival.push(recognized);
+      // —— 探索里程碑入史（T1）：首次亲到命名地标 ——
+      try {
+        chronicle.recordWorldEvent({
+          type: 'exploration_landmark',
+          text: `族里的人亲眼走到了「${lm.name}」跟前——传说里的地方，原来真在这儿。`,
+          ts: Date.now(),
+          meta: { landmarkId: lm.id, landmarkName: lm.name, playerId: player.id }
+        });
+      } catch (err) { console.warn(`[world] 地标入史失败：${err.message}`); }
       savePlayer(player);
     }
   }
@@ -1660,6 +1670,9 @@ function observe(playerId) {
   const f = fauna.describeNearby(player.x, player.y);
   report.tactical.push(...f.tactical);
   report.survival.push(...f.survival);
+  // 探索里程碑入史（T1）：首次目视新物种
+  try { fauna.discoverFirstSights(player, player.x, player.y); }
+  catch (err) { console.warn(`[world] 物种目击入史失败：${err.message}`); }
 
   // 追加：洞穴庇护区场景描述（靠近即见，进洞更详）
   if (state.shelter) {
@@ -2774,6 +2787,15 @@ function recordNearby(playerId) {
       recordedAt: Date.now()
     });
     newly.push(res.name);
+    // —— 探索里程碑入史（T1）：首次亲手确认新资源点 ——
+    try {
+      chronicle.recordWorldEvent({
+        type: 'exploration_resource',
+        text: `在「${res.name}」记下了一处可用的所在，往后再不用瞎摸了。`,
+        ts: Date.now(),
+        meta: { resourceId: res.id, resourceName: res.name, subtype: res.subtype, playerId: player.id }
+      });
+    } catch (err) { console.warn(`[world] 资源入史失败：${err.message}`); }
   }
   savePlayer(player);
   return {
