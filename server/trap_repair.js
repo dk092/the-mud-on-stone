@@ -26,6 +26,21 @@ const explore = require('./explore');
 const life = require('./life');
 const permit = require('./permit');   // 离线许可（S4 §3.7：线上无门槛 / 线下需许可；无环）
 const learn = require('./learn');     // 学习系统（S6：markMade 进 craftState；无环：learn 只依赖 config+explore）
+const chronicle = require('./chronicle');  // T2：托管完工入史（按 trap id 节流；chronicle 不反向依赖本模块，无环）
+
+// T2：陷阱复坑完工入史——只在 broken→armed 真正完工时调一次（手动「试机关」/ 托管自动复坑）。
+//   按 trap id 节流（chronicle.recordTrusteeEvent 内部按一个游戏日窗口去重），反复砸破又修好不会刷屏。
+//   文案铁律一：部落级叙事、零裸数。
+function noteRepairDone(trapId) {
+  try {
+    chronicle.recordTrusteeEvent({
+      type: 'trustee_repair',
+      text: '阱绳重新绷紧——石堆旁的手印又添了一枚。',
+      targetId: trapId,
+      meta: { trapId },
+    });
+  } catch (err) { console.warn(`[trap_repair] 复坑入史失败：${err.message}`); }
+}
 
 const NEAR_PX = 20;              // 必须走回坑边才能动工（同 trapTrigger CHECK_NEAR_PX）
 const FATIGUE_MAX = 85;          // 累得站不稳就干不了重活
@@ -164,6 +179,7 @@ function repairDispatch(player, raw) {
       disturbance: (t.disturbance || 0) + 1
     });
     syncOwnerMark(player, t.id, 'armed');
+    noteRepairDone(t.id);   // T2：复坑完工入史（按 trap id 节流）
     // 【S4 §3.7 第 4 条 b】在线把"破损→修复→复用"整个来回跑通一次 ⇒ 解锁 `repair:trap`
     //   （离线完成不解锁——那道门写在 permit.grant 里）
     permit.grant(player, permit.REPAIR_TRAP);
@@ -322,6 +338,7 @@ function tickRepairs(players) {
       // 三道全毕 ⇒ 自动试机关（复坑），随后下一轮找下一口
       traps.patchTrap(near.id, { trapState: 'armed', repair: null, disturbance: (near.disturbance || 0) + 1 });
       syncOwnerMark(p, near.id, 'armed');
+      noteRepairDone(near.id);   // T2：托管三道毕自动复坑完工入史
       const st = STAGES[3];
       out.push({ player: p, title: '【试机关·托管】', lines: linesFor(p, st.startMember, st.startScout) });
       continue;
