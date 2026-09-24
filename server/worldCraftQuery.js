@@ -197,14 +197,15 @@ function releaseBoulderCmd(playerId) {
   if (!r.ok) return { ok: false, error: r.error };
   // 生态加压：滚石是强驱赶手段，加 0.3 压力
   try { ecology.onStampede('boulder'); } catch (e) { /* 生态失败不影响投放 */ }
-  // 兽群惊逃：滚石是强惊扰源（强度 1.0），从释放位置向外扩散
-  // 滚石组加成：早把支台垫稳、绳子理顺了，石头出坡更急（强度 1.0 → 1.15）
+  // 兽群惊逃：惊扰强度由 H8 物理量决定（动能→strength；不再硬编码 1.0/1.15）
+  // 滚石组加成保留：早把支台垫稳、绳子理顺了，石头出坡更急（强度 ×1.15，钳到上限 1.2）
   const boulderBoost = player.huntRole === 'boulder';
+  const scareStrength = (r.physics && r.physics.scareStrength) ? r.physics.scareStrength : 0.8;
   let stampedeResult = null;
   try {
     stampedeResult = fauna.triggerStampede({
       x: r.released.x, y: r.released.y,
-      strength: boulderBoost ? 1.15 : 1.0, type: 'boulder',
+      strength: boulderBoost ? Math.min(1.2, scareStrength * 1.15) : scareStrength, type: 'boulder',
       sourceName: player.name
     });
   } catch (e) { /* 兽群驱赶失败不影响投放 */ }

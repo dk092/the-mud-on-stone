@@ -38,6 +38,12 @@ const HANDLERS = [
       raw === '查看陷坑' || raw === '看陷坑' || raw === '探坑' || raw === '看坑里',
     run: (w, pid) => w.checkPitCmd(pid) },
 
+  // === 掷矛（H8：抛体弹道 · 远程猎兽/驱赶）===
+  { test: (raw) =>
+      raw === '掷矛' || raw === '投矛' || raw === '抛矛' || raw === '扔矛' ||
+      /^掷矛\s/.test(raw) || /^投矛\s/.test(raw),
+    run: (w, pid) => w.throwSpearCmd(pid) },
+
   // === 刺杀 ===
   { test: (raw) =>
       raw.startsWith('刺') || raw.startsWith('扎') || raw.startsWith('捅') ||

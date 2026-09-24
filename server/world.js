@@ -37,6 +37,7 @@ const tutorial = require('./tutorial');
 const skills = require('./skills');   // 观察类技能 + 工艺"被教"知识（独立于 learn.js 的 madeCount 红线）
 const elder = require('./elder');     // 族中长者（**布景**，不是角色：有位置、不可杀、不动、不落盘）
 const detailCards = require('./detailCards'); // F1 状态机详情卡注册表（docs/06：key → 文本块，不弹数字）
+const physics = require('./physics'); // H8 落石/石矛物理对应（纯函数无环：抛体积分 + 滚石能量积分 + 初速/动能/伤害）
 // ⚠️ 别名 `sessionReport` 而不是 `report`：本文件 `observe()` 里有一个**同名的局部量**
 //    （`const report = explore.generateVisibleReport(...)`，1490 行附近）。
 //    模块与局部量同名 = 本项目栽过的隐形 P0（`store` 那次全仓改名 `persist`，见 store.js 头注释）：
@@ -5557,6 +5558,91 @@ function huntModeFlavor(mode) {
 }
 
 /**
+ * 掷矛（H8：抛体弹道 · 真实物理）——远程猎兽/驱赶
+ * 物理对应：初速（臂做功 E=½·m_eff·v²，品质+疲劳修正）→ 抛体解析积分（射程/仰角）
+ *          → 命中判定（距离命中率）→ 动能×穿透率 → 伤害/减员；惊扰（命中 0.5 / 落空 0.35）
+ * 铁律 1：文案不给裸数；射程/动能只在内部走 physics，外显走量感词。
+ */
+function throwSpearCmd(playerId) {
+  const player = state.players.get(playerId);
+  if (!player) return { ok: false, error: '没有这个人。' };
+  if (player.task && player.task.status === 'moving') {
+    return { ok: false, error: '你还在赶路，先停下来再掷。' };
+  }
+  const spear = (player.inventory || []).find(i => i && i.type === 'stone_spear');
+  if (!spear) return { ok: false, error: '你手里没有石矛——先打一把石矛再来。' };
+  const fatigue = player.life ? (player.life.fatigue || 0) : 0;
+  const v0 = physics.throwSpeed({ quality: spear.quality || 'fair', fatigue });
+  if (v0 <= 0) return { ok: false, error: '你累得胳膊都抬不起来了——这矛掷不出去。' };
+
+  // 目标：最近的非 gone 兽群
+  let target = null, targetDistPx = 0;
+  for (const h of fauna.state.herds) {
+    if (h.status === 'gone') continue;
+    const d = explore.distancePx(player.x, player.y, h.x, h.y);
+    if (!target || d < targetDistPx) { target = h; targetDistPx = d; }
+  }
+  if (!target) return { ok: false, error: '近处没有兽群——矛掷向空处没什么用。' };
+
+  const targetDistM = targetDistPx / explore.PX_PER_METER;
+  const rangeM = physics.maxRange(v0);
+  if (targetDistM > rangeM) {
+    const farWord = quant.scaleWord(Math.max(0, 1 - rangeM / targetDistM), ['差一截', '差一大截', '远得够不着']);
+    return { ok: false, error: '那兽群' + farWord + '——你使尽力气也够不着。' };
+  }
+
+  const angleDeg = physics.angleForRange(v0, targetDistM) ?? 45;
+  const traj = physics.projectile({ v0, angleDeg, h0: 1.7 }); // 投掷点约胸口高度
+  // 命中判定：距离越近命中越高（真实散布）；兽群是目标（体型修正）
+  const hitP = Math.max(0.12, Math.min(0.9, 0.9 * (1 - targetDistM / rangeM) + 0.12));
+  const hit = Math.random() < hitP;
+
+  // 惊扰：命中=打击+挣扎（0.5）/ 落空=擦地入土（0.35）
+  let stampedeResult = null;
+  try {
+    stampedeResult = fauna.triggerStampede({
+      x: target.x, y: target.y,
+      strength: hit ? 0.5 : 0.35, type: 'boulder',
+      sourceName: player.name
+    });
+  } catch (e) {}
+
+  const kindLabel = target.name || '兽群';
+  const damage = hit ? physics.throwDamage(v0, target.kind) : 0;
+  let lines;
+  if (!hit) {
+    lines = [
+      '你抡圆了胳膊，把石矛朝着' + kindLabel + '掷了出去——',
+      '矛尖擦着兽群的边儿插进土里，扬起一小撮草屑。它们被惊得跳了一下，没伤着。'
+    ];
+  } else if (damage >= 12) {
+    // 动能穿透到位（皮薄中型兽：鹿/马/驴/羚/狼/猞猁）→ 放倒一头
+    target.count = Math.max(0, (target.count || 1) - 1);
+    lines = [
+      '你抡圆了胳膊，把石矛朝着' + kindLabel + '掷了出去——矛尖划出一道弧，噗地扎中一头，',
+      '它悲鸣一声栽倒下去，剩下的四散奔逃。'
+    ];
+  } else {
+    // 厚皮吸收（猛犸/披毛犀/野牛/熊）→ 只添伤 + 惊扰
+    lines = [
+      '你抡圆了胳膊，把石矛朝着' + kindLabel + '掷了出去——矛尖划出一道弧，噗地扎进一头' + (target.kind === 'mammoth' ? '猛犸' : '巨兽') + '的肩颈，',
+      '它猛地甩头，痛吼一声，血珠子溅在冻土上。',
+      '可皮糙肉厚，这一矛只算给它添了道伤——要放倒它，还是得靠坑和围猎。'
+    ];
+  }
+
+  // 磨损矛头（投掷磕碰，比刺击轻）
+  spear.wear = Math.min(100, (spear.wear || 0) + 3);
+  savePlayer(player);
+  return {
+    ok: true, action: 'scout', title: '【掷矛】', lines,
+    spearDamage: damage,
+    stampede: stampedeResult,
+    ...observe(playerId)
+  };
+}
+
+/**
  * 正面捕猎成年雄象：一队人（≥hunt.bull.minParty）正面拦下壮年公象。
  * 成功则走 onHerdLoss({mode:'target', band:'adult', sex:'male'}) 抽走一头成年公象并落尸；
  * 无论成败，成年公象都可能反扑伤一人（D3：50%）。
@@ -5886,7 +5972,7 @@ module.exports = {
   // transport group handlers（供 commands/transport.js lazy require 委托）
   inspectTravoisCmd, loadTravoisFromCarcassCmd, loadTravoisFromBagCmd, unloadTravoisCmd, detachTravoisCmd, attachTravoisCmd,
   // hunt group handlers（供 commands/hunt.js lazy require 委托）
-  releaseBoulderCmd, huntRoleCmd, teamCmd, shoutCmd, confrontHerdCmd, checkPitCmd, spearKillCmd,
+  releaseBoulderCmd, huntRoleCmd, teamCmd, shoutCmd, confrontHerdCmd, checkPitCmd, spearKillCmd, throwSpearCmd,
   huntBullCmd, huntModeFlavor,
   inspectCarcassCmd, butcherCmd, flayHideCmd, scrapeFatCmd, stripSinewCmd, scavengeCmd,
   // S5 狩猎侧（离合项）：搬运石球 / 战利品分配 + 托管 tick

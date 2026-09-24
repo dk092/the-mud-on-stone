@@ -35,6 +35,8 @@ const smoke = require('./smoke'); // 火塘/熏制点（无环：smoke 只 requi
 const CONFIG = require('./config'); // 熏制平衡量（容量/半径/人数门槛）
 const permit = require('./permit'); // 离线许可（S4 §3.7：线上无门槛 / 线下需许可；无环：permit 只依赖 config + 延迟 learn）
 const learn = require('./learn');   // 学习系统（S6：markMade 让 construction 完工进 craftState，为 scoutGate 门铺路；无环：learn 只依赖 config + explore）
+const physics = require('./physics'); // H8 落石物理对应（纯函数无环：坡面能量积分 → 动能/动量/惊扰强度）
+const quant = require('./quant');     // 量感措辞（坡度/滚程读数走汉字 + 量感词，不给裸数）
 
 const FATIGUE_START = 6;          // 每道工序开工一次性耗疲劳（疲劳量 0~100，非毫秒）
 const FATIGUE_TICK = 0.05;        // 施工中每 5s tick 缓积疲劳
@@ -1322,6 +1324,12 @@ function releaseBoulder(player, ctx) {
   else warnLines.push('四下一时无人，这一拉，是坡对坡的清净事。');
   if (onPath.length) warnLines.push('有人正站在滚落方向的下方——你扬声大喊「躲开——！」。');
 
+  // —— H8 物理对应：真实坡度（layers 真值）→ 坡面能量积分 → 末速/动能/动量 ——
+  //    惊扰强度由物理量决定（动能越大越响越震），不再硬编码
+  const slopeDeg = siteRules.slopeAt(nearest.x, nearest.y);
+  const roll = physics.rollOnSlope({ slopeDeg });
+  const scareStrength = roll.motion ? physics.scareStrengthFromKe(roll.ke) : 0.4;
+
   // 释放：滚石离位，共享物理层注销（不再属于任何人的私有 mark）
   traps.removeTrap(nearest.id);
   const direction = nearest.y < 248 ? '南向' : (nearest.y < 330 ? '南偏东' : '东向');
@@ -1332,10 +1340,17 @@ function releaseBoulder(player, ctx) {
     name: nearest.name,
     direction
   };
+  const physicsReport = roll.motion
+    ? [
+        '坡面倾角约 ' + quant.cnNum(Math.round(slopeDeg)) + ' 度，滚程约 ' + quant.cnNum(Math.round(roll.pathLenM / explore.PX_PER_METER)) + ' 丈',
+        '落底之势' + quant.scaleWord(roll.ke / 3e5, ['刚够爬出坑沿', '能撼动灌木', '撞得树身发颤', '势如奔雷', '山崩地裂'])
+      ]
+    : ['坡面太缓，石头滚不了几步就停住——这坡白备了。'];
   return {
     ok: true,
     released,
     warnedPath: !!onPath.length,
+    physics: { ...roll, slopeDeg, scareStrength }, // 供 worldCraftQuery 惊扰强度换算
     member: [
       '你攥住触发绳，深吸一口气——猛地一拉！木楔子「咔」地一声脱了槽，支台塌了，那块大石头轰隆隆地顺着坡滚下去，越滚越快，地面都跟着发颤。',
       ...warnLines
@@ -1344,7 +1359,7 @@ function releaseBoulder(player, ctx) {
       '【滚石释放】',
       '触发：抽楔成功，支台倾塌，巨石失稳',
       `滚落方向：${direction}，初速近乎为零，加速度沿坡向`,
-      '动能：随坡长持续累积，撞击声与震动可达数十丈外',
+      ...physicsReport,
       `> 滚石已离位，冲向坡下。${onPath.length ? '（坡下有人，你已大喊示警；一拉即放不设锁——若真砸着人，是场祸。）' : ''}`
     ]
   };
