@@ -791,6 +791,17 @@ function completeHalfBuiltShelter(shelterId) {
     type: 'shelter_open',
     text: `【新据点】${sh.name}被族人开凿成了真正的庇护所——从此可在此归洞、避风、抵御夜里的野兽。`
   });
+  // —— Level D-1: 新庇护所落成入史（type:'world'）——
+  // 这是一次性的世界大事（半成洞→真庇护所），不是每个 tick 的琐碎；completeHalfBuiltShelter
+  // 内部已判 halfBuilt 防重入，天然节流。
+  try {
+    chronicle.recordWorldEvent({
+      type: 'world',
+      text: `${sh.name}被族人凿成了一处真能安身的洞——往后族里又多了个归处。`,
+      ts: Date.now(),
+      meta: { event: 'shelter_open', shelterId: sh.id, shelterName: sh.name },
+    });
+  } catch (err) { console.warn(`[world] 新庇护所入史失败：${err.message}`); }
   console.log(`[world] 半成品洞「${sh.name}」施工完成，并入庇护所体系。`);
   return true;
 }
@@ -1249,7 +1260,7 @@ function enterWorld(socket, { playerId, name, role, token } = {}) {
       ...saved,
       online: true,
       socket,
-      marks: saved.marks || { confirmed: [], suspected: [], path: [] },
+      marks: { seenSpecies: [], confirmed: [], suspected: [], path: [], ...(saved.marks || {}) },
       beastTrail: saved.beastTrail || { samples: [], confirmed: false, bends: [], trail: [], herdId: null },
       pendingConfirm: null,
       task: null,
@@ -1366,7 +1377,8 @@ function enterWorld(socket, { playerId, name, role, token } = {}) {
       marks: {
         confirmed: initialConfirmed,
         suspected: [],
-        path: [{ x: spawn.x, y: spawn.y }]
+        path: [{ x: spawn.x, y: spawn.y }],
+        seenSpecies: []
       },
       pendingConfirm: null,
       task: null,
@@ -1401,6 +1413,16 @@ function enterWorld(socket, { playerId, name, role, token } = {}) {
       player.identityToken = token;
     }
     savePlayer(player);
+    // —— Level D-1: 新族人降临入史（type:'world'）——
+    // 只记"首次创建角色"这一遭；老角色回归不记账。用角色名，不用 ID；文案零裸数。
+    try {
+      chronicle.recordWorldEvent({
+        type: 'world',
+        text: `远方来了新的族人，名叫${player.name}，带着一捧火种。`,
+        ts: Date.now(),
+        meta: { event: 'new_player', playerName: player.name },
+      });
+    } catch (err) { console.warn(`[world] 新族人入史失败：${err.message}`); }
   }
 
   const obs = observe(player.id);
@@ -1632,6 +1654,15 @@ function observe(playerId) {
       const recognized = confirmSuspected(player, lm.id);
       report.tactical.push(`${bearing.relativeBearingText(player.facing, player.x, player.y, lm.x + 8, lm.y + 8, { now: Date.now() })}：你来到了「${lm.name}」。${lm.desc || ''}`);
       if (recognized) report.survival.push(recognized);
+      // —— 探索里程碑入史（T1）：首次亲到命名地标 ——
+      try {
+        chronicle.recordWorldEvent({
+          type: 'exploration_landmark',
+          text: `族里的人亲眼走到了「${lm.name}」跟前——传说里的地方，原来真在这儿。`,
+          ts: Date.now(),
+          meta: { landmarkId: lm.id, landmarkName: lm.name, playerId: player.id }
+        });
+      } catch (err) { console.warn(`[world] 地标入史失败：${err.message}`); }
       savePlayer(player);
     }
   }
@@ -1673,6 +1704,9 @@ function observe(playerId) {
   const f = fauna.describeNearby(player.x, player.y);
   report.tactical.push(...f.tactical);
   report.survival.push(...f.survival);
+  // 探索里程碑入史（T1）：首次目视新物种
+  try { fauna.discoverFirstSights(player, player.x, player.y); }
+  catch (err) { console.warn(`[world] 物种目击入史失败：${err.message}`); }
 
   // 追加：洞穴庇护区场景描述（靠近即见，进洞更详）
   if (state.shelter) {
@@ -2787,6 +2821,15 @@ function recordNearby(playerId) {
       recordedAt: Date.now()
     });
     newly.push(res.name);
+    // —— 探索里程碑入史（T1）：首次亲手确认新资源点 ——
+    try {
+      chronicle.recordWorldEvent({
+        type: 'exploration_resource',
+        text: `在「${res.name}」记下了一处可用的所在，往后再不用瞎摸了。`,
+        ts: Date.now(),
+        meta: { resourceId: res.id, resourceName: res.name, subtype: res.subtype, playerId: player.id }
+      });
+    } catch (err) { console.warn(`[world] 资源入史失败：${err.message}`); }
   }
   savePlayer(player);
   return {

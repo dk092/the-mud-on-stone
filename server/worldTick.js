@@ -35,6 +35,23 @@ const neuron = require('./neuron');
 const tutorial = require('./tutorial');
 const skills = require('./skills');
 
+// chronicle 依赖 ai.js，ai 不可用时静默降级（与 fauna.js 同一套惰性 require 写法）
+let chronicle = null;
+try { chronicle = require('./chronicle'); } catch (e) { /* 可选依赖 */ }
+
+// ============ 季节更替入史（Level D-1 · type:'season'）============
+// 真实季节口径：fauna.seasonOf(nowMs) 按公历月返回 spring/summer/autumn/winter。
+// 只在"从一个季节变到另一个"的那一瞬间记一次——首 tick 只锚定基线不记账；
+// 同一季节内反复 tick 不重复刷屏（编年史是"大事"，不是日志流）。
+// 文案铁律 1：零阿拉伯数字，用汉字/量感词。
+const SEASON_TEXTS = {
+  'winter->spring': '冰河解冻，风里带了湿意，原上的草一点点绿回来。',
+  'spring->summer': '日头毒起来，草长得疯，兽群往北边的水洼去了。',
+  'summer->autumn': '风里转凉，草尖发黄，野果落了一地——该往洞里储冬食了。',
+  'autumn->winter': '头一场雪压下来，部落转入洞中，火塘夜夜不熄。',
+};
+let lastSeason = null;   // 闭包内记忆：上一个记账时的季节；null=尚未锚定
+
 /**
  * @param {object} deps  { state, seasonalShiftAt, spoilOpts, foodRotRaw,
  *                         countSpoiledFood, clearSpoiledFood, storeAt }
@@ -46,6 +63,20 @@ module.exports = function createWorldTick(deps) {
 /** 主循环：自然死亡落尸 + 尸体与粮仓按真实时间 + 气温衰败；返回可广播的事件 */
 function tickDecay(now = Date.now()) {
   const events = [];
+  const nowMs = typeof now === 'number' ? now : Date.now();
+  // —— 季节更替入史：只在换季瞬间记一次（首 tick 锚定基线不记账）——
+  try {
+    const s = fauna.seasonOf(nowMs);
+    if (lastSeason === null) {
+      lastSeason = s;   // 进程启动后第一轮：锚定当下季节，不向史册要"上一季"
+    } else if (s !== lastSeason) {
+      const text = SEASON_TEXTS[lastSeason + '->' + s];
+      lastSeason = s;
+      if (text && chronicle && typeof chronicle.recordWorldEvent === 'function') {
+        chronicle.recordWorldEvent({ type: 'season', text, ts: nowMs });
+      }
+    }
+  } catch (e) { console.warn('[worldTick] 换季入史失败：', e.message); }
   // 自然死亡（老象寿终）→ 落成尸体，供"拾荒"
   try {
     for (const d of fauna.drainNaturalDeaths()) {
@@ -65,7 +96,6 @@ function tickDecay(now = Date.now()) {
       }
       return out;
     };
-    const nowMs = typeof now === 'number' ? now : Date.now();
     // —— L1：推进籽与芽（掉落的籽到期发芽 / 无人照料的芽枯死）——
     if (ecology && typeof ecology.tickSprouts === 'function') ecology.tickSprouts(nowMs);
     for (const e of smoke.tick(nowMs, { countNear })) {

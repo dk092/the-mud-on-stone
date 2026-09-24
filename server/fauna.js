@@ -1439,6 +1439,18 @@ function spawnMigrationHerds(now = Date.now()) {
       text: '【荒原】远处的地平线上动了动——几头陌生的猛犸正从南方荒原的方向走来，像是被融化的冰川赶着，往这片草场聚拢。',
       ts: now
     });
+    // —— Level D-1: 新象群迁入入史（type:'herd_migration'，与 mammoth_extinct 同一体例）——
+    // 受 maxHerds / 增长门控天然节流：全生命周期只发生寥寥几次，不是每 tick 刷屏。
+    if (chronicle && typeof chronicle.recordWorldEvent === 'function') {
+      try {
+        chronicle.recordWorldEvent({
+          type: 'herd_migration',
+          text: '远处的地平线上动了动——几头陌生的猛犸从南方荒原走来，像是被融化的冰川赶着，往这片草场聚拢。',
+          ts: now,
+          meta: { spawned },
+        });
+      } catch (err) { console.warn(`[fauna] 象群迁入入史失败：${err.message}`); }
+    }
     save();
   }
   return { spawned, skipped: null };
@@ -1757,6 +1769,59 @@ function sightHint(h) {
   if (h.kind === 'mammoth') return `${h.sizeText}，${MAMMOTH_MOOD_HINT[ecology.getMood()]}`;
   if (h.kind === 'rhino') return h.mode === 'fleeing' ? '披毛犀群正在惊逃' : '披毛犀群正在吃草';
   return h.mode === 'fleeing' ? '鹿群正在惊逃' : '鹿群正在吃草';
+}
+
+// ============ 探索里程碑入史（T1）：玩家首次目击某物种 ============
+// 铁律：只在"真正进入目视距离"（cfg.sight）时记一次；听见声/见踪迹不算。
+// 判重落在 player.marks.seenSpecies（持久化随玩家存档）。
+const FIRST_SIGHT_TEXT = {
+  mammoth: '猎人撞见了一群猛犸——那两根长牙比人还高。',
+  rhino:   '猎人撞见了一群披毛犀——比传说里的还要大。',
+  deer:    '猎人撞见了一小群鹿，白尾在枯草间一闪一闪。',
+  wild_horse: '头一回撞见野马群，鬃毛在风里乱飞。',
+  wild_ass:   '头一回撞见野驴群，又叫又踢，跑得比人想的快。',
+  aurochs:    '头一回撞见野牛群，角粗得像老树疙瘩。',
+  antelope:   '头一回撞见羚羊群，小蹄子点地，一眨眼就没影。',
+  wolf:       '头一回撞见一群狼，黄眼睛在暮色里亮成一片。',
+  hyena:      '头一回撞见斑鬣狗群，怪笑似的叫声让人后脖颈发紧。',
+  lynx:       '头一回撞见一只猞猁，耳朵上那撮黑毛竖得笔直。',
+  cave_bear:  '头一回撞见洞熊，那身板堵在洞口像一堵墙。'
+};
+/**
+ * 检查玩家 (x,y) 周边目视距离内的兽群，把首次见到的物种入编年史。
+ * 幂等：player.marks.seenSpecies 已含的物种不再记。
+ * @param {object} player  world.state.players 中的玩家对象（会被写入 marks.seenSpecies）
+ * @param {number} x
+ * @param {number} y
+ * @returns {string[]} 本次新发现的 species kind 列表
+ */
+function discoverFirstSights(player, x, y) {
+  if (!player || !player.marks) return [];
+  if (!Array.isArray(player.marks.seenSpecies)) player.marks.seenSpecies = [];
+  const seen = player.marks.seenSpecies;
+  const fresh = [];
+  for (const h of state.herds) {
+    const cfg = KINDS[h.kind];
+    if (!cfg) continue;
+    if (h.status === 'gone') continue; // 绝群不算目击
+    const d = explore.distancePx(x, y, h.x, h.y);
+    if (d > cfg.sight) continue;       // 只认真·目视，不闻其声不见其迹
+    if (seen.includes(h.kind)) continue;
+    seen.push(h.kind);
+    fresh.push(h.kind);
+    const text = FIRST_SIGHT_TEXT[h.kind] || `头一回撞见了${cfg.label}，猎人把模样刻进了脑子里。`;
+    if (chronicle && typeof chronicle.recordWorldEvent === 'function') {
+      try {
+        chronicle.recordWorldEvent({
+          type: 'exploration_species',
+          text,
+          ts: Date.now(),
+          meta: { species: h.kind, label: cfg.label, herdId: h.id, playerId: player.id }
+        });
+      } catch (err) { console.warn(`[fauna] 物种入史失败：${err.message}`); }
+    }
+  }
+  return fresh;
 }
 
 // ============ 预留：多玩家围猎接口（下一轮实现）============
@@ -2274,6 +2339,7 @@ module.exports = {
   describeNearby,
   checkPathEvents,
   sightHint,
+  discoverFirstSights,
   triggerStampede,
   checkPitCollisions,
   cleanStampede,

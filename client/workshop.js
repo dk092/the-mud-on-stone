@@ -14,6 +14,23 @@ let selected = null;       // 当前列表选中项
 let pollTimer = null;
 let discovery = null;      // 研究台 tab 缓存的探索进度（/api/workshop/discovery）
 
+// URL 深链：?tab=<tab>&id=<rowId>（史册页「查看图鉴」入口）
+// 仅读参数，不改既有 7 个 tab 结构；无参数时行为与原来完全一致。
+const DEEP = (function () {
+  const out = { tab: '', id: '' };
+  try {
+    const q = new URLSearchParams(location.search || '');
+    const alias = { landmark: 'landmarks' };  // 兼容 singular 写法 ?tab=landmark
+    let t = q.get('tab') || '';
+    if (t) t = alias[t] || t;
+    const known = ['physics', 'species', 'landmarks', 'materials', 'skills', 'research', 'reports'];
+    if (known.indexOf(t) >= 0) out.tab = t;
+    out.id = q.get('id') || '';
+  } catch (e) { /* 参数解析失败：退回默认页 */ }
+  return out;
+})();
+if (DEEP.tab) currentTab = DEEP.tab;
+
 const main = $('#ws-main');
 const identityEl = $('#ws-identity');
 
@@ -278,6 +295,7 @@ async function renderPublicList(module) {
     '<section class="ws-col ws-detail" id="ws-detail"><p class="ws-empty">选左边一项看详情。</p></section></div>';
 
   const listEl = $('#ws-list');
+  const rowLis = [];
   rows.forEach((row) => {
     const li = document.createElement('li');
     li.innerHTML = '<div class="t">' + esc(titleFn(row)) + '</div><div class="s">' + esc(descFn(row)) + '</div>';
@@ -287,7 +305,20 @@ async function renderPublicList(module) {
       renderDetail(module, row);
     });
     listEl.appendChild(li);
+    rowLis.push({ row, li });
   });
+
+  // 深链 id：自动选中对应条目并滚动到位（landmarks 按 id/name，species 按 kind/label，其余按 id/key）
+  if (DEEP.id) {
+    const hit = rowLis.find(x => {
+      const r = x.row;
+      return String(r.id ?? r.key ?? r.kind ?? r.name ?? r.label ?? '') === DEEP.id;
+    });
+    if (hit) {
+      hit.li.click();
+      setTimeout(() => hit.li.scrollIntoView({ block: 'center', behavior: 'smooth' }), 60);
+    }
+  }
 }
 
 function renderDetail(module, row) {
