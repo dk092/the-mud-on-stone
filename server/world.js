@@ -950,6 +950,8 @@ function savePlayer(player) {
     x: player.x, y: player.y,
     life: player.life, marks: player.marks, materials: player.materials || { pebble: 0, flint: 0, wood: 0, rope: 0, shell: 0, lime: 0, fiber: 0, clay: 0, mortar: 0 },
     inventory: player.inventory || [],
+    // 已踏足过的区域名列表（首次抵达入史用；只增不减，幂等）
+    visitedRegions: player.visitedRegions || [],
     task: player.task || null,
     building: player.building || null,
     craft: player.craft || null,
@@ -1272,6 +1274,7 @@ function enterWorld(socket, { playerId, name, role, token } = {}) {
       skills: saved.skills || {},           // 观察类技能 + steward（老存档缺省空，已在上方补齐）
       learnedCrafts: saved.learnedCrafts || {},  // 被教过的工艺（老存档缺省空）
       offlinePermit: saved.offlinePermit || {},   // 离线许可（S4；老存档缺省空 = 全未解锁）
+      visitedRegions: Array.isArray(saved.visitedRegions) ? saved.visitedRegions : [],  // 区域足迹（老存档缺省空）
       carveAt: saved.carveAt || 0,   // 割肉限速的起点（1:1 真实时间；离线期间照样在攒额度）
       tutorial: saved.tutorial || null,
       caretaker: null,
@@ -1391,6 +1394,7 @@ function enterWorld(socket, { playerId, name, role, token } = {}) {
       learnedCrafts: {}, // 工艺"被教"知识（skills.js）：{ [工序]: { learnedAt, taughtBy } }，与 madeCount 并存
       skills: {},       // 观察类技能（skills.js）：{ [技能key]: { learnedAt, taughtBy } }
       offlinePermit: {}, // 离线许可（S4 §3.7）：{ [可托管项]: true }，默认全未解锁
+      visitedRegions: [], // 已踏足区域名列表（首次抵达入史；只增不减）
       roleChosen: false, // 是否已在引导后选定分工（选定后仍可 转职）
       tutorial: null, // 由 enterWorld 返回后再初始化（确保角色已存入 state）
       caretaker: null,
@@ -1666,6 +1670,29 @@ function observe(playerId) {
       savePlayer(player);
     }
   }
+
+  // —— 区域探索入史：首次踏进新三带之一（与地标点亮相邻但独立，不碰 marks.confirmed）——
+  // 幂等：visitedRegions 只增不减，已记过的区域不重复入账。
+  try {
+    const region = regionName(player.y);
+    player.visitedRegions = Array.isArray(player.visitedRegions) ? player.visitedRegions : [];
+    if (!player.visitedRegions.includes(region)) {
+      player.visitedRegions.push(region);
+      const REGION_ARRIVAL_TEXT = {
+        '北境冻土高原': '族里的足迹第一次踏进北境冻土高原——风里有兽粪的腥气，岩石上有新刻的记号。',
+        '中部荒原过渡带': '族里的足迹第一次踏进中部荒原过渡带——草尖稀疏地戳在碎石之间，风从北边刮过来，带着一丝凉意。',
+        '南境河谷林地': '族里的足迹第一次踏进南境河谷林地——溪水声从低处传来，阔叶树遮出一片阴凉，空气里有湿泥和野果的味道。'
+      };
+      const text = REGION_ARRIVAL_TEXT[region] || `族里的足迹第一次踏进了${region}。`;
+      chronicle.recordWorldEvent({
+        type: 'exploration_region',
+        text,
+        ts: Date.now(),
+        meta: { region, playerId: player.id }
+      });
+      savePlayer(player);
+    }
+  } catch (err) { console.warn(`[world] 区域入史失败：${err.message}`); }
 
   // 追加：食物生命周期状态（已记录过的资源荣枯回写，驱动经验地图褪色/复亮）
   for (const res of state.resources) {
@@ -4132,6 +4159,7 @@ function ensureSeedPlayer() {
     craft: null,
     learnedCrafts: {},
     skills: {},
+    visitedRegions: [],
     roleChosen: false,
     tutorial: null,               // 新种子角色无教程进度（此处不引用任何存档变量）
     caretaker: null,
@@ -4170,6 +4198,7 @@ function loadAllPlayers() {
     //   而这两样在 v0.7.18 之前**没有落盘** —— 顺序反了就会按错误的策略补算离线代谢。
     saved.craftState = saved.craftState || {};   // 学习状态机：老存档缺省空（在线/离线都要补）
     saved.offlinePermit = saved.offlinePermit || {};   // 离线许可（S4）：老存档缺省空 = 全未解锁
+    saved.visitedRegions = Array.isArray(saved.visitedRegions) ? saved.visitedRegions : []; // 区域足迹：老存档缺省空数组
     // 技能 / 被教过的工艺：老档缺省空，并按"引导不可跳过 ⇒ 完成即必授"补齐
     saved.skills = saved.skills || {};
     saved.learnedCrafts = saved.learnedCrafts || {};
