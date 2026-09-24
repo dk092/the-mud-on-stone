@@ -1,24 +1,26 @@
 // server/workshop.js
-// 知识中心（工作室）只读查询接口 —— 数据聚合层（docs/13 README「知识中心」任务计划）
+// 知识中心（工作室）只读查询接口 —— **唯一数据层**（docs/13 README「知识中心」任务计划）
 // ---------------------------------------------------------------------------
-// 定位：登录后的额外知识界面（工作室/工作台）。玩家开第二个 web（本页）一边游戏一边
-//       查知识：游戏页保持唯一"角色控制"连接，本页走**只读 REST**（不建 Socket.IO、
-//       不 enterWorld、不顶替游戏连接）——因此双开互不干扰。
+// 定位：登录后的额外知识界面（工作室/工作台）。玩家可开第二个 web（独立页）或游戏内
+//       弹层（小屏快捷）一边游戏一边查知识——两者都走本模块的 **REST /api/workshop/***，
+//       不建 Socket.IO 数据通道、不 enterWorld、不顶替游戏连接（双开互不干扰）。
+// 本文件为唯一数据源（曾并存的 studio.js socket 版已废弃合并于此）：
+//   吸收原 studio.js 的叙事化词表（习性短叙 / 危险/密度叙事 / 地形带 / 技能说明）。
 // 模块：
 //   公开参考书（无 token，人人可查）：
-//     physics   物理/数学教学提纲（docs/13 教学参考 10 类）
-//     species   族群/生物图鉴（fauna 生成卡：栖息地/危险/猎法/掉落/承载量）
+//     physics   物理/数学教学提纲（docs/13 教学参考 10 类；玩家学的是现实物理）
+//     species   族群/生物图鉴（fauna 生成卡 + 习性/危险/密度叙事化）
 //     materials 材料/工具图鉴（detailCards：详情卡 + 材料通用获取来源聚合）
-//     landmarks 地标（map.json landmarks：命名地标/坐标/描述）
-//     tutorial  新手指导已授技能（skills.SKILLS 观察类）
+//     landmarks 地图知识（命名地标 + 地形带）
+//     tutorial  已授技能（skills.SKILLS + 说明）
 //   玩家私有（token 门禁，仿 notebookGate 用 peekIdentity 无副作用）：
-//     skills   私有技能库（F7 research 成果：研究/教过的配方）
+//     skills   私有技能库（F7 research 成果）
 //     discovery 探索进度（marks：已点亮地标/已确认资源）
-// 铁律：面向玩家的叙事文案零裸数（铁律 1）。本文件教学资料字段约定：
-//   · method / application / know：玩家可读的中文叙事，一律用汉字数字，无阿拉伯数字。
-//   · formula：教学公式与数值的纯符号串（无汉字）——玩家在知识工作室学的是现实物理
-//     （docs/13 提纲原则"允许公式与数值"），数字作为公式符号而非游戏体感数值。
-//   · 具体数值的展示拼装由前端渲染层完成。
+// 铁律：面向玩家的叙事文案零裸数（铁律 1）。教学资料字段约定：
+//   · method / application / know / habit / note / 地形带：中文叙事，汉字数字，无阿拉伯数字。
+//   · formula：教学公式与数值的纯符号串（无汉字）——玩家学的是现实物理，数字是公式符号
+//     （docs/13 提纲原则"允许公式与数值"），非游戏体感数值。
+//   · 私有数据（madeCount/taughtTo 等）以结构性数字返回，叙事化由前端渲染层负责。
 'use strict';
 
 const fs = require('fs');
@@ -26,6 +28,7 @@ const path = require('path');
 const fauna = require('./fauna');
 const detailCards = require('./detailCards');
 const skillsMod = require('./skills');
+const layers = require('./layers');
 const MAP_FILE = path.join(__dirname, 'map.json');
 
 let _landmarks = null;
@@ -56,6 +59,41 @@ function regionOf(yCenter) {
   if (yCenter < 330) return '中部荒原过渡带';
   return '南境河谷林地';
 }
+
+// ---------------------------------------------------------------------------
+// 叙事词表（吸收原 studio.js；全部汉字数字、无阿拉伯数字）
+// ---------------------------------------------------------------------------
+const DANGER_TEXT = { '🟢': '温驯', '🟡': '需留心', '🟠': '难对付', '🔴': '凶险' };
+const DENSITY_TEXT = { group: '成群出没', pack: '结队巡猎', solitary: '独来独往' };
+const BEAST_HABIT = {
+  mammoth:    '北境冻土上的庞然巨兽，成群迁徙，记得踩过的陷阱；受了惊，会护着幼象一路南迁。',
+  deer:       '河谷草甸上的常客，成群吃草，最是胆小，远远见人便四散奔逃。',
+  rhino:      '身披厚毛的巨兽，独来独往，皮糙肉厚；记性不好，同一处坑会反复踩进去。',
+  wild_horse: '开阔草原上的奔马，成群驰骋，一有风吹草便扬蹄远遁。',
+  wild_ass:   '草原上耐苦的野驴，成群而行，比马更能扛渴。',
+  aurochs:    '河滩草原上的野牛，成群而居，护崽时格外凶狠。',
+  antelope:   '草原上轻巧的小兽，成群跑动，胆子最小，见人影便惊散。',
+  wolf:       '全域游荡的群猎者，夜里出没，结队围困落单的活物。',
+  hyena:      '成群捡食的掠食者，跟着兽群和尸首转，从不正面硬拼。',
+  lynx:       '林地岩石间的独行者，悄悄伏着偷袭小兽，见人便避开。',
+  cave_bear:  '占着岩洞的庞然独居者，护洞极凶，贸然钻进它的洞要吃大亏。'
+};
+const BAND_NAME = { region_north: '北境带', region_midN: '中北带', region_midS: '中南带', region_south: '南境带' };
+function slopeFeel(deg) {
+  if (deg <= 8) return '地势平缓，好走也好歇';
+  if (deg <= 11) return '低地平缓，水泽漫生';
+  if (deg <= 13) return '起伏和缓，缓丘连绵';
+  return '坡势渐陡，山梁与陡坎多';
+}
+const SKILL_NOTE = {
+  observe:    '看清身边几步之内的动静与物件。',
+  survey:     '踏看脚下地势，辨出高低陡缓与来路。',
+  track:      '认出地上蹄印爪痕是谁留下的、新鲜与否。',
+  lookout:    '登高远望，早早察觉远处移动的影子。',
+  findwater:  '循着土色草木的异样，寻出藏着的水泉。',
+  steward:    '不是招式，是"出远门时把家里的事托给谁"的道理。',
+  food_safety: '一眼辨出吃食有没有坏——这是门看的学问，不用亲手碰。'
+};
 
 // ============ 公开参考书 ============
 
@@ -112,10 +150,10 @@ function publicPhysics() {
       know: ['会看坡等于会选址：滚石只在陡坎带、山麓（十五度以上）。', '海拔差就是温度差：北境高原冻土、南境低地暖——过冬往哪走，看海拔。', '同坐标永远同读数：今天看的坡，明天来还是这个坡。'] },
     { id: 9,
       method: '运动学',
-      formula: 'v = Δs/Δt（勾股距离）',
+      formula: 'v = Δs/Δt',
       application: '玩家移动、兽群游荡、惊逃、迁徙',
       core: 'explore / fauna.KINDS',
-      know: ['惊扰后兽群朝远离声源方向逃，且近处逃得更远——把陷坑放在惊逃方向上。', '鹿惊逃你跑不过它——要靠陷阱和地形。'] },
+      know: ['惊扰后兽群朝远离声源方向逃，且近处逃得更远——把陷坑放在惊逃方向上。', '鹿惊逃你跑不过它——要靠陷阱和地形。', '斜着走比直走远——步距按勾股量。'] },
     { id: 10,
       method: '开发与验证参考',
       formula: 'SI · 1px=5m · ±2%',
@@ -126,14 +164,13 @@ function publicPhysics() {
   return rows;
 }
 
-/** species：族群/生物图鉴（fauna 生成卡 + 参数表） */
+/** species：族群/生物图鉴（fauna 生成卡 + 习性/危险/密度叙事化） */
 function publicSpecies() {
   const cards = fauna.GENERATION_CARDS || {};
   const caps = fauna.HERD_CAPACITY || {};
   const kinds = fauna.KINDS || {};
   const out = [];
   for (const [kind, card] of Object.entries(cards)) {
-    // 栖息带：由各允许落点矩形中心 y 映射（可跨带）
     const regions = [];
     for (const b of card.boxes || []) {
       const r = regionOf((b[1] + b[3]) / 2);
@@ -144,15 +181,15 @@ function publicSpecies() {
       label: (kinds[kind] && kinds[kind].label) || kind,
       regions,
       needsWater: !!card.needsWater,
-      density: card.density || 'group',
-      danger: card.danger || '',
+      densityText: DENSITY_TEXT[card.density] || '行踪不定',
+      dangerText: DANGER_TEXT[card.danger] || '未知',
+      habit: BEAST_HABIT[kind] || '荒原上的走兽，各有各的活法。',
       hunt: card.hunt || '',
-      loot: card.loot || '',
+      loot: card.loot || [],
       capacity: caps[kind] || null,
       large: !!(kinds[kind] && kinds[kind].large)
     });
   }
-  // 稳定排序：大型兽在前，其余按 label
   out.sort((a, b) => (b.large - a.large) || a.label.localeCompare(b.label, 'zh'));
   return out;
 }
@@ -184,19 +221,35 @@ function publicMaterials() {
   };
 }
 
-/** landmarks：地标（命名地标/坐标/描述） */
+/** landmarks：地图知识（命名地标 + 地形带） */
 function publicLandmarks() {
-  return landmarks();
+  const slope = layers.BAND_SLOPE || {};
+  const veg = layers.VEG || {};
+  const order = ['region_north', 'region_midN', 'region_midS', 'region_south'];
+  const bands = [];
+  for (const key of order) {
+    const v = veg[key];
+    if (!v) continue;
+    bands.push({
+      key,
+      name: BAND_NAME[key] || key,
+      veg: v.veg,
+      detail: v.detail,
+      slopeFeel: slopeFeel(slope[key] ?? 13)
+    });
+  }
+  return { landmarks: landmarks(), bands };
 }
 
-/** tutorial：新手指导已授技能（skills.SKILLS 观察类 + 工艺学习说明） */
+/** tutorial：已授技能（skills.SKILLS + 说明） */
 function publicTutorial() {
   const SKILLS = skillsMod.SKILLS || {};
   const out = Object.entries(SKILLS).map(([key, s]) => ({
     key,
     label: s.label || key,
     isObservation: true,
-    note: s.cmd && s.cmd.length ? `指令：${s.cmd.join(' / ')}` : '非指令：一份"看世界"的社会知识（托付族里 / 辨食）'
+    note: SKILL_NOTE[key] || '荒原上用得上的一门见识。',
+    needsTeaching: Array.isArray(s.cmd) && s.cmd.length > 0
   }));
   return {
     observationSkills: out,
@@ -237,5 +290,6 @@ function playerDiscovery(player) {
 module.exports = {
   publicPhysics, publicSpecies, publicMaterials, publicLandmarks, publicTutorial,
   playerSkills, playerDiscovery,
-  regionOf
+  regionOf,
+  _internal: { DANGER_TEXT, DENSITY_TEXT, BEAST_HABIT, SKILL_NOTE, slopeFeel }
 };

@@ -1109,33 +1109,19 @@ els.notebookClear?.addEventListener('click', () => {
   notebookAskClear = true;
 });
 
-// ============ 工作室 · 只读知识橱窗（server/studio.js）============
-// ★ 与记事簿同纪律：门禁（角色在线时拒绝）只在服务端；前端不做第二份判据。
-// ★ 点「进入工作室」→ emit studio:open → ack 带回 { knowledge, report, research } 全量。
-// ★ 内容一律 textContent 落 DOM（哪怕文案是服务端叙事、不是玩家自由输入）——跟着记事簿的谨慎走。
+// ============ 工作室 · 独立页（client/workshop.html，统一走 REST /api/workshop/*）============
+// ★ B 方案双入口：PC 大屏可开第二个 web（独立页）一边游戏一边查；手机/平板单窗口时，
+//   点本按钮打开同一张独立页（_blank 新标签）。独立页自带返回荒原链接。
+// ★ 数据通道唯一 = REST /api/workshop/*（曾并存的 socket studio:open 已废弃）。
 let studioData = null;
 let studioTab = 'knowledge';
 
 function openStudio() {
-  els.studioError.hidden = true;
-  els.studioBody.textContent = '';
-  els.studioBody.textContent = '翻一翻族里攒下的见识……';
-  els.studioOverlay.classList.remove('hidden');
-  if (!socket) return;
-  socket.emit('studio:open', { token: identityToken }, (ack) => {
-    if (!ack || !ack.ok) {
-      els.studioBody.textContent = '';
-      els.studioError.textContent = (ack && ack.error) || '这会儿打不开工作室。';
-      els.studioError.hidden = false;
-      return;
-    }
-    studioData = ack;
-    switchStudioTab('knowledge');
-  });
+  // 独立页为主入口：新标签打开（PC 双开）；窄屏同标签切换也在独立页完成。
+  window.open('/workshop', '_blank');
 }
 function closeStudio() {
-  els.studioOverlay.classList.add('hidden');
-  els.studioError.hidden = true;
+  // 弹层形态已让位于独立页；此函数保留占位，不再弹出内嵌面板。
   studioData = null;
 }
 function switchStudioTab(tab) {

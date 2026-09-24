@@ -16,7 +16,6 @@ const tutorial = require('./tutorial');
 const skills = require('./skills');   // 引导授予技能 / 工艺知识（与 world.js 同口径）
 const identities = require('./identities');
 const notebook = require('./notebook');   // 玩家层 · 记事簿（**机器永不读它的文本**，见模块头）
-const studio = require('./studio');       // 工作室 · 只读知识橱窗（百科/报告/手札；不产生世界影响）
 const lock = require('./lock');     // 单实例锁（P0-2）：世界态是进程内存单例，多进程 = 多片荒原
 // 以下模块只为"关闭时把状态全部落盘"而引入（原先 gracefulShutdown 只存三样，见 flushAllState）
 const carcass = require('./carcass');
@@ -47,6 +46,11 @@ app.use(express.static(path.join(__dirname, '..', 'client')));
 // 世界史册页路由（需求固定 /chronicle；实际文件为 chronicle.html）
 app.get('/chronicle', (_req, res) => {
   res.sendFile(path.join(__dirname, '..', 'client', 'chronicle.html'));
+});
+
+// 工作室（知识中心）独立页：可开第二个 web 一边游戏一边查知识（B 方案，双开不互斥）
+app.get('/workshop', (_req, res) => {
+  res.sendFile(path.join(__dirname, '..', 'client', 'workshop.html'));
 });
 // 静态托管 AI 生成的四格漫画图片：.data/chronicles/images/<chronicleId>/panel-N.ext
 app.use('/chronicle-assets', express.static(chronicle.IMAGES_DIR));
@@ -490,22 +494,6 @@ io.on('connection', (socket) => {
   });
 
   // 工作室 · 只读知识橱窗（登录后、角色离线托管时打开）。
-  //   为什么走独立 socket 事件而不是既有 REST /api/workshop：工作室要在**同一张登录页**上、
-  //   与「你的薄子」并列弹出，且门禁与记事簿同一把尺子（角色不在场上才打开）。
-  //   纯只读：不写存档、不占物资、不产生任何世界影响。
-  //   门禁复用 notebook.canAccess（只看身份与在线态）——两处判据不另立，免得漂开。
-  socket.on('studio:open', ({ token } = {}, ack) => {
-    const t = (typeof token === 'string' && token.trim()) ? token.trim() : (socket.data.token || null);
-    const rec = t ? identities.peekIdentity(t) : null;
-    if (!rec) { if (typeof ack === 'function') ack({ ok: false, error: '先认领一个身份，工作室才有主。' }); return; }
-    const p = rec.livingCharacterId
-      ? (world.state.players.get(rec.livingCharacterId) || loadPlayerSafe(rec.livingCharacterId))
-      : null;
-    const gate = notebook.canAccess({ living: rec.livingCharacterId || null }, p);
-    if (!gate.ok) { if (typeof ack === 'function') ack({ ok: false, error: studio.T.online }); return; }
-    const data = studio.all(p);
-    if (typeof ack === 'function') ack({ ok: true, ...data });
-  });
 
   // 途中发现的决断：继续 / 采集 / 饮水 / 记录 / 停止
   socket.on('player:confirm', ({ choice } = {}, ack) => {

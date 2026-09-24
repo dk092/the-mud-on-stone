@@ -1,0 +1,169 @@
+/* client/workshop.css — 工作室：现代赛博朋克 × 古代石器文化融合
+   骨：岩石纹理 / 兽骨纹 / 岩画线条 / 火塘琥珀光
+   魂：霓虹发光 / 全息面板 / 扫描线 / 电青·琥珀双色
+   基调暗褐石质，未用 indigo/purple。 */
+
+:root {
+  --stone-0: #0d0b09;        /* 最深石缝 */
+  --stone-1: #14110e;        /* 主底色·暗褐 */
+  --stone-2: #1d1813;        /* 面板 */
+  --stone-3: #2a2119;        /* 卡片 */
+  --stone-4: #3b2f22;        /* 描边 */
+  --amber: #ffb347;          /* 火塘琥珀 */
+  --amber-dim: #b9853f;
+  --cyan: #24e0c8;           /* 电青·全息 */
+  --cyan-dim: #0f7a6f;
+  --bone: #e8dcc0;           /* 骨白文字 */
+  --bone-dim: #a8987d;
+  --danger: #ff5a3c;         /* 危险赤 */
+  --warn: #ffc94a;
+  --ok: #7fd88a;
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+html, body { min-height: 100%; }
+
+body {
+  font-family: "Noto Serif SC", "Songti SC", "STSong", Georgia, serif;
+  background:
+    radial-gradient(1200px 600px at 20% -10%, rgba(255,179,71,0.12), transparent 60%),
+    radial-gradient(900px 500px at 90% 0%, rgba(36,224,200,0.10), transparent 55%),
+    var(--stone-1);
+  color: var(--bone);
+  background-attachment: fixed;
+  line-height: 1.6;
+}
+/* 岩石纹理 */
+body::before {
+  content: "";
+  position: fixed; inset: 0; z-index: 0; pointer-events: none;
+  background-image:
+    repeating-linear-gradient(45deg, rgba(255,255,255,0.015) 0 2px, transparent 2px 9px),
+    radial-gradient(1.5px 1.5px at 20% 30%, rgba(255,255,255,0.05) 0 1px, transparent 1px),
+    radial-gradient(1px 1px at 70% 60%, rgba(0,0,0,0.35) 0 1px, transparent 1px),
+    radial-gradient(1.5px 1.5px at 40% 80%, rgba(255,255,255,0.04) 0 1px, transparent 1px);
+  opacity: .6;
+}
+/* 扫描线（赛博魂） */
+body::after {
+  content: "";
+  position: fixed; inset: 0; z-index: 0; pointer-events: none;
+  background: repeating-linear-gradient(0deg, rgba(36,224,200,0.028) 0 1px, transparent 1px 3px);
+  mix-blend-mode: screen;
+}
+
+.ws-header, .ws-nav, .ws-main, .ws-foot { position: relative; z-index: 1; }
+
+/* ---- 头部 ---- */
+.ws-header {
+  display: flex; justify-content: space-between; align-items: center; gap: 16px;
+  padding: 20px 24px 14px;
+  border-bottom: 1px solid var(--stone-4);
+  box-shadow: 0 1px 0 rgba(255,179,71,0.18);
+}
+.ws-brand { display: flex; flex-direction: column; gap: 2px; }
+.ws-title {
+  font-size: 30px; font-weight: 800; letter-spacing: 4px;
+  color: var(--bone);
+  text-shadow: 0 0 8px rgba(255,179,71,0.55), 0 0 22px rgba(255,179,71,0.25);
+  /* 岩刻 + 霓虹描边 */
+  background: linear-gradient(180deg, #fff3d6 0%, var(--bone) 45%, #8a7353 100%);
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+}
+.ws-sub { font-size: 13px; letter-spacing: 2px; color: var(--bone-dim); }
+.ws-enter {
+  font-size: 14px; letter-spacing: 1px; color: var(--cyan);
+  text-decoration: none; padding: 6px 14px;
+  border: 1px solid rgba(36,224,200,0.4);
+  border-radius: 2px;
+  box-shadow: 0 0 10px rgba(36,224,200,0.15);
+}
+.ws-enter:hover { box-shadow: 0 0 18px rgba(36,224,200,0.4); }
+
+/* ---- 导航 ---- */
+.ws-nav {
+  display: flex; flex-wrap: wrap; gap: 8px;
+  padding: 14px 24px 0;
+}
+.ws-tab {
+  font-family: inherit; font-size: 15px; letter-spacing: 1px;
+  color: var(--bone-dim);
+  background: linear-gradient(180deg, var(--stone-3), var(--stone-2));
+  border: 1px solid var(--stone-4);
+  padding: 9px 18px; border-radius: 3px 3px 0 0;
+  cursor: pointer;
+  transition: color .15s, box-shadow .15s, border-color .15s;
+}
+.ws-tab:hover { color: var(--amber); border-color: rgba(255,179,71,0.5); }
+.ws-tab.active {
+  color: var(--cyan); border-color: rgba(36,224,200,0.6);
+  box-shadow: 0 -1px 0 rgba(36,224,200,0.25), 0 0 16px rgba(36,224,200,0.12);
+  background: linear-gradient(180deg, #1e2a26, var(--stone-2));
+}
+
+/* ---- 主区 ---- */
+.ws-main { max-width: 1080px; margin: 0 auto; padding: 20px 24px 32px; }
+.ws-loading { color: var(--bone-dim); letter-spacing: 1px; }
+
+/* 模块标题 */
+.mod-head {
+  display: flex; align-items: baseline; gap: 12px;
+  margin-bottom: 16px; padding-bottom: 8px;
+  border-bottom: 1px solid var(--stone-4);
+}
+.mod-title { font-size: 22px; font-weight: 700; letter-spacing: 2px; color: var(--amber); text-shadow: 0 0 10px rgba(255,179,71,0.3); }
+.mod-desc { font-size: 13px; color: var(--bone-dim); }
+
+/* 网格 */
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; }
+.card {
+  background: linear-gradient(180deg, rgba(42,33,25,0.9), rgba(29,24,19,0.92));
+  border: 1px solid var(--stone-4);
+  border-radius: 4px; padding: 14px 16px;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,0.03);
+  position: relative; overflow: hidden;
+}
+.card::after { /* 岩画细线 */
+  content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px;
+  background: linear-gradient(90deg, transparent, rgba(255,179,71,0.35), transparent);
+}
+.card h3 { font-size: 17px; font-weight: 700; color: var(--bone); margin-bottom: 6px; }
+.card .sub { font-size: 12px; color: var(--cyan-dim); letter-spacing: 1px; margin-bottom: 8px; }
+.card p { font-size: 14px; color: var(--bone-dim); margin-bottom: 6px; }
+.card .tag { display: inline-block; font-size: 12px; padding: 1px 8px; border-radius: 2px; margin: 2px 4px 2px 0; border: 1px solid var(--stone-4); color: var(--bone-dim); }
+.card .tag.danger-low { color: var(--ok); border-color: rgba(127,216,138,0.4); }
+.card .tag.danger-mid { color: var(--warn); border-color: rgba(255,201,74,0.4); }
+.card .tag.danger-high { color: var(--danger); border-color: rgba(255,90,60,0.5); }
+.card .formula {
+  font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  font-size: 14px; color: var(--cyan); letter-spacing: .5px;
+  background: rgba(36,224,200,0.06);
+  border-left: 2px solid rgba(36,224,200,0.5);
+  padding: 8px 10px; margin: 8px 0; white-space: pre-wrap;
+  text-shadow: 0 0 8px rgba(36,224,200,0.25);
+}
+.card ul { padding-left: 18px; }
+.card li { font-size: 13px; color: var(--bone-dim); margin-bottom: 4px; }
+
+/* 地标 / 地形带 */
+.coord { font-family: "SFMono-Regular", Consolas, monospace; font-size: 12px; color: var(--amber-dim); }
+.band { border-left: 3px solid rgba(255,179,71,0.4); }
+
+/* 空态 / 错误 */
+.empty { color: var(--bone-dim); text-align: center; padding: 40px 0; letter-spacing: 1px; }
+.error { color: var(--danger); text-align: center; padding: 24px 0; letter-spacing: 1px; }
+
+/* ---- 底部 ---- */
+.ws-foot {
+  padding: 16px 24px 22px; text-align: center;
+  border-top: 1px solid var(--stone-4);
+  color: var(--bone-dim); font-size: 13px; letter-spacing: 1px;
+}
+
+@media (max-width: 640px) {
+  .ws-header { flex-direction: column; align-items: flex-start; gap: 10px; padding: 16px 16px 10px; }
+  .ws-nav { padding: 10px 12px 0; }
+  .ws-main { padding: 16px 14px 24px; }
+  .grid { grid-template-columns: 1fr; }
+}
