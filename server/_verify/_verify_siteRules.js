@@ -81,5 +81,31 @@ ok('construction 加载正常', typeof construction.releaseBoulder === 'function
   ok('releaseBoulder 返回 warnedPath 字段（三级警告通道）', typeof r.warnedPath === 'boolean');
 }
 
+
+// 9) F2 新地形函数：确定性（同坐标复测一致，无时间依赖）
+{
+  const checks = [
+    ['shadeAt', () => siteRules.shadeAt(1200, 460)],
+    ['lowlandAt', () => siteRules.lowlandAt(1000, 540)],
+    ['drynessAt', () => siteRules.drynessAt(1000, 540)],
+    ['windExposure', () => siteRules.windExposureAt(1166, 480, false)],
+  ];
+  for (const [name, fn] of checks) {
+    ok(name + ' 同坐标复测一致', fn() === fn(), 'v=' + fn());
+  }
+  // 值域 [0,1]
+  ok('shadeAt 落在 [0,1]', siteRules.shadeAt(1200, 460) >= 0 && siteRules.shadeAt(1200, 460) <= 1);
+  ok('lowlandAt 落在 [0,1]', siteRules.lowlandAt(1000, 540) >= 0 && siteRules.lowlandAt(1000, 540) <= 1);
+  ok('drynessAt 落在 [0,1]', siteRules.drynessAt(1000, 540) >= 0 && siteRules.drynessAt(1000, 540) <= 1);
+
+  // 10) 已知坐标合理：陡坎上位坡、北缘背阴、白骨河谷低洼、河滩潮润
+  ok('陡坎带坡度大（≥15°上位坡）', siteRules.slopeAt(1200, 460) >= 15, 'slope=' + siteRules.slopeAt(1200, 460));
+  ok('北缘比南缘更背阴（shade 北>南）', siteRules.shadeAt(200, 100) > siteRules.shadeAt(200, 420), '北=' + siteRules.shadeAt(200, 100).toFixed(2) + ' 南=' + siteRules.shadeAt(200, 420).toFixed(2));
+  ok('白骨河谷低洼度高（>0.8）', siteRules.lowlandAt(1000, 540) > 0.8, 'lowland=' + siteRules.lowlandAt(1000, 540));
+  ok('远离河谷比河滩更干燥', siteRules.drynessAt(1000, 540) > siteRules.drynessAt(1100, 1300), '远=' + siteRules.drynessAt(1000, 540).toFixed(2) + ' 河滩=' + siteRules.drynessAt(1100, 1300).toFixed(2));
+  ok('有岩洞遮蔽风暴露低(=0.2)', siteRules.windExposureAt(1200, 460, true) === 0.2);
+  ok('开阔地风暴露高于遮蔽', siteRules.windExposureAt(1166, 480, false) > 0.2, 'wind=' + siteRules.windExposureAt(1166, 480, false));
+}
+
 console.log(`\n== result: pass ${pass} / fail ${fail} ==`);
 process.exit(fail ? 1 : 0);

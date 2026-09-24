@@ -145,11 +145,6 @@ function beginStageTiming(player, T, st, lines, announce) {
   }
 }
 
-// 确定性伪随机（照 world.js detRand：同坐标同结果，玩家复现观测）
-function detRand(seed) {
-  const x = Math.sin(seed * 12.9898) * 43758.5453;
-  return x - Math.floor(x);
-}
 const isScout = (p) => p && p.role === 'scout';
 
 // ---------------------------------------------------------------------------
@@ -472,10 +467,11 @@ const BOULDER = {
 // 工序名一律取新词（挖窖/铺衬夯实/覆土盖严/查窖），避免与既有"验收"等指令名冲突。
 // ---------------------------------------------------------------------------
 function cacheJudge(player) {
-  const slope = Math.round(6 + detRand(player.x * 0.31 + player.y * 0.17) * 22);
-  const shade = detRand(player.x * 0.07 + player.y * 0.29);   // 越大越背阴
+  const slope = siteRules.slopeAt(player.x, player.y);
+  const shade = siteRules.shadeAt(player.x, player.y);   // 越大越背阴
   const ok = slope <= 22;
   const soil = slope <= 14 ? '砂壤夹碎石，排水好，冻得深' : '土层较厚，含水偏高';
+  const slopeWord = `约${quant.cnNum(slope)}度`;
   return {
     ok,
     member: ok
@@ -485,11 +481,11 @@ function cacheJudge(player) {
       : '这片坡太急，挖下去坑壁存不住土，也难冻透，换片平缓背阴的荒地。',
     scout: ok
       ? ['【窖址观测】',
-         `坡面倾角：约 ${slope} 度，坑壁可近垂直下挖；`,
+         `坡面倾角：${slopeWord}，坑壁可近垂直下挖；`,
          `土层：${soil}；`,
          `背阴度：${shade > 0.5 ? '整日少见日照，冻土层浅，宜为冻窖' : '部分时段向阳，需待严冬方能冻透'}；`,
          '> 据土层与背阴度：可挖一处冻窖。']
-      : ['【窖址观测】', `坡面倾角：约 ${slope} 度，坑壁存土不住，不宜下挖。`, '> 不宜。移出此地另择平缓背阴处。']
+      : ['【窖址观测】', `坡面倾角：${slopeWord}，坑壁存土不住，不宜下挖。`, '> 不宜。移出此地另择平缓背阴处。']
   };
 }
 
@@ -591,11 +587,12 @@ const CACHE_PIT = {
 // 考古依据：沟壑式熏坑（trench smoking）是高纬民族通行的批量保存法。
 // ---------------------------------------------------------------------------
 function trenchJudge(player, ctx) {
-  const low = detRand(player.x * 0.19 + player.y * 0.43);      // 越大越低洼背风
-  const dry = detRand(player.x * 0.53 + player.y * 0.11);      // 越大越干燥
+  const low = siteRules.lowlandAt(player.x, player.y);      // 越大越低洼背风
+  const dry = siteRules.drynessAt(player.x, player.y);      // 越大越干燥
   const hasFire = !!smoke.litFireNear(player.x, player.y, CONFIG.config.smoke.trenchNeedsFirePx);
   const ok = low > 0.35;
   const soil = dry > 0.55 ? '碎石夹砂，坑壁干爽' : '土偏黏湿，得先垫一层碎石';
+  const lowWord = quant.scaleWord(low, ['几无洼陷，敞地受风', '微见低洼', '低洼可挡风', '深陷背风', '洼底藏烟']);
   return {
     ok,
     member: !ok
@@ -604,9 +601,9 @@ function trenchJudge(player, ctx) {
         ? '这条低洼地背风，沟挖在这儿烟散不出去；旁边火塘烧着，正好借它的余烬引烟。'
         : '低洼地是挑对了，可旁边还没有火——先「生火」，火塘点着了才好往里引烟。'),
     scout: !ok
-      ? ['【沟址观测】', `低洼背风度：${(low * 100).toFixed(0)}%，地势敞，烟易被风带走；`, '> 不宜。另择背风低地（如河谷两侧的沟壑）。']
+      ? ['【沟址观测】', `低洼背风度：${lowWord}，地势敞，烟易被风带走；`, '> 不宜。另择背风低地（如河谷两侧的沟壑）。']
       : ['【沟址观测】',
-         `低洼背风度：约 ${(low * 100).toFixed(0)}%，两侧有土坎挡风；`,
+         `低洼背风度：${lowWord}，两侧有土坎挡风；`,
          `土层：${soil}；`,
          `邻近火塘：${hasFire ? '有（可借余烬引烟）' : '无 —— 需先就地生火'}；`,
          `> ${hasFire ? '可掘一处熏沟。' : '地势可行，但须先点火塘。'}`]
@@ -707,7 +704,7 @@ const SMOKE_TRENCH = {
 // ---------------------------------------------------------------------------
 function houseJudge(player, ctx) {
   const shelter = nearCave(player, ctx);
-  const wind = detRand(player.x * 0.37 + player.y * 0.23);
+  const wind = siteRules.windExposureAt(player.x, player.y, !!shelter);
   const ok = shelter;
   return {
     ok,
@@ -717,7 +714,7 @@ function houseJudge(player, ctx) {
     scout: ok
       ? ['【房址观测】',
          '位于岩洞背风侧，可得洞壁挡风；',
-         `地面坡度：约 ${(wind * 8).toFixed(1)} 度，宜起墙；`,
+         `地面受风：${quant.scaleWord(wind, ['四向敞风', '洞壁半遮', '背风稳妥', '风势收敛', '窝风藏烟'])}，宜起墙；`,
          '> 可建一处熏房。']
       : ['【房址观测】', '远离岩洞、四向受风，烟柱无法在梁下压成层。', '> 不宜。移至岩洞近旁背风处。']
   };
