@@ -1780,3 +1780,20 @@ select {
 @media (max-width: 640px) {
   .studio-body { max-height: 44dvh; }
 }
+
+
+/* ---- 密钥制登录（无账号、无找回：密钥即身份） ---- */
+.key-box { border: 1px solid rgba(255,179,71,0.35); border-radius: 4px; padding: 10px 12px; margin: 10px 0 6px; background: rgba(255,179,71,0.05); }
+.key-line { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
+.key-code {
+  font-family: ui-monospace, "SFMono-Regular", Consolas, monospace;
+  font-size: 12px; letter-spacing: .5px; color: var(--amber, #ffb347);
+  background: rgba(0,0,0,0.25); border: 1px dashed rgba(255,179,71,0.4);
+  padding: 3px 8px; border-radius: 3px; word-break: break-all; user-select: all;
+}
+.key-copy { font-size: 12px; padding: 2px 8px; white-space: nowrap; }
+.key-resume summary { cursor: pointer; color: #d8c9a8; font-size: 13px; margin: 6px 0 2px; }
+.resume-row { display: flex; gap: 8px; align-items: center; margin-top: 4px; flex-wrap: wrap; }
+.resume-row input { flex: 1 1 200px; }
+.muted.warn { color: #ffb347; }
+@media (max-width: 480px) { .key-line { flex-wrap: wrap; } .key-code { width: 100%; } }

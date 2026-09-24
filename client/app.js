@@ -993,6 +993,8 @@ function showLogin(living, deceased) {
   els.loginError.hidden = true;
   els.createOverlay.classList.add('hidden');
   els.loginOverlay.classList.remove('hidden');
+  const lk = document.getElementById('login-key');
+  if (lk) lk.textContent = identityToken || '';
 }
 
 // 无活角色 → 显示"睁眼"创建遮罩
@@ -1001,6 +1003,8 @@ function showCreate(/* deceased */) {
   els.loginOverlay.classList.add('hidden');
   els.createOverlay.classList.remove('hidden');
   els.createError.hidden = true;
+  const ck = document.getElementById('create-key');
+  if (ck) ck.textContent = identityToken || '';
 }
 
 // 折叠区：列出逝者"往哪边去了"
@@ -1286,6 +1290,46 @@ els.btnResume.addEventListener('click', () => {
 // "睁眼入世"：创建新角色进世界（分工留到引导收尾再选）
 els.btnEnter.addEventListener('click', enterWorld);
 els.playerName.addEventListener('keydown', (e) => { if (e.key === 'Enter') enterWorld(); });
+
+// ============ 密钥制登录（无账号、无找回：密钥即身份） ============
+// 复制密钥
+async function copyKey(codeId, btn) {
+  const t = identityToken || '';
+  if (!t) return;
+  try {
+    await navigator.clipboard.writeText(t);
+    btn.textContent = '已抄下';
+    setTimeout(() => { btn.textContent = '抄下'; }, 1800);
+  } catch (e) {
+    btn.textContent = '抄不了，请手动复制';
+  }
+}
+// 凭密钥回来：只读探测（服务端 peekIdentity，不建号）——对得上才认领，对不上就明说。
+function resumeByKey() {
+  const box = document.getElementById('resume-key');
+  const k = (box && box.value.trim()) || '';
+  els.createError.hidden = true;
+  if (!k) {
+    els.createError.textContent = '把你存下的那串密钥贴进来。';
+    els.createError.hidden = false;
+    return;
+  }
+  socket.emit('identity:probe', { token: k }, (ack) => {
+    if (!ack || !ack.exists) {
+      els.createError.textContent = (ack && ack.message) || '这串密钥对不上任何已知身份——是不是记岔了？';
+      els.createError.hidden = false;
+      return;
+    }
+    identityToken = ack.token;
+    localStorage.setItem('mud_identity_token', ack.token);
+    if (box) box.value = '';
+    claimIdentity(ack.token);
+  });
+}
+document.getElementById('btn-copy-key')?.addEventListener('click', (e) => copyKey('#create-key', e.currentTarget));
+document.getElementById('btn-copy-login-key')?.addEventListener('click', (e) => copyKey('#login-key', e.currentTarget));
+document.getElementById('btn-resume-key')?.addEventListener('click', resumeByKey);
+document.getElementById('resume-key')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') resumeByKey(); });
 // "定下活计"：引导收尾 / 转职 时选定分工
 els.btnChooseRole.addEventListener('click', chooseRole);
 [...document.querySelectorAll('input[name="choose-role"]')].forEach(r =>

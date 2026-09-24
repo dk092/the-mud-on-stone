@@ -59,6 +59,12 @@
       <button id="btn-notebook" class="ghost-btn" type="button">你的薄子（趁他不在）</button>
       <!-- 工作室：知识百科 + 记录报告 + 研究手札。与薄子并列，同属"角色不在场"的玩家层橱窗 -->
       <button id="btn-studio" class="ghost-btn" type="button">进入工作室</button>
+      <!-- 密钥制登录：当前浏览器这把密钥就是你的身份。此处展示好让你抄下收好。 -->
+      <div class="key-line">
+        <span class="muted small">你的密钥：</span>
+        <code class="key-code" id="login-key">—</code>
+        <button id="btn-copy-login-key" class="ghost-btn key-copy" type="button">抄下</button>
+      </div>
       <details class="deceased-fold">
         <summary>看看逝者</summary>
         <div id="deceased-list" class="deceased-list"></div>
@@ -73,6 +79,21 @@
       <h2>睁眼</h2>
       <p class="open-scene">风从冻土上刮过，草叶伏倒，天压得很低。<br/>你独自站在这里，两手空空——身后没有部落，眼前没有路，<br/>只有一具还活着的身体，和整片荒原。</p>
       <p class="muted">你是一个从远方部落独自走出的原始人。角色一旦建立，生死荣辱皆不可重来。</p>
+      <div class="key-box" id="create-key-box">
+        <p class="muted small">这是你的<b>密钥</b>——一串随机字符，像荒原上一枚只认你的印记。我们不做账号、不做找回。</p>
+        <div class="key-line">
+          <code class="key-code" id="create-key">—</code>
+          <button id="btn-copy-key" class="ghost-btn key-copy" type="button">抄下</button>
+        </div>
+        <p class="muted small warn">收好它：换台机器、清了缓存，就靠它回来。忘了？那对不起，荒原就当没你这个人。</p>
+        <details class="key-resume">
+          <summary>凭密钥回来</summary>
+          <div class="form-row resume-row">
+            <input type="text" id="resume-key" placeholder="把你存下的那串密钥贴进来" autocomplete="off" />
+            <button id="btn-resume-key" class="ghost-btn" type="button">用它回来</button>
+          </div>
+        </details>
+      </div>
       <div class="form-row">
         <label for="player-name">你的名字</label>
         <input type="text" id="player-name" maxlength="20" placeholder="族人如何称呼你" />

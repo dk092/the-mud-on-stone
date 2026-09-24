@@ -269,6 +269,29 @@ io.on('connection', (socket) => {
     });
   });
 
+  // 凭密钥回来：只读探测某串密钥是否已知（用 peekIdentity，**不建号**——未知密钥直接告知对不上，
+  //   绝不静默新建身份。密钥丢了就是丢了，荒原不提供找回。）
+  socket.on('identity:probe', ({ token } = {}, ack) => {
+    const t = (typeof token === 'string' && token.trim()) ? token.trim() : null;
+    const rec = t ? identities.peekIdentity(t) : null;
+    if (!rec) {
+      if (typeof ack === 'function') ack({ ok: true, exists: false, message: '这串密钥对不上任何已知身份——是不是记岔了？' });
+      return;
+    }
+    let living = null;
+    if (rec.living) {
+      const p = world.state.players.get(rec.living) || (loadPlayerSafe(rec.living));
+      if (p && p.life && !p.life.dead) {
+        living = {
+          id: p.id, name: p.name, role: p.role,
+          age: Math.floor((p.life.ageMs || 0) / life.YEAR_MS),
+          note: p.life.wounded ? '气息奄奄，正在荒原上等你回去救' : (p.online ? '在荒原上' : '在族中托管')
+        };
+      }
+    }
+    if (typeof ack === 'function') ack({ ok: true, exists: true, token: t, living, deceased: identities.publicDeceased(t) });
+  });
+
   // 引导步完成时授予技能 / 工艺知识（系统代族长；非面对面教学流）
   function applyTutorialGrant(player, doneStepId) {
     if (!player || !doneStepId) return;
