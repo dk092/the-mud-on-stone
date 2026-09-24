@@ -43,21 +43,24 @@ for (let x = 40; x < 2400; x += 240) {
 }
 ok('坡度范围 3–28', inRange, `lo=${lo} hi=${hi}`);
 
-// 4) 真实梯度：北境均坡 > 南境均坡（北高南低）
+// 4) 军事级梯度（docs/09 建设值）：北境高原面平坦（非上位坡）；陡坎带（北境南缘 y≈450–480）是上位坡带
 function avg(ys) {
   let sum = 0, n = 0;
   for (let x = 40; x < 2400; x += 240) { for (const y of ys) { sum += siteRules.slopeAt(x, y); n++; } }
   return sum / n;
 }
-const north = avg([60, 140, 260, 380]);   // 北境
-const south = avg([1060, 1200, 1350, 1460]); // 南境
-ok('北境均坡 > 南境均坡（真实地形）', north > south, `north=${north.toFixed(1)} south=${south.toFixed(1)}`);
+const north = avg([60, 140, 260, 380]);   // 北境高原内部
+const south = avg([1060, 1200, 1350, 1460]); // 南境低地
+ok('北境高原内部均坡 <15°（平坦冻原，非上位坡）', north < 15, `north=${north.toFixed(1)}`);
+ok('南境均坡 <15°（低地，滚石不宜）', south < 15, `south=${south.toFixed(1)}`);
+// 带内宏观梯度（docs/09 §一：北境 1650→1400 缓、中南 1100→800 急）——中南带均坡应 > 北境带均坡
+const midS = avg([780, 860, 950]);
+ok('中南带均坡 > 北境带均坡（docs/09 带内渐变建设值）', midS > north, `midS=${midS.toFixed(1)} north=${north.toFixed(1)}`);
 
-// 5) 滚石可用：北境存在坡度 15–30 的选址点（滚石宜），南境均 <15（滚石不宜）
+// 5) 滚石可用：北境南缘陡坎带（docs/09 §二：上位坡理论分布带）存在坡度 15–30 的选址点
 let northHasBoulder = false;
-for (let x = 40; x < 2400; x += 240) { for (const y of [60, 140, 260]) { const s = siteRules.slopeAt(x, y); if (s >= 15 && s <= 30) northHasBoulder = true; } }
-ok('北境有滚石可用选址（≥15°）', northHasBoulder);
-ok('南境均坡 <15°（滚石不宜，真实低地）', south < 15, `south=${south.toFixed(1)}`);
+for (let x = 40; x < 2400; x += 240) { for (const y of [430, 455, 470, 485]) { const s = siteRules.slopeAt(x, y); if (s >= 15 && s <= 30) northHasBoulder = true; } }
+ok('北境南缘陡坎带存在滚石可用选址（≥15°）', northHasBoulder);
 
 // 6) 分区名
 ok('regionLabel 北境', siteRules.regionLabel(200, 150) === '北境');

@@ -10,6 +10,7 @@ const persist = require('./store');
 const chronicle = require('./chronicle'); // F5 编年史视频化：导出 10 秒豆包视频提示词（docs/11 F5）   // 持久化原语（原子写 + 读取不静默）；别名避开本文件既有的 `store` 局部量
 const life = require('./life');
 const explore = require('./explore');
+const layers = require('./layers');   // 军事级真值层（docs/09：海拔/坡度/河道/植被/栖息地；无环）
 const fauna = require('./fauna');
 const caretaker = require('./caretaker');
 const tracking = require('./tracking');
@@ -3367,7 +3368,7 @@ function scoutWater(playerId, arg) {
   // 原始观测字段：由真实是否有水驱动，但高阶面板不直接说破
   const seed = player.x * 0.17 + player.y * 0.43 + (dv ? 1 : 0);
   const moisture = hasWater ? 0.62 + detRand(seed) * 0.25 : 0.12 + detRand(seed) * 0.22;
-  const slope = Math.round(6 + detRand(seed + 99) * 18);
+  const slope = layers.slopeOf(player.x, player.y); // 军事级坡度：实地真值（docs/09，可复测），取代 detRand 伪随机
   const block = detRand(seed + 7) < 0.2;
   const veg = hasWater ? '苔藓与喜湿草本连片，偶见蕨类痕迹' : '耐旱矮灌为主，苔藓稀疏发白';
   const trace = hasWater ? '地表有持续细流冲刷的湿痕，泥土发暗' : '只见季节性雨沟，泥土发白干结';

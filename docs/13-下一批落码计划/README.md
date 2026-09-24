@@ -17,7 +17,7 @@
 | H2 | **尸体实体 + 取肉**：杀死/老死/落坑困死留下 `carcass`，可反复取肉、会变质、会招食腐兽 | `docs/03` §五 P1（断链 2）+ §四（捡食机制） | `server/fauna.js`（生命周期）+ `server/traps.js`（落坑）+ 新 `server/carcass.js` | P0 | carcass 是世界坐标实体（无归属，方案 A）；变质计时接季节/温度（冬季近乎不腐）；hyena/wolf 会循 carcass 靠近（食腐事件）；反复取肉后耗尽消失 |
 | H3 | **公共储藏点 + 冬季低温防腐**：岩洞大容量储粮；腐坏计时接季节/温度 | `docs/03` §五 P0（断链 2/3） | `server/world.js`（shelters 加 storage 容量）+ `server/carcass.js`（腐坏共用） | P0 | 洞壁/火塘壁增强工事（G1）可挂储粮；储粮腐坏速率随季节/温度变化；冬季近乎不腐；"安全过冬"与狩猎储备建立因果 |
 | H4 | **冻窖 / 风干熏制工序**：把"储藏"做成可施工工序（复用 construction.js 状态机） | `docs/03` §五 P1；`docs/06`（smoke_trench/smoke_hut/cache_pit 卡已有） | `server/construction.js` + `server/detailCards.js` | P1 | 熏房（smoke_hut）可风干储肉（延长保质）；冬季挖冻窖（cache_pit 施工化）储肉近零腐坏；施工走现有状态机（材料+时长+失败分支） |
-| H5 | **军事级图层（docs/09 四个图层）**：elevationLayer 数值海拔（带内调制）+ riverLayer + vegetationLayer + habitatLayer + coordHint 接线 | `docs/09/README.md` §二/§三；`docs/09/01` §三；`docs/09/02` §三 | 新 `server/layers.js` + `server/siteRules.js`（消费）+ `server/worldScout.js`（coordHint） | P1 | `elev(x,y)` = 带基准+本地要素调制（丘/岩/洞/河谷 ±，对齐 docs/09/01 §一 建设值）；`slopeOf` 与现有 siteRules 坡度同源一致（F2 已接真值，收敛为单点）；riverLayer 主河/古河谷线+渡口；vegetationLayer 分区植被+时代校验；habitatLayer 复用 docs/10 生成卡 box；踏勘/选址文案（coordHint）与图层真值一致 |
+| H5 | **军事级图层（docs/09 四个图层）**：elevationLayer 数值海拔（带内调制）+ riverLayer + vegetationLayer + habitatLayer + coordHint 接线 | `docs/09/README.md` §二/§三；`docs/09/01` §三；`docs/09/02` §三 | **已完成**：新 `server/layers.js`（无环真值层）+ `siteRules.slopeAt→layers.slopeOf`（解环）+ `world.js` scoutWater 坡度真值化（去 detRand）+ 调试工具 `tools/map_inspect.js` | P1 | **已完成**：9 建设值锚点核对 ±12m；坡度场（带内宏观+地貌锚点+微地形）陡坎带/山麓 ≥15°（boulder 可设）；`_verify_h5_layers.js` 26 项；全套 89 verify 零失败；冒烟金样 marks=11 不变 |
 | H6 | **拾荒捡食 + 季节化体温/代谢**：自然死亡猛犸尸体入口（5 人小队真实主玩法）；冬天更冷、更耗、肉更耐放 | `docs/03` §五 P2（断链 3/四） | `server/fauna.js`（自然死亡留 carcass）+ `server/life.js`（季节代谢） | P2 | 绝群/老死个体留 carcass（H2 已建，此步开放自然死亡入口）；冬季体温/代谢更耗（保暖需求真实化）；不影响 H1–H5 验收 |
 | H7 | **狩猎侧托管补齐（S5/S6）**：`repair:trap` 托管成链 / `haul:stone_ball` 新建 / `butcher:allocate` 比例数值化 | `docs/00-服务器史诗/每日任务板-2026-09-22.md` §S5–S6 | `server/commands/repair.js` / `haul.js` / `butcher.js`（若在） | P2 | 托管动作成链可执行；butcher 分配与 H1 出肉口径一致；与 H2 carcass 取肉打通 |
 
@@ -196,7 +196,7 @@
 | H2 尸体实体 + 取肉 | ⏳ 未开始 |
 | H3 公共储藏 + 冬季防腐 | ⏳ 未开始 |
 | H4 冻窖 / 熏制工序 | ⏳ 未开始 |
-| H5 军事级图层 | ⏳ 未开始 |
+| H5 军事级图层 | ✅ 已完成：layers.js 四图层 + siteRules/worldScout 接线 + map_inspect 调试工具，26 项验证 |
 | H6 拾荒 + 季节代谢 | ⏳ 未开始 |
 | H7 托管补齐 | ⏳ 未开始 |
 
