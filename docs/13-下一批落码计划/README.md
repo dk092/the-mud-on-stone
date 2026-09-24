@@ -23,6 +23,9 @@
 | H8 | **落石/石矛物理对应（积分计算）**：滚石坡面能量积分（v²=2as → 动能/动量 → 惊扰强度由物理量决定）+ 石矛抛体弹道（解析 + 数值积分 → 射程/命中/伤害/穿透）；掷矛新指令 | 用户本轮任务（H5 坡度真值层为上游输入） | 新 `server/physics.js`（纯函数无环）+ `construction.releaseBoulder` + `worldCraftQuery` 惊扰强度 + 新 `world.throwSpearCmd` + `commands/hunt.js` 掷矛注册 | P1 | 能量守恒复算（E=mgh≈½mv²）；解析解 ≈ 数值积分（±2%）；惊扰强度 0.3–1.2 由动能映射；投掷穿透率（鹿可放倒/猛犸只添伤）；铁律 1 文案零裸数 |
 | H9 | **物理机制完善 + 教学提纲**：声学球面扩散（惊扰 1/r² 衰减）、滚石撞击伤害（动能分摊）、掷矛带风（世界风向）+ 飞行时间叙事、物理/微积分教学提纲文档 | 用户本轮任务（在 H5/H8 基础上） | `server/physics.js`（soundAttenuation/personHitDamage/flightTimeWord/风场）+ `fauna.triggerStampede`（物理衰减）+ `construction.releaseBoulder`（撞击伤害）+ `world.throwSpearCmd`（带风+飞行时间）+ 新文档《物理与微积分机制提纲-教学参考》 | P1 | 声学单调衰减且远场 ≈ 1/d²；撞击扣血+叙事无数字；顺风射程>无风；全套 90 verify 零失败 |
 | H10 | **离散度查表系统（管理工具）**：物理/状态机计算按离散参数网格预计算成查表——玩家指令参数落表内（近似值）→ 直接查表给预估值（免实时积分，不占 CPU）；表外（新系统/新工具/超范围）→ 实时算一次并补进缓存，后续同格点直接命中；附完整管理工具（表统计/命中率/表外 miss 审计） | 用户本轮任务（“把基础的数值和状态机对应在离散度上，做完整管理系统的管理工具”） | 新 `server/lut.js`（register/build/lookup/report/missDetail/save/load/init）+ 新 `server/lutTables.js`（4 表注册：boulder_roll/spear_throw/scare_atten/terrain_slope）+ 接线 `construction.releaseBoulder`/`world.throwSpearCmd`/`fauna.triggerStampede` + 新 `tools/lut_inspect.js` 管理工具 | P1 | 查表命中=同格点实时计算（一致性）；离散化误差 <2%（ke）；表外参数 live 一次 + extras 二次命中；命中/未命中统计 + miss 明细落盘；全套 91 verify 零失败；金样 marks=11 不变 |
+| W1 | **知识中心（工作室）后端只读接口**：登录后额外知识界面的数据聚合 + REST 路由——公开参考书（physics 物理教学提纲 / species 族群图鉴 / materials 材料图鉴 / landmarks 地标 / tutorial 已授技能）+ 玩家私有（skills 私有技能库 F7 / discovery 探索进度），token 门禁仿 notebookGate（peekIdentity 无副作用） | 用户本轮指令（“先做接口，放任务计划到 README”） | **已完成**：新 `server/workshop.js`（数据聚合层，无副作用）+ `server/index.js` 注册 `/api/workshop/*` 四路由 + 新 `server/_verify/_verify_workshop_api.js` | — | **已完成**：110 项验证（结构/物种清单/材料去重/米坐标换算/私有数据透传/栖息带边界）；digit_leak 零裸数通过 |
+| W2 | **知识中心前端页面（工作室 workshop.html）**：独立页面，登录后从游戏主页进入（类 chronicle.html）；4 模块展示/查询（物理教学提纲 / 族群地图知识 / 私有技能库 / 研究报告记事）；只读 REST 拉 W1 接口 | 用户已拍板：①独立页面 ②先加 4 模块、未来再加 ③先展示/查询、后期再考虑新研究 | `client/workshop.html` + `client/workshop.js` + `server/index.js` 静态挂载（`app.get('/workshop')`） | P1 | 双开可用（见 §十一）；四模块各自拉通 W1 接口并叙事化渲染（铁律 1 文案零裸数）；token 私有模块鉴权错误提示；与游戏页并存互不顶替 |
+| W3 | **工作室发起研究（后期）**：在工作室里发起新知识/新技能研究（自然语言→私有配方，接 F7 `researchCmd`） | 用户已拍板：后期再考虑 | 复用 W1 私有模块 + `world.researchCmd` | 后期 | 研究中止于展示/查询（W2），研究入口不先做 |
 
 ---
 
@@ -42,6 +45,9 @@
 | R（P1） | H8 落石/石矛物理（本轮） | 一提交；新 `server/physics.js` + releaseBoulder/worldCraftQuery 接线 + 掷矛指令 | 新增 `_verify_h8_physics.js`（45 项） |
 | S（P1） | H9 物理机制完善（本轮） | 一提交；physics 扩展（声学/撞击/风）+ fauna/construction/world 接线 + 教学提纲文档 | `_verify_h8_physics.js` 扩至 63 项 |
 | T（P1） | H10 离散度查表系统（本轮） | 一提交；新 `server/lut.js` + `lutTables.js`（4 表）+ 三处接线（releaseBoulder/throwSpearCmd/triggerStampede）+ 管理工具 `tools/lut_inspect.js` | 新增 `_verify_h10_lut.js`（28 项） |
+| U | W1 知识中心后端接口（本轮） | 一提交；新 `server/workshop.js` + index.js REST 路由 + `_verify_workshop_api.js` | 新增 `_verify_workshop_api.js`（110 项） |
+| V（P1） | W2 知识中心前端页面 | 一提交；新 `client/workshop.html` + workshop.js + 静态挂载 + 4 模块渲染 | 新增 `_verify_workshop_ui.js`（双开可用/叙事化/鉴权） |
+| W（后期） | W3 工作室发起研究 | 复用 F7 `researchCmd` | 并入 F7 验证 |
 
 > H1 是 H2 的前置（取肉先有量级）；H2/H3 共用腐坏计时模块（季节/温度），建议同一提交周期内相邻落地。
 
@@ -208,5 +214,34 @@
 | H8 落石/石矛物理 | ✅ 已完成：`physics.js` 抛体积分+滚石能量积分；releaseBoulder 物理化（惊扰强度由动能决定）；掷矛指令（射程/命中/穿透）；45 项验证；全套 90 verify 零失败 |
 | H9 物理机制完善 | ✅ 已完成：声学球面扩散（惊扰 1/r² 衰减）、滚石撞击伤害、掷矛带风+飞行时间；教学提纲文档《物理与微积分机制提纲-教学参考》 |
 | H10 离散度查表系统 | ✅ 已完成：`lut.js`（register/build/lookup/补表/统计/持久化）+ `lutTables.js`（4 表）+ 三处接线（滚石/掷矛/惊扰）+ 管理工具 `tools/lut_inspect.js`；顺带修正 H8 比例尺换算 bug（米=px×5，原误用除法导致射程判定差 25 倍） |
+| W1 知识中心后端接口 | ✅ 已完成：`workshop.js` 数据聚合（physics/species/materials/landmarks/tutorial + skills/discovery token 门禁）+ `/api/workshop/*` REST 路由 + 110 项验证；提交 `e445957` |
+| W2 知识中心前端页面 | ⏳ 待做（见 §十一 详细口径） |
+| W3 工作室发起研究 | 🕓 后期（已拍板先展示/查询） |
+
+---
+
+## 十一、知识中心（工作室）详细口径
+
+### 11.1 双开结论（已确认架构）
+
+- **能开两个 web**：PC 浏览器同浏览器开两个标签页（localStorage 共享身份令牌）。
+- **分工**：游戏页保持唯一"角色控制"连接——`enterWorld` 顶替逻辑确认（同角色同时只能有一个活跃控制连接，防止一个角色两个窗口同时发指令）；工作室页走**只读 REST**（不建 Socket.IO、不 enterWorld、不顶替）→ 一边游戏一边查知识/记录成立，且跨浏览器也行（REST 无状态）。
+- 玩家记事/学习入口：工作室页用同一身份令牌调 token 门禁接口（`peekIdentity` 无副作用，仿 notebookGate）。
+
+### 11.2 W1 接口（已完成 ✅）
+
+- 公开参考书（无 token）：`/api/workshop/public/physics|species|materials|landmarks|tutorial`
+- 玩家私有（token 门禁）：`/api/workshop/skills`、`/api/workshop/discovery`
+- 模块清单：`/api/workshop/meta`
+- 数据源：physics=docs/13 教学提纲 10 类结构化；species=fauna 生成卡（栖息带/水源/密度/危险/猎法/掉落/承载量）；materials=detailCards 详情卡 + 材料通用获取来源聚合去重；landmarks=map.json（1px=5m 米坐标换算）；tutorial=skills.SKILLS；skills=F7 privateSkills；discovery=player.marks。
+- 铁律：教学资料字段 method/application/know 用汉字数字零裸数；formula 纯符号字段（数字作为公式符号而非游戏体感数值）；叙事化由前端渲染层负责。
+
+### 11.3 W2 前端页面（待做）
+
+1. `client/workshop.html`：独立页，登录后从游戏主页 `index.html` 顶部加"工作室 · Workshop"入口（类 chronicle-link）；
+2. 4 模块（先加、未来再加）：物理教学提纲（W1 physics）、族群/地图知识（species + landmarks + discovery）、私有技能库（skills）、研究报告/记事（chronicle 摘要 + 玩家记事）；
+3. 渲染：fetch W1 接口 → 叙事化展示（铁律 1：数字转汉字/量感词，公式字段用等宽样式展示给想学数学的玩家）；
+4. 鉴权：skills/discovery 无 token 或坏 token → 提示"身份令牌缺失/不认识"，引导回游戏页认领；
+5. 验证：`_verify_workshop_ui.js`——四模块数据可拉、叙事化零裸数、双开不顶替（只读 REST 无 Socket 连接）。
 
 > **执行建议**：先做 K–M（P0 最小可玩组合 = H1+H2+H3），再做 N/O（P1），P2 排后。若只投入一轮，H1–H3 打通"围猎→取肉→储粮→过冬"闭环收益最大。
