@@ -38,6 +38,8 @@ const skills = require('./skills');   // 观察类技能 + 工艺"被教"知识�
 const elder = require('./elder');     // 族中长者（**布景**，不是角色：有位置、不可杀、不动、不落盘）
 const detailCards = require('./detailCards'); // F1 状态机详情卡注册表（docs/06：key → 文本块，不弹数字）
 const physics = require('./physics'); // H8 落石/石矛物理对应（纯函数无环：抛体积分 + 滚石能量积分 + 初速/动能/伤害）
+const lut = require('./lut');           // H10 离散度查表系统（预计算网格：命中查表免实时计算，表外实时补表）
+const lutTables = require('./lutTables'); // H10 表注册表（require 即注册：boulder_roll/spear_throw/scare_atten/terrain_slope）
 // ⚠️ 别名 `sessionReport` 而不是 `report`：本文件 `observe()` 里有一个**同名的局部量**
 //    （`const report = explore.generateVisibleReport(...)`，1490 行附近）。
 //    模块与局部量同名 = 本项目栽过的隐形 P0（`store` 那次全仓改名 `persist`，见 store.js 头注释）：
@@ -3887,6 +3889,7 @@ function init() {
   ensureSeedPlayer();
   traps.load(); // 恢复世界共享的陷阱物理层（离线造坑者的坑仍在）
   identities.load(); // 恢复一人一活身份索引
+  try { lut.init(); } catch (e) {} // H10：恢复离散度查表（补表缓存/统计 + 重建全部网格）
   carcass.restore(); // 恢复尸体层（离线期间按其位置气温补算变质）
   haul.restore();    // 恢复石球堆（S5：谁在哪儿码了几堆，跨重启认地）
   transport.restore(); // 恢复拖架层（谁拖着、架上还剩什么货，都要跨重启认人）
@@ -5584,18 +5587,21 @@ function throwSpearCmd(playerId) {
   }
   if (!target) return { ok: false, error: '近处没有兽群——矛掷向空处没什么用。' };
 
-  const targetDistM = targetDistPx / explore.PX_PER_METER;
+  const targetDistM = targetDistPx * explore.PX_PER_METER; // 1px = 5m（H10 修正：米 = px × 比例尺，勿用除法）
   const rangeM = physics.maxRange(v0);
+  if (targetDistM < 5) return { ok: false, error: '兽群就在跟前，伸手就够得着——用「刺杀」更实在。' };
   if (targetDistM > rangeM) {
     const farWord = quant.scaleWord(Math.max(0, 1 - rangeM / targetDistM), ['差一截', '差一大截', '远得够不着']);
     return { ok: false, error: '那兽群' + farWord + '——你使尽力气也够不着。' };
   }
 
-  const angleDeg = physics.angleForRange(v0, targetDistM) ?? 45;
-  // H9：掷矛走带风的数值积分（世界级风向 fauna.windVector，弱风 1.2 m/s；
-  //    阻力系数取小值——石矛细长流线，气动影响小但真实存在）
+  // H9/H10：掷矛走离散度查表（无风基础弹道已预计算，命中免实时数值积分）；
+  //    风修正用解析近似 Δrange ≈ 风速 × 飞行时间（弱风 1.2 m/s 影响小，不再逐步积分）
   const windVec = (fauna.windVector && fauna.windVector()) || { x: 0, y: 0 };
-  const traj = physics.projectileIntegrate({ v0, angleDeg, h0: 1.7, dragK: 0.002, dt: 0.02, wind: { x: windVec.x * 1.2, y: windVec.y * 1.2 } });
+  const spearHit = lut.lookup('spear_throw', { v0, distM: targetDistM });
+  const traj = spearHit && spearHit.reachable
+    ? { range: spearHit.rangeM + windVec.x * 1.2 * spearHit.tFlight, tFlight: spearHit.tFlight, apex: spearHit.apex, fromLut: spearHit.from }
+    : { range: (spearHit && spearHit.rangeM) || physics.maxRange(v0), tFlight: 0, apex: 0, fromLut: (spearHit && spearHit.from) || 'live' };
   // 命中判定：距离越近命中越高（真实散布）；兽群是目标（体型修正）
   const hitP = Math.max(0.12, Math.min(0.9, 0.9 * (1 - targetDistM / rangeM) + 0.12));
   const hit = Math.random() < hitP;

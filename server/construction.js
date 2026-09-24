@@ -37,6 +37,7 @@ const permit = require('./permit'); // 离线许可（S4 §3.7：线上无门槛
 const learn = require('./learn');   // 学习系统（S6：markMade 让 construction 完工进 craftState，为 scoutGate 门铺路；无环：learn 只依赖 config + explore）
 const physics = require('./physics'); // H8 落石物理对应（纯函数无环：坡面能量积分 → 动能/动量/惊扰强度）
 const quant = require('./quant');     // 量感措辞（坡度/滚程读数走汉字 + 量感词，不给裸数）
+const lut = require('./lut');         // H10 离散度查表（滚石物理预计算网格；lut 无环）
 
 const FATIGUE_START = 6;          // 每道工序开工一次性耗疲劳（疲劳量 0~100，非毫秒）
 const FATIGUE_TICK = 0.05;        // 施工中每 5s tick 缓积疲劳
@@ -1326,9 +1327,13 @@ function releaseBoulder(player, ctx) {
 
   // —— H8 物理对应：真实坡度（layers 真值）→ 坡面能量积分 → 末速/动能/动量 ——
   //    惊扰强度由物理量决定（动能越大越响越震），不再硬编码
+  // —— H10 离散度查表优先：slopeDeg 离散到最近 0.5° 直接查表给预估值；表外（异常坡）实时算并补表 ——
   const slopeDeg = siteRules.slopeAt(nearest.x, nearest.y);
-  const roll = physics.rollOnSlope({ slopeDeg });
-  const scareStrength = roll.motion ? physics.scareStrengthFromKe(roll.ke) : 0.4;
+  const boulderHit = lut.lookup('boulder_roll', { slopeDeg });
+  const roll = boulderHit && boulderHit.motion
+    ? { motion: true, vFinal: boulderHit.vFinal, ke: boulderHit.ke, momentum: boulderHit.momentum, tRoll: boulderHit.tRoll, pathLenM: boulderHit.pathLenM }
+    : { motion: false, ke: 0, pathLenM: physics.BOULDER_RUN_LEN_M };
+  const scareStrength = (boulderHit && boulderHit.motion) ? boulderHit.scareStrength : 0.4;
 
   // 释放：滚石离位，共享物理层注销（不再属于任何人的私有 mark）
   traps.removeTrap(nearest.id);
@@ -1342,14 +1347,14 @@ function releaseBoulder(player, ctx) {
   };
   const physicsReport = roll.motion
     ? [
-        '坡面倾角约 ' + quant.cnNum(Math.round(slopeDeg)) + ' 度，滚程约 ' + quant.cnNum(Math.round(roll.pathLenM / explore.PX_PER_METER)) + ' 丈',
+        '坡面倾角约 ' + quant.cnNum(Math.round(slopeDeg)) + ' 度，滚程约 ' + quant.cnNum(Math.round(roll.pathLenM / 3.333)) + ' 丈',
         '落底之势' + quant.scaleWord(roll.ke / 3e5, ['刚够爬出坑沿', '能撼动灌木', '撞得树身发颤', '势如奔雷', '山崩地裂'])
       ]
     : ['坡面太缓，石头滚不了几步就停住——这坡白备了。'];
   // —— H9 撞击伤害：路径上有人 → 动能分摊伤害（动量冲量 → 伤害档；叙事不给数）——
   let hitLines = [];
   if (roll.motion && onPath.length) {
-    const dmg = physics.personHitDamage(roll.ke);
+    const dmg = (boulderHit && boulderHit.hitDamage) ? boulderHit.hitDamage : physics.personHitDamage(roll.ke);
     const wRef = worldRef();
     for (const q of onPath) {
       if (q.life) {

@@ -27,6 +27,7 @@ const haul = require('./haul');
 const defense = require('./defense');
 const civilization = require('./civilization');
 const neuron = require('./neuron');
+const lut = require('./lut');      // H10 离散度查表（补表缓存/统计落盘）
 const audit = require('./audit');   // 指令审计日志（Phase 1b：JSON-Line append-only，运维查询用）
 const snapshot = require('./snapshot');  // 关键帧快照（Phase 1c：定期冻结世界态，带 SHA1 哈希）
 const tickDispatcher = require('./tickDispatcher'); // 统一调度三个世界时间定时器（Phase 1a）
@@ -795,6 +796,7 @@ function flushAllState() {
     ['文明阶段', () => civilization.save()],
     ['全局生态', () => ecology.save()],
     ['神经元', () => neuron.save()],
+    ['离散度查表', () => lut.save()],
     ['指令审计', () => audit.flush()]
   ];
   flushAllState.stepCount = steps.length;  // 供日志报数——⛔ 别在日志/注释里写死模块数量（会漂，AGENTS.md §3.5）

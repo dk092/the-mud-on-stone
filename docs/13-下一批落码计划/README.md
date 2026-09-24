@@ -22,6 +22,7 @@
 | H7 | **狩猎侧托管补齐（S5/S6）**：`repair:trap` 托管成链 / `haul:stone_ball` 新建 / `butcher:allocate` 比例数值化 | `docs/00-服务器史诗/每日任务板-2026-09-22.md` §S5–S6 | `server/commands/repair.js` / `haul.js` / `butcher.js`（若在） | P2 | 托管动作成链可执行；butcher 分配与 H1 出肉口径一致；与 H2 carcass 取肉打通 |
 | H8 | **落石/石矛物理对应（积分计算）**：滚石坡面能量积分（v²=2as → 动能/动量 → 惊扰强度由物理量决定）+ 石矛抛体弹道（解析 + 数值积分 → 射程/命中/伤害/穿透）；掷矛新指令 | 用户本轮任务（H5 坡度真值层为上游输入） | 新 `server/physics.js`（纯函数无环）+ `construction.releaseBoulder` + `worldCraftQuery` 惊扰强度 + 新 `world.throwSpearCmd` + `commands/hunt.js` 掷矛注册 | P1 | 能量守恒复算（E=mgh≈½mv²）；解析解 ≈ 数值积分（±2%）；惊扰强度 0.3–1.2 由动能映射；投掷穿透率（鹿可放倒/猛犸只添伤）；铁律 1 文案零裸数 |
 | H9 | **物理机制完善 + 教学提纲**：声学球面扩散（惊扰 1/r² 衰减）、滚石撞击伤害（动能分摊）、掷矛带风（世界风向）+ 飞行时间叙事、物理/微积分教学提纲文档 | 用户本轮任务（在 H5/H8 基础上） | `server/physics.js`（soundAttenuation/personHitDamage/flightTimeWord/风场）+ `fauna.triggerStampede`（物理衰减）+ `construction.releaseBoulder`（撞击伤害）+ `world.throwSpearCmd`（带风+飞行时间）+ 新文档《物理与微积分机制提纲-教学参考》 | P1 | 声学单调衰减且远场 ≈ 1/d²；撞击扣血+叙事无数字；顺风射程>无风；全套 90 verify 零失败 |
+| H10 | **离散度查表系统（管理工具）**：物理/状态机计算按离散参数网格预计算成查表——玩家指令参数落表内（近似值）→ 直接查表给预估值（免实时积分，不占 CPU）；表外（新系统/新工具/超范围）→ 实时算一次并补进缓存，后续同格点直接命中；附完整管理工具（表统计/命中率/表外 miss 审计） | 用户本轮任务（“把基础的数值和状态机对应在离散度上，做完整管理系统的管理工具”） | 新 `server/lut.js`（register/build/lookup/report/missDetail/save/load/init）+ 新 `server/lutTables.js`（4 表注册：boulder_roll/spear_throw/scare_atten/terrain_slope）+ 接线 `construction.releaseBoulder`/`world.throwSpearCmd`/`fauna.triggerStampede` + 新 `tools/lut_inspect.js` 管理工具 | P1 | 查表命中=同格点实时计算（一致性）；离散化误差 <2%（ke）；表外参数 live 一次 + extras 二次命中；命中/未命中统计 + miss 明细落盘；全套 91 verify 零失败；金样 marks=11 不变 |
 
 ---
 
@@ -40,6 +41,7 @@
 | Q（P2） | H7 托管补齐 | 一提交 | 并入托管冒烟 |
 | R（P1） | H8 落石/石矛物理（本轮） | 一提交；新 `server/physics.js` + releaseBoulder/worldCraftQuery 接线 + 掷矛指令 | 新增 `_verify_h8_physics.js`（45 项） |
 | S（P1） | H9 物理机制完善（本轮） | 一提交；physics 扩展（声学/撞击/风）+ fauna/construction/world 接线 + 教学提纲文档 | `_verify_h8_physics.js` 扩至 63 项 |
+| T（P1） | H10 离散度查表系统（本轮） | 一提交；新 `server/lut.js` + `lutTables.js`（4 表）+ 三处接线（releaseBoulder/throwSpearCmd/triggerStampede）+ 管理工具 `tools/lut_inspect.js` | 新增 `_verify_h10_lut.js`（28 项） |
 
 > H1 是 H2 的前置（取肉先有量级）；H2/H3 共用腐坏计时模块（季节/温度），建议同一提交周期内相邻落地。
 
@@ -205,5 +207,6 @@
 | H7 托管补齐 | ⏳ 未开始 |
 | H8 落石/石矛物理 | ✅ 已完成：`physics.js` 抛体积分+滚石能量积分；releaseBoulder 物理化（惊扰强度由动能决定）；掷矛指令（射程/命中/穿透）；45 项验证；全套 90 verify 零失败 |
 | H9 物理机制完善 | ✅ 已完成：声学球面扩散（惊扰 1/r² 衰减）、滚石撞击伤害、掷矛带风+飞行时间；教学提纲文档《物理与微积分机制提纲-教学参考》 |
+| H10 离散度查表系统 | ✅ 已完成：`lut.js`（register/build/lookup/补表/统计/持久化）+ `lutTables.js`（4 表）+ 三处接线（滚石/掷矛/惊扰）+ 管理工具 `tools/lut_inspect.js`；顺带修正 H8 比例尺换算 bug（米=px×5，原误用除法导致射程判定差 25 倍） |
 
 > **执行建议**：先做 K–M（P0 最小可玩组合 = H1+H2+H3），再做 N/O（P1），P2 排后。若只投入一轮，H1–H3 打通"围猎→取肉→储粮→过冬"闭环收益最大。

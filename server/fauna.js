@@ -17,6 +17,7 @@ const ecology = require('./ecology');
 const explore = require('./explore');
 const CONFIG = require('./config');   // 运营调控（围猎人数曲线等）
 const { dataRoot } = require('./_dataRoot');
+const lut = require('./lut'); // H10 离散度查表（惊扰声学衰减预计算网格；lut 无环）
 // Level D-1: 编年史集成（ai.js 不可用时降级为 null）
 let chronicle = null;
 try { chronicle = require('./chronicle'); } catch (e) { /* chronicle 依赖 ai.js，ai 不可用时跳过 */ }
@@ -1782,7 +1783,9 @@ function triggerStampede(src) {
     const awayAngle = Math.atan2(h.y - src.y, h.x - src.x);
     // 惊逃距离：基础 + 强度加成；距离衰减走物理声学（球面扩散 1/r²，
     //   近场半径 = 有效半程；中心近乎满强度，向边缘按 1/d² 衰减——取代旧线性近似）
-    const proximityFactor = 1 / (1 + Math.pow(d / (effectiveRange / 2), 2));
+    // H10：离散度查表（scare_atten：strength × xd → factor）；表外（异常距离/强度）回退实时式
+    const attenHit = lut.lookup('scare_atten', { strength: src.strength, xd: d / (effectiveRange / 2) });
+    const proximityFactor = attenHit ? attenHit.factor : 1 / (1 + Math.pow(d / (effectiveRange / 2), 2));
     const boltDist = STAMPEDE_MIN_DIST_PX +
       (STAMPEDE_MAX_DIST_PX - STAMPEDE_MIN_DIST_PX) * src.strength * proximityFactor;
 
