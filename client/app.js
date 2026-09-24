@@ -682,6 +682,27 @@ function connect() {
     termAdd(`<pre class="scout-panel"><span class="scout-title">${esc(title || '')}</span>\n${body}</pre>`, 'scout');
   });
 
+  // F1 状态机详情卡（docs/06）：key → 文本块；只讲过程/材料/来源，不弹数字
+  socket.on('world:detail', (card) => {
+    if (!card || !card.title) return;
+    let html = `<div class="detail-card"><div class="detail-title">${esc(card.title)}</div>`;
+    for (const b of (card.body || [])) html += `<div class="detail-body">${esc(b)}</div>`;
+    if (card.materials && card.materials.length) {
+      html += `<div class="detail-sec">用什么 · 去哪找</div>`;
+      for (const m of card.materials) {
+        html += `<div class="detail-material"><span class="detail-mname">${esc(m.name || '')}</span><span class="detail-msrc">${esc(m.source || '')}</span></div>`;
+      }
+    }
+    if (card.steps && card.steps.length) {
+      html += `<div class="detail-sec">一步步来</div><div class="detail-steps">`;
+      for (const st of card.steps) html += `<span class="detail-step">${esc(st)}</span>`;
+      html += `</div>`;
+    }
+    if (card.hint) html += `<div class="detail-hint">${esc(card.hint)}</div>`;
+    html += `</div>`;
+    termAdd(html, 'detail');
+  });
+
   // 赶路日志
   socket.on('world:log', ({ logs }) => {
     for (const l of logs) termAdd(esc(l), 'travel');

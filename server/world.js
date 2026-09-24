@@ -34,6 +34,7 @@ const bearing = require('./bearing');     // 相对方位系统（P2：身位/�
 const tutorial = require('./tutorial');
 const skills = require('./skills');   // 观察类技能 + 工艺"被教"知识（独立于 learn.js 的 madeCount 红线）
 const elder = require('./elder');     // 族中长者（**布景**，不是角色：有位置、不可杀、不动、不落盘）
+const detailCards = require('./detailCards'); // F1 状态机详情卡注册表（docs/06：key → 文本块，不弹数字）
 // ⚠️ 别名 `sessionReport` 而不是 `report`：本文件 `observe()` 里有一个**同名的局部量**
 //    （`const report = explore.generateVisibleReport(...)`，1490 行附近）。
 //    模块与局部量同名 = 本项目栽过的隐形 P0（`store` 那次全仓改名 `persist`，见 store.js 头注释）：
@@ -1789,6 +1790,15 @@ function askElder(playerId, what) {
  * 处理文字指令
  * 观察 / 向东走1小时 托管 目的找水 / 采集 / 饮水 / 记录 / 帮助
  */
+// F1 状态机详情卡（docs/06）：按别名查注册表，返回 { action:'detail', card }；查不到给名字清单
+function detailCardCmd(name) {
+  const card = detailCards.detailCard(String(name || '').trim());
+  if (!card) {
+    return { ok: false, error: '没有这个详情。可看的：' + detailCards.cardNames() + '。敲「查看详情 火堆」试试。' };
+  }
+  return { ok: true, action: 'detail', card };
+}
+
 function command(playerId, text) {
   const player = state.players.get(playerId);
   if (!player) return { ok: false, error: 'not_in_world' };
@@ -1819,8 +1829,11 @@ function command(playerId, text) {
     traps, trapTrigger, construction, tracking, fauna, ecology,
     CONFIG, quant, FOOD_LABEL,
     startFire: startFireCmd, igniteFireCmd: startFireCmd,
+    // —— F1 状态机详情卡（docs/06）——
+    detailCardCmd,
     // —— F6 增强材料（docs/08）：拾贝/割草/取土/磨粉/和泥 ——
     pickShell, cutFiber, pickClay, grindLime, mixMortar,
+  detailCardCmd,
   };
 
   // commands/ 目录下的 dispatch 模块（先尝试，不匹配返回 null 则继续硬编码分支）
@@ -2152,6 +2165,21 @@ const HELP_MENU = [
       { keys: ['搬石上坡'], desc: '猎象滚石工序链：搭支台→设触发绳→验收' },
       { keys: ['托管 建陷阱'], desc: '自动把剩余陷阱工序一道接一道做完' },
       { keys: ['停建陷阱'], desc: '放下手头没干完的施工' }
+    ]
+  },
+  {
+    group: '📖 详情 · 懂原理',
+    commands: [
+      { keys: ['查看详情 火堆'], desc: '火怎么点着、用什么柴、去哪找（不弹数字）' },
+      { keys: ['查看详情 施工'], desc: '工事怎么盖：陷坑/滚石/冻窖/熏沟/熏房/岩洞修缮/落石陷阱' },
+      { keys: ['查看详情 象群'], desc: '象群此刻什么状态：世界情绪/对你的姿态/在做什么/种群兴衰' },
+      { keys: ['查看详情 陷阱'], desc: '陷阱布好后的状态：压住/砸空/破损/修复' },
+      { keys: ['查看详情 死亡'], desc: '受伤濒死的关口与救治条件' },
+      { keys: ['查看详情 托管'], desc: '歇下后族人怎么替你活（看族里规矩）' },
+      { keys: ['查看详情 追踪'], desc: '长追象群一整天的路数' },
+      { keys: ['查看详情 文明'], desc: '这年月走到哪一步' },
+      { keys: ['查看详情 工艺'], desc: '手艺会不会、熟不熟，怎么教人' },
+      { keys: ['查看详情 材料'], desc: '贝/草筋/黏土/钙粉——自家琢磨的土方料怎么来' }
     ]
   },
   {
@@ -5562,6 +5590,7 @@ module.exports = {
   dispatchManualCraft, eatFromBag, startCraftFromHosting,
   gatherMaterial, filterWater,
   pickShell, cutFiber, pickClay, grindLime, mixMortar,
+  detailCardCmd,
   // scout group handlers（供 commands/scout.js lazy require 委托）
   scoutSurvey, scoutTrack, scoutTrail, scoutWind, scoutStealth, scoutLook, scoutWater, scoutEcology,
   recordNearby, drink, drinkWater,

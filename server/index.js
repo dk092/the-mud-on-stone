@@ -377,6 +377,8 @@ io.on('connection', (socket) => {
       socket.emit('world:scout', { title: result.title, lines: result.lines });
       world.appendLog(playerId, 'online', (result.title || '') + ' ' + (result.lines || []).join(' / '));
     }
+    // F1 状态机详情卡（docs/06）：key → 文本块，前端渲染为详情面板
+    if (result.card) socket.emit('world:detail', result.card);
     if (result.action === 'task_started') socket.emit('world:task_started', { task: result.task });
     // 【这一趟 · 交代】(v0.7.19)：
     //   · 主动歇下（「托付族里」）→ 弹「歇下」卡片（mode='left'）+ 名册变更；

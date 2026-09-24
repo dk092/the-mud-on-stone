@@ -1,4 +1,4 @@
-﻿# The Mud on Stone｜石上泥痕
+# The Mud on Stone｜石上泥痕
 
 > 史前绝境生存 · 文字多人在线表演 MUD
 
@@ -452,6 +452,7 @@ smoke: {
 | `world:help` | `{ text, menu }` | 指令清单：`menu` 为 `[{ group, commands:[{ keys, desc }] }]` 结构化折叠菜单，`text` 为纯文本兜底 |
 | `world:task_started` / `world:task_ended` | `{ task }` / `{}` | 托管任务起止（`task` = `{ direction, purpose, durationMs, distanceMeters, startedAt, status }`） |
 | `world:scout` | `{ title, lines }` | 侦查 / 工序面板（追踪者收原始观测，族人收结论） |
+| `world:detail` | `{ key, title, body[], materials[], steps[], hint? }` | F1 状态机详情卡（docs/06）：「查看详情 <主题>」触发；只讲过程/材料/来源，不弹数值（铁律 1） |
 | `life:death` | `{ name, text }` | 在线角色长眠广播（终端置灰并锁住输入）。⛔ **不带 `cause`**：只发本人 socket 的现场观测句（死了白死 · 报告 §11.2 通道 2） |
 | `identity:cleared` | `{ epitaph, deceased, restricted, notice }` | 自己的活角色死亡：打出碑文，回到「睁眼」创建遮罩。`deceased` 是**白名单**（`name / role / lostAt / diedAt`）：⛔ 无死因、无死亡坐标 |
 | `notebook:update` | `{ action, ok, lines, message?, error?, needConfirm?, legend? }` | 玩家层记事簿的读写结果。`lines` = `[{ no, text }]`（`no` 是显示序号）。**仅当"角色不在场上"时才有内容**；角色在线时回 `error` 说明原因 |
