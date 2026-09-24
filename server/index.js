@@ -313,6 +313,19 @@ io.on('connection', (socket) => {
     //   都不会再带 token —— 前者根本不重发 identity:claim，后者只发 playerId）。
     if (typeof token === 'string' && token.trim()) socket.data.token = token.trim();
     if (!socket.data.token) socket.data.token = identities.findTokenByCharacter(result.player.id) || null;
+    // 【登录门禁（v0.7.20 · 用户定案）】带未读报告回归 → 先不发"上线广播"，
+    //   按顺序发报告（上一趟的交代 → 生存日志），读完最后一份才真正睁眼
+    //   （由 report:read 的 done 分支补发 player:you / world:report / roster）。
+    if (result.pendingRead) {
+      const g = result.pendingRead;
+      const first = g.step === 'session'
+        ? { step: 'session', index: 1, total: g.total, session: g.session }
+        : { step: 'briefing', index: 1, total: g.total,
+            briefing: notebook.hasAny(socket.data.token) ? { ...g.briefing, notebookHint: notebook.T.briefHint } : g.briefing };
+      socket.emit('report:gate', first);
+      if (typeof ack === 'function') ack({ ok: true, isNew: false, playerId: result.player.id, gate: true });
+      return;
+    }
     // 新玩家：初始化新手引导
     if (result.isNew) {
       const p = world.state.players.get(result.player.id);
@@ -367,6 +380,51 @@ io.on('connection', (socket) => {
     io.emit('world:roster', roster());
     console.log(`[enter] ${result.player.name}（${result.player.role}）${result.isNew ? '新生' : '回归'}，在线 ${roster().filter(p => p.online).length} / 角色 ${roster().length}`);
     if (typeof ack === 'function') ack({ ok: true, isNew: result.isNew, playerId: result.player.id });
+  });
+
+  // 登录门禁：玩家读完一份报告 → 服务端推进；读完最后一份 → 真正睁眼（补发上线广播）
+  socket.on('report:read', ({ which } = {}, ack) => {
+    const playerId = socket.data.playerId;
+    if (!playerId) {
+      if (typeof ack === 'function') ack({ ok: false, error: '请先建立角色' });
+      return;
+    }
+    const result = world.advanceReportGate(playerId, which);
+    if (!result.ok) {
+      if (typeof ack === 'function') ack({ ok: false, error: result.error });
+      return;
+    }
+    if (result.next) {
+      socket.emit('report:gate', result.next);
+      if (typeof ack === 'function') ack({ ok: true, next: true });
+      return;
+    }
+    // done：真正睁眼 —— 补发 player:enter 本该发的广播
+    const p = world.state.players.get(playerId);
+    if (p) {
+      if (p.tutorial && !p.tutorial.finished) {
+        const curStep = tutorial.getCurrentStep(p.tutorial);
+        socket.emit('tutorial:update', {
+          finished: false,
+          currentStep: curStep ? { id: curStep.id, step: curStep.step, title: curStep.title, hint: curStep.hint } : null,
+          rewardText: '',
+          completedSteps: p.tutorial.completedSteps,
+          totalSteps: tutorial.TUTORIAL_STEPS.length,
+          allSteps: tutorial.getAllSteps(),
+        });
+      }
+      socket.emit('player:you', { ...result.player, shelter: world.getShelter() });
+      socket.emit('world:report', {
+        ...result.report, life: p.life, marks: p.marks, shelter: world.getShelter()
+      });
+      // 离线期间的托管记录，记入 offline 日志
+      if (result.briefing) {
+        world.appendLog(playerId, 'offline', (result.briefing.summary || '托管简报') + ' ' + (result.briefing.timeline || []).map(t => t.text).join(' / '));
+      }
+    }
+    for (const n of (result.notices || [])) socket.emit('world:notice', n);
+    io.emit('world:roster', roster());
+    if (typeof ack === 'function') ack({ ok: true, done: true });
   });
 
   // 文字指令：观察 / 向东走1小时 托管 / 采集 / 捕鱼 / 搜索 / 说 / 记录 / 停止 / 帮助

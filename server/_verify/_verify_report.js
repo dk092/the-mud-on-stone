@@ -192,11 +192,16 @@ console.log('== 5. 离线门禁：歇下之后世界层不再受理指令 ==');
   const r4 = world.command(p.id, '报告');
   ok(r4.ok === true && r4.action === 'session_report',
     '★但「报告」照旧可读（分流排在门禁之前）', JSON.stringify(r4).slice(0, 70));
-  // 回到荒原：重新进世界即恢复受理
-  world.enterWorld(fake(), { playerId: p.id });
-  ok(p.online === true, '重新进世界 → 转回在线');
+  // 回到荒原：重新进世界 → 先进「登录门禁」（上一趟交代 + 生存日志按顺序读完才睁眼，v0.7.20）
+  const g1 = world.enterWorld(fake(), { playerId: p.id });
+  ok(!!g1.pendingRead, '重新进世界 → 进入登录门禁（有未读报告，不算上线）');
+  const g2 = world.advanceReportGate(p.id, 'session');
+  ok(g2.ok === true && g2.next, '读完上一趟交代 → 下一份生存日志');
+  const g3 = world.advanceReportGate(p.id, 'briefing');
+  ok(g3.ok === true && g3.done === true, '读完生存日志 → 真正睁眼（done）');
+  ok(p.online === true, '报告读完 → 转回在线');
   const r5 = world.command(p.id, '观察');
-  ok(r5.ok === true, '恢复受理（门禁不是永久的）');
+  ok(r5.ok === true, '恢复受理（门禁不是永久的——读完即恢复）');
 }
 {
   // 顺序只能钉在源码里：`报告` 分流必须早于在线门禁

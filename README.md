@@ -433,6 +433,7 @@ smoke: {
 | `notebook:cmd` | `{ token?, text }` | 玩家层记事簿（`记事簿` / `记 <一行>` / `划掉 <序号>` / `擦掉`）。走独立通道，因为**角色还没进世界时也要能用** |
 | `studio:open` | `{ token? }` -> ack `{ ok, knowledge, report, research }` | 玩家层「工作室」只读知识橱窗（登录后弹层，与「你的薄子」并列）。**门禁与记事簿同一把尺子**：仅角色离线托管时可开，在线回 `error`。纯只读，不写存档、不产生世界影响。`knowledge` = 物种/地形带/技能/物理四类静态卡片；`report` = 上一次「托付族里」交代卡；`research` = 私门手艺与试错火候 |
 | `player:confirm` | `{ choice }` | 托管途中发现的决断：继续 / 采集 / 饮水 / 记录 / 停止 |
+| `report:read` | `{ which }` | **登录门禁（v0.7.20）**：玩家读完一份报告（`session`｜`briefing`），服务端按序推进；读完最后一份的那一刻才真正睁眼（补发 `player:you` / `world:report` / `roster`） |
 | `player:cancel` | `{}` | 取消正在进行的托管行动 |
 | `player:chooseRole` | `{ role }` | 选定 / 转换分工（引导收尾或打「转职」后发送，`role` ∈ scout/crafter/spearer/leader/member） |
 | 断开 | — | 角色保留在世界中，转交 caretaker 离线托管 |
@@ -460,6 +461,7 @@ smoke: {
 | `tutorial:update` | `{ finished, currentStep, rewardText, completedSteps, totalSteps, allSteps }` | 新手引导进度卡（v0.7.17：十步、双轨驱动；卡片与气泡统一署「族中长者」）。**v0.7.20 起可"整段重走"**：打「请教 引导」也会推这个事件，但 `currentStep` 归零、`completedSteps` 清空（`rewardText` 为 `null`）—— 与"又走了一步"的形状**刻意不同**，前端靠 `completedSteps` 是否清空区分两件事 |
 | `tutorial:neuron_hint` | `{ stepId, hintText, … }` | 神经元辅助触发的轻量气泡，10 秒后自动淡出 |
 | `role:prompt` | `{ current }` | 新手引导收尾（或玩家打「转职」）时弹出分工选择遮罩，`current` = 当前分工 |
+| `report:gate` | `{ step, index, total, session?, briefing? }` | **登录门禁（v0.7.20）**：按顺序下发待读报告（上一趟的交代 → 生存日志）。带未读报告的回归不发 `world:report`，改发这个；读完最后一份（`report:read` 的 `done`）才广播上线 |
 | `life:briefing` | `{ status, source, title, offlineDuration, timeline, summary, suggestion, notebookHint?, reportHint? }` | 回归简报（育婴日志）。`notebookHint` 只是"你走之前留下过一段话"这一句**存在性提醒**，**不含薄子内容**（那份文本机器永不读取）；`reportHint` 是"走之前交代过、敲「报告」能翻回来"的入口提示 |
 | `session:report` | `{ mode, at, title, lines[], note }` | **这一趟 · 交代**（v0.7.20）。`mode='left'` = 打「托付族里」主动歇下后盖屏的卡片；`mode='review'` = 打「报告」回看同一张卡片（落在终端里）。`lines` 为空时看 `note`（"还没歇下过"）。内容由 `server/report.js` 拼装，**角色层**数据（不是玩家层记事簿） |
 | `chronicle:update` | `{ id, expeditionNo, zh, en, comic, ... }` | 史记 / 四格漫画逐格进度 |

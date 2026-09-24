@@ -1803,3 +1803,9 @@ select {
 
 /* 换身份 / 忘密钥 */
 .forget-key-btn { margin-top: 10px; }
+
+/* 登录门禁：报告阅读（v0.7.20） */
+.gate-card { max-height: 84dvh; display: flex; flex-direction: column; }
+.gate-progress { font-size: 12px; color: var(--bone-dim, #b8a98e); margin-bottom: 8px; letter-spacing: 1px; }
+#gate-body { overflow-y: auto; }
+#gate-next { margin-top: 12px; }

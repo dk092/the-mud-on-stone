@@ -51,6 +51,10 @@ const els = {
   studioClose: $('studio-close'),
   // 【这一趟 · 交代】主动歇下后的「歇下」卡片（内容全由服务端给）
   restOverlay: $('rest-overlay'),
+  gateOverlay: $('gate-overlay'),
+  gateProgress: $('gate-progress'),
+  gateBody: $('gate-body'),
+  gateNext: $('gate-next'),
   restTitle: $('rest-title'),
   restLines: $('rest-lines'),
   restResume: $('rest-resume'),
@@ -815,6 +819,43 @@ function connect() {
 
   // 【这一趟 · 交代】「托付族里」歇下（mode='left' → 盖屏卡片）／「报告」回看（mode='review' → 终端一栏）
   socket.on('session:report', (p) => renderSessionReport(p));
+// ============ 登录门禁 · 报告阅读（v0.7.20）============
+// 谁读完了谁才可以游戏 —— 服务端按顺序发：上一趟的交代 → 生存日志；
+// 读完最后一份服务端才放行（真正睁眼，补发上线广播）。
+let gateWhich = null;
+socket.on('report:gate', (g) => renderReportGate(g));
+function renderReportGate(g) {
+  if (!g) return;
+  gateWhich = g.step || 'briefing';
+  els.gateProgress.textContent = '第 ' + g.index + ' 份 / 共 ' + g.total + ' 份';
+  els.gateNext.textContent = (g.index >= g.total) ? '读完了，睁眼入世' : '读完了，看下一份';
+  let body = '';
+  if (g.step === 'session' && g.session) {
+    const rows = (g.session.lines || []).length ? g.session.lines : [g.session.title || '上一趟 · 交代'];
+    body = '<div class="report-card"><div class="report-title">' + esc(g.session.title || '上一趟 · 交代') + '</div>'
+      + rows.map(l => '<div class="report-line">' + esc(l) + '</div>').join('') + '</div>';
+  } else if (g.briefing) {
+    const timeline = (g.briefing.timeline || []).map(t =>
+      '<div class="life-log-item"><span class="life-log-time">' + esc(t.time || '') + '</span> ' + esc(t.text || '') + '</div>').join('');
+    body = '<div class="briefing-card">'
+      + '<div class="briefing-title">' + esc(g.briefing.title || '生存日志') + '</div>'
+      + '<div class="briefing-duration">' + esc(g.briefing.offlineDuration || '—') + '</div>'
+      + '<div>' + esc(g.briefing.summary || '') + '</div>'
+      + '<div class="briefing-timeline">' + timeline + '</div>'
+      + '<div class="briefing-tip">' + esc(g.briefing.suggestion || '') + '</div>'
+      + (g.briefing.notebookHint ? '<div class="briefing-notebook">' + esc(g.briefing.notebookHint) + '</div>' : '')
+      + (g.briefing.reportHint ? '<div class="briefing-notebook">' + esc(g.briefing.reportHint) + '</div>' : '')
+      + '</div>';
+  }
+  els.gateBody.innerHTML = body;
+  els.gateOverlay.classList.remove('hidden');
+}
+function closeReportGate() {
+  els.gateOverlay.classList.add('hidden');
+  els.gateBody.innerHTML = '';
+  gateWhich = null;
+}
+
 
   // 育婴简报
   socket.on('life:briefing', (briefing) => {
@@ -1281,6 +1322,12 @@ els.restNotebook?.addEventListener('click', () => {
   openNotebook();
 });
 els.restStay?.addEventListener('click', () => els.restOverlay.classList.add('hidden'));
+els.gateNext?.addEventListener('click', () => {
+  if (!socket || !gateWhich) return;
+  socket.emit('report:read', { which: gateWhich }, (res) => {
+    if (res && res.ok && res.done) closeReportGate();
+  });
+});
 
 // "回到荒原"：续用活角色进世界
 els.btnResume.addEventListener('click', () => {

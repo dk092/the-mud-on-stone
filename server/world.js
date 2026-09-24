@@ -951,6 +951,9 @@ function savePlayer(player) {
     //   ⚠️ 这里连"玩家层那个模块"的名字都不要写出来：有一条防线断言本文件**一个字都不提它**
     //      （层间不渗透）。写注释也不行——那条断言扫的是整份源码，它不认识注释。
     lastSessionReport: player.lastSessionReport || null,
+    // 【登录门禁（v0.7.20）】上一趟交代的“已读时刻”——重连/重启后凭它与
+    //   lastSessionReport.at 比较，判断这一份交代是否还要读（没读完 = 不能上线）。
+    reportSessionReadAt: player.reportSessionReadAt || null,
     online: !!player.online,
     offlineSince: player.offlineSince || null,
     offlineSnapshot: player.offlineSnapshot || null,
@@ -1140,12 +1143,7 @@ function enterWorld(socket, { playerId, name, role, token } = {}) {
     exist.caretaker = null;
     exist.task = null;
     exist.pendingConfirm = null;
-    exist.online = true;
     exist.socket = socket;
-    // 【这一趟 · 交代】回归 = 新的一趟开始：会话起点与动静缓冲一起重开。
-    //   上一趟的交代已经刻在 `lastSessionReport` 里（由 stewardLeave 落定），不受影响。
-    exist.onlineSince = Date.now();
-    exist._sessionEvents = [];
     // 对比已记录食物资源的状态变化，生成变迁提醒；回写 foodState 防止重复提醒
     const notices = [];
     let foodStateChanged = false;
@@ -1158,7 +1156,7 @@ function enterWorld(socket, { playerId, name, role, token } = {}) {
         foodStateChanged = true;
       }
     }
-    // 肉食储备 → 解锁"高级托管"（远足侦查/陷阱翻新/战利品整理）
+    // 肉食储备 → 解锁"高级托管"
     const MEAT_KINDS = ['meat', 'rabbit', 'badger', 'fish', 'dried_meat', 'half_dried'];
     const meatStocked = (exist.inventory || []).some(i => i.type === 'food' && MEAT_KINDS.includes(i.kind) && (i.portions || 0) > 0);
     const briefing = life.generateBriefing(exist.life, {
@@ -1167,6 +1165,44 @@ function enterWorld(socket, { playerId, name, role, token } = {}) {
     // 【这一趟 · 交代】回归简报上捎半句提示：走之前交代过的事，敲「报告」能翻回来。
     //    （与玩家层那条 `Hint` 同一个位置、同一个用意：把入口教给玩家，不靠他自己发现。）
     if (exist.lastSessionReport) briefing.reportHint = sessionReport.T.reviewHint;
+
+    // ===== 登录门禁（v0.7.20 · 用户定案）=====
+    //   谁读完了谁才可以游戏；没读完报告的人不能上线。
+    //   顺序：上一趟的交代（lastSessionReport）→ 生存日志（离线简报）；读完最后一份
+    //   的那一刻才是真正睁眼（online=true）——在那之前角色**不算上线**（指令被 world.command 拒绝）。
+    //   已读判定：`reportSessionReadAt` 刻在存档里（"这一份交代我看过了"）；
+    //   简报每次离线重新生成，读完即过（offlineSince 清空后重连不再触发）。
+    const sessionUnread = exist.lastSessionReport && (!exist.reportSessionReadAt || exist.lastSessionReport.at > exist.reportSessionReadAt);
+    const gateSession = sessionUnread ? {
+      at: exist.lastSessionReport.at,
+      title: exist.lastSessionReport.title,
+      lines: exist.lastSessionReport.lines || []
+    } : null;
+    const gateBriefing = offlineMs > 0 ? briefing : null;
+    const pendingRead = (gateSession || gateBriefing) ? {
+      step: gateSession ? 'session' : 'briefing',
+      total: (gateSession ? 1 : 0) + (gateBriefing ? 1 : 0),
+      session: gateSession,
+      briefing: gateBriefing
+    } : null;
+    if (pendingRead) {
+      // 未读完：角色挂起（不算上线），等玩家逐份读完
+      exist.pendingRead = pendingRead;
+      exist.online = false;
+      exist._gateNotices = notices;   // 荒原变迁等真正睁眼时再送达
+      exist.offlineSince = null;
+      exist.offlineSnapshot = null;
+      if (foodStateChanged) savePlayer(exist);
+      console.log(`[enter] ${exist.name} 从荒原回归（托管 ${life.formatDuration(offlineMs)}），带未读报告，进入登录门禁`);
+      return { ok: true, isNew: false, player: publicPlayer(exist), pendingRead };
+    }
+
+    // 无未读报告：照常睁眼
+    exist.online = true;
+    // 【这一趟 · 交代】回归 = 新的一趟开始：会话起点与动静缓冲一起重开。
+    //   上一趟的交代已经刻在 `lastSessionReport` 里（由 stewardLeave 落定），不受影响。
+    exist.onlineSince = Date.now();
+    exist._sessionEvents = [];
     exist.offlineSince = null;
     exist.offlineSnapshot = null;
     if (foodStateChanged) savePlayer(exist);
@@ -1373,11 +1409,69 @@ function enterWorld(socket, { playerId, name, role, token } = {}) {
 }
 
 /**
+ * 登录门禁 · 报告阅读推进（v0.7.20 · 用户定案）
+ * 按顺序读：上一趟的交代 → 生存日志；读完最后一份的那一刻才真正睁眼（online=true）。
+ * @returns {ok:false,error} | {ok:true,next:{step,index,total,session?,briefing?}}
+ *          | {ok:true,done,report,notices,briefing}
+ */
+function advanceReportGate(playerId, which) {
+  const p = state.players.get(playerId);
+  if (!p || !p.pendingRead) return { ok: false, error: '眼下没有待读的报告。' };
+  const pr = p.pendingRead;
+  if (pr.step === 'session' && which === 'session') {
+    p.reportSessionReadAt = Date.now();
+    pr.step = pr.briefing ? 'briefing' : null;
+  } else if (pr.step === 'briefing' && which === 'briefing') {
+    pr.step = null;
+  } else {
+    return { ok: false, error: '得按先后把报告读完——上一趟的交代在前，生存日志在后。' };
+  }
+  if (pr.step) {
+    return {
+      ok: true,
+      next: {
+        step: pr.step,
+        index: pr.step === 'briefing' ? 2 : 1,
+        total: pr.total,
+        session: pr.step === 'session' ? pr.session : null,
+        briefing: pr.step === 'briefing' ? pr.briefing : null
+      }
+    };
+  }
+  // 全部读完 → 真正睁眼（用户定案：读完报告的那一刻才是登录时刻）
+  const briefing = pr.briefing;
+  const notices = p._gateNotices || [];
+  p._gateNotices = null;
+  p.pendingRead = null;
+  p.online = true;
+  p.onlineSince = Date.now();
+  p._sessionEvents = [];
+  savePlayer(p);
+  console.log('[enter] ' + p.name + ' 读完报告，真正睁眼，在线 ' + onlineCount());
+  return { ok: true, done: true, player: publicPlayer(p), report: observe(p.id).report, notices, briefing };
+}
+
+/**
  * 玩家下线（角色不下线）：留在世界由托管接管（归洞/补给/休息）
  */
 function leaveWorld(playerId) {
   const player = state.players.get(playerId);
-  if (!player || !player.online) return null;
+  if (!player || !player.online) {
+    // 【登录门禁】报告没读完就断线：视同离场（角色回到托管 / 原地冻结），
+    //   下次回归接着读未读的部分（已读标记 reportSessionReadAt 已在推进时落盘）。
+    if (player && player.pendingRead) {
+      player.pendingRead = null;
+      player._gateNotices = null;
+      player.socket = null;
+      player.offlineSince = Date.now();
+      player.offlineSnapshot = life.snapshot(player.life);
+      permit.suspendUnpermitted(player, (text) => life.recordLifeEvent(player.life, 'event', text));
+      startCaretakerIfAllowed(player);
+      savePlayer(player);
+      return player;
+    }
+    return null;
+  }
   player.online = false;
   player.socket = null;
   player.pendingConfirm = null;
@@ -2080,6 +2174,14 @@ function command(playerId, text) {
   // 为什么：这张卡片就是"歇下之后"才要看的东西 —— 挡在门禁后面等于永远看不到。
   //   它是**只读**的（翻自己上一趟的交代，不改任何世界状态），所以放在门禁前是安全的。
   if (sessionReport.isReportCmd(raw)) return sessionReportFor(playerId);
+
+  // ===== 登录门禁（v0.7.20 · 用户定案）=====
+  //   谁读完了谁才可以游戏 —— 报告没读完的这条连接**不算上线**（角色 online=false，
+  //   本来会撞上面那道"托付族里"门禁，但那条文案不对，这里单独挡在前面）。
+  //   「报告」指令在上面已放行（只读回看），其余指令一律不接。
+  if (player.pendingRead) {
+    return { ok: false, error: '你还没读完上一趟的交代和这份生存日志——先把它们读完，才睁得开眼。' };
+  }
 
   // ===== 在线门禁（v0.7.19）=====
   // 主动歇下（「托付族里」）之后，这个角色的这条连接**还在**（socket.data.playerId 没清），
@@ -6021,7 +6123,7 @@ module.exports = {
   // 【这一趟 · 交代】主动歇下 + 「报告」回看（v0.7.19）。
   //   导出是为了 `_verify_report.js` 能直接穷举"歇下 → 交代 → 回看 → 离线门禁"这条链，
   //   而不是去绕 socket 层。`describeRunningWork` 一并导出，好逐档验"留下/撂下"的分档。
-  stewardLeave, sessionReportFor, describeRunningWork,
+  stewardLeave, sessionReportFor, advanceReportGate, describeRunningWork,
   // 族中长者（v0.7.19）：教学入口 + 名目表 + 实体（`elder` 一并导出，好让验证器直接断言
   //   "他不在 state.players 里""位置随主洞现算"这类布景性质）
   askElder, elderTeachables, elder,
