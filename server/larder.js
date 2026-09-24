@@ -40,6 +40,11 @@ const LARDER_FILE = path.join(WORLD_DIR, 'larder.json');
 // ⚠️ `ground` 只有 `cache` 的十分之一：一摊地面堆不下"一冬的粮"——这正是要把玩家推向
 //   冻窖（CACHE_PIT 工艺）与肉干（熏制 / 晾干）的原因，也让"文明度解锁保存法"有落点。
 const CAPACITY = { ground: 400, cache: 4000 };
+// G1 plaster 增强工事（洞壁抹浆干透 → shelter.enhanced.grade）可提洞内堆放点容量档：
+//   抹过草筋泥/钙粉泥的墙，潮气小、不渗水，能码得更多。等级只升不降（糊上去就结实了）。
+//   mud(土泥)→600 / straw(草筋泥)→900 / lime(钙粉泥)→1200；未抹墙仍走 CAPACITY.ground=400。
+const GROUND_CAPACITY = { mud: 600, straw: 900, lime: 1200 };
+function pileCapacity(grade) { return GROUND_CAPACITY[grade] || CAPACITY.ground; }
 // 洞内恒温：取当地年均气温的量级（≈2℃）——比盛夏户外强得多，但**不是**冻窖：
 // 放鲜肉只有几日；要过一冬，得靠冻窖（冬季零下）或肉干（熏制脱水）。
 const CAVE_TEMP_C = 2;
@@ -112,12 +117,33 @@ function ensureStore(o = {}) {
  * @param {number} x @param {number} y 洞心坐标
  * @param {string} [caveName] 洞名（拼进叙事名）
  */
-function ensurePile(caveId, x, y, caveName) {
+function ensurePile(caveId, x, y, caveName, grade) {
   if (caveId == null) return null;
+  // 洞壁已抹浆（G1 enhanced.grade）→ 按等级定初始容量档；懒创建那一刻洞已是好墙
   return ensureStore({
     id: 'pile_' + caveId, kind: 'ground',
-    name: (caveName || '洞内') + '·堆放点', x, y
+    name: (caveName || '洞内') + '·堆放点', x, y,
+    capacity: pileCapacity(grade)
   });
+}
+
+/**
+ * 洞壁抹浆干透后，把**已经存在**的那处堆放点容量提档（只升不降）。
+ * ---------------------------------------------------------------------------
+ * 【为什么单独要这个】堆放点是懒创建的：可能先堆了东西（capacity=400），后来才抹墙。
+ *   这时候 ensurePile 命中已有 id 不会改容量，必须由 plaster 干透时主动提档。
+ *   若还没人堆过东西（pile_<caveId> 不存在），返回 null——等懒创建时 ensurePile 读 grade。
+ * @param {string} caveId 岩洞 id
+ * @param {string} grade  'mud'|'straw'|'lime'
+ * @returns {object|null} 提过档的储藏点（或 null）
+ */
+function upgradePileCapacity(caveId, grade) {
+  if (caveId == null || !grade) return null;
+  const s = state.stores.find(x => x.id === 'pile_' + caveId);
+  if (!s) return null;
+  const target = pileCapacity(grade);
+  if (target > (s.capacity || 0)) { s.capacity = target; save(); }
+  return s;
 }
 
 /**
@@ -321,10 +347,10 @@ function init() { restore(); }
 
 module.exports = {
   state, init, save, restore,
-  ensureStore, ensurePile, rekindStore, registerCache,
+  ensureStore, ensurePile, upgradePileCapacity, rekindStore, registerCache,
   list, get, nearby,
   deposit, withdraw, takeForNearest, stockSummary,
   storeTempC, capacityOf, usedCapacity,
   decay, describe,
-  CAPACITY, CAVE_TEMP_C, KIND_LABEL
+  CAPACITY, GROUND_CAPACITY, pileCapacity, CAVE_TEMP_C, KIND_LABEL
 };

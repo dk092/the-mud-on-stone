@@ -202,7 +202,9 @@ function scavengeCmd(playerId) {
 function ensurePileHere(player) {
   const cave = whichCave(player.x, player.y);
   if (!cave || !cave.width) return null;
-  return larder.ensurePile(cave.id, cave.x + cave.width / 2, cave.y + cave.height / 2, cave.name);
+  // 洞壁若已抹浆干透（G1 shelter.enhanced.grade），堆点按增强容量档创建
+  const grade = (cave.enhanced && cave.enhanced.grade) || null;
+  return larder.ensurePile(cave.id, cave.x + cave.width / 2, cave.y + cave.height / 2, cave.name, grade);
 }
 
 /** 存窖 / 存入堆放点：把身上带的吃食存进脚下这处储藏点 */
