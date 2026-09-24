@@ -376,19 +376,30 @@ function herdNear(x, y, range) {
  */
 function pickSpawn(species) {
   const card = GENERATION_CARDS[species];
-  const RANGE = card.needsWater ? 150 : 0;
   for (let i = 0; i < 80; i++) {
     const b = card.boxes[Math.floor(Math.random() * card.boxes.length)];
     const px = b[0] + Math.random() * (b[2] - b[0]);
     const py = b[1] + Math.random() * (b[3] - b[1]);
-    if (card.exclude && inAnyRect(px, py, card.exclude)) continue;
-    if (card.nearCave && !nearCaveAny(px, py, 200)) continue;
-    if (card.needsWater && !nearWater(px, py, RANGE)) continue;
-    if (herdNear(px, py, 60)) continue;   // 不与既有兽群重叠过近（60px=300m）
-    if (nearCamp(px, py)) continue;
-    return { x: px, y: py };
+    if (spawnPointValid(species, px, py)) return { x: px, y: py };
   }
   return null;
+}
+
+/**
+ * G2（docs/12 §四）：校验 (x,y) 是否为该物种合法落点——与 pickSpawn 同一套选址规则。
+ * 顺序：地图边界（存档坐标可能被改出图）→ box → exclude → 洞熊近洞 → 水源 → 不叠群 → 避营地。
+ */
+function spawnPointValid(species, x, y) {
+  const card = GENERATION_CARDS[species];
+  if (!card) return false;
+  if (!(x >= 0 && x <= WORLD_W && y >= 0 && y <= WORLD_H)) return false;
+  if (!inAnyRect(x, y, card.boxes)) return false;
+  if (card.exclude && card.exclude.length && inAnyRect(x, y, card.exclude)) return false;
+  if (card.nearCave && !nearCaveAny(x, y, 200)) return false;
+  if (card.needsWater && !nearWater(x, y, 150)) return false;
+  if (herdNear(x, y, 60)) return false;   // 不与既有兽群重叠过近（60px=300m）
+  if (nearCamp(x, y)) return false;
+  return true;
 }
 
 /**
@@ -498,6 +509,52 @@ function restore() {
       // 已"永久放弃"的水源（记险点附近）不再入选
       if (h.kind === 'mammoth') assignCircuit(h, h.memory);
     }
+    // —— G2（docs/12 §四）：恢复运行时生成兽群（herd_gen_*）——
+    // save() 已把 generated 兽群落盘；此处按物种 K + 选址规则重新推入 state.herds。
+    // 位置按存档坐标还原（还原"世界记忆"，不做二次随机）；K 已满 / 坐标失效即丢并记日志。
+    const restoredGen = [];
+    const savedGen = (data.herds || []).filter(h => h && h.generated === true && !state.herds.some(e => e.id === h.id));
+    for (const h of savedGen) {
+      const species = h.kind;
+      if (!KINDS[species] || !GENERATION_CARDS[species]) continue;   // 时代硬门：清单外不恢复
+      const cur = state.herds.filter(e => e.kind === species).reduce((sum, e) => sum + (e.count || 0), 0);
+      if (cur >= effectiveCapacity(species)) {
+        console.log('[fauna] 跳过恢复 ' + h.id + '：' + species + ' 已达承载量 K');
+        continue;
+      }
+      if (!spawnPointValid(species, h.x, h.y)) {
+        console.log('[fauna] 跳过恢复 ' + h.id + '：坐标失效（' + Math.round(h.x) + ',' + Math.round(h.y) + '）');
+        continue;
+      }
+      const count = h.count || HERD_DEFAULT_COUNT[species] || 8;
+      const herd = {
+        id: h.id, kind: species, generated: true,
+        name: h.name || KINDS[species].label,
+        sizeText: h.sizeText || GEN_SIZE_TEXT[species] || (KINDS[species].large ? '一大群' : '一小群'),
+        x: Math.round(h.x), y: Math.round(h.y),
+        homeX: Math.round(h.x), homeY: Math.round(h.y),
+        roamRadius: h.roamRadius || KINDS[species].roamRadius,
+        mode: 'grazing', targetX: Math.round(h.x), targetY: Math.round(h.y),
+        nextMoveAt: Date.now() + Math.floor(Math.random() * 3600 * 1000),
+        updatedAt: Date.now(),
+        count, capacity: effectiveCapacity(species),
+        ages: h.ages ? { ...h.ages } : initAges(count),
+        accum: h.accum ? { ...h.accum } : {},
+        young: h.young || 0,
+        status: h.status || 'stable',
+        lifeCheckedAt: Date.now(),
+        stressedUntil: h.stressedUntil || 0,
+        goneAt: h.goneAt || 0,
+        lastBirthAt: h.lastBirthAt || 0,
+        lastDeathAt: h.lastDeathAt || 0,
+        memory: h.memory
+          ? { dangers: Array.isArray(h.memory.dangers) ? h.memory.dangers.map(d => ({ x: d.x, y: d.y, weight: d.weight || 1, lastSeenAt: d.lastSeenAt || 0, permanent: !!d.permanent })) : [], abandonedWater: h.memory.abandonedWater || null, abandonedWaterAt: h.memory.abandonedWaterAt || 0, holdUntil: 0, lastRefusalAt: 0 }
+          : { dangers: [], abandonedWater: null, abandonedWaterAt: 0, holdUntil: 0, lastRefusalAt: 0 }
+      };
+      state.herds.push(herd);
+      restoredGen.push(herd.id);
+    }
+    if (restoredGen.length) console.log('[fauna] 恢复运行时兽群 ' + restoredGen.length + ' 群：' + restoredGen.join(', '));
     // 离线补算：长时间停机后兽群已换过若干处草场
     catchUp(Date.now());
     console.log('[fauna] 兽群位置已恢复并补算离线游荡');
