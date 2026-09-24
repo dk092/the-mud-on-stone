@@ -1346,6 +1346,22 @@ function releaseBoulder(player, ctx) {
         '落底之势' + quant.scaleWord(roll.ke / 3e5, ['刚够爬出坑沿', '能撼动灌木', '撞得树身发颤', '势如奔雷', '山崩地裂'])
       ]
     : ['坡面太缓，石头滚不了几步就停住——这坡白备了。'];
+  // —— H9 撞击伤害：路径上有人 → 动能分摊伤害（动量冲量 → 伤害档；叙事不给数）——
+  let hitLines = [];
+  if (roll.motion && onPath.length) {
+    const dmg = physics.personHitDamage(roll.ke);
+    const wRef = worldRef();
+    for (const q of onPath) {
+      if (q.life) {
+        q.life.health = Math.max(0, (q.life.health || 100) - dmg);
+        try { if (wRef && wRef.savePlayer) wRef.savePlayer(q); } catch (e) {}
+      }
+    }
+    hitLines.push(
+      '滚石轰隆隆碾下坡——' + onPath.map(q => q.name).join('、') + '躲闪不及，被撞得' +
+      (dmg >= 20 ? '飞了出去，趴在地上半晌起不来。' : '趔趄倒地，皮肉擦出道道血痕。')
+    );
+  }
   return {
     ok: true,
     released,
@@ -1353,13 +1369,15 @@ function releaseBoulder(player, ctx) {
     physics: { ...roll, slopeDeg, scareStrength }, // 供 worldCraftQuery 惊扰强度换算
     member: [
       '你攥住触发绳，深吸一口气——猛地一拉！木楔子「咔」地一声脱了槽，支台塌了，那块大石头轰隆隆地顺着坡滚下去，越滚越快，地面都跟着发颤。',
-      ...warnLines
+      ...warnLines,
+      ...hitLines
     ].join('\n'),
     scout: [
       '【滚石释放】',
       '触发：抽楔成功，支台倾塌，巨石失稳',
       `滚落方向：${direction}，初速近乎为零，加速度沿坡向`,
       ...physicsReport,
+      ...hitLines.map(h => '> ' + h),
       `> 滚石已离位，冲向坡下。${onPath.length ? '（坡下有人，你已大喊示警；一拉即放不设锁——若真砸着人，是场祸。）' : ''}`
     ]
   };

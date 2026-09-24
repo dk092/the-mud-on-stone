@@ -5592,7 +5592,10 @@ function throwSpearCmd(playerId) {
   }
 
   const angleDeg = physics.angleForRange(v0, targetDistM) ?? 45;
-  const traj = physics.projectile({ v0, angleDeg, h0: 1.7 }); // 投掷点约胸口高度
+  // H9：掷矛走带风的数值积分（世界级风向 fauna.windVector，弱风 1.2 m/s；
+  //    阻力系数取小值——石矛细长流线，气动影响小但真实存在）
+  const windVec = (fauna.windVector && fauna.windVector()) || { x: 0, y: 0 };
+  const traj = physics.projectileIntegrate({ v0, angleDeg, h0: 1.7, dragK: 0.002, dt: 0.02, wind: { x: windVec.x * 1.2, y: windVec.y * 1.2 } });
   // 命中判定：距离越近命中越高（真实散布）；兽群是目标（体型修正）
   const hitP = Math.max(0.12, Math.min(0.9, 0.9 * (1 - targetDistM / rangeM) + 0.12));
   const hit = Math.random() < hitP;
@@ -5609,10 +5612,12 @@ function throwSpearCmd(playerId) {
 
   const kindLabel = target.name || '兽群';
   const damage = hit ? physics.throwDamage(v0, target.kind) : 0;
+  const flight = '矛在空中飞了' + physics.flightTimeWord(traj.tFlight) + '。';
   let lines;
   if (!hit) {
     lines = [
       '你抡圆了胳膊，把石矛朝着' + kindLabel + '掷了出去——',
+      flight,
       '矛尖擦着兽群的边儿插进土里，扬起一小撮草屑。它们被惊得跳了一下，没伤着。'
     ];
   } else if (damage >= 12) {
@@ -5620,12 +5625,14 @@ function throwSpearCmd(playerId) {
     target.count = Math.max(0, (target.count || 1) - 1);
     lines = [
       '你抡圆了胳膊，把石矛朝着' + kindLabel + '掷了出去——矛尖划出一道弧，噗地扎中一头，',
+      flight,
       '它悲鸣一声栽倒下去，剩下的四散奔逃。'
     ];
   } else {
     // 厚皮吸收（猛犸/披毛犀/野牛/熊）→ 只添伤 + 惊扰
     lines = [
       '你抡圆了胳膊，把石矛朝着' + kindLabel + '掷了出去——矛尖划出一道弧，噗地扎进一头' + (target.kind === 'mammoth' ? '猛犸' : '巨兽') + '的肩颈，',
+      flight,
       '它猛地甩头，痛吼一声，血珠子溅在冻土上。',
       '可皮糙肉厚，这一矛只算给它添了道伤——要放倒它，还是得靠坑和围猎。'
     ];
@@ -5637,6 +5644,7 @@ function throwSpearCmd(playerId) {
   return {
     ok: true, action: 'scout', title: '【掷矛】', lines,
     spearDamage: damage,
+    flightTimeS: +traj.tFlight.toFixed(2), // 供前端/教学（玩家文案已走词）
     stampede: stampedeResult,
     ...observe(playerId)
   };

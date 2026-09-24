@@ -48,8 +48,9 @@ function projectile({ v0, angleDeg, h0 = 0 }) {
  *   每步：a = g + drag 分量；v += a·dt；x,y += v·dt；直到触地。
  * @param {object} p {v0, angleDeg, h0?, dragK?（空气阻力系数，默认 0）, dt?（默认 0.02s）, maxT?}
  */
-function projectileIntegrate({ v0, angleDeg, h0 = 0, dragK = 0, dt = 0.02, maxT = 120 }) {
+function projectileIntegrate({ v0, angleDeg, h0 = 0, dragK = 0, dt = 0.02, maxT = 120, wind = null }) {
   const a = rad(angleDeg);
+  const w = wind || { x: 0, y: 0 }; // 风场（m/s，世界级风向 fauna.windVector 注入）
   let vx = v0 * Math.cos(a), vy = v0 * Math.sin(a);
   let x = 0, y = h0, t = 0;
   let apex = h0, steps = 0;
@@ -57,8 +58,9 @@ function projectileIntegrate({ v0, angleDeg, h0 = 0, dragK = 0, dt = 0.02, maxT 
     const v = Math.hypot(vx, vy) || 1e-9;
     // 中点法：先用整步加速度求半步速度（位移用半步速度推进），
     //         再把半步速度继续推满整步加速度，得到下时刻速度
-    const ax = -dragK * vx * v;
-    const ay = -G - dragK * vy * v;
+    // 加速度 = 风场 + 重力 + 空气阻力（阻力和速度反向）
+    const ax = w.x - dragK * vx * v;
+    const ay = -G + w.y - dragK * vy * v;
     const mx = vx + ax * dt / 2;
     const my = vy + ay * dt / 2;
     x += mx * dt; y += my * dt;
@@ -153,6 +155,31 @@ function throwDamage(v0, kind) {
 }
 
 /**
+ * 声强球面扩散衰减（1/r² 近似）：s_eff = s / (1 + (d/r0)²)
+ *   r0 = 近场半径：d<r0 时近乎满强度，d>>r0 时按 1/d² 衰减（远场球面扩散）
+ *   用于惊扰源强度随距离的物理传播（fauna.triggerStampede）
+ */
+function soundAttenuation(strength, dM, r0M) {
+  const r = Math.max(0.01, r0M || 1);
+  const dd = Math.max(0, dM) / r;
+  return strength / (1 + dd * dd);
+}
+
+/** 滚石撞击人的伤害档（动能分摊经验式：ke/1.5e4 → 重创级；钳 1–40） */
+function personHitDamage(keJ) {
+  return Math.max(1, Math.min(40, Math.round(keJ / 15000)));
+}
+
+/** 抛体飞行时间 → 去现代词（叙事/教学用；秒是调试单位，玩家只见词） */
+function flightTimeWord(tS) {
+  const t = Number(tS) || 0;
+  if (t < 0.3) return '眨眼功夫';
+  if (t < 1.2) return '半息';
+  if (t < 2.5) return '一息';
+  return '两息开外';
+}
+
+/**
  * 惊扰强度（0.3 弱 ~ 1.2 强，对齐 fauna.triggerStampede 量纲）：
  *   落石由动能映射（越大越响越震），呐喊/火把类由调用方固定。
  */
@@ -167,4 +194,5 @@ module.exports = {
   projectile, projectileIntegrate, angleForRange, maxRange,
   rollOnSlope, rollIntegrate, throwSpeed, spearKinetic, damageFromImpact, throwDamage,
   scareStrengthFromKe,
+  soundAttenuation, personHitDamage, flightTimeWord,
 };

@@ -1780,8 +1780,9 @@ function triggerStampede(src) {
 
     // 计算惊逃方向：远离源点
     const awayAngle = Math.atan2(h.y - src.y, h.x - src.x);
-    // 惊逃距离：基础 + 强度加成，距离越近跑得越远
-    const proximityFactor = Math.max(0.3, 1 - d / effectiveRange);
+    // 惊逃距离：基础 + 强度加成；距离衰减走物理声学（球面扩散 1/r²，
+    //   近场半径 = 有效半程；中心近乎满强度，向边缘按 1/d² 衰减——取代旧线性近似）
+    const proximityFactor = 1 / (1 + Math.pow(d / (effectiveRange / 2), 2));
     const boltDist = STAMPEDE_MIN_DIST_PX +
       (STAMPEDE_MAX_DIST_PX - STAMPEDE_MIN_DIST_PX) * src.strength * proximityFactor;
 

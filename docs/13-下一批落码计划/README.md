@@ -21,6 +21,7 @@
 | H6 | **拾荒捡食 + 季节化体温/代谢**：自然死亡猛犸尸体入口（5 人小队真实主玩法）；冬天更冷、更耗、肉更耐放 | `docs/03` §五 P2（断链 3/四） | `server/fauna.js`（自然死亡留 carcass）+ `server/life.js`（季节代谢） | P2 | 绝群/老死个体留 carcass（H2 已建，此步开放自然死亡入口）；冬季体温/代谢更耗（保暖需求真实化）；不影响 H1–H5 验收 |
 | H7 | **狩猎侧托管补齐（S5/S6）**：`repair:trap` 托管成链 / `haul:stone_ball` 新建 / `butcher:allocate` 比例数值化 | `docs/00-服务器史诗/每日任务板-2026-09-22.md` §S5–S6 | `server/commands/repair.js` / `haul.js` / `butcher.js`（若在） | P2 | 托管动作成链可执行；butcher 分配与 H1 出肉口径一致；与 H2 carcass 取肉打通 |
 | H8 | **落石/石矛物理对应（积分计算）**：滚石坡面能量积分（v²=2as → 动能/动量 → 惊扰强度由物理量决定）+ 石矛抛体弹道（解析 + 数值积分 → 射程/命中/伤害/穿透）；掷矛新指令 | 用户本轮任务（H5 坡度真值层为上游输入） | 新 `server/physics.js`（纯函数无环）+ `construction.releaseBoulder` + `worldCraftQuery` 惊扰强度 + 新 `world.throwSpearCmd` + `commands/hunt.js` 掷矛注册 | P1 | 能量守恒复算（E=mgh≈½mv²）；解析解 ≈ 数值积分（±2%）；惊扰强度 0.3–1.2 由动能映射；投掷穿透率（鹿可放倒/猛犸只添伤）；铁律 1 文案零裸数 |
+| H9 | **物理机制完善 + 教学提纲**：声学球面扩散（惊扰 1/r² 衰减）、滚石撞击伤害（动能分摊）、掷矛带风（世界风向）+ 飞行时间叙事、物理/微积分教学提纲文档 | 用户本轮任务（在 H5/H8 基础上） | `server/physics.js`（soundAttenuation/personHitDamage/flightTimeWord/风场）+ `fauna.triggerStampede`（物理衰减）+ `construction.releaseBoulder`（撞击伤害）+ `world.throwSpearCmd`（带风+飞行时间）+ 新文档《物理与微积分机制提纲-教学参考》 | P1 | 声学单调衰减且远场 ≈ 1/d²；撞击扣血+叙事无数字；顺风射程>无风；全套 90 verify 零失败 |
 
 ---
 
@@ -38,6 +39,7 @@
 | P（P2） | H6 拾荒 + 季节代谢 | 一提交 | 新增 `_verify_h6_scavenge.js` |
 | Q（P2） | H7 托管补齐 | 一提交 | 并入托管冒烟 |
 | R（P1） | H8 落石/石矛物理（本轮） | 一提交；新 `server/physics.js` + releaseBoulder/worldCraftQuery 接线 + 掷矛指令 | 新增 `_verify_h8_physics.js`（45 项） |
+| S（P1） | H9 物理机制完善（本轮） | 一提交；physics 扩展（声学/撞击/风）+ fauna/construction/world 接线 + 教学提纲文档 | `_verify_h8_physics.js` 扩至 63 项 |
 
 > H1 是 H2 的前置（取肉先有量级）；H2/H3 共用腐坏计时模块（季节/温度），建议同一提交周期内相邻落地。
 
@@ -202,5 +204,6 @@
 | H6 拾荒 + 季节代谢 | ⏳ 未开始 |
 | H7 托管补齐 | ⏳ 未开始 |
 | H8 落石/石矛物理 | ✅ 已完成：`physics.js` 抛体积分+滚石能量积分；releaseBoulder 物理化（惊扰强度由动能决定）；掷矛指令（射程/命中/穿透）；45 项验证；全套 90 verify 零失败 |
+| H9 物理机制完善 | ✅ 已完成：声学球面扩散（惊扰 1/r² 衰减）、滚石撞击伤害、掷矛带风+飞行时间；教学提纲文档《物理与微积分机制提纲-教学参考》 |
 
 > **执行建议**：先做 K–M（P0 最小可玩组合 = H1+H2+H3），再做 N/O（P1），P2 排后。若只投入一轮，H1–H3 打通"围猎→取肉→储粮→过冬"闭环收益最大。

@@ -189,5 +189,62 @@ world.init();
   ok('掷矛文案零阿拉伯数字', !/\d/.test(text), text.slice(0, 120));
 }
 
+// 11) H9 声学衰减（球面扩散 1/r²）
+{
+  const s0 = physics.soundAttenuation(1.0, 0, 10);
+  ok('声学：中心 ≈ 满强度', Math.abs(s0 - 1.0) < 1e-6, `s0=${s0}`);
+  ok('声学：单调衰减', physics.soundAttenuation(1.0, 5, 10) > physics.soundAttenuation(1.0, 20, 10));
+  ok('声学：r0 处衰减到 1/2', Math.abs(physics.soundAttenuation(1.0, 10, 10) - 0.5) < 0.01);
+  ok('声学：远场 ≈ 1/d²', Math.abs(physics.soundAttenuation(1.0, 100, 10) - 1 / 101) < 0.001);
+}
+
+// 12) H9 滚石撞击伤害（动能分摊）
+{
+  ok('撞击：动能越大伤越重', physics.personHitDamage(3e5) > physics.personHitDamage(1e5));
+  ok('撞击：钳下限 1', physics.personHitDamage(1000) === 1);
+  ok('撞击：钳上限 40', physics.personHitDamage(1e7) === 40);
+  const ke20 = physics.rollOnSlope({ slopeDeg: 20, massKg: 600, pathLenM: 140, friction: 0.05 }).ke;
+  ok('撞击：20° 滚石 ≈ 重创级（ke/1.5e4）', Math.abs(physics.personHitDamage(ke20) - Math.round(ke20 / 15000)) <= 1,
+    `ke=${Math.round(ke20)} dmg=${physics.personHitDamage(ke20)}`);
+}
+
+// 13) H9 飞行时间词（去现代词）
+{
+  ok('飞行词：<0.3s 眨眼', physics.flightTimeWord(0.2) === '眨眼功夫');
+  ok('飞行词：0.5s 半息', physics.flightTimeWord(0.5) === '半息');
+  ok('飞行词：1.5s 一息', physics.flightTimeWord(1.5) === '一息');
+  ok('飞行词：3s 两息开外', physics.flightTimeWord(3) === '两息开外');
+  ok('飞行词：无数字', !/\d/.test(physics.flightTimeWord(0.5)));
+}
+
+// 14) H9 掷矛带风：世界风注入数值积分，射程微偏（有风 ≠ 无风）
+{
+  const noWind = physics.projectileIntegrate({ v0: 26, angleDeg: 45, h0: 0, dragK: 0.002, dt: 0.02, wind: { x: 0, y: 0 } });
+  const withWind = physics.projectileIntegrate({ v0: 26, angleDeg: 45, h0: 0, dragK: 0.002, dt: 0.02, wind: { x: 1.2, y: 0 } });
+  ok('风场改变射程（物理真实）', Math.abs(withWind.range - noWind.range) > 0.1, `noWind=${noWind.range.toFixed(2)} wind=${withWind.range.toFixed(2)}`);
+  ok('顺风射程 > 无风（同参数）', withWind.range > noWind.range);
+}
+
+// 15) H9 滚石撞击伤害端到端：路径上有人 → 扣血
+{
+  const player = world.state.players.get('p_seed_0001');
+  // 造一个路人，站在滚落路径下方（y > boulder.y + 4）
+  const victim = JSON.parse(JSON.stringify(player));
+  victim.id = 'p_h9_victim';
+  victim.name = '验石者';
+  victim.x = 1200; victim.y = 520;
+  world.state.players.set('p_h9_victim', victim);
+  const hpBefore = victim.life.health;
+  const b2id = 'h9_verify_boulder2';
+  traps.addTrap({ id: b2id, type: 'boulder', name: '猎象滚石', x: 1200, y: 470, ownerId: null, trapState: 'armed', createdAt: Date.now() });
+  player.x = 1200; player.y = 465;
+  const r3 = construction.releaseBoulder(player, {});
+  ok('滚石路径上有人 → 受伤扣血', victim.life.health < hpBefore,
+    `hp ${hpBefore} → ${victim.life.health}`);
+  ok('释放成功（物理读数仍在）', r3.ok === true && r3.physics && r3.physics.motion === true);
+  ok('叙事含撞击句（不给数）', /被撞得/.test(r3.member) && !/\d/.test(r3.member));
+  world.state.players.delete('p_h9_victim');
+}
+
 console.log(`\n== result: pass ${pass} / fail ${fail} ==`);
 process.exit(fail ? 1 : 0);
