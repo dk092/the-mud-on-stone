@@ -549,6 +549,10 @@ els.logOverlay.addEventListener('click', (e) => { if (e.target === els.logOverla
 els.logOnline.addEventListener('click', () => setTimeout(closeLogModal, 300));
 els.logOffline.addEventListener('click', () => setTimeout(closeLogModal, 300));
 
+// F10 标准地图（docs/10/05）：新标签页打开坐标 1:1 标准图
+const mapBtn = $('map-btn');
+if (mapBtn) mapBtn.addEventListener('click', () => window.open('/map-standard.svg', '_blank'));
+
 // ============ Socket ============
 function connect() {
   socket = io({ reconnection: true, reconnectionAttempts: 10, reconnectionDelay: 1500 });

@@ -1790,6 +1790,24 @@ function askElder(playerId, what) {
  * 处理文字指令
  * 观察 / 向东走1小时 托管 目的找水 / 采集 / 饮水 / 记录 / 帮助
  */
+// F10 地标坐标（docs/10/04）：查看六大命名地标——方位词 + 距离词 + 残片，不弹坐标数字（铁律 1）
+function landmarkListCmd(playerId) {
+  const player = state.players.get(playerId);
+  if (!player) return { ok: false, error: '没有这个角色。' };
+  if (!state.landmarks || !state.landmarks.length) {
+    return { ok: false, error: '这片荒原上还没有传得开名的地标。' };
+  }
+  const lines = [];
+  for (const lm of state.landmarks) {
+    const ang = Math.atan2(lm.y - player.y, lm.x - player.x) * 180 / Math.PI;
+    const dir = explore.angleToDirection(ang) + '方';
+    const dist = travelDistanceWord(Math.round(explore.distancePx(player.x, player.y, lm.x, lm.y) * explore.PX_PER_METER));
+    const frag = lm.fragment || '';
+    lines.push('「' + lm.name + '」——' + dir + '，' + dist + (frag ? '。' + frag : ''));
+  }
+  return { ok: true, action: 'scout', title: '【地标】', lines, ...observe(playerId) };
+}
+
 // F1 状态机详情卡（docs/06）：按别名查注册表，返回 { action:'detail', card }；查不到给名字清单
 function detailCardCmd(name) {
   const card = detailCards.detailCard(String(name || '').trim());
@@ -1831,9 +1849,11 @@ function command(playerId, text) {
     startFire: startFireCmd, igniteFireCmd: startFireCmd,
     // —— F1 状态机详情卡（docs/06）——
     detailCardCmd,
+    // —— F10 地标坐标（docs/10/04）——
+    landmarkListCmd,
     // —— F6 增强材料（docs/08）：拾贝/割草/取土/磨粉/和泥 ——
     pickShell, cutFiber, pickClay, grindLime, mixMortar,
-  detailCardCmd,
+  detailCardCmd, landmarkListCmd,
   };
 
   // commands/ 目录下的 dispatch 模块（先尝试，不匹配返回 null 则继续硬编码分支）
@@ -2179,7 +2199,8 @@ const HELP_MENU = [
       { keys: ['查看详情 追踪'], desc: '长追象群一整天的路数' },
       { keys: ['查看详情 文明'], desc: '这年月走到哪一步' },
       { keys: ['查看详情 工艺'], desc: '手艺会不会、熟不熟，怎么教人' },
-      { keys: ['查看详情 材料'], desc: '贝/草筋/黏土/钙粉——自家琢磨的土方料怎么来' }
+      { keys: ['查看详情 材料'], desc: '贝/草筋/黏土/钙粉——自家琢磨的土方料怎么来' },
+      { keys: ['查看地标'], desc: '六大命名地标在哪个方向、离得多远（白骨河谷/双乳丘/西风岩画/东坡松林/古战场/长白余脉）' }
     ]
   },
   {
@@ -5590,7 +5611,7 @@ module.exports = {
   dispatchManualCraft, eatFromBag, startCraftFromHosting,
   gatherMaterial, filterWater,
   pickShell, cutFiber, pickClay, grindLime, mixMortar,
-  detailCardCmd,
+  detailCardCmd, landmarkListCmd,
   // scout group handlers（供 commands/scout.js lazy require 委托）
   scoutSurvey, scoutTrack, scoutTrail, scoutWind, scoutStealth, scoutLook, scoutWater, scoutEcology,
   recordNearby, drink, drinkWater,
