@@ -1,0 +1,203 @@
+# 下一批落码计划 · docs/13
+
+> **版本**：2026-09-24 · 继 `docs/12`（G1–G3 全部完成）之后的第三批落码计划
+> **来源**：本轮"检查新提交文档 → 依据文档制定代码计划"。新提交/依据文档中的**明确待落码标注**：
+> - `docs/03-场景与托管/从侦查到过冬-代码审计.md` §五：P0（出肉量级校准 / 公共储藏点+冬季防腐）+ P1（冻窖 / 尸体实体）——**最小可玩组合 = P0 全部 + P1 冻窖**，打通"一次围猎过一冬"；
+> - `docs/09-世界地图军事级地形/README.md` §二：**四个军事级图层**（elevationLayer / riverLayer / vegetationLayer / habitatLayer）"未来落码按此建"；
+> - `docs/00-服务器史诗/每日任务板-2026-09-22.md`：S5–S6 狩猎侧托管补齐（**未开工**）。
+> **纪律**：沿用前两批——**改规则先改文档再改代码**；每功能一提交、每功能带 `_verify/`；铁律 1（不弹数字）适用于所有玩家可见文案；世界态数据进 flush/快照，只增不改兼容；方案 A 彻底无归属。
+
+---
+
+## 一、功能映射表
+
+| 编号 | 功能 | 依据文档 | 落点 | 优先级 | 验收标准 |
+|---|---|---|---|---|---|
+| H1 | **出肉量级校准**：`estimateMeat` 固定 12 份 → 按体重/热量折算，给"份"定义重量 | `docs/03` §五 P0（断链 1）；`过冬指南`（一头象远超 5 人一冬约 270 万 kcal） | `server/faunaSpear.js` | P0 | 猛犸出肉数千份级、鹿数百份级；"一份"有明确克重/热量口径；玩家可见文案无数字（只给"够吃一个冬天"级叙事）；旧取肉行为兼容 |
+| H2 | **尸体实体 + 取肉**：杀死/老死/落坑困死留下 `carcass`，可反复取肉、会变质、会招食腐兽 | `docs/03` §五 P1（断链 2）+ §四（捡食机制） | `server/fauna.js`（生命周期）+ `server/traps.js`（落坑）+ 新 `server/carcass.js` | P0 | carcass 是世界坐标实体（无归属，方案 A）；变质计时接季节/温度（冬季近乎不腐）；hyena/wolf 会循 carcass 靠近（食腐事件）；反复取肉后耗尽消失 |
+| H3 | **公共储藏点 + 冬季低温防腐**：岩洞大容量储粮；腐坏计时接季节/温度 | `docs/03` §五 P0（断链 2/3） | `server/world.js`（shelters 加 storage 容量）+ `server/carcass.js`（腐坏共用） | P0 | 洞壁/火塘壁增强工事（G1）可挂储粮；储粮腐坏速率随季节/温度变化；冬季近乎不腐；"安全过冬"与狩猎储备建立因果 |
+| H4 | **冻窖 / 风干熏制工序**：把"储藏"做成可施工工序（复用 construction.js 状态机） | `docs/03` §五 P1；`docs/06`（smoke_trench/smoke_hut/cache_pit 卡已有） | `server/construction.js` + `server/detailCards.js` | P1 | 熏房（smoke_hut）可风干储肉（延长保质）；冬季挖冻窖（cache_pit 施工化）储肉近零腐坏；施工走现有状态机（材料+时长+失败分支） |
+| H5 | **军事级图层（docs/09 四个图层）**：elevationLayer 数值海拔（带内调制）+ riverLayer + vegetationLayer + habitatLayer + coordHint 接线 | `docs/09/README.md` §二/§三；`docs/09/01` §三；`docs/09/02` §三 | 新 `server/layers.js` + `server/siteRules.js`（消费）+ `server/worldScout.js`（coordHint） | P1 | `elev(x,y)` = 带基准+本地要素调制（丘/岩/洞/河谷 ±，对齐 docs/09/01 §一 建设值）；`slopeOf` 与现有 siteRules 坡度同源一致（F2 已接真值，收敛为单点）；riverLayer 主河/古河谷线+渡口；vegetationLayer 分区植被+时代校验；habitatLayer 复用 docs/10 生成卡 box；踏勘/选址文案（coordHint）与图层真值一致 |
+| H6 | **拾荒捡食 + 季节化体温/代谢**：自然死亡猛犸尸体入口（5 人小队真实主玩法）；冬天更冷、更耗、肉更耐放 | `docs/03` §五 P2（断链 3/四） | `server/fauna.js`（自然死亡留 carcass）+ `server/life.js`（季节代谢） | P2 | 绝群/老死个体留 carcass（H2 已建，此步开放自然死亡入口）；冬季体温/代谢更耗（保暖需求真实化）；不影响 H1–H5 验收 |
+| H7 | **狩猎侧托管补齐（S5/S6）**：`repair:trap` 托管成链 / `haul:stone_ball` 新建 / `butcher:allocate` 比例数值化 | `docs/00-服务器史诗/每日任务板-2026-09-22.md` §S5–S6 | `server/commands/repair.js` / `haul.js` / `butcher.js`（若在） | P2 | 托管动作成链可执行；butcher 分配与 H1 出肉口径一致；与 H2 carcass 取肉打通 |
+
+---
+
+## 二、阶段序与提交规划
+
+阶段序：**H1 → H2 → H3 →（H4∥H5 并行）→ H6 → H7**；每阶段一提交、每功能带 `_verify/`。
+
+| 阶段 | 功能 | 提交策略 | 验证 |
+|---|---|---|---|
+| K（P0） | H1 出肉量级校准 | 一提交；只动 `faunaSpear.js` estimateMeat + 口径文档 | 新增 `_verify_h1_meat_scale.js` |
+| L（P0） | H2 尸体实体 + 取肉 | 一提交；新增 `server/carcass.js` + fauna 生命周期留尸 + traps 落坑留尸 | 新增 `_verify_h2_carcass.js` |
+| M（P0） | H3 公共储藏 + 冬季防腐 | 一提交；shelters 储粮 + 腐坏计时（与 carcass 共用季节/温度） | 新增 `_verify_h3_storage.js` |
+| N（P1） | H4 冻窖 / 熏制工序 | 一提交；construction.js 新工序 + detailCards 卡 | 新增 `_verify_h4_preserve.js` |
+| O（P1） | H5 军事级图层 | 一提交；新 `server/layers.js` + siteRules/worldScout 接线 | 新增 `_verify_h5_layers.js` |
+| P（P2） | H6 拾荒 + 季节代谢 | 一提交 | 新增 `_verify_h6_scavenge.js` |
+| Q（P2） | H7 托管补齐 | 一提交 | 并入托管冒烟 |
+
+> H1 是 H2 的前置（取肉先有量级）；H2/H3 共用腐坏计时模块（季节/温度），建议同一提交周期内相邻落地。
+
+---
+
+## 三、H1 详细口径（出肉量级校准）
+
+### 3.1 现状与缺口（已核实代码）
+
+- `server/faunaSpear.js` `estimateMeat(victim, target)` 目前固定约 12 份量级——与"一头象养 5 人一冬"的现实热量不匹配（断链 1）。
+
+### 3.2 修复口径
+
+1. 每物种体重/出肉基准表（对齐 `docs/02-时代规则` 与真实动物学数据）：
+   - 猛犸（成体 6t 级）→ 出肉数千份；披毛犀 → 千份级；大角鹿/野牛 → 数百份级；鹿/马/驴/羚 → 百余份级；
+2. "份"定义：一份 ≈ 固定克重肉（如约 500g），换算口径写进 `docs/03` 复核附录（供热能推导：一份 ≈ 千余 kcal 级，5 人一冬需约 270 万 kcal → 一头猛犸数人冬季富余）；
+3. **玩家可见文案无数字**：取肉/储藏只给"够吃整个冬天""够吃大半个月"级叙事（铁律 1）；
+4. 旧行为兼容：现有陷阱取肉/围猎调用点签名不变，只改内部折算。
+
+### 3.3 验证（`_verify_h1_meat_scale.js`）
+
+- 猛犸份数 > 鹿份数 > 羚羊份数（量级递减）；
+- 单头猛犸总热量 ≥ 5 人一冬需求（按口径复算）；
+- 玩家可见文案无阿拉伯数字；
+- 调用点回归（陷阱取肉 / attemptSpear 不破）。
+
+---
+
+## 四、H2 详细口径（尸体实体 + 取肉）
+
+### 4.1 缺口（已核实）
+
+- 无 carcass 概念：兽群老死/绝群/落坑困死不留尸体（断链 2 的一部分）。
+
+### 4.2 修复口径
+
+1. 新 `server/carcass.js`：`carcass` 实体 `{ id, species, x, y, meatUnits, decayedAt, createdAt, source('hunt'|'natural'|'trap') }`——**世界坐标、无归属（方案 A）**；
+2. 留尸来源：
+   - 陷阱落坑困死（`traps.js` 落坑判定）→ 留 carcass（H1 取肉量级）；
+   - 生命周期老死/绝群（`fauna.js` `onHerdLoss` / 自然死亡）→ 留 carcass（H6 开放入口）；
+3. 取肉指令：`取肉` / `割肉`（近旁 carcass）→ 反复取，肉量递减，耗尽消失；
+4. 变质：腐坏计时接季节/温度（冬季近乎不腐，夏季快腐）——与 H3 共用同一腐坏模块；
+5. 食腐事件：hyena/wolf 兽群会朝 carcass 移动/停留（`fauna.js` 兽道目标扩展）；
+6. 玩家可见文案无数字（只给"肉还新鲜""开始发臭"叙事）。
+
+### 4.3 验证（`_verify_h2_carcass.js`）
+
+- 落坑困死 → carcass 生成于世界坐标；
+- 取肉多次递减 → 耗尽消失；
+- 冬季腐坏慢/夏季快（注入时间断言）；
+- 食腐兽靠近（hyena 目标指向 carcass）；
+- 无归属（他人可取肉）。
+
+---
+
+## 五、H3 详细口径（公共储藏 + 冬季防腐）
+
+### 5.1 缺口（已核实）
+
+- `server/commands/*` 无储藏/存粮指令；shelters 无储粮容量；腐坏未接季节/温度。
+
+### 5.2 修复口径
+
+1. shelters（含 G1 增强工事）挂 `storage`：容量 + 当前储量（肉/干粮两类）；
+2. 指令 `存粮` / `取粮` / `查看储藏`（近旁岩洞，G1 增强层可提容量档）；
+3. 腐坏计时：储粮/ carcass 统一走"季节 × 温度"衰减（冬季近乎不腐，夏季快）——模块化供 H2 复用；
+4. 因果闭环：狩猎储备量决定"过冬安心度"（断链 3 的机制补完），文案给"这个冬天够吃了"叙事（无数字）。
+
+### 5.3 验证（`_verify_h3_storage.js`）
+
+- 存粮入洞 → 储量增加；取粮 → 减少；
+- 冬季注入 → 腐坏极慢；夏季 → 快；
+- 增强工事（G1 plaster）容量档更高；
+- 文案无数字。
+
+---
+
+## 六、H4 详细口径（冻窖 / 熏制工序）
+
+### 6.1 现状
+
+- `construction.js` 已有状态机 + `detailCards` 已有 smoke_trench/smoke_hut/cache_pit 卡；cache_pit 在 map.json 有 8 处 `pit`——但**储藏/熏制施工功能未实现**（只有卡与位置）。
+
+### 6.2 修复口径
+
+1. 新工序复用 construction 状态机：
+   - **熏房存肉**（smoke_hut 旁）：风干熏制 → 储肉保质期延长（中等）；
+   - **冻窖**（冬季近岩洞/雪地挖坑，cache_pit 施工化）：冻储 → 近零腐坏（冬季专属）；
+2. 材料 + 时长 + 失败分支（对齐现有 smoke 工序表，`docs/08` 拆解状态机）；
+3. detailCards 补"熏肉/冻窖"卡（含材料来源，前端详情复用 F1 world:detail）；
+4. 玩家文案无数字。
+
+### 6.3 验证（`_verify_h4_preserve.js`）
+
+- 熏制/冻窖施工走状态机（idle→prep→work→done）；
+- 熏肉保质期 > 生肉；冻窖冬季 > 夏季；
+- 卡可查、文案无数字。
+
+---
+
+## 七、H5 详细口径（军事级图层）
+
+### 7.1 现状（已核实）
+
+- 只有 `server/siteRules.js`（F2：选址坡度已接真实地形高程）；**elevationLayer/riverLayer/vegetationLayer/habitatLayer 均不存在**；踏勘坐标/方位文案（coordHint）未统一从图层取。
+
+### 7.2 修复口径（按 `docs/09` 建设值）
+
+1. 新 `server/layers.js`（世界态只读真值层，数据进 flush/快照）：
+   - `elev(x,y)`：带基准 + 本地要素调制（对齐 `docs/09/01` §一：北境 1500m ±、中北 1250m −150/+80、中南 950m、南境 600m +200/−100；丘/岩/洞/河谷锚点调制）；
+   - `slopeOf(x,y)`：与 siteRules/worldScout 同源（F2 已接，收敛为 layers 单点，杜绝两套公式漂移）；
+   - `riverLayer`：主河/古河谷线（对齐 docs/09/02：流向、浅滩渡口、泉锚点）；
+   - `vegetationLayer`：分区植被表 + 时代校验标记（docs/09/03 合规护栏）；
+   - `habitatLayer`：每物种适栖区 = docs/10 生成卡 box 的只读投影；
+2. `siteRules.judge()` 与 `worldScout.scoutSurvey` 的坡度/近水/近林措辞改为读 layers 真值；
+3. `coordHint` 从 river/vegetation/habitat 层取定位文案（"这道坡朝东南、坡底正对一片芦苇洼"级，`docs/07` P0-3 双档定位）；
+4. 玩家可见文案无数字铁律照常（scout 双档读数属铁律 3 例外：给读数、结论自拼——沿用现有双档规则）。
+
+### 7.3 验证（`_verify_h5_layers.js`）
+
+- `elev(x,y)` 与 docs/09/01 §一 建设值抽样一致（北境猎营洞≈1500m、白骨河谷洞≈1200m、南境主洞≈800m）；
+- `slopeOf` 与现有 siteRules 坡度同源（同一坐标两次调用结果一致）；
+- 踏勘文案的"坡向/近水/近林"与图层真值一致（构造断言）；
+- coordHint 含方位词 + 地形词；
+- 旧选址行为不回归（boulder/deadfall/大坑判定全绿）。
+
+---
+
+## 八、H6 / H7 详细口径（P2）
+
+### 8.1 H6 拾荒捡食 + 季节化代谢
+
+- 自然死亡入口：生命周期绝群/老死个体 → 留 carcass（复用 H2），5 人小队可"捡食"（docs/03 §四 真实主玩法）；
+- 季节化体温/代谢：冬季更冷更耗（`server/life.js`），保暖需求真实化——肉耐放（H3 已接季节）与消耗上升形成"过冬必须储备"闭环。
+
+### 8.2 H7 托管补齐（S5/S6）
+
+- `repair:trap` 托管成链（多阶段托管执行）；
+- `haul:stone_ball` 新建（滚石搬运托管）；
+- `butcher:allocate` 比例数值化（与 H1 出肉口径一致）；
+- 与 H2 取肉打通（托管取肉/分配）。
+
+---
+
+## 九、回归与收尾
+
+- H1–H7 每个提交后跑**全套 verify**（当前基线：88 个文件零失败、冒烟金样 marks=11）；
+- 新增 `_verify_h*.js` 均进 `server/_verify/`；数字铁律验证 `_verify_digit_leak.js` 每批必跑；
+- 全部完成后更新本文件状态行（✅ 已完成）并推送 `neuron-dev`。
+
+---
+
+## 十、状态跟踪
+
+| 功能 | 状态 |
+|---|---|
+| H1 出肉量级校准 | ⏳ 未开始 |
+| H2 尸体实体 + 取肉 | ⏳ 未开始 |
+| H3 公共储藏 + 冬季防腐 | ⏳ 未开始 |
+| H4 冻窖 / 熏制工序 | ⏳ 未开始 |
+| H5 军事级图层 | ⏳ 未开始 |
+| H6 拾荒 + 季节代谢 | ⏳ 未开始 |
+| H7 托管补齐 | ⏳ 未开始 |
+
+> **执行建议**：先做 K–M（P0 最小可玩组合 = H1+H2+H3），再做 N/O（P1），P2 排后。若只投入一轮，H1–H3 打通"围猎→取肉→储粮→过冬"闭环收益最大。
