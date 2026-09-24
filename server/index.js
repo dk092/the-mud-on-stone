@@ -203,6 +203,52 @@ app.get('/api/workshop/discovery', (req, res) => {
   res.json({ ok: true, data: workshop.playerDiscovery(auth.player) });
 });
 
+// ============ 研究台（W3）：Web 端并行研究玩法 ============
+// 注意路由顺序：字面路由 /topics /start /active /done 必须在 /:id 之前注册，
+//   否则 /:id 会把它们当 id 吃掉。
+function researchAuth(req) {
+  const token = (req.query && req.query.token) || (req.body && req.body.token) || '';
+  return workshopAuth(token);
+}
+app.get('/api/workshop/research/topics', (req, res) => {
+  const auth = researchAuth(req);
+  if (!auth.ok) return res.status(401).json({ ok: false, reason: auth.reason });
+  res.json({ ok: true, items: workshop.researchTopics() });
+});
+app.post('/api/workshop/research/start', (req, res) => {
+  const auth = researchAuth(req);
+  if (!auth.ok) return res.status(401).json({ ok: false, reason: auth.reason });
+  const r = workshop.researchStart(auth.player, req.body, Date.now());
+  if (!r.ok) return res.status(r.status || 400).json({ ok: false, error: r.error });
+  // 扣了真实资源：落盘玩家（在线即活对象，离线即 loadPlayerSafe 出的存档对象）
+  world.savePlayer(auth.player);
+  res.json({ ok: true, research: r.research });
+});
+app.get('/api/workshop/research/active', (req, res) => {
+  const auth = researchAuth(req);
+  if (!auth.ok) return res.status(401).json({ ok: false, reason: auth.reason });
+  res.json(workshop.researchActive(auth.player, Date.now()));
+});
+app.get('/api/workshop/research/done', (req, res) => {
+  const auth = researchAuth(req);
+  if (!auth.ok) return res.status(401).json({ ok: false, reason: auth.reason });
+  res.json(workshop.researchDone(auth.player));
+});
+app.get('/api/workshop/research/:id', (req, res) => {
+  const auth = researchAuth(req);
+  if (!auth.ok) return res.status(401).json({ ok: false, reason: auth.reason });
+  const r = workshop.researchGet(auth.player, req.params.id, Date.now());
+  if (!r.ok) return res.status(r.status || 400).json({ ok: false, error: r.error });
+  res.json(r);
+});
+app.post('/api/workshop/research/:id/collect', (req, res) => {
+  const auth = researchAuth(req);
+  if (!auth.ok) return res.status(401).json({ ok: false, reason: auth.reason });
+  const r = workshop.researchCollect(auth.player, req.params.id, Date.now());
+  if (!r.ok) return res.status(r.status || 400).json({ ok: false, error: r.error });
+  res.json(r);
+});
+
 // ============ Socket：纯文字指令交互 ============
 // socket.data.playerId 绑定角色；一个连接 = 一个玩家角色
 io.on('connection', (socket) => {

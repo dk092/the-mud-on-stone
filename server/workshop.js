@@ -26,6 +26,8 @@ const path = require('path');
 const fauna = require('./fauna');
 const detailCards = require('./detailCards');
 const skillsMod = require('./skills');
+const persist = require('./store');
+const { dataRoot } = require('./_dataRoot');
 const MAP_FILE = path.join(__dirname, 'map.json');
 
 let _landmarks = null;
@@ -234,8 +236,215 @@ function playerDiscovery(player) {
   };
 }
 
+// ============ 研究台（W3）：Web 端并行研究玩法 ============
+// ---------------------------------------------------------------------------
+// 定位：知识中心独立页里的「研究台」tab——选一个主题、扣一点手边料、放上一段时间，
+//       完了来领一份研究报告（落进「研究报告记事」回看）。它是 F7「研究 <做法>」命令的
+//       Web 并行入口，但**不复用** F7 的配方模板（那是私门手艺解锁）；这里只是"把已知
+//       的知识再嚼一遍、整理成自己的笔记"，产出是叙事报告，不解锁配方。
+// 持久化：独立文件 world/workshop-research.json（store.writeJsonAtomic 原子落盘），
+//       键 = playerId。进程重启不丢。
+// 资源：扣 player.materials（与采集/工艺同一把资源账）。扣减由本函数就地改 player 对象，
+//       路由层在拿到 ok 后调 world.savePlayer 落盘（workshop.js 不持有 world 引用）。
+const RESEARCH_FILE = path.join(dataRoot(), 'world', 'workshop-research.json');
+
+// 每个研究主题类别的消耗与时长（默认值；start 时 body.durationMs 可在窄区间内微调）
+const CATEGORY_COST = {
+  physics:   { cost: { wood: 1, fiber: 1 }, durationMs: 120000 }, // 围火复盘：烧柴 + 捆记笔记的皮条
+  species:   { cost: { flint: 1, rope: 1 }, durationMs: 150000 }, // 追踪复盘：打火 + 拴记号的绳
+  landmark:  { cost: { wood: 1, shell: 1 }, durationMs: 100000 } // 踏勘复盘：篝火 + 串贝壳记数
+};
+const DURATION_MIN = 1000;      // 允许 start 时指定的最短时长（verify 用）
+const DURATION_MAX = 600000;    // 最长 10 分钟，防客户端乱填
+
+let _researchStore = null;
+function loadResearch() {
+  if (_researchStore) return _researchStore;
+  fs.mkdirSync(path.dirname(RESEARCH_FILE), { recursive: true });
+  const raw = persist.readJson(RESEARCH_FILE, '[workshop] 研究台');
+  _researchStore = (raw && typeof raw === 'object') ? raw : {};
+  if (!_researchStore.players || typeof _researchStore.players !== 'object') _researchStore.players = {};
+  return _researchStore;
+}
+function saveResearch() {
+  persist.writeJsonAtomic(RESEARCH_FILE, loadResearch(), '[workshop] 研究台');
+}
+function bucketFor(playerId) {
+  const s = loadResearch();
+  if (!s.players[playerId]) s.players[playerId] = { active: [], done: [] };
+  if (!Array.isArray(s.players[playerId].active)) s.players[playerId].active = [];
+  if (!Array.isArray(s.players[playerId].done)) s.players[playerId].done = [];
+  return s.players[playerId];
+}
+function genId() {
+  return 'rs_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8);
+}
+function materialsOf(player) {
+  if (!player.materials || typeof player.materials !== 'object') player.materials = {};
+  return player.materials;
+}
+
+/** 研究主题目录：从公开参考书模块里抽题，前端「研究台」选择用。 */
+function researchTopics() {
+  const out = [];
+  for (const row of publicPhysics()) {
+    out.push({
+      id: 'physics-' + row.id, category: 'physics', title: row.method,
+      desc: row.application, know: row.know,
+      cost: (CATEGORY_COST.physics.cost), durationMs: CATEGORY_COST.physics.durationMs
+    });
+  }
+  for (const s of publicSpecies()) {
+    out.push({
+      id: 'species-' + s.kind, category: 'species', title: s.label,
+      desc: `栖息于${(s.regions || []).join('、')}；${s.danger || '习性未定'}。猎法：${s.hunt || '——'}。`,
+      know: [s.hunt, s.loot && '可得：' + (Array.isArray(s.loot) ? s.loot.join('、') : s.loot)].filter(Boolean),
+      cost: CATEGORY_COST.species.cost, durationMs: CATEGORY_COST.species.durationMs
+    });
+  }
+  for (const l of publicLandmarks()) {
+    out.push({
+      id: 'landmark-' + l.id, category: 'landmark', title: l.name,
+      desc: l.fragment || l.desc || '一处值得记下的地方。',
+      know: [l.desc].filter(Boolean),
+      cost: CATEGORY_COST.landmark.cost, durationMs: CATEGORY_COST.landmark.durationMs
+    });
+  }
+  return out;
+}
+function findTopic(topicId) {
+  if (!topicId) return null;
+  return researchTopics().find(t => t.id === topicId) || null;
+}
+
+/** 把一条研究记录带上实时进度（不下发内部 ownerId 给前端列表，详情由路由鉴权后判断）。 */
+function withProgress(rec, now) {
+  const elapsed = Math.max(0, now - rec.startedAt);
+  const progress = rec.collected ? 1 : Math.min(1, elapsed / Math.max(1, rec.durationMs));
+  return {
+    id: rec.id, topicId: rec.topicId, category: rec.category, title: rec.title,
+    startedAt: rec.startedAt, durationMs: rec.durationMs,
+    progress, done: !rec.collected && progress >= 1,
+    collected: !!rec.collected, collectedAt: rec.collectedAt || null,
+    report: rec.collected ? rec.report : null
+  };
+}
+
+/**
+ * 发起研究：校验 → 扣料 → 落一条 active。
+ * @param {object} player  路由已鉴权出的玩家对象（就地扣 materials）
+ * @param {object} body    { topicId, durationMs? }
+ * @param {number} now
+ * @returns {{ok:true, research}|{ok:false, error:string, status:number}}
+ */
+function researchStart(player, body, now) {
+  if (!player || !player.id) return { ok: false, error: '没有这个角色。', status: 401 };
+  body = body || {};
+  const topic = findTopic(body.topicId);
+  if (!topic) return { ok: false, error: '选一个研究主题。', status: 400 };
+
+  const bucket = bucketFor(player.id);
+  // 同一主题进行中不重复发起
+  const dup = bucket.active.find(r => r.topicId === topic.id && !r.collected);
+  if (dup) return { ok: false, error: '这个主题你已经在研究了——等这一桩落了笔再说。', status: 409 };
+
+  let durationMs = Number(body.durationMs) > 0 ? Number(body.durationMs) : topic.durationMs;
+  durationMs = Math.max(DURATION_MIN, Math.min(DURATION_MAX, Math.round(durationMs)));
+
+  const mats = materialsOf(player);
+  for (const [k, v] of Object.entries(topic.cost)) {
+    if ((mats[k] || 0) < v) {
+      return { ok: false, error: `手边的「${k}」不够——研究要烧一把料，先去凑些来。`, status: 400 };
+    }
+  }
+  // 扣料（先校验后扣，原子语义：校验不过不动账）
+  for (const [k, v] of Object.entries(topic.cost)) mats[k] -= v;
+
+  const rec = {
+    id: genId(), ownerId: player.id,
+    topicId: topic.id, category: topic.category, title: topic.title,
+    cost: Object.assign({}, topic.cost),
+    startedAt: now, durationMs,
+    collected: false, report: null, collectedAt: null
+  };
+  bucket.active.push(rec);
+  saveResearch();
+  return { ok: true, research: withProgress(rec, now) };
+}
+
+/** 进行中的研究列表（含实时进度）。 */
+function researchActive(player, now) {
+  if (!player || !player.id) return { ok: false, error: 'no_player', status: 401 };
+  const bucket = bucketFor(player.id);
+  // 把已到时未领的留在 active 里（前端领报告后才移入 done），done:true 即"可领"
+  return { ok: true, items: bucket.active.map(r => withProgress(r, now)) };
+}
+
+/** 已领取的研究报告（研究报告记事）。 */
+function researchDone(player) {
+  if (!player || !player.id) return { ok: false, error: 'no_player', status: 401 };
+  const bucket = bucketFor(player.id);
+  return { ok: true, items: bucket.done.slice().reverse().map(r => withProgress(r, Date.now())) };
+}
+
+/** 单个研究详情。跨玩家 → 403。 */
+function findRecordGlobal(id) {
+  const s = loadResearch();
+  for (const [pid, b] of Object.entries(s.players || {})) {
+    const rec = (b.active || []).find(r => r.id === id) || (b.done || []).find(r => r.id === id);
+    if (rec) return { rec, bucket: b };
+  }
+  return null;
+}
+function researchGet(player, id, now) {
+  if (!player || !player.id) return { ok: false, error: 'no_player', status: 401 };
+  const found = findRecordGlobal(id);
+  if (!found) return { ok: false, error: '没有这一桩研究。', status: 404 };
+  if (found.rec.ownerId !== player.id) return { ok: false, error: '那是别人的研究，翻不得。', status: 403 };
+  return { ok: true, research: withProgress(found.rec, now) };
+}
+
+/**
+ * 领取研究报告。已完成（到时）才可领；重复领取幂等（返回已生成的同一份报告）。
+ */
+function researchCollect(player, id, now) {
+  if (!player || !player.id) return { ok: false, error: 'no_player', status: 401 };
+  const found = findRecordGlobal(id);
+  if (!found) return { ok: false, error: '没有这一桩研究。', status: 404 };
+  const rec = found.rec, bucket = found.bucket;
+  if (rec.ownerId !== player.id) return { ok: false, error: '那是别人的研究，翻不得。', status: 403 };
+  if (rec.collected) {
+    return { ok: true, already: true, research: withProgress(rec, now) }; // 幂等
+  }
+  if (now - rec.startedAt < rec.durationMs) {
+    return { ok: false, error: '这一桩还没研究完——火候未到，别急着收笔。', status: 400 };
+  }
+  // 生成研究报告（叙事，基于主题内容）
+  const topic = findTopic(rec.topicId) || { title: rec.title, know: [] };
+  rec.collected = true;
+  rec.collectedAt = now;
+  rec.report = {
+    title: `研究札记 · ${rec.title}`,
+    lines: [
+      `主题：${rec.title}（${categoryLabel(rec.category)}）。`,
+      ...(Array.isArray(topic.know) ? topic.know.filter(Boolean).map(k => '· ' + k) : []),
+      '这一笔记下了你自己的复盘——料也烧了，时间也花了，下回再遇上，心里有数。'
+    ]
+  };
+  // 从 active 移到 done
+  bucket.active = bucket.active.filter(r => r.id !== id);
+  bucket.done.push(rec);
+  saveResearch();
+  return { ok: true, already: false, research: withProgress(rec, now) };
+}
+function categoryLabel(c) {
+  return c === 'physics' ? '物理与运动' : c === 'species' ? '走兽与栖息' : c === 'landmark' ? '地形与地标' : '研究';
+}
+
 module.exports = {
   publicPhysics, publicSpecies, publicMaterials, publicLandmarks, publicTutorial,
   playerSkills, playerDiscovery,
-  regionOf
+  regionOf,
+  // 研究台（W3）
+  researchTopics, researchStart, researchActive, researchDone, researchGet, researchCollect
 };
