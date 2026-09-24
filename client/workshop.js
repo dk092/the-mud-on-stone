@@ -12,6 +12,7 @@ let token = localStorage.getItem(TOKEN_KEY) || '';
 let currentTab = 'physics';
 let selected = null;       // 当前列表选中项
 let pollTimer = null;
+let discovery = null;      // 研究台 tab 缓存的探索进度（/api/workshop/discovery）
 
 const main = $('#ws-main');
 const identityEl = $('#ws-identity');
@@ -50,6 +51,27 @@ function progressWord(p) {
   if (p >= 0.5) return '过半';
   if (p >= 0.25) return '才开头';
   return '刚起头';
+}
+// 研究类别标签（三类复盘的玩家可读名；与服务端 category 对应）
+const CATEGORY_LABEL = { physics: '围火复盘', species: '追踪复盘', landmark: '踏勘复盘' };
+function categoryTag(cat) {
+  const label = CATEGORY_LABEL[cat] || '复盘';
+  return '<span class="ws-tag ws-cat-' + esc(cat || 'x') + '">' + esc(label) + '</span>';
+}
+// 叙事化时间描述（不裸报秒数/百分比；按火候分段，原始人口吻）
+function timeNarrative(progress) {
+  if (progress >= 1) return '研好了，来领报告';
+  if (progress >= 0.9) return '火候将到，收笔在即';
+  if (progress >= 0.6) return '火快熄了，已烧了大半炷香，就差最后一点';
+  if (progress >= 0.3) return '火正旺，已烧了半炷香，再等一阵就好';
+  if (progress >= 0.1) return '已烧了小半炷香，还得再等一阵';
+  return '刚生起火，料才点着，慢慢等';
+}
+// 地标方位：按 y 像素带归出北/中/南境（与服务端 regionOf 同一把尺）
+function bandOfY(y) {
+  if (y < 165) return '北境';
+  if (y < 330) return '中部';
+  return '南境';
 }
 function el(tag, cls, text) {
   const e = document.createElement(tag);
@@ -329,11 +351,17 @@ async function renderPrivateSkills() {
 // ---------- 研究台（选主题 / 看进行中） ----------
 async function renderResearch() {
   if (!needAuth()) return;
-  const topics = await getJSON('/api/workshop/research/topics?token=' + encodeURIComponent(token));
+  const [topicsRes, discRes] = await Promise.all([
+    getJSON('/api/workshop/research/topics?token=' + encodeURIComponent(token)),
+    getJSON('/api/workshop/discovery?token=' + encodeURIComponent(token))
+  ]);
+  discovery = (discRes && discRes.ok && discRes.data) || null;
+  const topics = topicsRes || { items: [] };
   main.innerHTML = '<div class="ws-research-grid">' +
     '<section class="ws-col"><h3>选个研究主题</h3><div class="ws-topics" id="ws-topics"></div></section>' +
     '<section class="ws-col"><h3>进行中 / 可领取</h3><div id="ws-active"></div>' +
     '<p class="ws-empty" style="margin-top:12px">领过的报告收在隔壁「报告记事」里，随时回看。</p></section>' +
+    '<section class="ws-col ws-discovery-col"><h3>探索进度 · 荒原上走过、记下的地方</h3><div id="ws-discovery"></div></section>' +
     '</div>';
   const box = $('#ws-topics');
   (topics.items || []).forEach(t => {
@@ -341,13 +369,46 @@ async function renderResearch() {
     div.className = 'ws-topic';
     div.innerHTML = '<div class="tt">' + esc(t.title) + '</div>' +
       '<div class="td">' + esc(t.desc || '') + '</div>' +
-      '<div class="ws-cost">耗料：' + esc(t.costText || '') +
-      '　约 ' + cnInt(Math.round(t.durationMs / 1000)) + ' 秒</div>';
+      '<div class="ws-cost">耗料：' + esc(t.costText || '') + '　约莫烧一阵</div>';
+    const hint = topicHint(t.category);
+    if (hint) div.appendChild(el('div', 'ws-topic-hint', hint));
     div.addEventListener('click', () => startResearch(t, div));
     box.appendChild(div);
   });
+  renderDiscovery();
   await refreshResearch();
   if (!pollTimer) pollTimer = setInterval(() => { if (currentTab === 'research') refreshResearch(); }, 3000);
+}
+
+// 主题与探索联动提示：选了踏勘/追踪类却没走过荒原，先给一句提醒（不阻止发起）
+function topicHint(cat) {
+  if (!discovery) return '';
+  if (cat === 'landmark' && (discovery.landmarkCount || 0) === 0) {
+    return '先去荒原上走走，点亮些地标再来复盘——眼下还没一处眼熟的地方。';
+  }
+  if (cat === 'species' && (discovery.resourceCount || 0) === 0) {
+    return '先在荒原上认几处兽迹、记下几样活物再来追踪复盘——眼下还没认过活物。';
+  }
+  return '';
+}
+
+// 研究台底部的「探索进度」面板：已点亮地标数 / 已确认资源数 / 地标名单（名称 + 方位）
+function renderDiscovery() {
+  const box = $('#ws-discovery');
+  if (!box) return;
+  if (!discovery) { box.innerHTML = '<p class="ws-empty">探索进度这会儿拉不出来，先挑主题研究着，回头再看。</p>'; return; }
+  const lm = discovery.landmarksSeen || [];
+  let html = '<p class="ws-discovery-sum">已点亮地标：<b>' + cnInt(discovery.landmarkCount || 0) +
+    '</b>　确认资源点：<b>' + cnInt(discovery.resourceCount || 0) + '</b></p>';
+  if (!lm.length) {
+    html += '<p class="ws-empty">还没点亮任何地标——去荒原上走走，把眼熟的地方记下来，回来踏勘复盘才有的嚼。</p>';
+  } else {
+    html += '<ul class="ws-discovery-list">' + lm.map(m =>
+      '<li><span class="ws-dot"></span>' + esc(m.name || '无名处') +
+      '<span class="ws-muted">（' + bandOfY(m.y) + '一带）</span></li>'
+    ).join('') + '</ul>';
+  }
+  box.innerHTML = html;
 }
 
 async function startResearch(topic, elBox) {
@@ -370,7 +431,7 @@ async function refreshResearch() {
   const act = await getJSON('/api/workshop/research/active?token=' + encodeURIComponent(token));
   const actBox = $('#ws-active'); if (!actBox) return;
   if (!act.ok) { actBox.innerHTML = '<p class="ws-error">' + esc(act.reason || '未登录') + '</p>'; return; }
-  if (!act.items.length) actBox.innerHTML = '<p class="ws-empty">暂无进行中的研究。点左边主题开一桩。</p>';
+  if (!act.items.length) actBox.innerHTML = '<p class="ws-empty">暂无进行中的研究。挑左边一个主题，烧点料磨一桩。</p>';
   else actBox.innerHTML = act.items.map(itemHTML).join('');
   // 绑定领取按钮
   actBox.querySelectorAll('button.ws-btn.ghost').forEach(btn => {
@@ -384,25 +445,51 @@ async function renderReports() {
   if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
   const done = await getJSON('/api/workshop/research/done?token=' + encodeURIComponent(token));
   if (!done.ok) { main.innerHTML = '<div class="ws-col"><p class="ws-error">' + esc(done.reason || '未登录') + '</p></div>'; return; }
-  main.innerHTML = '<div class="ws-col"><h3>报告记事（' + cnInt((done.items || []).length) + '）</h3>' +
+  const items = done.items || [];
+  main.innerHTML = '<div class="ws-col"><h3>报告记事（' + cnInt(items.length) + '）</h3>' +
+    '<p class="ws-muted">点标题展开看全文；最新领的排在最上面。</p>' +
     '<div id="ws-done"></div></div>';
   const doneBox = $('#ws-done');
-  if (!done.items.length) doneBox.innerHTML = '<p class="ws-empty">还没有领过研究报告。到「研究台」挑个主题，烧料磨一桩，完了来领。</p>';
-  else doneBox.innerHTML = done.items.map(item => reportHTML(item)).join('');
+  if (!items.length) {
+    doneBox.innerHTML = '<p class="ws-empty">还没有领过研究报告。到「研究台」挑个主题，烧料磨一桩，完了来领。</p>';
+    return;
+  }
+  doneBox.innerHTML = items.map(r => reportHTML(r)).join('');
+  doneBox.querySelectorAll('.ws-report-head').forEach(head => {
+    head.addEventListener('click', () => {
+      const item = head.closest('.ws-report-item');
+      if (item) item.classList.toggle('open');
+    });
+  });
 }
 
 function itemHTML(r) {
   const pct = Math.round((r.progress || 0) * 100);
-  const btn = r.done
-    ? '<button class="ws-btn ghost" data-id="' + esc(r.id) + '">领取报告</button>'
-    : '<span class="ws-ready">研究中 · ' + esc(progressWord(r.progress || 0)) + '</span>';
-  return '<div class="ws-active-item"><div class="head"><b>' + esc(r.title) + '</b>' + btn + '</div>' +
+  const done = !!r.done;
+  const btn = done
+    ? '<button class="ws-btn ghost ws-collect" data-id="' + esc(r.id) + '">领报告</button>'
+    : '<span class="ws-ready">研究中</span>';
+  const timeLine = done
+    ? '<div class="ws-time ws-time-done">研好了，来领报告</div>'
+    : '<div class="ws-time">' + esc(timeNarrative(r.progress || 0)) + '</div>';
+  return '<div class="ws-active-item' + (done ? ' ready' : '') + '">' +
+    '<div class="head"><b>' + esc(r.title) + '</b>' + btn + '</div>' +
+    categoryTag(r.category) +
+    timeLine +
     '<div class="ws-progress"><i style="width:' + pct + '%"></i></div></div>';
 }
 function reportHTML(r) {
   const rep = r.report || {};
-  return '<div class="ws-report"><p class="rt">' + esc(rep.title || r.title) + '</p>' +
-    (rep.lines || []).map(l => '<p>' + esc(l) + '</p>').join('') + '</div>';
+  const lines = rep.lines || [];
+  return '<div class="ws-report-item">' +
+    '<button class="ws-report-head" type="button">' +
+      '<span class="ws-caret">▸</span>' +
+      categoryTag(r.category) +
+      '<span class="ws-report-title">' + esc(rep.title || r.title) + '</span>' +
+    '</button>' +
+    '<div class="ws-report-body">' +
+      lines.map(l => '<p>' + esc(l) + '</p>').join('') +
+    '</div></div>';
 }
 
 async function collect(id) {

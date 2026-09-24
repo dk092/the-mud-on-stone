@@ -81,5 +81,24 @@ ok(/research\/done/.test(wsJs), 'workshop.js 应调 /research/done');
 // 报告记事应独立成 tab（不再塞在研究台同栏）
 ok(!/研究报告记事<\/h3>/.test(wsJs), '研究台 tab 不应再内嵌「研究报告记事」分区（已提升为独立 tab）');
 
+// ---- 6. 研究台补强（f3）：探索联动 / 报告折叠 / 叙事时间 ----
+// 研究台 tab 应拉探索进度（复用已有 /api/workshop/discovery 只读端点，不新增服务端路由）
+ok(/renderDiscovery/.test(wsJs), 'workshop.js 应有 renderDiscovery() 在研究台展示探索进度');
+ok(/\/api\/workshop\/discovery/.test(wsJs), 'workshop.js 研究台应调 /api/workshop/discovery');
+// 叙事化时间（不裸报秒数）
+ok(/timeNarrative/.test(wsJs), 'workshop.js 应有 timeNarrative() 叙事化时间描述');
+// 报告折叠：标题行 + 展开体
+ok(/ws-report-item/.test(wsJs) && /ws-report-head/.test(wsJs), '报告记事应折叠（ws-report-item / ws-report-head）');
+// 三类复盘标签
+ok(/围火复盘/.test(wsJs) && /追踪复盘/.test(wsJs) && /踏勘复盘/.test(wsJs), '研究/报告应带三类复盘标签（围火/追踪/踏勘）');
+// 联动提示：踏勘无地标 / 追踪无资源时给提醒（不阻止发起）
+ok(/点亮些地标再来复盘/.test(wsJs), '踏勘类无地标时应提示先去荒原走');
+ok(/追踪复盘/.test(wsJs), '追踪类无资源时应给类似提示');
+// CSS 应有对应类
+const wsCss = fs.readFileSync(path.join(CLIENT, 'workshop.css'), 'utf8');
+for (const cls of ['ws-discovery-col', 'ws-topic-hint', 'ws-report-item', 'ws-report-body', 'ws-active-item.ready', 'ws-time-done']) {
+  ok(wsCss.includes(cls), `workshop.css 应有 .${cls} 样式`);
+}
+
 console.log(`workshop UI: ${pass} 通过, ${fail} 失败`);
 process.exit(fail ? 1 : 0);
