@@ -978,6 +978,12 @@ select {
 }
 .scout-title { color: #E8B860; font-weight: bold; }
 
+/* F5 视频导出（docs/11）：导出提示词一键复制 */
+.video-export { margin: 8px 0; padding: 10px 12px; border: 1px solid rgba(184, 151, 112, 0.35); border-radius: 6px; background: rgba(30, 26, 20, 0.72); }
+.video-export .detail-title { font-size: 12px; letter-spacing: 2px; color: #D8C8AC; margin-bottom: 6px; }
+.video-export .scout-panel { margin: 0 0 8px; white-space: pre-wrap; word-break: break-word; color: #C8B89E; font-size: 13px; line-height: 1.7; }
+.video-export .pb-item { padding: 4px 14px; cursor: pointer; }
+
 /* F1 状态机详情卡（docs/06）：key → 文本块，不弹数字 */
 .detail-card {
   margin: 6px 0;

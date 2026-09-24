@@ -16,7 +16,7 @@
 | F2 | 施工·选址映射层 | docs/07 §六P0 | `construction.js` 新增 siteRules：**读真实地形高程替换 `detRand` 伪随机**（`boulderJudge` construction.js:219-241） | **P0** | 坡度/选址由真实地形决定，非确定性伪随机 |
 | F3 | 无归属可见化 | docs/07 §六P1 | `world.js` surveyTrapLines **补 boulder 分支**（world.js:2669/2682）；`trap_repair.js` 去 owner（trap_repair.js:114） | P1 | 大型工事全服可见、无归属；滚石不再被误读成小型落石 |
 | F4 | 滚石一拉即放+三级警告 | docs/07 决策 | `construction.js` releaseBoulder（construction.js:1307）：**去 owner 锁**；放行时三级警告（提醒在场"有人来了不知恶意"/警告接近者"勿站落石路径"/人数多于恶意者可武力威慑） | P1 | 无锁；一拉即放；三级警告文案就位 |
-| F5 | 编年史视频化+一键导出 | docs/07 §八P4 | 复用 `ai.js` 岩画提示词资产；前端"一键导出 10s 豆包视频" | P4 | 只记录可文生视频关键节点；导出可用 |
+| F5 | 编年史视频化+一键导出 | docs/07 §八P4 | 复用 `ai.js` 岩画提示词资产；前端"一键导出 10s 豆包视频" | P4 | **已完成**：chronicle.buildVideoPrompt（岩画美术语言+zh 叙事+四格分镜→约十秒豆包视频提示词）；world.chronicleVideoPromptCmd「导出视频 [编号]」（最近一笔/指定编号/空史册提示，world:message 前缀标记）；commands/export.js 注册；帮助菜单「导出视频」；客户端 world:message 前缀→一键复制按钮（clipboard+回退）+ .video-export 样式；_verify_f5_video_export 14 项；数字铁律全绿 |
 | F6 | 增强材料/原始混凝土 | docs/08 | `config.js` carry + 新材料账本（`shell/lime/fiber/clay` 只加不改名）+ 采集/加工/应用/研究四类状态机 | P2 | **已完成（采集+加工+账本）**：world.js 新增 pickShell/cutFiber/pickClay/grindLime/mixMortar + 账本键 shell/lime/fiber/clay/mortar（只加不改名）；采集判定走世界坐标资源点（fish/spring/pebble 近水摸贝、bush 草甸割草筋、clay_slope 缓坡黏地取土）；冬季门（seasonOf=winter 冰面/雪覆禁采）；磨粉 2贝→1钙粉、疲劳>75 粗磨判废；和泥三档组分校验（土泥<草筋泥<钙粉泥·原始混凝土）；commands/enhance.js 注册（拾贝/割草/取土/磨粉/和泥/和草筋泥/和钙粉泥）；_verify_f6_materials 24 项。**plaster 应用与研究延后至 F7（私有技能）** |
 | F7 | 私有技能生成 | docs/07/08 | 自然语言→私有配方（试错门槛+超纲否决）+ 私有技能可传播教学 | P3 | **已完成**：researchCmd「研究 <做法>」（模板白名单 raw_concrete + 超纲词否决【水泥/金属/玻璃/窑/烧制…】+ 试错门槛【亲手摸贝/草筋/黏土/钙粉 + 累计≥5】+ 幂等）；teachSkillCmd「教 <技能名>」当面教学（近旁 60px 在线玩家习得、owner 版权留痕、taughtTo 记录）；F6 采集/加工挂试错计数；player 层 privateSkills/privateResearch（读档兜底）；commands/research.js 注册；_verify_f7_private_skills 23 项 |
 | F8 | 地形/河道/栖息地 | docs/09 | `map.json` 地形属性（海拔带/河道/高程）+ 栖息地合规修正 | P2 | **已完成**：regions 层补数值海拔（四带 ASL）+ world 映射 elevMmin/elevMmax；披毛犀北移北境岩泉旁、南境改野牛；_verify_f8_terrain 17 项 |
@@ -32,7 +32,7 @@
 - **阶段 C（P1）**：**F9 族群生成 80%**——fauna 生成卡 + 新物种 + K 校验。数据源直取 `docs/10/02`。
 - **阶段 D（P2）**：**F1 前端详情卡 + F8 地形栖息地修正 + F6 增强材料**（⚡ F1/F8 可并行）。F8 ✅、F6 采集/加工/账本 ✅（应用部分随 F7）、F1 ✅——阶段 D 完成。
 - **阶段 E（P3）**：**F7 私有技能生成**——✅ 已完成（研究+教学闭环；plaster 应用工序挂施工链为后续增强项）。
-- **阶段 F（P4，⚡ 独立可并行）**：**F5 编年史视频化 + 导出**。
+- **阶段 F（P4，⚡ 独立可并行）**：**F5 编年史视频化 + 一键导出**——✅ 已完成。
 - **阶段 G（P2，可并 F5）**：**F10 地标坐标 + 标准地图落地**——✅ 已完成。
 
 **建议执行顺序：A → B → C → (D ∥ F10) → E → F**

@@ -6,7 +6,8 @@
 
 const fs = require('fs');
 const path = require('path');
-const persist = require('./store');   // 持久化原语（原子写 + 读取不静默）；别名避开本文件既有的 `store` 局部量
+const persist = require('./store');
+const chronicle = require('./chronicle'); // F5 编年史视频化：导出 10 秒豆包视频提示词（docs/11 F5）   // 持久化原语（原子写 + 读取不静默）；别名避开本文件既有的 `store` 局部量
 const life = require('./life');
 const explore = require('./explore');
 const fauna = require('./fauna');
@@ -1913,6 +1914,34 @@ function teachSkillCmd(playerId, skillName) {
   };
 }
 
+// ============ F5 编年史视频化（docs/11 F5）：导出 <编号> → 10 秒豆包视频提示词 ============
+function chronicleVideoPromptCmd(playerId, noText) {
+  const player = state.players.get(playerId);
+  if (!player) return { ok: false, error: '没有这个角色。' };
+  const entries = chronicle.listEntries();
+  if (!entries.length) return { ok: false, error: '史册上还没有记下可导出的一笔——先完成一场成功狩猎，荒原会把它刻进磐石。' };
+  let entry;
+  const want = String(noText || '').trim();
+  if (want) {
+    const no = Number(want.replace(/[^\d]/g, ''));
+    if (!no) return { ok: false, error: '要导出哪一笔？——说「导出视频 编号」，或空手导出最近一笔。' };
+    entry = entries.find(e => e.expeditionNo === no);
+    if (!entry) return { ok: false, error: '史册上没有这一笔——看看「查看史册」有哪些编号。' };
+  } else {
+    entry = entries[0]; // listEntries 时序倒序，[0] 即最近一笔
+  }
+  const prompt = chronicle.buildVideoPrompt(entry);
+  const label = entry.expeditionNo ? `第 ${entry.expeditionNo} 笔远征` : '最近一笔远征';
+  const head = String(entry.zh || entry.text || '').slice(0, 24);
+  return {
+    ok: true,
+    action: 'message',
+    message: `【导出·豆包视频提示词】${label}（${head}…）：
+${prompt}
+——粘贴到豆包，选十秒视频即可生成。`
+  };
+}
+
 // F1 状态机详情卡（docs/06）：按别名查注册表，返回 { action:'detail', card }；查不到给名字清单
 function detailCardCmd(name) {
   const card = detailCards.detailCard(String(name || '').trim());
@@ -1958,10 +1987,14 @@ function command(playerId, text) {
     landmarkListCmd,
     // —— F7 私有技能（docs/07）——
     researchCmd, teachSkillCmd,
+  chronicleVideoPromptCmd,
+    // —— F5 编年史视频化（docs/11）——
+    chronicleVideoPromptCmd,
     // —— F6 增强材料（docs/08）：拾贝/割草/取土/磨粉/和泥 ——
     pickShell, cutFiber, pickClay, grindLime, mixMortar,
   detailCardCmd, landmarkListCmd,
   researchCmd, teachSkillCmd,
+  chronicleVideoPromptCmd,
   };
 
   // commands/ 目录下的 dispatch 模块（先尝试，不匹配返回 null 则继续硬编码分支）
@@ -2309,7 +2342,8 @@ const HELP_MENU = [
       { keys: ['查看详情 工艺'], desc: '手艺会不会、熟不熟，怎么教人' },
       { keys: ['查看详情 材料'], desc: '贝/草筋/黏土/钙粉——自家琢磨的土方料怎么来' },
       { keys: ['查看地标'], desc: '六大命名地标在哪个方向、离得多远（白骨河谷/双乳丘/西风岩画/东坡松林/古战场/长白余脉）' },
-      { keys: ['研究 <做法>'], desc: '把自家琢磨的做法说给荒原听——试错够数、料都摸过才算数，成了就是你的私有手艺；可当面教人' }
+      { keys: ['研究 <做法>'], desc: '把自家琢磨的做法说给荒原听——试错够数、料都摸过才算数，成了就是你的私有手艺；可当面教人' },
+      { keys: ['导出视频'], desc: '把最近一场成功远征做成约十秒的豆包视频提示词，一键复制拿去生成' }
     ]
   },
   {
@@ -5739,6 +5773,7 @@ module.exports = {
   pickShell, cutFiber, pickClay, grindLime, mixMortar,
   detailCardCmd, landmarkListCmd,
   researchCmd, teachSkillCmd,
+  chronicleVideoPromptCmd,
   // scout group handlers（供 commands/scout.js lazy require 委托）
   scoutSurvey, scoutTrack, scoutTrail, scoutWind, scoutStealth, scoutLook, scoutWater, scoutEcology,
   recordNearby, drink, drinkWater,

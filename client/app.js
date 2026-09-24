@@ -642,7 +642,31 @@ function connect() {
   });
 
   // 行动结果
-  socket.on('world:message', ({ text }) => termAdd(esc(text), 'action'));
+  socket.on('world:message', ({ text }) => {
+    if (typeof text === 'string' && text.indexOf('【导出·豆包视频提示词】') === 0) {
+      // F5 编年史视频化：一键复制 10 秒豆包视频提示词（docs/11 F5）
+      const promptBody = text.replace(/^【导出·豆包视频提示词】/, '').split('\n——粘贴到豆包')[0].trim();
+      termAdd('<div class="video-export"><div class="detail-title">导出 · 豆包视频提示词（约十秒）</div>' +
+        '<pre class="scout-panel">' + esc(text) + '</pre>' +
+        '<button class="pb-item" type="button">一键复制</button></div>', 'action');
+      const btns = document.querySelectorAll('.video-export button');
+      const last = btns[btns.length - 1];
+      if (last) last.addEventListener('click', () => {
+        const done = (ok) => { last.textContent = ok ? '已复制 ✓' : '复制失败，请手动选中复制'; setTimeout(() => { last.textContent = '一键复制'; }, 1800); };
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(promptBody).then(() => done(true)).catch(() => done(false));
+        } else {
+          const ta = document.createElement('textarea');
+          ta.value = promptBody; ta.style.position = 'fixed'; ta.style.opacity = '0';
+          document.body.appendChild(ta); ta.select();
+          try { document.execCommand('copy'); done(true); } catch (e) { done(false); }
+          document.body.removeChild(ta);
+        }
+      });
+    } else {
+      termAdd(esc(text), 'action');
+    }
+  });
 
   // 分工选择提示（P4）：引导收尾 / 转职 → 弹出分工遮罩
   socket.on('role:prompt', ({ current } = {}) => {
