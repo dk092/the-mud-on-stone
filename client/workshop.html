@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>工作室 · Workshop ｜ 石上泥痕</title>
-  <meta name="description" content="The Mud on Stone 知识工作室——现代赛博朋克 × 古代石器文化：物理教学 / 族群图鉴 / 地图地标 / 私有技能库 / 研究报告记事。" />
+  <meta name="description" content="The Mud on Stone 知识工作室——现代赛博朋克 × 古代石器文化：物理教学 / 族群图鉴 / 地图地标 / 材料工具 / 私有手艺 / 研究台 / 报告记事。" />
   <link rel="stylesheet" href="workshop.css" />
 </head>
 <body>
@@ -21,15 +21,17 @@
   </header>
 
   <!-- 模块导航（赛博标签条） -->
-  <nav class="ws-nav" id="ws-nav">
-    <button class="ws-tab" data-mod="physics" type="button">物理教学</button>
-    <button class="ws-tab" data-mod="species" type="button">族群图鉴</button>
-    <button class="ws-tab" data-mod="landmarks" type="button">地图地标</button>
-    <button class="ws-tab" data-mod="skills" type="button">私有技能库</button>
-    <button class="ws-tab" data-mod="report" type="button">研究报告记事</button>
+  <nav class="ws-tabs" id="ws-nav">
+    <button class="ws-tab" data-tab="physics" type="button">物理教学</button>
+    <button class="ws-tab" data-tab="species" type="button">族群图鉴</button>
+    <button class="ws-tab" data-tab="landmarks" type="button">地图地标</button>
+    <button class="ws-tab" data-tab="materials" type="button">材料工具</button>
+    <button class="ws-tab" data-tab="skills" type="button">私有手艺</button>
+    <button class="ws-tab research" data-tab="research" type="button">研究台</button>
+    <button class="ws-tab research" data-tab="reports" type="button">报告记事</button>
   </nav>
 
-  <main class="ws-main" id="ws-main">
+  <main id="ws-main">
     <p class="ws-loading" id="ws-loading">正在拂开石尘、点亮面板……</p>
   </main>
 

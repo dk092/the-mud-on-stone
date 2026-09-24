@@ -437,6 +437,45 @@ function spawnHerd(species, opts = {}) {
   return herd;
 }
 
+// ============ F9 初始族群批量生成（init 兜底）============
+// 背景：init() 原本只从 map.json fauna 层预置 + fauna.json 存档恢复兽群。
+//   若地图无 fauna 层 / 全新世界（无存档），state.herds 会是空数组——
+//   spawnHerd() 早已实现（时代硬门/K 校验/落点校验齐全），但从未在 init 流程被批量调用。
+// 此处补齐：当兽群为空时，按生成卡为每个物种补初始兽群。
+//   - 初始种群密度取 K 的 50%（任务要求 30%~60% 区间中位）
+//   - 幂等：已有兽群（预置/存档）直接返回，绝不重复生成
+//   - 生成后落盘 fauna.json
+const INITIAL_DENSITY_RATIO = 0.5;
+const INITIAL_MAX_PER_SPECIES = 6;   // 单物种最多补几群（防 pickSpawn 抖动死循环）
+
+function ensureInitialHerds() {
+  if (state.herds.length > 0) return 0;   // 幂等：预置/存档已有兽群，不重复生成
+  console.log('[fauna] 无预置兽群，按生成卡批量生成初始族群...');
+  let generated = 0;
+  for (const species of Object.keys(GENERATION_CARDS)) {
+    const K = effectiveCapacity(species);
+    const targetTotal = Math.floor(K * INITIAL_DENSITY_RATIO);
+    let guard = 0;
+    while (guard++ < INITIAL_MAX_PER_SPECIES) {
+      const cur = state.herds.filter(h => h.kind === species).reduce((s, h) => s + (h.count || 0), 0);
+      if (cur >= targetTotal) break;
+      const room = Math.max(1, targetTotal - cur);
+      // 不超过本群默认头数，也不越过 K 的 50% 目标线（避免一次把 K 打满）
+      const wantCount = Math.min(HERD_DEFAULT_COUNT[species] || 8, room);
+      const h = spawnHerd(species, { count: wantCount });
+      if (!h) break;   // 时代门 / K 满 / 无合法落点 → 该物种作罢
+      generated++;
+    }
+  }
+  if (generated > 0) {
+    save();
+    console.log(`[fauna] 初始族群生成完成：新增 ${generated} 群，共 ${state.herds.length} 群`);
+  } else {
+    console.log('[fauna] 初始族群生成：无合法落点（地图可能缺水源/洞穴锚点），跳过');
+  }
+  return generated;
+}
+
 // ============ 持久化 ============
 function ensureDir() {
   fs.mkdirSync(WORLD_DIR, { recursive: true });
@@ -1732,6 +1771,8 @@ function init() {
   ensureDirs();
   restore();
   loadTrapped();
+  // F9：无预置/存档兽群（全新世界）时，按生成卡 + K 约束批量生成初始族群（幂等）
+  ensureInitialHerds();
 }
 
 function ensureDirs() {
@@ -2290,6 +2331,7 @@ module.exports = {
   HERD_DEFAULT_COUNT,
   GENERATION_CARDS,
   spawnHerd,
+  ensureInitialHerds,
   TARGET80,
   HERD_THRIVING,
   HERD_STABLE,

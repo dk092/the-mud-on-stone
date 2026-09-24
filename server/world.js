@@ -2150,6 +2150,10 @@ function tickPlaster(players) {
       ? state.shelters.find(x => x.id === pl.entityId)
       : traps.getTrap(pl.entityId);
     if (entity) entity.enhanced = { grade: pl.grade, hardenedAt: now };
+    // 洞壁抹浆干透 → 洞内堆放点容量提档（G1 增强工事提储藏档；无堆过则等懒创建）
+    if (pl.kind === 'shelter' && entity) {
+      try { larder.upgradePileCapacity(pl.entityId, pl.grade); } catch (e) {}
+    }
     player.plaster = null;
     events.push({ player, title: '【抹墙】', lines: [`${pl.label}上的浆晾干了——${plasterGradeLabel(pl.grade)}的墙，比单用土泥结实得多。`] });
   }
@@ -5594,7 +5598,7 @@ function spearKillCmd(playerId, target) {
 
     // 落尸：整头巨兽留在原地（按体重出肉，一次拿不走）——杀完之后才是重头戏
     const meatLabel = victim.kind === 'mammoth' ? '猛犸肉' : '兽肉';
-    const c = carcass.spawnFromVictim(victim, { byName: player.name });
+    const c = carcass.spawnFromVictim(victim, { byName: player.name, source: 'trap' });
     // 当场能割走的，受"背得动多少"+"这段时间割得多快"双重限制
     const carveNow = Date.now();
     if (!player.carveAt) player.carveAt = carveNow - CONFIG.config.butcher.secPerPortion * 1000;
@@ -5846,7 +5850,8 @@ function huntBullCmd(playerId) {
     y: target.y + (Math.random() * 8 - 4),
     desc: '一头倒毙的壮年公象',
     herdId: target.id,
-    byName: player.name
+    byName: player.name,
+    source: 'hunt'
   });
   // 生态：狩猎成功加压
   try { ecology.onHuntSuccess(); } catch (e) {}
