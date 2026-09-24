@@ -35,6 +35,7 @@ const life = require('./life');
 const CONFIG = require('./config');
 const smoke = require('./smoke');   // 火塘：半径内尸体不冻透（"守火的人"换"分割时间"）
 const quant = require('./quant');   // 量感措辞（割下多少只说量感，不给裸数）
+const chronicle = require('./chronicle');  // T2：分肉完工入史（按尸体 id 节流；无环）
 const { dataRoot } = require('./_dataRoot');
 
 const WORLD_DIR = path.join(dataRoot(), 'world');
@@ -367,8 +368,24 @@ function shareTarget(c, name) {
 function takenBy(c, name) { return (c.allocTaken && c.allocTaken[name]) || 0; }
 function addTaken(c, name, n) {
   if (!c.allocTaken || typeof c.allocTaken !== 'object') c.allocTaken = {};
-  c.allocTaken[name] = (c.allocTaken[name] || 0) + n;
+  const before = c.allocTaken[name] || 0;
+  c.allocTaken[name] = before + n;
   save();
+  // —— T2：托管分肉「完工」入史 ——
+  //   完工 = 某人这一刀割完，累计 taken 首次达到/越过他议定的成数上限（before < target ≤ now）。
+  //   addTaken 仅由 world.tickAllocate 在托管割肉时调用，故这一刀即"分肉完工"那一刀。
+  //   按尸体 id 节流（chronicle 内部一个游戏日窗口）：同一具尸体几人轮分不刷屏。
+  const target = shareTarget(c, name);
+  if (target > 0 && before < target && c.allocTaken[name] >= target) {
+    try {
+      chronicle.recordTrusteeEvent({
+        type: 'trustee_butcher',
+        text: '兽肉按份分妥——火塘边的皮囊都鼓了起来。',
+        targetId: c.id,
+        meta: { carcassId: c.id, byName: name },
+      });
+    } catch (err) { console.warn(`[carcass] 分肉完工入史失败：${err.message}`); }
+  }
   return c.allocTaken[name];
 }
 function clearShare(c) { c.share = null; c.allocTaken = null; save(); }
