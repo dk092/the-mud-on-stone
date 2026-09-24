@@ -92,15 +92,21 @@ function attemptSpear(victim, target, spearQuality) {
 }
 
 /**
- * 估算一头巨兽能出多少份肉（简化：按个体体量固定，部位加成）
+ * 估算一头巨兽能出多少份肉（按个体体量，部位加成）
+ * 【口径】与 carcass.EDIBLE_PORTIONS 同源：1 份 ≈ 0.375kg 肉，按物种体重折算
+ *   （猛犸数千份、披毛犀千份级、野牛数百份、鹿/马/驴/羚百余份）。
+ *   carcass.yieldFor 是落尸时的权威表；此处保持一致，供旧围猎/陷阱取肉调用点回归。
  */
 function estimateMeat(victim, target) {
   const t = SPEAR_TARGETS[target] || { meatMultiplier: 1 };
   // 按真实体重折算（1 份 ≈ 0.375 kg 肉）：
-  //   成年猛犸 6t、可食 45–50% → ≈2.7t → ≈7200 份；披毛犀 ≈2t → ≈3000 份；鹿 ≈140 份。
-  // 部位加成：腋下/腹取到的好肉多些，肌腱（多为筋腱）少些。
-  const MEAT_BASE = { mammoth: 7200, rhino: 3000 };
-  const base = MEAT_BASE[victim.kind] || 140;
+  //   成年猛犸 6t、可食 45–50% → ≈2.7t → ≈7200 份；披毛犀 ≈2t → ≈2800 份；
+  //   野牛数百份、鹿/马/驴/羚百余份。部位加成：腋下/腹好肉多，肌腱（筋腱为主）少。
+  const MEAT_BASE = {
+    mammoth: 7200, rhino: 2800, aurochs: 420,
+    deer: 140, wild_horse: 130, wild_ass: 120, antelope: 110
+  };
+  const base = MEAT_BASE[victim.kind] || 40;
   return Math.round(base * t.meatMultiplier);
 }
   return { attemptSpear, estimateMeat };
