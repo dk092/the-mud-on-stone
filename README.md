@@ -431,6 +431,7 @@ smoke: {
 | `player:enter` | `{ playerId?, name, role, token? }` | 建立角色 / 重连顶替 / 离线托管回归（playerId 由客户端 localStorage 持久化；`token` 用于玩家层记事簿识别身份，缺省时服务端反查） |
 | `player:command` | `{ text }` | 文字指令（观察 / 移动托管 / 采集 / 饮水 / 捕鱼 / 搜索 / 记录 / 说 / 停止 / 帮助 / 托付族里 / 报告 / 请教）。**记事簿指令在此处被提前拦截**，不进世界层；「报告」也在世界层最前面分流，**早于离线门禁**（歇下之后还要能翻自己的交代）；「请教 …」由 `commands/elder.js` 在硬编码分支**之前**接管（与 `说 xxx` 同理：带自由文本的指令必须早于末尾那段很宽的方向解析） |
 | `notebook:cmd` | `{ token?, text }` | 玩家层记事簿（`记事簿` / `记 <一行>` / `划掉 <序号>` / `擦掉`）。走独立通道，因为**角色还没进世界时也要能用** |
+| `studio:open` | `{ token? }` -> ack `{ ok, knowledge, report, research }` | 玩家层「工作室」只读知识橱窗（登录后弹层，与「你的薄子」并列）。**门禁与记事簿同一把尺子**：仅角色离线托管时可开，在线回 `error`。纯只读，不写存档、不产生世界影响。`knowledge` = 物种/地形带/技能/物理四类静态卡片；`report` = 上一次「托付族里」交代卡；`research` = 私门手艺与试错火候 |
 | `player:confirm` | `{ choice }` | 托管途中发现的决断：继续 / 采集 / 饮水 / 记录 / 停止 |
 | `player:cancel` | `{}` | 取消正在进行的托管行动 |
 | `player:chooseRole` | `{ role }` | 选定 / 转换分工（引导收尾或打「转职」后发送，`role` ∈ scout/crafter/spearer/leader/member） |

@@ -240,4 +240,5 @@ function coordHint(x, y) {
 module.exports = {
   regionAt, bandBaseAt, elev, slopeOf, riverY, riverInfo, vegAt, habitatAt, coordHint,
   ELEV_ANCHORS, RIVER_NODES,
+  BAND_SLOPE, VEG,   // 只读投影：供「工作室」知识百科的地形带卡片提取（studio.js 只取定性，不发数值）
 };

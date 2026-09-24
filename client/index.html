@@ -57,6 +57,8 @@
       <button id="btn-resume" type="button">回到荒原</button>
       <!-- 玩家层 · 记事簿：此刻角色不在世上（离线托管中），正是薄子唯一可读可写的窗口 -->
       <button id="btn-notebook" class="ghost-btn" type="button">你的薄子（趁他不在）</button>
+      <!-- 工作室：知识百科 + 记录报告 + 研究手札。与薄子并列，同属"角色不在场"的玩家层橱窗 -->
+      <button id="btn-studio" class="ghost-btn" type="button">进入工作室</button>
       <details class="deceased-fold">
         <summary>看看逝者</summary>
         <div id="deceased-list" class="deceased-list"></div>
@@ -122,6 +124,30 @@
 
       <button id="notebook-clear" class="ghost-btn" type="button">擦掉</button>
       <button id="notebook-close" type="button">收起来</button>
+    </div>
+  </div>
+
+  <!--
+    工作室：登录后、角色离线托管时打开的只读知识橱窗（server/studio.js）。
+    三个标签页：知识百科（游戏知识 + 物理知识）/ 记录报告 / 研究手札。
+    ⚠️ 内容全由服务端经 studio:open 的 ack 下发，前端只负责画；
+       可见性门禁（角色在线时拒绝）也在服务端，前端不另判。
+  -->
+  <div class="login-overlay hidden" id="studio-overlay">
+    <div class="login-card studio-card">
+      <h2>工作室</h2>
+      <p class="muted studio-intro">趁他歇着，翻翻族里攒下的见识——这些他自己不认得。</p>
+
+      <div class="studio-tabs" id="studio-tabs">
+        <button type="button" class="studio-tab active" data-studio-tab="knowledge">知识百科</button>
+        <button type="button" class="studio-tab" data-studio-tab="report">记录报告</button>
+        <button type="button" class="studio-tab" data-studio-tab="research">研究手札</button>
+      </div>
+
+      <div class="studio-body" id="studio-body"></div>
+
+      <p class="login-error" id="studio-error" hidden></p>
+      <button id="studio-close" type="button">合上</button>
     </div>
   </div>
 

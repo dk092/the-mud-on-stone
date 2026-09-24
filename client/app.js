@@ -42,6 +42,13 @@ const els = {
   notebookLegend: $('notebook-legend'),
   notebookError: $('notebook-error'),
   notebookSub: $('notebook-sub'),
+  // 工作室 · 只读知识橱窗（知识百科 / 记录报告 / 研究手札）
+  btnStudio: $('btn-studio'),
+  studioOverlay: $('studio-overlay'),
+  studioBody: $('studio-body'),
+  studioTabs: $('studio-tabs'),
+  studioError: $('studio-error'),
+  studioClose: $('studio-close'),
   // 【这一趟 · 交代】主动歇下后的「歇下」卡片（内容全由服务端给）
   restOverlay: $('rest-overlay'),
   restTitle: $('rest-title'),
@@ -1100,6 +1107,136 @@ els.notebookInput?.addEventListener('keydown', (e) => {
 els.notebookClear?.addEventListener('click', () => {
   sendNotebook(notebookAskClear ? '擦掉 确定' : '擦掉');
   notebookAskClear = true;
+});
+
+// ============ 工作室 · 只读知识橱窗（server/studio.js）============
+// ★ 与记事簿同纪律：门禁（角色在线时拒绝）只在服务端；前端不做第二份判据。
+// ★ 点「进入工作室」→ emit studio:open → ack 带回 { knowledge, report, research } 全量。
+// ★ 内容一律 textContent 落 DOM（哪怕文案是服务端叙事、不是玩家自由输入）——跟着记事簿的谨慎走。
+let studioData = null;
+let studioTab = 'knowledge';
+
+function openStudio() {
+  els.studioError.hidden = true;
+  els.studioBody.textContent = '';
+  els.studioBody.textContent = '翻一翻族里攒下的见识……';
+  els.studioOverlay.classList.remove('hidden');
+  if (!socket) return;
+  socket.emit('studio:open', { token: identityToken }, (ack) => {
+    if (!ack || !ack.ok) {
+      els.studioBody.textContent = '';
+      els.studioError.textContent = (ack && ack.error) || '这会儿打不开工作室。';
+      els.studioError.hidden = false;
+      return;
+    }
+    studioData = ack;
+    switchStudioTab('knowledge');
+  });
+}
+function closeStudio() {
+  els.studioOverlay.classList.add('hidden');
+  els.studioError.hidden = true;
+  studioData = null;
+}
+function switchStudioTab(tab) {
+  studioTab = tab;
+  els.studioTabs?.querySelectorAll('.studio-tab').forEach(b =>
+    b.classList.toggle('active', b.dataset.studioTab === tab));
+  renderStudio();
+}
+function el(tag, cls, text) {
+  const d = document.createElement(tag);
+  if (cls) d.className = cls;
+  if (text != null) d.textContent = text;
+  return d;
+}
+
+function renderStudio() {
+  const box = els.studioBody;
+  box.textContent = '';
+  if (!studioData) return;
+  if (studioTab === 'knowledge') renderStudioKnowledge(box, studioData.knowledge || {});
+  else if (studioTab === 'report') renderStudioReport(box, studioData.report || {});
+  else renderStudioResearch(box, studioData.research || {});
+}
+
+function renderStudioKnowledge(box, k) {
+  box.append(el('h4', 'studio-group', '物种档案'));
+  for (const s of (k.species || [])) {
+    const card = el('div', 'studio-card');
+    card.append(el('div', 'studio-card-head', s.name));
+    card.append(el('div', 'studio-card-line', `行止：${s.density} · 威胁：${s.danger}`));
+    card.append(el('div', 'studio-card-body', s.habit));
+    card.append(el('div', 'studio-card-foot', `猎法：${s.hunt}　可得：${(s.loot || []).join('、')}`));
+    box.append(card);
+  }
+
+  box.append(el('h4', 'studio-group', '地形带'));
+  for (const b of (k.bands || [])) {
+    const card = el('div', 'studio-card');
+    card.append(el('div', 'studio-card-head', b.name));
+    card.append(el('div', 'studio-card-line', b.veg));
+    card.append(el('div', 'studio-card-body', `${b.detail}。${b.slope}。`));
+    box.append(card);
+  }
+
+  box.append(el('h4', 'studio-group', '技能一览'));
+  for (const s of (k.skills || [])) {
+    const card = el('div', 'studio-card');
+    card.append(el('div', 'studio-card-head', s.name + (s.needsTeaching ? '（需面授）' : '（学问）')));
+    card.append(el('div', 'studio-card-body', s.note));
+    box.append(card);
+  }
+
+  box.append(el('h4', 'studio-group', '荒原里的理'));
+  for (const p of (k.physics || [])) {
+    const card = el('div', 'studio-card studio-card-physics');
+    card.append(el('div', 'studio-card-head', p.title));
+    card.append(el('div', 'studio-card-body', p.body));
+    box.append(card);
+  }
+}
+
+function renderStudioReport(box, r) {
+  box.append(el('h4', 'studio-group', '生存报告'));
+  if (!r.present) {
+    box.append(el('p', 'studio-empty', r.note || '你还没有留下任何记录。'));
+    return;
+  }
+  const card = el('div', 'studio-card');
+  card.append(el('div', 'studio-card-head', r.title || '这一趟 · 交代'));
+  for (const line of (r.lines || [])) card.append(el('div', 'studio-card-line', line));
+  box.append(card);
+  box.append(el('p', 'studio-empty', '行动记录：当日的亲手与托管动静，随这张交代一并刻下了。'));
+}
+
+function renderStudioResearch(box, rs) {
+  box.append(el('h4', 'studio-group', '私门手艺'));
+  const skills = rs.skills || [];
+  if (!skills.length) {
+    box.append(el('p', 'studio-empty', '你还没有研究出任何私门手艺——在荒原上用「研究 <做法>」试试。'));
+  }
+  for (const s of skills) {
+    const card = el('div', 'studio-card');
+    card.append(el('div', 'studio-card-head', s.name));
+    card.append(el('div', 'studio-card-body', s.desc));
+    card.append(el('div', 'studio-card-line', `用料：${(s.materials || []).join('、')}`));
+    card.append(el('div', 'studio-card-line', `工序：${(s.stages || []).join(' → ')}`));
+    if (s.boostText) card.append(el('div', 'studio-card-line', `好处：${s.boostText}`));
+    card.append(el('div', 'studio-card-line', `手头：${s.made}；${s.taught}。`));
+    box.append(card);
+  }
+  box.append(el('h4', 'studio-group', '试错的火候'));
+  box.append(el('p', 'studio-empty', rs.trialsText || ''));
+  box.append(el('p', 'studio-empty', rs.gatheredText || ''));
+}
+
+els.btnStudio?.addEventListener('click', openStudio);
+els.studioClose?.addEventListener('click', closeStudio);
+els.studioOverlay?.addEventListener('click', (e) => { if (e.target === els.studioOverlay) closeStudio(); });
+els.studioTabs?.addEventListener('click', (e) => {
+  const btn = e.target.closest('.studio-tab');
+  if (btn && studioData) switchStudioTab(btn.dataset.studioTab);
 });
 
 // ============ 这一趟 · 交代（主动下线「托付族里」+ 「报告」回看）============
