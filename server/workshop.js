@@ -1,0 +1,241 @@
+// server/workshop.js
+// 知识中心（工作室）只读查询接口 —— 数据聚合层（docs/13 README「知识中心」任务计划）
+// ---------------------------------------------------------------------------
+// 定位：登录后的额外知识界面（工作室/工作台）。玩家开第二个 web（本页）一边游戏一边
+//       查知识：游戏页保持唯一"角色控制"连接，本页走**只读 REST**（不建 Socket.IO、
+//       不 enterWorld、不顶替游戏连接）——因此双开互不干扰。
+// 模块：
+//   公开参考书（无 token，人人可查）：
+//     physics   物理/数学教学提纲（docs/13 教学参考 10 类）
+//     species   族群/生物图鉴（fauna 生成卡：栖息地/危险/猎法/掉落/承载量）
+//     materials 材料/工具图鉴（detailCards：详情卡 + 材料通用获取来源聚合）
+//     landmarks 地标（map.json landmarks：命名地标/坐标/描述）
+//     tutorial  新手指导已授技能（skills.SKILLS 观察类）
+//   玩家私有（token 门禁，仿 notebookGate 用 peekIdentity 无副作用）：
+//     skills   私有技能库（F7 research 成果：研究/教过的配方）
+//     discovery 探索进度（marks：已点亮地标/已确认资源）
+// 铁律：面向玩家的叙事文案零裸数（铁律 1）。本文件教学资料字段约定：
+//   · method / application / know：玩家可读的中文叙事，一律用汉字数字，无阿拉伯数字。
+//   · formula：教学公式与数值的纯符号串（无汉字）——玩家在知识工作室学的是现实物理
+//     （docs/13 提纲原则"允许公式与数值"），数字作为公式符号而非游戏体感数值。
+//   · 具体数值的展示拼装由前端渲染层完成。
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const fauna = require('./fauna');
+const detailCards = require('./detailCards');
+const skillsMod = require('./skills');
+const MAP_FILE = path.join(__dirname, 'map.json');
+
+let _landmarks = null;
+function landmarks() {
+  if (_landmarks) return _landmarks;
+  try {
+    const raw = JSON.parse(fs.readFileSync(MAP_FILE, 'utf8'));
+    const layer = raw.layers.find(l => l.name === 'landmarks');
+    _landmarks = (layer?.objects || []).map(o => {
+      const props = {};
+      for (const p of o.properties || []) props[p.name] = p.value;
+      return {
+        id: o.id,
+        name: o.name,
+        x: o.x, y: o.y,
+        metersX: Math.round(o.x * 5), metersY: Math.round(o.y * 5), // 1px = 5m（H10 修过的比例尺口径）
+        fragment: props.fragment || '',
+        desc: props.desc || ''
+      };
+    });
+  } catch { _landmarks = []; }
+  return _landmarks;
+}
+
+/** 栖息带映射：与 world.regionName 同一把尺（y 像素带） */
+function regionOf(yCenter) {
+  if (yCenter < 165) return '北境冻土高原';
+  if (yCenter < 330) return '中部荒原过渡带';
+  return '南境河谷林地';
+}
+
+// ============ 公开参考书 ============
+
+/** physics：物理/数学教学提纲（docs/13 教学参考 10 类，结构化） */
+function publicPhysics() {
+  const rows = [
+    { id: 1,
+      method: '抛体运动学',
+      formula: 'R = v0^2·sin(2θ)/g',
+      application: '掷矛：射程、仰角、飞行时间、落点',
+      core: 'physics.projectile / projectileIntegrate',
+      know: ['够不着的兽群，换角度也没用——四十五度最远，靠近才是正解。', '距离越近命中越高：投矛是潜行到二三十米内的致命一击。', '顺风掷得更远、逆风变近；手越累越掷不远。'] },
+    { id: 2,
+      method: '能量积分',
+      formula: 'v^2 = 2as',
+      application: '滚石：末速、动能、动量、撞击',
+      core: 'physics.rollOnSlope / rollIntegrate',
+      know: ['坡越陡石头越快：陡坎带（十五度以上）才是滚石正道。', '太缓（不足十五度）石头滚不动。', '一拉即放不设锁：石头不认主人，路径上的人真会被砸伤。'] },
+    { id: 3,
+      method: '声学球面扩散',
+      formula: 's_eff = s/(1+(d/r0)^2)',
+      application: '惊扰传播：呐喊、滚石、掷矛随距离衰减',
+      core: 'physics.soundAttenuation + fauna.triggerStampede',
+      know: ['贴脸惊扰最有效：驱赶要逼近，不是远远喊。', '隔着半坡的喊声只剩边角余力。', '多人齐喊强度叠加——人多声大。'] },
+    { id: 4,
+      method: '动量冲量 / 动能分摊',
+      formula: 'dmg = ke/15000',
+      application: '滚石撞击伤害（砸着人是场祸）',
+      core: 'physics.personHitDamage + construction.releaseBoulder',
+      know: ['别站在滚落路径下方——警告不是装饰。', '撞击伤害来自石头动能，与谁拉的无关。'] },
+    { id: 5,
+      method: '臂做功模型',
+      formula: 'E = 0.5·m_eff·v0^2',
+      application: '投掷初速：品质、疲劳决定初速',
+      core: 'physics.throwSpeed',
+      know: ['好矛就是更远的矛：品质不止准，还决定够得着够不着。', '歇好了再投：疲劳直接换算成射程损失。'] },
+    { id: 6,
+      method: '动能转伤害 × 穿透率',
+      formula: 'dmg = 20×(ke/169J)×pen',
+      application: '掷矛杀伤：皮薄兽放倒、厚皮兽只添伤',
+      core: 'physics.damageFromImpact / throwDamage',
+      know: ['投矛杀不了猛犸——厚皮是天然甲胄，猛犸要靠坑、围猎、惊扰分割。', '投矛是中型兽的正解：鹿、马、羚一矛放倒。'] },
+    { id: 7,
+      method: '惊扰强度映射',
+      formula: 's = 0.3+(ke/3e5)×0.9',
+      application: '滚石惊扰强度由物理量决定（非硬编码）',
+      core: 'physics.scareStrengthFromKe',
+      know: ['惊扰强不强，看坡选得对不对：陡坡上是山崩地裂，缓坡上只撼动灌木。'] },
+    { id: 8,
+      method: '坡度场与海拔场',
+      formula: 'slopeOf(x,y) · boulder 15-30°',
+      application: '选址：滚石陡坎带、陷坑缓地、落石适坡（全部读真实坡度）',
+      core: 'layers.slopeOf / elev',
+      know: ['会看坡等于会选址：滚石只在陡坎带、山麓（十五度以上）。', '海拔差就是温度差：北境高原冻土、南境低地暖——过冬往哪走，看海拔。', '同坐标永远同读数：今天看的坡，明天来还是这个坡。'] },
+    { id: 9,
+      method: '运动学',
+      formula: 'v = Δs/Δt（勾股距离）',
+      application: '玩家移动、兽群游荡、惊逃、迁徙',
+      core: 'explore / fauna.KINDS',
+      know: ['惊扰后兽群朝远离声源方向逃，且近处逃得更远——把陷坑放在惊逃方向上。', '鹿惊逃你跑不过它——要靠陷阱和地形。'] },
+    { id: 10,
+      method: '开发与验证参考',
+      formula: 'SI · 1px=5m · ±2%',
+      application: '物理引擎纪律：统一单位、比例尺、能量守恒可复算',
+      core: 'server/physics.js + _verify_h8_physics.js',
+      know: ['这个世界的每一块石头、每一根矛，背后都是你熟悉的公式——会用数学的人，活得更久。'] }
+  ];
+  return rows;
+}
+
+/** species：族群/生物图鉴（fauna 生成卡 + 参数表） */
+function publicSpecies() {
+  const cards = fauna.GENERATION_CARDS || {};
+  const caps = fauna.HERD_CAPACITY || {};
+  const kinds = fauna.KINDS || {};
+  const out = [];
+  for (const [kind, card] of Object.entries(cards)) {
+    // 栖息带：由各允许落点矩形中心 y 映射（可跨带）
+    const regions = [];
+    for (const b of card.boxes || []) {
+      const r = regionOf((b[1] + b[3]) / 2);
+      if (!regions.includes(r)) regions.push(r);
+    }
+    out.push({
+      kind,
+      label: (kinds[kind] && kinds[kind].label) || kind,
+      regions,
+      needsWater: !!card.needsWater,
+      density: card.density || 'group',
+      danger: card.danger || '',
+      hunt: card.hunt || '',
+      loot: card.loot || '',
+      capacity: caps[kind] || null,
+      large: !!(kinds[kind] && kinds[kind].large)
+    });
+  }
+  // 稳定排序：大型兽在前，其余按 label
+  out.sort((a, b) => (b.large - a.large) || a.label.localeCompare(b.label, 'zh'));
+  return out;
+}
+
+/** materials：材料/工具图鉴（detailCards 详情卡 + 材料通用获取来源聚合） */
+function publicMaterials() {
+  const cards = detailCards.CARDS || {};
+  const list = [];
+  const materialSources = {};
+  for (const [key, card] of Object.entries(cards)) {
+    list.push({
+      key,
+      title: card.title || key,
+      body: card.body || [],
+      steps: card.steps || [],
+      hint: card.hint || null
+    });
+    for (const m of card.materials || []) {
+      if (!m || !m.name) continue;
+      if (!materialSources[m.name]) materialSources[m.name] = [];
+      if (m.source && !materialSources[m.name].includes(m.source)) materialSources[m.name].push(m.source);
+    }
+  }
+  list.sort((a, b) => a.title.localeCompare(b.title, 'zh'));
+  return {
+    cards: list,
+    materials: Object.keys(materialSources).sort((a, b) => a.localeCompare(b, 'zh'))
+      .map(name => ({ name, sources: materialSources[name] }))
+  };
+}
+
+/** landmarks：地标（命名地标/坐标/描述） */
+function publicLandmarks() {
+  return landmarks();
+}
+
+/** tutorial：新手指导已授技能（skills.SKILLS 观察类 + 工艺学习说明） */
+function publicTutorial() {
+  const SKILLS = skillsMod.SKILLS || {};
+  const out = Object.entries(SKILLS).map(([key, s]) => ({
+    key,
+    label: s.label || key,
+    isObservation: true,
+    note: s.cmd && s.cmd.length ? `指令：${s.cmd.join(' / ')}` : '非指令：一份"看世界"的社会知识（托付族里 / 辨食）'
+  }));
+  return {
+    observationSkills: out,
+    craftNote: '制作工艺不走"学一次就会"，要亲手做（教 / 试做流）：族中长者演示过、或玩家当面教你，才会做；做得多才熟。'
+  };
+}
+
+// ============ 玩家私有（token 门禁，由 index.js 路由先鉴权再传 player） ============
+
+/** skills：该玩家的私有技能库（F7 research 成果：研究/教过的配方） */
+function playerSkills(player) {
+  const ps = (player && player.privateSkills) || {};
+  return Object.values(ps).map(s => ({
+    name: s.name || '',
+    desc: s.desc || '',
+    materials: s.materials || [],
+    stages: s.stages || [],
+    madeCount: s.madeCount || 0,
+    taughtTo: (s.taughtTo || []).length
+  }));
+}
+
+/** discovery：该玩家的探索进度（marks：已点亮地标 / 已确认资源） */
+function playerDiscovery(player) {
+  const confirmed = (player && player.marks && player.marks.confirmed) || [];
+  const landmarksSeen = confirmed.filter(m => m.type === 'landmark')
+    .map(m => ({ name: m.name, x: m.x, y: m.y, metersX: Math.round(m.x * 5), metersY: Math.round(m.y * 5) }));
+  const resources = confirmed.filter(m => m.type !== 'landmark')
+    .map(m => ({ name: m.name || m.id, type: m.type || 'resource', x: m.x, y: m.y }));
+  return {
+    landmarkCount: landmarksSeen.length,
+    resourceCount: resources.length,
+    landmarksSeen,
+    resources
+  };
+}
+
+module.exports = {
+  publicPhysics, publicSpecies, publicMaterials, publicLandmarks, publicTutorial,
+  playerSkills, playerDiscovery,
+  regionOf
+};
