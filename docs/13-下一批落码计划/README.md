@@ -236,7 +236,7 @@
 - 数据源：physics=docs/13 教学提纲 10 类结构化；species=fauna 生成卡（栖息带/水源/密度/危险/猎法/掉落/承载量）；materials=detailCards 详情卡 + 材料通用获取来源聚合去重；landmarks=map.json（1px=5m 米坐标换算）；tutorial=skills.SKILLS；skills=F7 privateSkills；discovery=player.marks。
 - 铁律：教学资料字段 method/application/know 用汉字数字零裸数；formula 纯符号字段（数字作为公式符号而非游戏体感数值）；叙事化由前端渲染层负责。
 
-### 11.3 W2 前端页面（待做 · 等 M1/M2 完成后一起做）
+### 11.3 W2 前端页面（✅ 已完成：独立页 `client/workshop.html` 七 tab + 游戏页独立页入口 + `_verify_workshop_ui.js` 99 项；本节为设计口径留存）
 
 1. `client/workshop.html`：独立页，登录后从游戏主页 `index.html` 顶部加"工作室 · Workshop"入口（类 chronicle-link）；
 2. 5 模块（先加、未来再加）：物理教学提纲（W1 physics）、族群图鉴（species）、地图地标（landmarks + discovery）、私有技能库（skills）、研究报告/记事（chronicle 摘要 + 玩家记事）——**族群图鉴与地图地标拆两块**；
