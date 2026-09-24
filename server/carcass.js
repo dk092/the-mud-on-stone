@@ -375,14 +375,15 @@ function describeAlloc(c, player) {
     const target = shareTarget(c, n);
     const got = takenBy(c, n);
     const done = target > 0 && got >= target;
+    // 【铁律 1】成数是 §3.5 点名允许的协作数值，但**必须用汉字**（三成），不许露阿拉伯数字（3 成）
     lines.push(scout
-      ? `> ${n}：议定 ${t} 成（其中可取的，${done ? '已取足' : '尚有余'}）。`
-      : `${n} 说好了 ${t} 成，${done ? '已经取够了自己那份。' : '还没取够。'}`);
+      ? `> ${n}：议定 ${quant.cnNum(t)} 成（其中可取的，${done ? '已取足' : '尚有余'}）。`
+      : `${n} 说好了 ${quant.cnNum(t)} 成，${done ? '已经取够了自己那份。' : '还没取够。'}`);
   }
   const sum = names.reduce((s, n) => s + plan[n], 0);
   lines.push(scout
-    ? `> 合计 ${sum} 成（满十成为整头）。`
-    : (sum >= 10 ? '十成凑满，正好一整头。' : `眼下议定的还不到一整头（合计 ${sum} 成）。`));
+    ? `> 合计 ${quant.cnNum(sum)} 成（满十成为整头）。`
+    : (sum >= 10 ? '十成凑满，正好一整头。' : `眼下议定的还不到一整头（合计 ${quant.cnNum(sum)} 成）。`));
   return lines;
 }
 
