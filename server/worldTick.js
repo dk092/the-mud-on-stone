@@ -49,7 +49,7 @@ function tickDecay(now = Date.now()) {
   // 自然死亡（老象寿终）→ 落成尸体，供"拾荒"
   try {
     for (const d of fauna.drainNaturalDeaths()) {
-      carcass.spawn({ kind: d.kind, x: d.x, y: d.y, desc: d.desc, herdId: d.herdId });
+      carcass.spawn({ kind: d.kind, x: d.x, y: d.y, desc: d.desc, herdId: d.herdId, source: 'natural' });
     }
   } catch (e) {}
   try { for (const e of carcass.decay(now)) events.push(e); } catch (e) {}

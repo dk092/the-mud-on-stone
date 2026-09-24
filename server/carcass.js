@@ -112,7 +112,8 @@ function yieldByproduct(kind) { return BYPRODUCT_YIELDS[kind] || BYPRODUCT_YIELD
 // ============ 落尸 ============
 /**
  * 在某处留下一具尸体（杀死 / 自然死 / 被别的猎食者放倒，都走这里）。
- * @param {object} o { kind, x, y, desc, herdId, byName, portions? }
+ * @param {object} o { kind, x, y, desc, herdId, byName, source?, portions? }
+ *   source: 'hunt'(围猎/放倒) | 'trap'(落坑困死) | 'natural'(老死/绝群)——叙事与拾荒判据用
  * @returns {object} 尸体实体
  */
 function spawn(o = {}) {
@@ -124,6 +125,7 @@ function spawn(o = {}) {
     kind,
     x: Math.round(o.x || 0),
     y: Math.round(o.y || 0),
+    source: o.source || 'hunt',   // hunt | trap | natural
     totalPortions: total,
     remaining: total,
     killedAt: now,
