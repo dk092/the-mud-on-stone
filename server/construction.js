@@ -44,6 +44,107 @@ const FATIGUE_TICK = 0.05;        // 施工中每 5s tick 缓积疲劳
 const CAVE_NEAR_PX = 20;          // 距庇护区矩形多远算"在洞旁"（0 = 洞内；见 nearCave）
 const DEFAULT_NEAR_PX = 30;       // needs.nearPx 缺省
 
+// ---------------------------------------------------------------------------
+// M2 建造工时物理化（docs/13 §四 M2）
+// ---------------------------------------------------------------------------
+// 【模型】工时 = 工作量基数 ÷ 单人效率 ÷ 在场人数（人数边际递减 n^0.7，地板 0.5h）。
+//   单人效率 / 工具倍率 / 边际递减 / 地板 全在 physics.js（纯函数无环）；
+//   多人档预计算在 lutTables.js 的 work_hours 表（人数×单人基准工时 → 工时）。
+// 【工作量基数】下表每道工序一个 SI 量纲工作量：dig=土方 m³ / haul·lever=搬移 t·m / build=结构材料 kg。
+//   标定口径：单人 + 本工序工具 + 零疲劳 ⇒ 新工时 == 旧硬编码 durationMs（单人基线不动）。
+// 【多人计数】阶段**开始时**清点工地周围 WORKER_RADIUS_PX 内在线玩家数（含开工者本人），
+//   存进 building.peopleCount；阶段推进中人数再变也**不重算**（避免中途人数波动导致工时跳变）。
+// 【向后兼容】新开工阶段在 startStage 算出 actualDurationMs 存进 building；tick 只读它。
+//   老存档里已在做、没有 actualDurationMs 的阶段 → 退回旧 st.durationMs，不受冲击。
+// ---------------------------------------------------------------------------
+const WORKER_RADIUS_PX = DEFAULT_NEAR_PX; // 工地半径 30px：同坑边搭手的人才算协力
+const WORK_AMOUNT = {
+  // physics-ok: 猎象坑土方 4.5 m³（上口两人围合、一人半深的 T 形剖面）
+  'big_pit:dig': { kind: 'dig', amount: 4.5, tool: 'wood' },
+  // physics-ok: 坑土外运 81 t·m（约 10.8t 土沿短坡运出约 7.5m）
+  'big_pit:cart': { kind: 'haul_earth', amount: 81, tool: 'wood' },
+  // physics-ok: 尖桩四根硬木 40kg（石斧削尖、插入 T 沟）
+  'big_pit:stake': { kind: 'build', amount: 40, tool: 'stone' },
+  // physics-ok: 枯枝浮土伪装层 15kg（徒手折枝铺覆）
+  'big_pit:disguise': { kind: 'build', amount: 15, tool: 'bare' },
+  // physics-ok: 整块巨石搬运 13.5 t·m（600kg 岩撬滚上坡约 22.5m）
+  'boulder:move': { kind: 'lever_rock', amount: 13.5, tool: 'wood' },
+  // physics-ok: 支台木构 40kg（三主柱+楔木，石斧斫料）
+  'boulder:platform': { kind: 'build', amount: 40, tool: 'stone' },
+  // physics-ok: 韧藤粗绳 10kg（徒手拧三股、顺坡布线）
+  'boulder:trigger': { kind: 'build', amount: 10, tool: 'bare' },
+  // physics-ok: 冻窖土方 3.75 m³（背阴厚土、一人多深）
+  'cache_pit:dig': { kind: 'dig', amount: 3.75, tool: 'wood' },
+  // physics-ok: 窖底衬层枯枝干草 40kg（石斧斫枝）
+  'cache_pit:line': { kind: 'build', amount: 40, tool: 'stone' },
+  // physics-ok: 回填覆土压实 15kg（徒手留口压石）
+  'cache_pit:cover': { kind: 'build', amount: 15, tool: 'bare' },
+  // physics-ok: 熏沟土方 2.25 m³（一人长、齐膝深）
+  'smoke_trench:dig': { kind: 'dig', amount: 2.25, tool: 'wood' },
+  // physics-ok: 沟底平石 20kg（徒手搬铺砌膛垒挡墙）
+  'smoke_trench:hearth': { kind: 'build', amount: 20, tool: 'bare' },
+  // physics-ok: 横杆直木 30kg（石斧削直）
+  'smoke_trench:rack': { kind: 'build', amount: 30, tool: 'stone' },
+  // physics-ok: 熏房四柱 160kg（石斧斫杆入土夯实）
+  'smoke_house:post': { kind: 'build', amount: 160, tool: 'stone' },
+  // physics-ok: 三面藤枝编墙 60kg（徒手缠绕压紧）
+  'smoke_house:weave': { kind: 'build', amount: 60, tool: 'bare' },
+  // physics-ok: 抹泥覆顶 50kg（徒手和泥封缝铺枝）
+  'smoke_house:daub': { kind: 'build', amount: 50, tool: 'bare' },
+  // physics-ok: 梁下分层熏杆 60kg（石斧斫料）
+  'smoke_house:rails': { kind: 'build', amount: 60, tool: 'stone' },
+  // physics-ok: 清坍落碎石 2.25 m³（木铲清运出洞）
+  'shelter_finish:clear': { kind: 'dig', amount: 2.25, tool: 'wood' },
+  // physics-ok: 扩洞膛 3.0 m³（向里向外掏宽压平）
+  'shelter_finish:expand': { kind: 'dig', amount: 3.0, tool: 'wood' },
+  // physics-ok: 支护木杆 100kg（石斧斫硬木斜撑顶壁）
+  'shelter_finish:shore': { kind: 'build', amount: 100, tool: 'stone' },
+  // physics-ok: 洞口碎石泥墙 40kg（徒手掺泥垒齐腰矮墙）
+  'shelter_finish:wall': { kind: 'build', amount: 40, tool: 'bare' },
+};
+
+/**
+ * 工时计算（集中入口）：工作量基数 → 单人基准工时（physics）→ 多人档查表（lut work_hours）
+ * → 疲劳修正（physics）。返回毫秒，供 building.actualDurationMs 落库。
+ * @param {{kind:string, amount:number, tool:string}} def  WORK_AMOUNT 条目
+ * @param {number} peopleCount  阶段开始时在场人数（含开工者）
+ * @param {number} [fatigue]    开工者疲劳（>50 缓降）
+ */
+function workHoursFor(def, peopleCount, fatigue) {
+  const soloH = physics.soloWorkHoursH(def); // 单人本工具零疲劳基准工时 h
+  const hit = lut.lookup('work_hours', { peopleCount, workHoursBase: soloH });
+  const hours = (hit && hit.hours ? hit.hours : soloH / physics.crowdFactor(peopleCount))
+    * physics.fatigueWorkFactor(fatigue);
+  return { hoursH: hours, durationMs: hours * 3600 * 1000, soloHoursH: soloH, peopleCount };
+}
+
+/** 某阶段当前应计的时长毫秒：新开工的取实测值；老存档在做的退回旧 durationMs */
+function durOf(b, st) {
+  return (b && typeof b.actualDurationMs === 'number' && b.actualDurationMs > 0)
+    ? b.actualDurationMs
+    : st.durationMs;
+}
+
+/**
+ * 阶段开始时计时：清点工地在线人数 → 算 actualDurationMs 存进 building（后续 tick 只读不重算）。
+ * 未物理化的工序（deadfall 等）没有 WORK_AMOUNT 条目 → 保持旧 durationMs 原样。
+ * @param {boolean} announce  是否给玩家下发"族人搭手"叙事（塌体重做时不再重复报）
+ */
+function beginStageTiming(player, T, st, lines, announce) {
+  const b = player.building;
+  if (st.instant) { b.actualDurationMs = 0; return; }
+  if (b.siteX == null) { b.siteX = player.x; b.siteY = player.y; } // 老存档回填工地坐标
+  const workers = countWorkersAt(b.siteX, b.siteY, WORKER_RADIUS_PX);
+  b.peopleCount = workers;
+  const def = WORK_AMOUNT[T.type + ':' + st.id];
+  if (!def) { b.actualDurationMs = st.durationMs; return; }
+  const wh = workHoursFor(def, workers, player.life && player.life.fatigue);
+  b.actualDurationMs = wh.durationMs;
+  if (announce && workers > 1 && lines) {
+    lines.push(`旁边还有${quant.cnNum(workers - 1)}个族人搭手，这道工序人多手齐，比你一个人做快了不少。`);
+  }
+}
+
 // 确定性伪随机（照 world.js detRand：同坐标同结果，玩家复现观测）
 function detRand(seed) {
   const x = Math.sin(seed * 12.9898) * 43758.5453;
@@ -1017,6 +1118,7 @@ function startStage(player, T, ctx, lines) {
   b.stageStartedAt = Date.now();
   b.startedAtStage = b.stageIndex;
   b.mileIdx = 0;
+  beginStageTiming(player, T, st, lines, true); // M2：按在场人数定工时（仅开工时算一次）
   life.refresh(player.life, { night: explore.isNight(), inShelter: nearCave(player, ctx) });
   life.addFatigue(player.life, FATIGUE_START);
   lines.push(...linesFor(player, st.startMember, st.startScout));
@@ -1142,7 +1244,8 @@ function makeSurveyHandler(type) {
     player.building = {
       type, stageIndex: 1, stageStartedAt: 0, startedAtStage: 0,
       auto: false, planned: { surveyed: true }, fails: 0, mileIdx: 0,
-      shelterId: v.shelterId || null   // 半成品洞施工：记下认领的洞，完工时翻 halfBuilt
+      shelterId: v.shelterId || null,   // 半成品洞施工：记下认领的洞，完工时翻 halfBuilt
+      siteX: player.x, siteY: player.y, // M2：工地坐标（阶段开始时按它清点搭手人数）
     };
     const st0 = T.stages[0];
     lines.push(...linesFor(player, st0.doneMember, st0.doneScout));
@@ -1239,16 +1342,17 @@ function tickConstruction(players) {
     if (st.instant || b.startedAtStage !== b.stageIndex) continue;
 
     const elapsed = now - b.stageStartedAt;
+    const durMs = durOf(b, st); // M2：新工序读开工时定的 actualDurationMs；老存档退回旧时长
     // 长工序内部里程碑（表土/深壁/T沟…）
     if (st.milestones) {
-      const prog = elapsed / st.durationMs;
+      const prog = elapsed / durMs;
       while (b.mileIdx < st.milestones.length && prog >= st.milestones[b.mileIdx].at) {
         const m = st.milestones[b.mileIdx];
         out.push({ player: p, title: `【${st.name}】`, lines: linesFor(p, m.member, m.scout), cls: b.type });
         b.mileIdx += 1;
       }
     }
-    if (elapsed < st.durationMs) continue;
+    if (elapsed < durMs) continue;
 
     // 到点：roll 失败分支
     const lines = [];
@@ -1262,10 +1366,11 @@ function tickConstruction(players) {
     }
 
     if (failed) {
-      // 塌/误触：原地重做一道，重开计时
+      // 塌/误触：原地重做一道，重开计时（重新清点搭手人数；不再重复播报搭手叙事）
       b.stageStartedAt = now;
       b.startedAtStage = b.stageIndex;
       b.mileIdx = 0;
+      beginStageTiming(p, T, st, lines, false);
     } else {
       b.stageIndex += 1;
       if (b.stageIndex >= T.stages.length) {
@@ -1308,6 +1413,13 @@ function nearbyPeople(x, y, range) {
     if (explore.distancePx(x, y, p.x, p.y) <= range) out.push(p);
   }
   return out;
+}
+/**
+ * M2：清点工地半径内**在线**搭手人数（含开工者本人）。
+ * 只数物理在场的身体（与 smoke 熏房同一口径：不读队伍关系）；离线者不算。
+ */
+function countWorkersAt(x, y, range) {
+  return nearbyPeople(x, y, range).filter(p => p.online !== false).length;
 }
 function releaseBoulder(player, ctx) {
   // 共享 traps 层为准：附近 30px 内的滚石（无归属，人人可拉）
@@ -1388,4 +1500,5 @@ function releaseBoulder(player, ctx) {
   };
 }
 
-module.exports = { COMMANDS, tickConstruction, applyConstructionEvent, TYPES, releaseBoulder, hostBuilding: hostHandler };
+module.exports = { COMMANDS, tickConstruction, applyConstructionEvent, TYPES, releaseBoulder, hostBuilding: hostHandler,
+  WORK_AMOUNT, workHoursFor, durOf };

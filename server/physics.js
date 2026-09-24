@@ -182,6 +182,47 @@ function flightTimeWord(tS) {
   return '两息开外';
 }
 
+// ============================================================================
+// 地形坡度行走倍率（运动学斜面分解）—— M1 物理化
+// ----------------------------------------------------------------------------
+// 现实依据：沿斜面的行走速率受坡度角 θ 调制。上坡时人体要额外克服重力垂直分量
+//   （做功 ∝ mg·sinθ），故 v = v0·(1 − k_up·sinθ)；下坡时重力助行，但受平衡/制动
+//   限制，不能无限加速（v = v0·(1 + k_down·sinθ)，再钳到上限防溜坡失控）。
+// 【无环】纯函数：只吃 {slopeDeg, isUphill}，坡度由调用方（explore）从 layers 注入。
+// ============================================================================
+const SLOPE_UP_K = 0.5;        // physics-ok: 上坡阻力系数——20° 上坡约剩八成五步速（Naismith 法则量级）
+const SLOPE_DOWN_K = 0.3;      // physics-ok: 下坡助行系数——重力替人做功，但不及上坡费力
+const DOWNHILL_CAP = 1.25;     // physics-ok: 下坡速度硬顶——不无限加速，防刹不住脚溜坡
+const RESTRICT_SLOPE_DEG = 35; // physics-ok: 超陡限行线——layers.slopeOf 已钳 3–40°，35° 上攀不上去
+const RESTRICT_MUL = 0.1;      // physics-ok: 限行时压到近停（贴着坡根挪，不是退回平地）
+const FLAT_EPS_DEG = 4;        // physics-ok: 缓于此角视同平地——沿等高线行走不折腾步数
+
+/**
+ * 地形行走速度倍率（纯函数）。
+ * @param {object} p {slopeDeg: number(0–40), isUphill: boolean}
+ * @returns {{mul:number, restricted:boolean, reason:string}}
+ *   mul 为对平地步速的乘法修正（与拖曳 speedMul 相乘叠加）；
+ *   restricted=true 表示超陡限行（mul 压到近停）。
+ */
+function terrainWalkMul({ slopeDeg, isUphill }) {
+  const s = Math.max(0, Math.min(40, Number(slopeDeg) || 0));
+  if (s > RESTRICT_SLOPE_DEG) {
+    return { mul: RESTRICT_MUL, restricted: true, reason: 'too_steep' };
+  }
+  if (s < FLAT_EPS_DEG) {
+    return { mul: 1, restricted: false, reason: 'flat' };
+  }
+  const sinTh = Math.sin(s * Math.PI / 180);
+  let mul;
+  if (isUphill) {
+    mul = 1 - SLOPE_UP_K * sinTh;
+  } else {
+    mul = 1 + SLOPE_DOWN_K * sinTh;
+    if (mul > DOWNHILL_CAP) mul = DOWNHILL_CAP;
+  }
+  return { mul: +mul.toFixed(4), restricted: false, reason: isUphill ? 'uphill' : 'downhill' };
+}
+
 /**
  * 惊扰强度（0.3 弱 ~ 1.2 强，对齐 fauna.triggerStampede 量纲）：
  *   落石由动能映射（越大越响越震），呐喊/火把类由调用方固定。
@@ -191,6 +232,60 @@ function scareStrengthFromKe(keJ, min = 0.3, max = 1.2) {
   return Math.max(min, Math.min(max, +s.toFixed(2)));
 }
 
+// ============================================================================
+// M2 建造工时物理化（docs/13 §四 M2）：工时 = 工作量基数 ÷ 单人效率 ÷ 在场人数
+//   · 工作量基数：土方 m³ / 搬石 t·m / 搭建材料 kg（见 construction.js WORK_AMOUNT）
+//   · 单人效率：按工种给基准速率（SI 单位，h⁻¹），乘工具品质倍率
+//   · 多人并行：n 人合作效率 = n^0.7（边际递减，2人=1.62倍速而非2倍）
+//   · 工时地板：人数再多也不少于 MIN_WORK_HOURS（小半个时辰）
+//   · 本模块只给纯函数与常数；多人档预计算在 lutTables.js 的 work_hours 表
+// ============================================================================
+// physics-ok: 手工木锹挖硬土 0.3–0.8 m³/h（土方定额区间），取中
+const DIG_M3_H = 0.5;
+// physics-ok: 筐运土方上坡 30–40 t·m/h（人工挑筐实测区间），取 36
+const HAUL_EARTH_TM_H = 36;
+// physics-ok: 撬棍+滚木移整块巨石 3 t·m/h（600kg 岩上 22.5m 单人 6h 反算）
+const LEVER_ROCK_TM_H = 3;
+// physics-ok: 立木/编藤/抹泥按结构材料处理量 20 kg/人时（传统匠作定额）
+const BUILD_KG_H = 20;
+// 工具品质 → 单人效率倍率（石器斧 > 木器锹棍 > 徒手）
+const TOOL_WORK_FACTOR = { stone: 1.0, wood: 0.75, bare: 0.5 };
+// 人数边际递减指数（n 人合作为 n^0.7；避免 100 人瞬间完工）
+const CROWD_EXP = 0.7;
+// 工时地板：人数再多，一道工序也不少于 0.5h（叙事：小半个时辰）
+const MIN_WORK_HOURS = 0.5;
+
+/** 工种 → 单人基准速率（量纲随工种：dig m³ / haul·lever t·m / build kg，每小时） */
+function workRate(kind) {
+  if (kind === 'dig') return DIG_M3_H;
+  if (kind === 'haul_earth') return HAUL_EARTH_TM_H;
+  if (kind === 'lever_rock') return LEVER_ROCK_TM_H;
+  return BUILD_KG_H;
+}
+
+/**
+ * 单人（1 人、本工序工具、零疲劳）基准工时 h = 工作量 ÷ 单人效率。
+ * 标定口径：construction.js 每道工序的工作量基数都反推自旧硬编码 durationMs，
+ * 于是单人本工具零疲劳 ⇒ 新工时 == 旧工时（单人基线向后兼容）。
+ */
+function soloWorkHoursH({ amount, kind, tool }) {
+  const q = TOOL_WORK_FACTOR[tool] != null ? TOOL_WORK_FACTOR[tool] : 1.0;
+  return amount / (workRate(kind) * q);
+}
+
+/** 疲劳修正：≤50 无衰减；>50 缓降（85 疲劳为开工门槛 → 0.9） */
+function fatigueWorkFactor(fatigue) {
+  const f = Number(fatigue) || 0;
+  if (f <= 50) return 1;
+  return Math.max(0.9, 1 - (f - 50) / 350);
+}
+
+/** 人数边际递减系数（work_hours lut 表 fn 同源，verify 复算用） */
+function crowdFactor(peopleCount) {
+  const n = Math.max(1, Math.round(peopleCount));
+  return Math.pow(n, CROWD_EXP);
+}
+
 module.exports = {
   G, THROW_SPEED_BASE, SPEAR_MASS_KG, BOULDER_MASS_KG, ROLL_FRICTION, BOULDER_RUN_LEN_M,
   THROW_KILL_THRESHOLD, PENETRATION,
@@ -198,4 +293,9 @@ module.exports = {
   rollOnSlope, rollIntegrate, throwSpeed, spearKinetic, damageFromImpact, throwDamage,
   scareStrengthFromKe,
   soundAttenuation, personHitDamage, flightTimeWord,
+  DIG_M3_H, HAUL_EARTH_TM_H, LEVER_ROCK_TM_H, BUILD_KG_H,
+  TOOL_WORK_FACTOR, CROWD_EXP, MIN_WORK_HOURS,
+  workRate, soloWorkHoursH, fatigueWorkFactor, crowdFactor,
+  SLOPE_UP_K, SLOPE_DOWN_K, DOWNHILL_CAP, RESTRICT_SLOPE_DEG, RESTRICT_MUL, FLAT_EPS_DEG,
+  terrainWalkMul,
 };
