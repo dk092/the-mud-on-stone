@@ -2260,7 +2260,9 @@ function command(playerId, text) {
     };
     // 动作即刷新：开始托管赶路也算一次"操作"，把生命状态对齐到"现在"
     life.refresh(player.life, { night: explore.isNight() });
-    return { ok: true, action: 'task_started', task: taskView(player.task) };
+    // 超陡限行：给一句叙事（铁律1：不弹数字）
+    const terrainNotice = (end.terrain && end.terrain.restricted) ? '这坡太陡，攀不上去，只能贴着坡根慢慢挪。' : null;
+    return { ok: true, action: 'task_started', task: taskView(player.task), ...(terrainNotice ? { notice: terrainNotice } : {}) };
   }
 
   // 即时移动（走 5 分钟）
@@ -2278,7 +2280,9 @@ function command(playerId, text) {
   player.life.inShelter = false;
   appendPathMark(player);
   savePlayer(player);
-  return { ok: true, action: 'move', ...observe(playerId) };
+  // 超陡限行叙事（铁律1：不弹数字）；缓坡上/下坡只悄悄改里程，不打扰观察输出
+  const terrainNoticeNow = (end.terrain && end.terrain.restricted) ? '这坡太陡，攀不上去，只能贴着坡根慢慢挪。' : null;
+  return { ok: true, action: 'move', ...observe(playerId), ...(terrainNoticeNow ? { notice: terrainNoticeNow } : {}) };
 }
 
 // 结构化命令菜单：前端可以渲染成分组折叠面板；也保留纯文本 fallback

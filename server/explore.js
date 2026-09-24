@@ -10,6 +10,37 @@ const FIRE_RANGE_M = 40;             // 篝火/洞内火塘旁夜间可视 40m
 const EVENT_CHECK_INTERVAL_MS = 5000; // 托管期间每 5 秒检查一次路径事件
 const CONFIRM_TIMEOUT_MS = 30000;    // 事件确认超时 30 秒
 
+const physics = require('./physics');
+
+// 沿路径坡度采样基线（米）：朝行进方向前方 200m 取海拔差求真实坡度角。
+// physics-ok: 采样基线长度——测量口径（非物理结果量纲）；200m 足够平滑 16px tile 微地形噪声，
+//   又短到能代表起步段坡况（与任务书"不要过度复杂"一致）。
+const GRADE_LOOKAHEAD_M = 200;
+
+/**
+ * 沿行进方向的真实坡度角（°）与上/下坡判定。
+ * 用起点与前方一点的海拔差（layers.elev）反算 along-path grade，而非 slopeOf 的粗糙度幅值：
+ *   这样沿等高线行走（东西向在北高南低的地势里）算平地，上坡/下坡由 dh 符号自然给出。
+ * layers 为运行期惰性 require（layers 顶层 require explore，不能在本模块顶层反向 require）。
+ * @returns {{mul:number, restricted:boolean, reason:string, slopeDeg:number, isUphill:boolean}}
+ */
+function terrainWalkInfo(startX, startY, direction) {
+  const dir = DIRECTIONS[direction];
+  const flat = { mul: 1, restricted: false, reason: 'flat', slopeDeg: 0, isUphill: false };
+  if (!dir) return flat;
+  let layers = null;
+  try { layers = require('./layers'); } catch { return flat; }
+  const len = Math.hypot(dir.dx, dir.dy);
+  const nx = dir.dx / len, ny = dir.dy / len;
+  const lookPx = GRADE_LOOKAHEAD_M / PX_PER_METER;
+  const e0 = layers.elev(startX, startY);
+  const e1 = layers.elev(startX + nx * lookPx, startY + ny * lookPx);
+  const gradeDeg = Math.atan2(e1 - e0, GRADE_LOOKAHEAD_M) * 180 / Math.PI;
+  const isUphill = gradeDeg > 0;
+  const t = physics.terrainWalkMul({ slopeDeg: Math.abs(gradeDeg), isUphill });
+  return { ...t, slopeDeg: Math.abs(gradeDeg), isUphill };
+}
+
 // ============ 昼夜（真实钟点） ============
 // 旧石器时代无钟表：按服务器真实钟点划分，18:00-06:00 为夜
 function isNight(now = Date.now()) {
@@ -103,12 +134,17 @@ function parseCommand(text) {
  * @param {number} durationMs 走了多久
  * @param {number} [speedMul] 速度倍率（默认 1）。拖着重物时 <1：同样时长走得更短。
  *   现实依据：拖曳行军 16–24km/日 ≈ 2–3km/h，约为空身 4km/h 的 0.6 倍。
+ * @returns {{x:number, y:number, distanceMeters:number, terrain:object}}
+ *   内部自动取沿路径坡度（terrainWalkInfo），与 speedMul 乘法叠加：
+ *   effectiveMul = speedMul × terrain.mul。terrain.restricted=true 表示超陡限行。
  */
 function computeEndPoint(startX, startY, direction, durationMs, speedMul) {
   const dir = DIRECTIONS[direction];
   const mul = (typeof speedMul === 'number' && speedMul > 0) ? speedMul : 1;
+  const terrain = terrainWalkInfo(startX, startY, direction);
+  const effectiveMul = mul * terrain.mul;
   const seconds = durationMs / 1000;
-  const distanceMeters = WALK_SPEED_MPS * mul * seconds;
+  const distanceMeters = WALK_SPEED_MPS * effectiveMul * seconds;
   const distancePx = distanceMeters / PX_PER_METER;
   // 斜方向归一化
   const len = Math.sqrt(dir.dx * dir.dx + dir.dy * dir.dy);
@@ -117,7 +153,8 @@ function computeEndPoint(startX, startY, direction, durationMs, speedMul) {
   return {
     x: startX + nx * distancePx,
     y: startY + ny * distancePx,
-    distanceMeters: Math.round(distanceMeters)
+    distanceMeters: Math.round(distanceMeters),
+    terrain
   };
 }
 
