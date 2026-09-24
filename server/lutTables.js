@@ -74,8 +74,7 @@ lut.register('terrain_slope', {
 //      fn = 单人基准工时 ÷ 人数边际递减系数 n^0.7，地板 MIN_WORK_HOURS；
 //      工具品质/疲劳修正由调用方乘 physics 常数——二者随工序/角色变化，不入表）
 lut.register('work_hours', {
-  // digit-ok: 表注释里的人数区间与指数是查表维度定义，不发给玩家
-  desc: '建造工时：单人基准工时 ÷ 人数边际递减系数 n^0.7（下限 0.5h）；工具品质与疲劳修正由调用方乘 physics 常数',
+  desc: '建造工时：单人基准工时 ÷ 人数边际递减系数（人数的零点七次幂，下限半小时）；工具品质与疲劳修正由调用方乘 physics 常数',
   dims: [
     { key: 'peopleCount', min: 1, max: 20, step: 1 },
     { key: 'workHoursBase', min: 0.5, max: 12, step: 0.5 },
