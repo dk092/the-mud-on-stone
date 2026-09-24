@@ -977,6 +977,13 @@ function claimIdentity(token) {
       identityToken = ack.token;
       localStorage.setItem('mud_identity_token', ack.token);
     }
+    // 内部测试入口：服务端只在 config.test.enabled 时下发 testKey
+    const tb = document.getElementById('btn-load-test-key');
+    if (tb) {
+      const has = !!(ack.testKey && ack.testKey.length);
+      tb.hidden = !has;
+      if (has) tb.dataset.key = ack.testKey;
+    }
     if (ack.living) showLogin(ack.living, ack.deceased || []);
     else showCreate(ack.deceased || []);
   });
@@ -1330,6 +1337,15 @@ document.getElementById('btn-copy-key')?.addEventListener('click', (e) => copyKe
 document.getElementById('btn-copy-login-key')?.addEventListener('click', (e) => copyKey('#login-key', e.currentTarget));
 document.getElementById('btn-resume-key')?.addEventListener('click', resumeByKey);
 document.getElementById('resume-key')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') resumeByKey(); });
+// 载入测试密钥（内部）：把服务端下发的固定密钥填进输入框并直接认领
+document.getElementById('btn-load-test-key')?.addEventListener('click', () => {
+  const tb = document.getElementById('btn-load-test-key');
+  const k = (tb && tb.dataset.key) || '';
+  const box = document.getElementById('resume-key');
+  if (!k || !box) return;
+  box.value = k;
+  resumeByKey();
+});
 // "定下活计"：引导收尾 / 转职 时选定分工
 els.btnChooseRole.addEventListener('click', chooseRole);
 [...document.querySelectorAll('input[name="choose-role"]')].forEach(r =>

@@ -47,6 +47,7 @@
 const fs = require('fs');
 const path = require('path');
 const persist = require('./store');
+const cfg = require('./config');
 const { dataRoot } = require('./_dataRoot');
 
 const WORLD_DIR = path.join(dataRoot(), 'world');
@@ -96,6 +97,7 @@ function claimIdentity(token) {
   const t = (typeof token === 'string' && token.trim()) ? token.trim() : genToken();
   if (!identities[t]) {
     identities[t] = { token: t, livingCharacterId: null, deceased: [] };
+    if (isTestKey(t)) identities[t].isTest = true;   // 测试固定密钥标记，便于按标记清理，不污染正常身份
     save();
   }
   const rec = identities[t];
@@ -260,6 +262,14 @@ function peekIdentity(token) {
   return identities[String(token).trim()] || null;
 }
 
+/**
+ * 是否是配置的测试固定密钥（仅内部开发；enabled:false 时视为普通密钥，不再放行）。
+ */
+function isTestKey(t) {
+  const c = (cfg.config && cfg.config.test) || {};
+  return !!(c.enabled && c.identityKey && t === c.identityKey);
+}
+
 /** 反查：哪个身份正指着这个活角色（死亡收尾时用） */
 function findTokenByCharacter(characterId) {
   if (!characterId) return null;
@@ -271,7 +281,7 @@ function findTokenByCharacter(characterId) {
 
 module.exports = {
   claimIdentity, bindCharacter, clearCharacter, listDeceased, publicDeceased,
-  peekIdentity,
+  peekIdentity, isTestKey,
   rebirthStatus, clearRestriction, deathsWithin,
   findTokenByCharacter,
   load, save,

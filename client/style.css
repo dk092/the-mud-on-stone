@@ -1797,3 +1797,6 @@ select {
 .resume-row input { flex: 1 1 200px; }
 .muted.warn { color: #ffb347; }
 @media (max-width: 480px) { .key-line { flex-wrap: wrap; } .key-code { width: 100%; } }
+
+/* 测试固定密钥入口（内部开发；由服务端 testKey 下发才显示） */
+.test-key-btn { margin-top: 6px; font-size: 12px; padding: 3px 10px; }

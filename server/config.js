@@ -422,6 +422,16 @@ const config = {
     //   意味着一份快照包含了 N 次 flush 的累积。
     keyframeIntervalSec: 1800,  // 30 分钟一份
     maxKeyframes: 12            // 保留最近 12 份（约 6 小时）；0 = 不删
+  },
+
+  // ============ 测试固定密钥（内部开发专用）============
+  // 【用途】不用传统登录、只认密钥：测试/开发时用这个固定密钥一键进入，省得每次抄随机串。
+  // 【B 方案 · 持久化】测试角色进度照常写入 identities.json / world 存档，重启保留；
+  //   手动清理才删（服务端按 isTest 标记过滤清理，不污染正常身份）。
+  // 【红线】密钥即身份、丢失即丢失——测试密钥同样遵守。enabled:false 可整体关掉前端入口。
+  test: {
+    identityKey: 'test-identity-94a7f268bd3c11ef91b50242ac130003',
+    enabled: true
   }
 };
 

@@ -262,6 +262,8 @@ io.on('connection', (socket) => {
     }
     if (typeof ack === 'function') ack({
       ok: true, token: rec.token, living,
+      // 内部测试入口：仅当 config.test.enabled 时下发固定密钥，前端据此显示「载入测试密钥」
+      testKey: (require('./config').config.test || {}).enabled ? (require('./config').config.test.identityKey || '') : '',
       // 【死了白死 · 报告 §11.4】白名单下发：只有 名字 / 分工 / 失去踪迹的方向 / 时间。
       //   ⛔ 曾经回传的是整条记录（含 `epitaph` 里的凶手名 + `cause`）⇒ 入口页的碑文列表
       //      等于一个公开的红名榜 + 死因表。用户第四轮已否掉。
@@ -273,7 +275,9 @@ io.on('connection', (socket) => {
   //   绝不静默新建身份。密钥丢了就是丢了，荒原不提供找回。）
   socket.on('identity:probe', ({ token } = {}, ack) => {
     const t = (typeof token === 'string' && token.trim()) ? token.trim() : null;
-    const rec = t ? identities.peekIdentity(t) : null;
+    let rec = t ? identities.peekIdentity(t) : null;
+    // 测试固定密钥：首次还没建号也算"已知"——前端据此走 claimIdentity 建号（带 isTest 标记）
+    if (!rec && t && identities.isTestKey(t)) rec = { token: t, livingCharacterId: null, deceased: [] };
     if (!rec) {
       if (typeof ack === 'function') ack({ ok: true, exists: false, message: '这串密钥对不上任何已知身份——是不是记岔了？' });
       return;
