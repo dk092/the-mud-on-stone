@@ -41,9 +41,41 @@ async function getJSON(url) {
   const r = await fetch(url);
   return r.json();
 }
+// 铁律 1：玩家可见文案零裸阿拉伯数字。整数转汉字（公式字段除外——公式是纯符号，允许数字）。
+const CN_D = ['零', '一', '二', '三', '四', '五', '六', '七', '八', '九'];
+function cnInt(n) {
+  n = Math.floor(Number(n) || 0);
+  if (n < 0) n = 0;
+  if (n < 10) return CN_D[n];
+  if (n < 20) return '十' + (n % 10 ? CN_D[n % 10] : '');
+  if (n < 100) return CN_D[Math.floor(n / 10)] + '十' + (n % 10 ? CN_D[n % 10] : '');
+  if (n < 1000) {
+    const h = Math.floor(n / 100), r = n % 100;
+    return CN_D[h] + '百' + (r === 0 ? '' : (r < 10 ? '零' + CN_D[r] : cnInt(r)));
+  }
+  if (n < 10000) {
+    const th = Math.floor(n / 1000), r = n % 1000;
+    return CN_D[th] + '千' + (r === 0 ? '' : (r < 100 ? '零' + cnInt(r) : cnInt(r)));
+  }
+  if (n < 100000000) {
+    const w = Math.floor(n / 10000), r = n % 10000;
+    return cnInt(w) + '万' + (r === 0 ? '' : (r < 1000 ? '零' + cnInt(r) : cnInt(r)));
+  }
+  return String(n);
+}
+// 进度条上的定性词（不报百分比数字）
+function progressWord(p) {
+  if (p >= 1) return '已毕';
+  if (p >= 0.75) return '将近完成';
+  if (p >= 0.5) return '过半';
+  if (p >= 0.25) return '才开头';
+  return '刚起头';
+}
 function needAuth() {
   if (!token) {
-    main.innerHTML = '<div class="ws-col"><p class="ws-empty">先在右上角粘贴身份令牌（与游戏页登录后拿到的 token 相同）。</p></div>';
+    main.innerHTML = '<div class="ws-col"><p class="ws-empty">还没认出身份——先回游戏页登录你的角色，' +
+      '把右上角那串身份令牌粘到本页右上角的输入框里。</p>' +
+      '<p class="ws-empty"><a href="/index.html" style="color:var(--ws-accent,#7fe7ff)">回游戏页 ↗</a></p></div>';
     return false;
   }
   return true;
@@ -70,6 +102,7 @@ function initTabs() {
 // ---------- 各模块渲染 ----------
 async function render() {
   if (currentTab === 'research') return renderResearch();
+  if (currentTab === 'reports') return renderReports();
   const handlers = {
     physics: renderPublicList, species: renderPublicList, materials: renderPublicList,
     landmarks: renderPublicList, skills: renderPrivateSkills
@@ -92,11 +125,17 @@ async function renderPublicList(module) {
   else rows = [];
 
   main.innerHTML = '<div class="ws-body">' +
-    '<section class="ws-col"><h3>目录（' + rows.length + '）</h3><ul class="ws-list" id="ws-list"></ul></section>' +
+    '<section class="ws-col"><h3>目录（' + cnInt(rows.length) + '）</h3><ul class="ws-list" id="ws-list"></ul>' +
+    (module === 'materials' && data.materials && data.materials.length
+      ? '<div class="ws-matsrc"><h4>哪里找</h4><ul>' +
+        data.materials.map(m => '<li><b>' + esc(m.name) + '</b>：' + esc((m.sources || []).join('；')) + '</li>').join('') +
+        '</ul></div>'
+      : '') +
+    '</section>' +
     '<section class="ws-col ws-detail" id="ws-detail"><p class="ws-empty">选左边一项看详情。</p></section></div>';
 
   const listEl = $('#ws-list');
-  rows.forEach((row, i) => {
+  rows.forEach((row) => {
     const li = document.createElement('li');
     li.innerHTML = '<div class="t">' + esc(titleFn(row)) + '</div><div class="s">' + esc(descFn(row)) + '</div>';
     li.addEventListener('click', () => {
@@ -132,7 +171,7 @@ function renderDetail(module, row) {
       ((row.steps && row.steps.length) ? '<div class="row"><span class="label">工序</span><div>' + row.steps.map(esc).join(' → ') + '</div></div>' : '');
   } else if (module === 'landmarks') {
     html = '<h2 class="title">' + esc(row.name) + '</h2>' +
-      '<div class="meta">坐标 ≈ ' + row.metersX + 'm × ' + row.metersY + 'm</div>' +
+      '<div class="meta">坐标 ≈ ' + cnInt(row.metersX) + ' 米 × ' + cnInt(row.metersY) + ' 米</div>' +
       '<div class="row">' + esc(row.desc || row.fragment || '') + '</div>';
   }
   el.innerHTML = html || '<p class="ws-empty">无详情。</p>';
@@ -147,15 +186,15 @@ async function renderPrivateSkills() {
   const skRows = (sk.ok && sk.data) || [];
   const d = (disc.ok && disc.data) || {};
   main.innerHTML = '<div class="ws-body">' +
-    '<section class="ws-col"><h3>我的私有手艺（' + skRows.length + '）</h3><ul class="ws-list" id="ws-list"></ul></section>' +
+    '<section class="ws-col"><h3>我的私有手艺（' + cnInt(skRows.length) + '）</h3><ul class="ws-list" id="ws-list"></ul></section>' +
     '<section class="ws-col ws-detail"><h3 class="label">探索进度</h3>' +
-    '<p>已点亮地标：<b>' + (d.landmarkCount || 0) + '</b>　确认资源点：<b>' + (d.resourceCount || 0) + '</b></p>' +
+    '<p>已点亮地标：<b>' + cnInt(d.landmarkCount || 0) + '</b>　确认资源点：<b>' + cnInt(d.resourceCount || 0) + '</b></p>' +
     '<div id="ws-detail"></div></section></div>';
   const listEl = $('#ws-list');
   if (!skRows.length) listEl.innerHTML = '<li class="ws-empty">还没有研出私门手艺。到研究台挑个主题，烧点料磨出心得。</li>';
   skRows.forEach(s => {
     const li = document.createElement('li');
-    li.innerHTML = '<div class="t">' + esc(s.name) + '</div><div class="s">做成 ' + (s.madeCount || 0) + ' 次 · 教过 ' + (s.taughtTo || 0) + ' 人</div>';
+    li.innerHTML = '<div class="t">' + esc(s.name) + '</div><div class="s">做成 ' + cnInt(s.madeCount || 0) + ' 次 · 教过 ' + cnInt(s.taughtTo || 0) + ' 人</div>';
     li.addEventListener('click', () => {
       $('#ws-detail').innerHTML = '<h2 class="title">' + esc(s.name) + '</h2>' +
         '<div>' + esc(s.desc || '') + '</div>' +
@@ -166,14 +205,14 @@ async function renderPrivateSkills() {
   });
 }
 
-// ---------- 研究台 ----------
+// ---------- 研究台（选主题 / 看进行中） ----------
 async function renderResearch() {
   if (!needAuth()) return;
   const topics = await getJSON('/api/workshop/research/topics?token=' + encodeURIComponent(token));
   main.innerHTML = '<div class="ws-research-grid">' +
     '<section class="ws-col"><h3>选个研究主题</h3><div class="ws-topics" id="ws-topics"></div></section>' +
     '<section class="ws-col"><h3>进行中 / 可领取</h3><div id="ws-active"></div>' +
-    '<h3 style="margin-top:16px">研究报告记事</h3><div id="ws-done"></div></section>' +
+    '<p class="ws-empty" style="margin-top:12px">领过的报告收在隔壁「报告记事」里，随时回看。</p></section>' +
     '</div>';
   const box = $('#ws-topics');
   (topics.items || []).forEach(t => {
@@ -181,8 +220,8 @@ async function renderResearch() {
     div.className = 'ws-topic';
     div.innerHTML = '<div class="tt">' + esc(t.title) + '</div>' +
       '<div class="td">' + esc(t.desc || '') + '</div>' +
-      '<div class="ws-cost">耗料：' + Object.entries(t.cost).map(([k, v]) => esc(k) + '×' + v).join('、') +
-      '　约 ' + Math.round(t.durationMs / 1000) + ' 秒</div>';
+      '<div class="ws-cost">耗料：' + esc(t.costText || '') +
+      '　约 ' + cnInt(Math.round(t.durationMs / 1000)) + ' 秒</div>';
     div.addEventListener('click', () => startResearch(t, div));
     box.appendChild(div);
   });
@@ -207,10 +246,7 @@ async function startResearch(topic, el) {
 }
 
 async function refreshResearch() {
-  const [act, done] = await Promise.all([
-    getJSON('/api/workshop/research/active?token=' + encodeURIComponent(token)),
-    getJSON('/api/workshop/research/done?token=' + encodeURIComponent(token))
-  ]);
+  const act = await getJSON('/api/workshop/research/active?token=' + encodeURIComponent(token));
   const actBox = $('#ws-active'); if (!actBox) return;
   if (!act.ok) { actBox.innerHTML = '<p class="ws-error">' + esc(act.reason || '未登录') + '</p>'; return; }
   if (!act.items.length) actBox.innerHTML = '<p class="ws-empty">暂无进行中的研究。点左边主题开一桩。</p>';
@@ -219,9 +255,18 @@ async function refreshResearch() {
   actBox.querySelectorAll('button.ws-btn.ghost').forEach(btn => {
     btn.addEventListener('click', () => collect(btn.dataset.id));
   });
+}
 
+// ---------- 报告记事（已领取的研究报告归档） ----------
+async function renderReports() {
+  if (!needAuth()) return;
+  if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+  const done = await getJSON('/api/workshop/research/done?token=' + encodeURIComponent(token));
+  if (!done.ok) { main.innerHTML = '<div class="ws-col"><p class="ws-error">' + esc(done.reason || '未登录') + '</p></div>'; return; }
+  main.innerHTML = '<div class="ws-col"><h3>报告记事（' + cnInt((done.items || []).length) + '）</h3>' +
+    '<div id="ws-done"></div></div>';
   const doneBox = $('#ws-done');
-  if (!done.ok || !done.items.length) doneBox.innerHTML = '<p class="ws-empty">还没有领取的研究报告。</p>';
+  if (!done.items.length) doneBox.innerHTML = '<p class="ws-empty">还没有领过研究报告。到「研究台」挑个主题，烧料磨一桩，完了来领。</p>';
   else doneBox.innerHTML = done.items.map(item => reportHTML(item)).join('');
 }
 
@@ -229,7 +274,7 @@ function itemHTML(r) {
   const pct = Math.round((r.progress || 0) * 100);
   const btn = r.done
     ? '<button class="ws-btn ghost" data-id="' + esc(r.id) + '">领取报告</button>'
-    : '<span class="ws-ready">研究中 ' + pct + '%</span>';
+    : '<span class="ws-ready">研究中 · ' + esc(progressWord(r.progress || 0)) + '</span>';
   return '<div class="ws-active-item"><div class="head"><b>' + esc(r.title) + '</b>' + btn + '</div>' +
     '<div class="ws-progress"><i style="width:' + pct + '%"></i></div></div>';
 }

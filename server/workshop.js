@@ -254,6 +254,18 @@ const CATEGORY_COST = {
   species:   { cost: { flint: 1, rope: 1 }, durationMs: 150000 }, // 追踪复盘：打火 + 拴记号的绳
   landmark:  { cost: { wood: 1, shell: 1 }, durationMs: 100000 } // 踏勘复盘：篝火 + 串贝壳记数
 };
+// 材料 key → 中文名（与 world.js MATERIAL_LABEL 同口径；只收研究台用到的几种）。
+// 前端不再把英文 key（wood/fiber…）端给玩家，由后端拼好 costText（铁律 1：不弹裸数）。
+const MATERIAL_LABEL = {
+  wood: '直木柄', fiber: '草筋', flint: '燧石', rope: '皮绳', shell: '贝'
+};
+const CN_DIGIT = ['零', '一', '二', '三', '四', '五', '六', '七', '八', '九'];
+function cnSmall(n) { return n <= 10 ? (n === 10 ? '十' : CN_DIGIT[n]) : String(n); }
+function costText(cost) {
+  return Object.entries(cost || {})
+    .map(([k, v]) => (v > 1 ? cnSmall(v) + ' 份' : '') + (MATERIAL_LABEL[k] || k))
+    .join('、');
+}
 const DURATION_MIN = 1000;      // 允许 start 时指定的最短时长（verify 用）
 const DURATION_MAX = 600000;    // 最长 10 分钟，防客户端乱填
 
@@ -291,7 +303,8 @@ function researchTopics() {
     out.push({
       id: 'physics-' + row.id, category: 'physics', title: row.method,
       desc: row.application, know: row.know,
-      cost: (CATEGORY_COST.physics.cost), durationMs: CATEGORY_COST.physics.durationMs
+      cost: (CATEGORY_COST.physics.cost), costText: costText(CATEGORY_COST.physics.cost),
+      durationMs: CATEGORY_COST.physics.durationMs
     });
   }
   for (const s of publicSpecies()) {
@@ -299,7 +312,8 @@ function researchTopics() {
       id: 'species-' + s.kind, category: 'species', title: s.label,
       desc: `栖息于${(s.regions || []).join('、')}；${s.danger || '习性未定'}。猎法：${s.hunt || '——'}。`,
       know: [s.hunt, s.loot && '可得：' + (Array.isArray(s.loot) ? s.loot.join('、') : s.loot)].filter(Boolean),
-      cost: CATEGORY_COST.species.cost, durationMs: CATEGORY_COST.species.durationMs
+      cost: CATEGORY_COST.species.cost, costText: costText(CATEGORY_COST.species.cost),
+      durationMs: CATEGORY_COST.species.durationMs
     });
   }
   for (const l of publicLandmarks()) {
@@ -307,7 +321,8 @@ function researchTopics() {
       id: 'landmark-' + l.id, category: 'landmark', title: l.name,
       desc: l.fragment || l.desc || '一处值得记下的地方。',
       know: [l.desc].filter(Boolean),
-      cost: CATEGORY_COST.landmark.cost, durationMs: CATEGORY_COST.landmark.durationMs
+      cost: CATEGORY_COST.landmark.cost, costText: costText(CATEGORY_COST.landmark.cost),
+      durationMs: CATEGORY_COST.landmark.durationMs
     });
   }
   return out;
@@ -354,7 +369,7 @@ function researchStart(player, body, now) {
   const mats = materialsOf(player);
   for (const [k, v] of Object.entries(topic.cost)) {
     if ((mats[k] || 0) < v) {
-      return { ok: false, error: `手边的「${k}」不够——研究要烧一把料，先去凑些来。`, status: 400 };
+      return { ok: false, error: `手边的「${MATERIAL_LABEL[k] || k}」不够——研究要烧一把料，先去凑些来。`, status: 400 };
     }
   }
   // 扣料（先校验后扣，原子语义：校验不过不动账）
