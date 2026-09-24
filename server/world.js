@@ -791,6 +791,17 @@ function completeHalfBuiltShelter(shelterId) {
     type: 'shelter_open',
     text: `【新据点】${sh.name}被族人开凿成了真正的庇护所——从此可在此归洞、避风、抵御夜里的野兽。`
   });
+  // —— Level D-1: 新庇护所落成入史（type:'world'）——
+  // 这是一次性的世界大事（半成洞→真庇护所），不是每个 tick 的琐碎；completeHalfBuiltShelter
+  // 内部已判 halfBuilt 防重入，天然节流。
+  try {
+    chronicle.recordWorldEvent({
+      type: 'world',
+      text: `${sh.name}被族人凿成了一处真能安身的洞——往后族里又多了个归处。`,
+      ts: Date.now(),
+      meta: { event: 'shelter_open', shelterId: sh.id, shelterName: sh.name },
+    });
+  } catch (err) { console.warn(`[world] 新庇护所入史失败：${err.message}`); }
   console.log(`[world] 半成品洞「${sh.name}」施工完成，并入庇护所体系。`);
   return true;
 }
@@ -1389,6 +1400,16 @@ function enterWorld(socket, { playerId, name, role, token } = {}) {
       player.identityToken = token;
     }
     savePlayer(player);
+    // —— Level D-1: 新族人降临入史（type:'world'）——
+    // 只记"首次创建角色"这一遭；老角色回归不记账。用角色名，不用 ID；文案零裸数。
+    try {
+      chronicle.recordWorldEvent({
+        type: 'world',
+        text: `远方来了新的族人，名叫${player.name}，带着一捧火种。`,
+        ts: Date.now(),
+        meta: { event: 'new_player', playerName: player.name },
+      });
+    } catch (err) { console.warn(`[world] 新族人入史失败：${err.message}`); }
   }
 
   const obs = observe(player.id);
