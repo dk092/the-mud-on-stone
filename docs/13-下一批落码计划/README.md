@@ -204,13 +204,13 @@
 
 | 功能 | 状态 |
 |---|---|
-| H1 出肉量级校准 | ⏳ 未开始 |
-| H2 尸体实体 + 取肉 | ⏳ 未开始 |
-| H3 公共储藏 + 冬季防腐 | ⏳ 未开始 |
-| H4 冻窖 / 熏制工序 | ⏳ 未开始 |
+| H1 出肉量级校准 | ✅ 已完成：`carcass.EDIBLE_PORTIONS` 按物种体重折算（猛犸7200/披毛犀2800/原牛420/鹿140/马驴羚110–130，1份≈0.375kg），`faunaSpear.estimateMeat` 同源；猛犸总热量≈513万kcal≥5人一冬270万；`_verify_h1_meat_scale.js` 17 项 |
+| H2 尸体实体 + 取肉 | ✅ 已完成：`carcass.js` 尸体实体世界坐标无归属，补 `source(hunt/trap/natural)` 字段并在落坑刺杀/围猎/自然死亡三处接线；反复取肉递减耗尽、冬慢夏快、冻透作废；`_verify_h2_carcass.js` 15 项 |
+| H3 公共储藏 + 冬季防腐 | ✅ 已完成：`larder.js` 洞内堆放点/冻窖存取（先进先出），腐坏接季节×温度；G1 plaster 洞壁抹浆提容量档（mud600/straw900/lime1200，只升不降）；`_verify_h3_storage.js` 14 项 |
+| H4 冻窖 / 熏制工序 | ✅ 已完成：`construction.js` 冻窖/熏沟/熏房多工序状态机（已存在）+ `larder.registerCache` 冻窖冬存夏腐；肉干保质60天≫生肉1天；`_verify_h4_preserve.js` 18 项 |
 | H5 军事级图层 | ✅ 已完成：layers.js 四图层 + siteRules/worldScout 接线 + map_inspect 调试工具，26 项验证 |
-| H6 拾荒 + 季节代谢 | ⏳ 未开始 |
-| H7 托管补齐 | ⏳ 未开始 |
+| H6 拾荒 + 季节代谢 | ⏳ deferred 至下一批（P2；自然死亡留尸入口 H2 已接 `source:'natural'`，季节体温/代谢未做） |
+| H7 托管补齐 | ⏳ deferred 至下一批（P2；butcher:allocate 分配已在 carcass.js，repair:trap/haul:stone_ball 托管成链未做） |
 | H8 落石/石矛物理 | ✅ 已完成：`physics.js` 抛体积分+滚石能量积分；releaseBoulder 物理化（惊扰强度由动能决定）；掷矛指令（射程/命中/穿透）；45 项验证；全套 90 verify 零失败 |
 | H9 物理机制完善 | ✅ 已完成：声学球面扩散（惊扰 1/r² 衰减）、滚石撞击伤害、掷矛带风+飞行时间；教学提纲文档《物理与微积分机制提纲-教学参考》 |
 | H10 离散度查表系统 | ✅ 已完成：`lut.js`（register/build/lookup/补表/统计/持久化）+ `lutTables.js`（4 表）+ 三处接线（滚石/掷矛/惊扰）+ 管理工具 `tools/lut_inspect.js`；顺带修正 H8 比例尺换算 bug（米=px×5，原误用除法导致射程判定差 25 倍） |
