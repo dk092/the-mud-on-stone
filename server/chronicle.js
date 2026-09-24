@@ -98,6 +98,27 @@ function recordWorldEvent({ type, text, ts, meta }) {
   return entry.id;
 }
 
+// ============ 托管大事回声（T2）：按 type+targetId 节流的入史 ============
+// 【为什么单独一层】recordWorldEvent 是通用入口（季节/部落/生态大事都走它），
+//   而托管完工（修坑 / 搬石球 / 分肉）是高频重复事件——同一口坑一天里反复修好又砸破，
+//   同一堆石球一上午卸好几回，同一具尸体几个人轮番分。部落史册不该被这些琐碎刷屏。
+//   故在 chronicle 侧加一层「按 type+targetId 节流」：同一类型同一目标在窗口内只记一次。
+//   窗口默认一个游戏日（≈二十四小时真实毫秒）；调用方按需传 windowMs 覆盖（测试用）。
+// 【不影响老调用方】recordWorldEvent 原样不动；season/new_player 等一次性事件继续直调它。
+const TRUSTEE_THROTTLE_DEFAULT_MS = 24 * 3600 * 1000;   // 一个游戏日
+const lastTrusteeEvents = new Map();   // key=`${type}:${targetId}` -> 上次入史 ts
+function recordTrusteeEvent({ type, text, targetId, ts, meta, windowMs }) {
+  if (!type || !targetId) return null;
+  const now = ts || Date.now();
+  const key = `${type}:${targetId}`;
+  const win = (typeof windowMs === 'number' && windowMs >= 0) ? windowMs : TRUSTEE_THROTTLE_DEFAULT_MS;
+  const last = lastTrusteeEvents.get(key) || 0;
+  if (now - last < win) return null;    // 窗口内已记过 ⇒ 静默跳过
+  const id = recordWorldEvent({ type, text, ts: now, meta: meta || null });
+  lastTrusteeEvents.set(key, now);
+  return id;
+}
+
 // ============ 启动恢复 ============
 function restoreAll() {
   ensureDirs();
@@ -298,5 +319,7 @@ module.exports = {
   getEntry,
   // —— Level D-1：世界事件编年史 ——
   recordWorldEvent,
+  // —— T2：托管大事回声（按 type+targetId 节流）——
+  recordTrusteeEvent,
   IMAGES_DIR
 };
