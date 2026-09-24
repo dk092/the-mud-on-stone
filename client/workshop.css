@@ -380,6 +380,26 @@ body {
   box-shadow: 0 0 6px rgba(94,234,212,.7);
 }
 
+/* ---------- T3 探索迷雾·未知感：已探索 vs 未探索 ---------- */
+.ws-fog-word { margin: 4px 0 8px; font-size: 13px; color: var(--ws-amber); line-height: 1.6; }
+.ws-fog-bar {
+  height: 6px; border-radius: 3px; margin: 6px 0 8px;
+  background: rgba(120, 100, 70, .25); overflow: hidden;
+}
+.ws-fog-fill {
+  height: 100%; border-radius: 3px;
+  background: linear-gradient(90deg, rgba(217,164,65,.6), var(--ws-neon));
+  box-shadow: 0 0 8px rgba(94,234,212,.5);
+  transition: width .6s ease;
+}
+.ws-fog-unseen { margin: 4px 0 8px; font-size: 13px; color: var(--ws-dim); }
+.ws-fog-unseen b { color: var(--ws-amber); font-weight: 700; margin: 0 2px; }
+.ws-fog-sub { margin: 10px 0 4px; font-size: 12px; color: var(--ws-dim); }
+.ws-discovery-res .ws-dot-res {
+  background: var(--ws-amber);
+  box-shadow: 0 0 6px rgba(217,164,65,.7);
+}
+
 /* 主题卡片上的探索联动提醒 */
 .ws-topic-hint {
   margin-top: 6px; padding: 5px 8px; font-size: 12px; color: var(--ws-amber);

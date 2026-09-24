@@ -13,6 +13,7 @@ let currentTab = 'physics';
 let selected = null;       // 当前列表选中项
 let pollTimer = null;
 let discovery = null;      // 研究台 tab 缓存的探索进度（/api/workshop/discovery）
+let totalLandmarks = 0;    // 荒原地标总数（/api/workshop/public/landmarks），用来算「未探索」（T3 探索迷雾）
 
 // URL 深链：?tab=<tab>&id=<rowId>（史册页「查看图鉴」入口）
 // 仅读参数，不改既有 7 个 tab 结构；无参数时行为与原来完全一致。
@@ -68,6 +69,20 @@ function progressWord(p) {
   if (p >= 0.5) return '过半';
   if (p >= 0.25) return '才开头';
   return '刚起头';
+}
+// 探索迷雾：按点亮比例给处境话（不裸报百分比；T3 未知感）
+// 比例只用于分支判断，文案一律处境叙事，不出口数字。
+function fogWord(seen, total) {
+  seen = Math.floor(Number(seen) || 0);
+  total = Math.floor(Number(total) || 0);
+  if (total <= 0) return '荒原上的地界还没个数，先出去走走看看';
+  if (seen <= 0) return '洞口之外四下黑茫茫，还没一处眼熟的火光';
+  const r = seen / total;
+  if (r < 0.25) return '足迹刚踏出洞口，大半荒原仍藏在雾里';
+  if (r < 0.5) return '已踏过几处眼熟的地方，雾散了一角';
+  if (r < 0.75) return '足迹已过半壁荒原，雾散了多半';
+  if (r < 1) return '快要踏遍这片荒原，只剩零星几处未亲至';
+  return '荒原的每一处地标都已踏过，雾散尽了';
 }
 // 研究类别标签（三类复盘的玩家可读名；与服务端 category 对应）
 const CATEGORY_LABEL = { physics: '围火复盘', species: '追踪复盘', landmark: '踏勘复盘' };
@@ -382,11 +397,15 @@ async function renderPrivateSkills() {
 // ---------- 研究台（选主题 / 看进行中） ----------
 async function renderResearch() {
   if (!needAuth()) return;
-  const [topicsRes, discRes] = await Promise.all([
+  const [topicsRes, discRes, lmPub] = await Promise.all([
     getJSON('/api/workshop/research/topics?token=' + encodeURIComponent(token)),
-    getJSON('/api/workshop/discovery?token=' + encodeURIComponent(token))
+    getJSON('/api/workshop/discovery?token=' + encodeURIComponent(token)),
+    getJSON('/api/workshop/public/landmarks')
   ]);
   discovery = (discRes && discRes.ok && discRes.data) || null;
+  // 地标总数走公开目录（与「地图地标」tab 同源），不新增端点；用来推「未探索」
+  totalLandmarks = (lmPub && lmPub.ok && lmPub.data && Array.isArray(lmPub.data.landmarks))
+    ? lmPub.data.landmarks.length : 0;
   const topics = topicsRes || { items: [] };
   main.innerHTML = '<div class="ws-research-grid">' +
     '<section class="ws-col"><h3>选个研究主题</h3><div class="ws-topics" id="ws-topics"></div></section>' +
@@ -424,13 +443,31 @@ function topicHint(cat) {
 }
 
 // 研究台底部的「探索进度」面板：已点亮地标数 / 已确认资源数 / 地标名单（名称 + 方位）
+// T3 探索迷雾·未知感：加总数→未探索、定性进度话、资源名单（与 marks.confirmed 同源，不另起数据层）
 function renderDiscovery() {
   const box = $('#ws-discovery');
   if (!box) return;
   if (!discovery) { box.innerHTML = '<p class="ws-empty">探索进度这会儿拉不出来，先挑主题研究着，回头再看。</p>'; return; }
   const lm = discovery.landmarksSeen || [];
-  let html = '<p class="ws-discovery-sum">已点亮地标：<b>' + cnInt(discovery.landmarkCount || 0) +
+  const resList = discovery.resources || [];
+  const seen = discovery.landmarkCount || 0;
+  const total = totalLandmarks || 0;
+  const unseen = Math.max(0, total - seen);          // 总地标数 - 已点亮 = 未探索
+  const ratio = total > 0 ? Math.min(1, seen / total) : 0;
+  let html = '<p class="ws-discovery-sum">已点亮地标：<b>' + cnInt(seen) +
     '</b>　确认资源点：<b>' + cnInt(discovery.resourceCount || 0) + '</b></p>';
+  // 迷雾定性话（处境叙事，不裸报百分比）
+  html += '<p class="ws-fog-word">' + esc(fogWord(seen, total)) + '</p>';
+  if (total > 0) {
+    // 细条进度：宽度按比例（视觉用，数字只进 style，不进叙事文案）
+    const pct = Math.round(ratio * 100);
+    html += '<div class="ws-fog-bar" role="img" aria-label="足迹在荒原上的铺开"><div class="ws-fog-fill" style="width:' + pct + '%"></div></div>';
+    if (unseen > 0) {
+      html += '<p class="ws-fog-unseen">还有<b>' + cnInt(unseen) + '</b>处地标未曾亲至——雾里还压着名字。</p>';
+    } else if (seen > 0) {
+      html += '<p class="ws-fog-unseen">荒原上的地标都已踏遍，再没有未曾亲至的角落。</p>';
+    }
+  }
   if (!lm.length) {
     html += '<p class="ws-empty">还没点亮任何地标——去荒原上走走，把眼熟的地方记下来，回来踏勘复盘才有的嚼。</p>';
   } else {
@@ -438,6 +475,14 @@ function renderDiscovery() {
       '<li><span class="ws-dot"></span>' + esc(m.name || '无名处') +
       '<span class="ws-muted">（' + bandOfY(m.y) + '一带）</span></li>'
     ).join('') + '</ul>';
+  }
+  // 已确认资源名单（新列：活物/物料点也亮出来，与地标同属 marks.confirmed）
+  if (resList.length) {
+    html += '<p class="ws-fog-sub">认过的活物 / 物料：</p><ul class="ws-discovery-list ws-discovery-res">' +
+      resList.map(m =>
+        '<li><span class="ws-dot ws-dot-res"></span>' + esc(m.name || '一处所在') +
+        '<span class="ws-muted">（' + bandOfY(m.y) + '）</span></li>'
+      ).join('') + '</ul>';
   }
   box.innerHTML = html;
 }
