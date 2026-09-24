@@ -1439,6 +1439,18 @@ function spawnMigrationHerds(now = Date.now()) {
       text: '【荒原】远处的地平线上动了动——几头陌生的猛犸正从南方荒原的方向走来，像是被融化的冰川赶着，往这片草场聚拢。',
       ts: now
     });
+    // —— Level D-1: 新象群迁入入史（type:'herd_migration'，与 mammoth_extinct 同一体例）——
+    // 受 maxHerds / 增长门控天然节流：全生命周期只发生寥寥几次，不是每 tick 刷屏。
+    if (chronicle && typeof chronicle.recordWorldEvent === 'function') {
+      try {
+        chronicle.recordWorldEvent({
+          type: 'herd_migration',
+          text: '远处的地平线上动了动——几头陌生的猛犸从南方荒原走来，像是被融化的冰川赶着，往这片草场聚拢。',
+          ts: now,
+          meta: { spawned },
+        });
+      } catch (err) { console.warn(`[fauna] 象群迁入入史失败：${err.message}`); }
+    }
     save();
   }
   return { spawned, skipped: null };
