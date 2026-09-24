@@ -49,6 +49,8 @@ const els = {
   studioTabs: $('studio-tabs'),
   studioError: $('studio-error'),
   studioClose: $('studio-close'),
+  // 知识中心独立页：新标签打开 workshop.html（只读 REST，与游戏页双开互不顶替）
+  btnWorkshop: $('btn-workshop'),
   // 【这一趟 · 交代】主动歇下后的「歇下」卡片（内容全由服务端给）
   restOverlay: $('rest-overlay'),
   restTitle: $('rest-title'),
@@ -1238,6 +1240,8 @@ els.studioTabs?.addEventListener('click', (e) => {
   const btn = e.target.closest('.studio-tab');
   if (btn && studioData) switchStudioTab(btn.dataset.studioTab);
 });
+// 知识中心独立页：新标签打开（纯只读 REST，不建 Socket、不 enterWorld，游戏连接不受影响）
+els.btnWorkshop?.addEventListener('click', () => window.open('/workshop.html', '_blank'));
 
 // ============ 这一趟 · 交代（主动下线「托付族里」+ 「报告」回看）============
 // ★ 内容一律 `textContent` 落 DOM（**不用 innerHTML**）：交代里夹着玩家自己输入过的原话。
