@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>知识中心 · 工作室</title>
+  <link rel="stylesheet" href="workshop.css">
+</head>
+<body>
+  <div class="ws-wrap">
+    <header class="ws-top">
+      <h1 class="ws-title">知识中心<small>登录后可查 · 与游戏页并行双开 · 只读 REST</small></h1>
+      <div class="ws-auth">
+        <span class="ws-pill" id="ws-auth-state">未登录</span>
+        <input id="ws-token" type="password" placeholder="粘贴你的身份令牌（与游戏页同一 token）" autocomplete="off">
+      </div>
+    </header>
+
+    <nav class="ws-tabs" id="ws-tabs">
+      <button type="button" class="ws-tab" data-tab="physics">物理教学</button>
+      <button type="button" class="ws-tab" data-tab="species">族群图鉴</button>
+      <button type="button" class="ws-tab" data-tab="materials">材料工具</button>
+      <button type="button" class="ws-tab" data-tab="landmarks">地图地标</button>
+      <button type="button" class="ws-tab" data-tab="skills">私有技能</button>
+      <button type="button" class="ws-tab research" data-tab="research">研究台</button>
+    </nav>
+
+    <main id="ws-main"></main>
+  </div>
+  <script src="workshop.js"></script>
+</body>
+</html>
