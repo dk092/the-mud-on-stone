@@ -1320,6 +1320,8 @@ function enterWorld(socket, { playerId, name, role, token } = {}) {
       building: null,
       craft: null,
       craftState: {},   // 学习状态机（§4.1）：{ [工序]: { madeCount, lastMadeAt, lastTaughtAt, taughtBy } }
+      privateSkills: {}, // F7 私有技能（docs/07）：{ [skillKey]: { skill, ownerId, name, desc, materials, stages, boost, madeCount, taughtTo } }——知识不跨角色
+      privateResearch: { trials: 0, gathered: {} }, // F7 试错门槛：亲手采集/加工成功次数（真实投入，不弹数字）
       learnedCrafts: {}, // 工艺"被教"知识（skills.js）：{ [工序]: { learnedAt, taughtBy } }，与 madeCount 并存
       skills: {},       // 观察类技能（skills.js）：{ [技能key]: { learnedAt, taughtBy } }
       offlinePermit: {}, // 离线许可（S4 §3.7）：{ [可托管项]: true }，默认全未解锁
@@ -1808,6 +1810,109 @@ function landmarkListCmd(playerId) {
   return { ok: true, action: 'scout', title: '【地标】', lines, ...observe(playerId) };
 }
 
+// ============ F7 私有技能（docs/07：自然语言→私有配方 + 试错门槛 + 超纲否决 + 当面教学）============
+// 现代知识只增强不出现代物：模板白名单匹配 + 材料可获取校验 + 试错门槛；知识不跨角色（铁律 4）。
+const PRIVATE_SUPER_AGE = ['水泥', '金属', '铁', '钢', '玻璃', '火药', '塑料', '砖', '钢筋', '窑', '烧制', '钉子', '模具', '铜', '青铜'];
+const PRIVATE_TEMPLATES = [
+  {
+    key: 'raw_concrete',
+    name: '掺草筋的钙粉泥（原始混凝土）',
+    desc: '草根拉结、钙粉凝结，比单用土泥结实得多，也防水耐烧。',
+    materials: ['草筋', '黏土泥', '钙粉', '水'],
+    stages: ['和泥', '抹墙', '验面'],
+    boost: { durability: '更牢', fireproof: '更耐烧', waterproof: '更防水' },
+    need: [/草|禾|秆|筋/, /贝|壳|钙|石灰/, /泥|土/]
+  }
+];
+
+function researchCmd(playerId, desc) {
+  const player = state.players.get(playerId);
+  if (!player) return { ok: false, error: '没有这个角色。' };
+  const text = String(desc || '').trim();
+  if (!text) return { ok: false, error: '你把做法说给荒原听——细说用了什么料、怎么个做法。' };
+  // 1) 超纲否决：现代产品/工艺词一律拦（水泥/金属/玻璃/窑/烧制…）
+  for (const w of PRIVATE_SUPER_AGE) {
+    if (text.includes(w)) {
+      return { ok: false, error: `这个年月还没有人想到做「${w}」——荒原上凑不出这套东西，换一种石器里可行的做法吧。` };
+    }
+  }
+  // 2) 模板白名单匹配：草筋 + 钙粉/贝 + 泥/土 → 原始混凝土
+  let hit = null;
+  for (const tpl of PRIVATE_TEMPLATES) {
+    if (tpl.need.every(re => re.test(text))) { hit = tpl; break; }
+  }
+  if (!hit) return { ok: false, error: '你这做法荒原上还凑不出材料——先看看手边摸过、采过、磨过的东西再说。' };
+  // 3) 已持有：提示已会（研究不叠加 madeCount；熟练靠亲手多做）
+  player.privateSkills = player.privateSkills || {};
+  if (player.privateSkills[hit.key]) {
+    return { ok: false, error: `你已经会了「${player.privateSkills[hit.key].name}」——多亲手做几回，还能更熟。` };
+  }
+  // 4) 试错门槛：亲手摸过四种料（贝/草筋/黏土/钙粉）且累计试错够数
+  const rr = player.privateResearch || { trials: 0, gathered: {} };
+  const g = rr.gathered || {};
+  const haveAll = (g.shell || 0) >= 1 && (g.fiber || 0) >= 1 && (g.clay || 0) >= 1 && (g.lime || 0) >= 1;
+  if ((rr.trials || 0) < 5 || !haveAll) {
+    return { ok: false, error: '还差些火候——多亲手和几团泥、磨几把粉、摸几回料，这做法才算数（没人能一句话白拿手艺）。' };
+  }
+  // 5) 生成私有技能
+  player.privateSkills[hit.key] = {
+    skill: hit.key,
+    ownerId: playerId,
+    name: hit.name,
+    desc: hit.desc,
+    materials: hit.materials,
+    stages: hit.stages,
+    boost: hit.boost,
+    madeCount: 1,
+    taughtTo: []
+  };
+  return {
+    ok: true, action: 'scout', title: '【研究成了】',
+    lines: [
+      `你把「${hit.name}」的做法在心里过了一遍，又对着手边的料试了几回——成了。`,
+      `做法：${hit.materials.join('、')}；${hit.stages.join(' → ')}。`,
+      `好处：${hit.desc}（比单用土泥${hit.boost.durability}，${hit.boost.fireproof}，还${hit.boost.waterproof}）。`,
+      '这是你自己的手艺——别人要用，只能当面教你；教出去的也只是做法，不是你的本事。'
+    ]
+  };
+}
+
+function teachSkillCmd(playerId, skillName) {
+  const player = state.players.get(playerId);
+  if (!player) return { ok: false, error: '没有这个角色。' };
+  const want = String(skillName || '').trim();
+  if (!want) return { ok: false, error: '教哪门手艺？——把你会的私有手艺名说给我。' };
+  const ps = player.privateSkills || {};
+  const key = Object.keys(ps).find(k => want.includes(ps[k].name) || ps[k].name.includes(want) || k === want);
+  if (!key) return { ok: false, error: '你没有这门手艺——先自己研究出来，才谈得上教人。' };
+  const skill = ps[key];
+  // 当面教学：教者近旁 60px（≈300m）内的在线玩家都听到
+  const learners = [...state.players.values()]
+    .filter(t => t.id !== playerId && t.online)
+    .filter(t => Math.hypot(t.x - player.x, t.y - player.y) <= 60);
+  if (!learners.length) return { ok: false, error: '近旁没有族人可教——面对面讲，手艺才传得过去。' };
+  const taught = [];
+  for (const t of learners) {
+    t.privateSkills = t.privateSkills || {};
+    if (t.privateSkills[key]) { taught.push(t.name + '（早就会了）'); continue; }
+    t.privateSkills[key] = {
+      skill: key, ownerId: playerId, name: skill.name, desc: skill.desc,
+      materials: skill.materials, stages: skill.stages, boost: skill.boost,
+      madeCount: 1, taughtBy: playerId, taughtAt: Date.now(), taughtTo: []
+    };
+    taught.push(t.name);
+  }
+  if (!skill.taughtTo) skill.taughtTo = [];
+  for (const t of learners) if (!skill.taughtTo.includes(t.id)) skill.taughtTo.push(t.id);
+  return {
+    ok: true, action: 'scout', title: '【教手艺】',
+    lines: [
+      `你把「${skill.name}」的做法一句句讲给${taught.join('、')}听，又上手示范了一遍。`,
+      '他们各自照着试了一回——做法传过去了，可那点手感，还得他们自己亲手磨出来。'
+    ]
+  };
+}
+
 // F1 状态机详情卡（docs/06）：按别名查注册表，返回 { action:'detail', card }；查不到给名字清单
 function detailCardCmd(name) {
   const card = detailCards.detailCard(String(name || '').trim());
@@ -1851,9 +1956,12 @@ function command(playerId, text) {
     detailCardCmd,
     // —— F10 地标坐标（docs/10/04）——
     landmarkListCmd,
+    // —— F7 私有技能（docs/07）——
+    researchCmd, teachSkillCmd,
     // —— F6 增强材料（docs/08）：拾贝/割草/取土/磨粉/和泥 ——
     pickShell, cutFiber, pickClay, grindLime, mixMortar,
   detailCardCmd, landmarkListCmd,
+  researchCmd, teachSkillCmd,
   };
 
   // commands/ 目录下的 dispatch 模块（先尝试，不匹配返回 null 则继续硬编码分支）
@@ -2200,7 +2308,8 @@ const HELP_MENU = [
       { keys: ['查看详情 文明'], desc: '这年月走到哪一步' },
       { keys: ['查看详情 工艺'], desc: '手艺会不会、熟不熟，怎么教人' },
       { keys: ['查看详情 材料'], desc: '贝/草筋/黏土/钙粉——自家琢磨的土方料怎么来' },
-      { keys: ['查看地标'], desc: '六大命名地标在哪个方向、离得多远（白骨河谷/双乳丘/西风岩画/东坡松林/古战场/长白余脉）' }
+      { keys: ['查看地标'], desc: '六大命名地标在哪个方向、离得多远（白骨河谷/双乳丘/西风岩画/东坡松林/古战场/长白余脉）' },
+      { keys: ['研究 <做法>'], desc: '把自家琢磨的做法说给荒原听——试错够数、料都摸过才算数，成了就是你的私有手艺；可当面教人' }
     ]
   },
   {
@@ -3746,6 +3855,8 @@ function loadAllPlayers() {
       saved.materials = saved.materials || { pebble: 0, flint: 0, wood: 0, rope: 0, shell: 0, lime: 0, fiber: 0, clay: 0, mortar: 0 };
       saved.materials.wood = saved.materials.wood || 0;
       saved.materials.rope = saved.materials.rope || 0;
+      saved.privateSkills = saved.privateSkills || {};
+      saved.privateResearch = saved.privateResearch || { trials: 0, gathered: {} };
       // 【S4 §3.7 第 5 条】重启后仍是离线的角色：未解锁的玩家指派活计一律中止。
       //   ⚠️ 与 leaveWorld 同序：必须先中止、再 caretaker.start（它按 player.task 在不在决定去留）。
       //   兜的是"老存档 / 停机前没走 leaveWorld"的边角；正常路径下 leaveWorld 早已清过。
@@ -3843,6 +3954,16 @@ function _nearestBySubtype(playerId, subtypes) {
   return near || null;
 }
 
+// F7 试错计数（docs/07 §2.2：真实投入门槛）：成功采集/加工一次记一次，不弹数字
+function noteResearch(playerId, kind) {
+  const player = state.players.get(playerId);
+  if (!player) return;
+  player.privateResearch = player.privateResearch || { trials: 0, gathered: {} };
+  player.privateResearch.gathered = player.privateResearch.gathered || {};
+  player.privateResearch.gathered[kind] = (player.privateResearch.gathered[kind] || 0) + 1;
+  player.privateResearch.trials = (player.privateResearch.trials || 0) + 1;
+}
+
 function pickShell(playerId) {
   const player = state.players.get(playerId);
   if (!player) return { ok: false, error: '没有这个角色。' };
@@ -3857,6 +3978,7 @@ function pickShell(playerId) {
   player.materials = player.materials || {};
   player.materials.shell = (player.materials.shell || 0) + 2;
   life.addFatigue(player.life, 3);
+  noteResearch(playerId, 'shell');
   const title = '【摸贝】';
   const lines = [
     '你挽起裤腿踩进浅水，在卵石缝里摸出两只河蚌，壳厚肉实。',
@@ -3879,6 +4001,7 @@ function cutFiber(playerId) {
   player.materials = player.materials || {};
   player.materials.fiber = (player.materials.fiber || 0) + 2;
   life.addFatigue(player.life, 3);
+  noteResearch(playerId, 'fiber');
   const title = '【割草筋】';
   const lines = [
     '你蹲下身，用石刃贴着地皮割下一把禾秆，又软又韧，能拧能编。',
@@ -3898,6 +4021,7 @@ function pickClay(playerId) {
   player.materials = player.materials || {};
   player.materials.clay = (player.materials.clay || 0) + 2;
   life.addFatigue(player.life, 3);
+  noteResearch(playerId, 'clay');
   const title = '【取黏土】';
   const lines = [
     '河边一片踩上去软乎乎的胶泥地——你扒开表层，挖出两大团黏土，能捏能塑。',
@@ -3922,6 +4046,7 @@ function grindLime(playerId) {
   player.materials.shell -= 2;
   player.materials.lime = (player.materials.lime || 0) + 1;
   life.addFatigue(player.life, 4);
+  noteResearch(playerId, 'lime');
   const title = '【磨钙粉】';
   const lines = [
     '你把贝砸碎，就着凹石一圈圈研磨，筛出细粉——白里泛灰，掺进泥里能凝得硬邦邦。',
@@ -3953,6 +4078,7 @@ function mixMortar(playerId, grade) {
   const GRADE_NAME = { mud: '土泥', straw: '草筋泥', lime: '钙粉泥' };
   player.materials.mortarGrade = GRADE_NAME[grade];
   life.addFatigue(player.life, 2);
+  noteResearch(playerId, 'mortar');
   const title = grade === 'lime' ? '【和钙粉泥】' : grade === 'straw' ? '【和草筋泥】' : '【和泥】';
   const lines = grade === 'lime'
     ? ['黏土兑水拌开，掺进磨细的贝粉——泥浆发灰，干透了会凝得像石头一样硬，还防水。', '（这团是钙粉泥·原始混凝土）']
@@ -5612,6 +5738,7 @@ module.exports = {
   gatherMaterial, filterWater,
   pickShell, cutFiber, pickClay, grindLime, mixMortar,
   detailCardCmd, landmarkListCmd,
+  researchCmd, teachSkillCmd,
   // scout group handlers（供 commands/scout.js lazy require 委托）
   scoutSurvey, scoutTrack, scoutTrail, scoutWind, scoutStealth, scoutLook, scoutWater, scoutEcology,
   recordNearby, drink, drinkWater,
