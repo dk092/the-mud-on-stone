@@ -31,6 +31,17 @@ const FATIGUE_MOVE_COST = 0.3;        // 每次移动累积疲劳
 const FATIGUE_STARTLE_COST = 2.0;     // 每次惊扰累积疲劳
 const FATIGUE_INTERACT_COST = 0.2;    // 每次交互累积疲劳
 
+// ============ H6 · 季节化代谢（待用户拍板确认，可调整）============
+// 【docs/03 §五 P2】冬天更冷、更耗——体温维持要烧更多热量，于是饿得快；夏天反之。
+//   这与"肉耐放（H3 已接季节低温防腐）"一进一出，形成"过冬必须储备"的因果闭环。
+// 【口径】以春/秋为基线 1.0：
+//   冬 ×1.3（呵气成霜、身子蜷缩，热量从胸口往外漏）；夏 ×0.9（天暖，消耗略小）。
+//   口渴：冬天不出汗、不渴 → ×0.8；夏春秋照常用 shelterMul。
+//   洞内 shelterMul=0.5 与本倍率**相乘**（回洞/拢火 = 既挡风又省柴火）。
+//   体温的季节冷感早已由 ambientTempC + 牛顿冷却承担（config.body），这里只补"饿/渴节奏"。
+const SEASONAL_HUNGER_MUL = { spring: 1.0, summer: 0.9, autumn: 1.0, winter: 1.3 };
+const SEASONAL_THIRST_MUL = { spring: 1.0, summer: 1.0, autumn: 1.0, winter: 0.8 };
+
 // 睡眠（0-100，100=精神饱满）
 const SLEEP_DECAY_AWAKE = 0.08;       // 白天清醒每分钟消耗（约 16 小时清醒掉 ~77 点，夜间补回）
 const SLEEP_RECOVER_SHELTER = 0.15;   // 洞内（有火塘）每分钟恢复（约 8 小时回满）
@@ -557,8 +568,13 @@ function tickLife(life, deltaMs, opts = {}) {
     life.thirst = Math.max(life.thirst, 50);
   } else {
     const sat = Math.max(SATIETY_MIN, life.satiety || 1);
-    life.hunger = Math.max(0, life.hunger - (HUNGER_PER_MIN / sat) * minutes * shelterMul);
-    life.thirst = Math.max(0, life.thirst - THIRST_PER_MIN * minutes * shelterMul);
+    // H6 季节代谢：冬季更耗（饿得快）、夏季略省；冬天不渴。shelterMul（洞内减半）与之相乘。
+    const seasonNow = (typeof opts.now === 'number') ? opts.now : now;
+    const season = seasonOf(seasonNow);
+    const hunSeasonMul = (SEASONAL_HUNGER_MUL[season] != null ? SEASONAL_HUNGER_MUL[season] : 1.0);
+    const thiSeasonMul = (SEASONAL_THIRST_MUL[season] != null ? SEASONAL_THIRST_MUL[season] : 1.0);
+    life.hunger = Math.max(0, life.hunger - (HUNGER_PER_MIN / sat) * minutes * shelterMul * hunSeasonMul);
+    life.thirst = Math.max(0, life.thirst - THIRST_PER_MIN * minutes * shelterMul * thiSeasonMul);
     // 饱腹惯性随时间回落（吃了高蛋白/肉类后"耐饿"一阵，随后恢复常态）
     life.satiety = Math.max(SATIETY_MIN, sat - SATIETY_DECAY_PER_MIN * minutes);
   }
@@ -1212,6 +1228,9 @@ module.exports = {
   // 常量供测试
   HUNGER_PER_MIN,
   THIRST_PER_MIN,
+  // H6 季节代谢倍率（供 _verify 注入季节断言）
+  SEASONAL_HUNGER_MUL,
+  SEASONAL_THIRST_MUL,
   FATIGUE_RECOVER_PER_MIN,
   FATIGUE_MOVE_COST,
   FATIGUE_STARTLE_COST,

@@ -91,8 +91,11 @@ ok(life.LIFE_CYCLE_MS === 3600 * 1000, 'LIFE_CYCLE_MS = 1 小时');
   const g = life.createLifeState({ startAgeMs: 30 * Y });
   const h0 = g.hunger;
   life.tickLife(g, life.LIFE_CYCLE_MS, { night: false });
-  ok(Math.abs((h0 - g.hunger) - life.HUNGER_PER_MIN * 60) < 1e-6,
-    '1 小时周期饥饿下降 ≈ ' + (life.HUNGER_PER_MIN * 60).toFixed(1) + '（实测 ' + (h0 - g.hunger).toFixed(1) + '）');
+  // H6：饥饿消耗随季节倍率缩放（春秋 1.0 / 冬 1.3 / 夏 0.9），此处按当前季节复算预期
+  const _season = life.seasonOf(Date.now());
+  const _expect = life.HUNGER_PER_MIN * 60 * (life.SEASONAL_HUNGER_MUL[_season] || 1.0);
+  ok(Math.abs((h0 - g.hunger) - _expect) < 1e-6,
+    '1 小时周期饥饿下降 ≈ ' + _expect.toFixed(1) + '（' + _season + '，实测 ' + (h0 - g.hunger).toFixed(1) + '）');
 }
 
 console.log('== 食物规则：浆果（可食 / 解渴） ==');

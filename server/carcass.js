@@ -67,6 +67,15 @@ const BYPRODUCT_YIELDS = {
 };
 const PER_PORTION_KG = 0.375;
 
+// —— H6 · 自然死亡出肉折扣（待用户拍板确认，可调整）——
+// 【docs/03 §四】5 人小队的真实主玩法是"捡食"自然倒毙的野兽，而非正面围猎。
+//   但老死/绝群的个体瘦、且往往已被食腐兽（鬣狗/狼/鸟）啄过一轮——人能取走的肉
+//   比当场放倒的同体型猎物少。这里在 spawn 时对 source:'natural' 的尸体打个折扣：
+//   总肉量 = EDIBLE_PORTIONS[kind] × NATURAL_YIELD_MUL。
+// 【口径】折扣只作用于"人能取走的份额"，不碰 H1 的 EDIBLE_PORTIONS 体重折算基准；
+//   玩家可见文案仍零裸数（量感措辞见 quant.carveWord）。
+const NATURAL_YIELD_MUL = 0.6;
+
 // —— 变质：食腐动物啄食速率（每分钟占残余比例），随气温变化 ——
 function scavLossPerMin(tempC) {
   if (tempC <= -10) return 0.0000002;  // 深冻：食腐兽也很少来（≈0.03%/天）
@@ -118,7 +127,12 @@ function yieldByproduct(kind) { return BYPRODUCT_YIELDS[kind] || BYPRODUCT_YIELD
  */
 function spawn(o = {}) {
   const kind = o.kind || 'deer';
-  const total = typeof o.portions === 'number' ? o.portions : yieldFor(kind);
+  // 自然死亡（老死/绝群）：瘦、且已被食腐兽啄过一轮 → 人能取走的肉 ×NATURAL_YIELD_MUL。
+  //   显式传 portions 的调用方（测试/落坑刺杀）不受折扣影响。
+  let total = typeof o.portions === 'number' ? o.portions : yieldFor(kind);
+  if ((o.source || 'hunt') === 'natural' && typeof o.portions !== 'number') {
+    total = Math.max(1, Math.floor(total * NATURAL_YIELD_MUL));
+  }
   const now = Date.now();
   const c = {
     id: `carcass_${now}_${Math.random().toString(36).slice(2, 6)}`,
@@ -402,5 +416,6 @@ module.exports = {
   // 战利品分配（S5 · butcher:allocate）
   setShare, getShare, shareTarget, takenBy, addTaken, clearShare, describeAlloc,
   drainNotices,
-  EDIBLE_PORTIONS, BYPRODUCT_YIELDS, PER_PORTION_KG, scavLossPerMin
+  EDIBLE_PORTIONS, BYPRODUCT_YIELDS, PER_PORTION_KG, scavLossPerMin,
+  NATURAL_YIELD_MUL
 };
