@@ -53,6 +53,17 @@ console.log('== 2 世界事件条目兜底 ==');
 const wp = chronicle.buildVideoPrompt({ text: '一场成功的围猎，荒原记下了这一笔。' });
 ok('无 zh/无分镜也能导出', wp.includes('一场成功的围猎') && !wp.includes('分镜：undefined'));
 
+console.log('== 2b 分镜 captionZh 缺失兜底（铁律1零裸数）==');
+const entryNoCaption = {
+  zh: '一场围猎，荒原记下了这一笔。',
+  comic: { panels: [{ index: 1 }, { index: 2 }, { index: 3 }, { index: 4 }] }
+};
+const promptNoCaption = chronicle.buildVideoPrompt(entryNoCaption);
+const beatsPart = promptNoCaption.split('分镜：')[1] || '';
+ok('captionZh 缺失时兜底为汉字数字（第一格…第四格）',
+  beatsPart.includes('第一格') && beatsPart.includes('第二格') && beatsPart.includes('第三格') && beatsPart.includes('第四格'));
+ok('兜底分镜输出无阿拉伯数字（铁律1）', !/[0-9]/.test(beatsPart), beatsPart);
+
 console.log('== 3 导出指令：空史册拒绝 ==');
 // T2 起：enterWorld 创建新角色会记一条「新族人降临」世界事件（type:world）。
 // 因此"空史册"只能在 enterWorld 之前测——用种子角色 id 直接调命令（命令本身不查在线门禁）。

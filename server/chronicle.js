@@ -280,10 +280,11 @@ async function runPipeline(entry, replay) {
 // 编年史只记"可文生视频的关键节点"（狩猎成功对局才触发流水线，见本文件头部触发规则）；
 // 导出 = 把一篇远征做成 10 秒豆包视频提示词（复用 ai.js 岩画美术语言；中文化，方便直接粘贴）。
 const VIDEO_STYLE_ZH = '旧石器时代岩画质感动画短片，约十秒：赭红、炭黑、土黄矿物颜料，粗粝手绘岩画线条，原始人剪影与长毛象，冰期冻原，大地色调，无文字、无现代物件';
+const CN_PANEL_NUM = ['', '一', '二', '三', '四']; // 四格漫画 index 1-4 → 汉字（铁律1零裸数）
 function buildVideoPrompt(entry) {
   const story = (entry && entry.zh) ? entry.zh : (entry && entry.text) || '(编年史待成文)';
   const panels = (entry && entry.comic && entry.comic.panels) || [];
-  const beats = panels.length ? panels.map(px => px.captionZh || '第' + px.index + '格').join('；') : '';
+  const beats = panels.length ? panels.map(px => px.captionZh || '第' + (CN_PANEL_NUM[px.index] || px.index) + '格').join('；') : '';
   return VIDEO_STYLE_ZH + '。叙事：' + story + (beats ? '。分镜：' + beats : '') + '。镜头缓缓推进，风掠过冻原，兽群惊动，尘埃扬起。';
 }
 
