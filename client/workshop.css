@@ -191,3 +191,7 @@ body::after {
 @media (max-width: 720px) {
   .ws-identity { justify-content: flex-start; max-width: 100%; }
 }
+
+/* 进游戏二选菜单 */
+.ws-go-sel { display: flex; flex-direction: column; gap: 6px; width: 100%; padding: 8px 10px; border: 1px dashed rgba(36,224,200,0.3); border-radius: 4px; background: rgba(13,11,9,0.6); }
+.ws-go-hint { font-size: 12px; color: var(--bone-dim); margin: 0; }

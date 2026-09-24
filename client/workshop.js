@@ -52,6 +52,7 @@
   var CLAIM_URL = '/api/identity/claim';
   var PROBE_URL = '/api/identity/probe';
   var testKeyCache = '';
+  var goSel = null;   // 进游戏二选菜单（新开 / 跳转）
 
   function postJSON(url, body) {
     return fetch(url, {
@@ -118,11 +119,11 @@
 
   function renderIdentityHome(sum) {
     identityEl.textContent = '';
-    // 头像 = 游戏入口（B 方案核心：点头像回荒原）
+    // 头像 = 游戏入口（B 方案核心：点头像回荒原；新开 / 跳转二选）
     var avatar = el('button', 'ws-avatar', '');
     avatar.type = 'button';
     avatar.title = '游戏入口：点这里回荒原';
-    avatar.addEventListener('click', function () { window.location.href = 'index.html'; });
+    avatar.addEventListener('click', goGame);
     avatar.appendChild(el('div', 'ws-avatar-face', sum.living ? (sum.living.name || '族').slice(0, 1) : '新'));
     identityEl.appendChild(avatar);
     var info = el('div', 'ws-id-info');
@@ -143,9 +144,33 @@
     info.appendChild(keyline);
     var enter = el('button', 'ws-btn ws-btn-enter', sum.living ? '进入荒原 →' : '去荒原立契 →');
     enter.type = 'button';
-    enter.addEventListener('click', function () { window.location.href = 'index.html'; });
+    enter.addEventListener('click', goGame);
     info.appendChild(enter);
     identityEl.appendChild(info);
+    // 换一个人：抹掉本机密钥（角色还在，但没了密钥就回不来）
+    var forget = el('button', 'ws-btn ws-btn-ghost', '换一个人（忘掉这把密钥）');
+    forget.type = 'button';
+    forget.addEventListener('click', function () {
+      if (!confirm('把这串密钥从这台机器上抹掉？角色还在，但没了密钥就回不来了。')) return;
+      try { localStorage.removeItem(TOKEN_KEY); } catch (e) {}
+      renderIdentityGuest();
+    });
+    identityEl.appendChild(forget);
+  }
+
+  // 进游戏二选：新开一页（PC 双开：一边游戏一边查知识）或当前页跳转
+  function goGame() {
+    if (goSel) { goSel.remove(); goSel = null; return; }
+    goSel = el('div', 'ws-go-sel');
+    goSel.appendChild(el('p', 'ws-go-hint', '游戏入口，选个打开方式：'));
+    var a1 = el('button', 'ws-btn', '新开一页（可一边游戏一边查知识）');
+    a1.type = 'button';
+    a1.addEventListener('click', function () { window.open('index.html', '_blank'); });
+    var a2 = el('button', 'ws-btn', '就在这一页进入');
+    a2.type = 'button';
+    a2.addEventListener('click', function () { window.location.href = 'index.html'; });
+    goSel.appendChild(a1); goSel.appendChild(a2);
+    identityEl.appendChild(goSel);
   }
 
   function initIdentity() {

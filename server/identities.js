@@ -263,6 +263,26 @@ function peekIdentity(token) {
 }
 
 /**
+ * 删除一个身份记录（测试密钥清理 / 运维专用）。
+ * ⚠️ 不可逆：连同该身份绑定的活角色指针一起消失。
+ * @param {string} token
+ * @returns {boolean}
+ */
+function dropIdentity(token) {
+  if (!token || !identities[token]) return false;
+  delete identities[token];
+  save();
+  return true;
+}
+
+/** 全部身份记录（只读深拷贝，运维视图用；不暴露给玩家侧调用方） */
+function all() {
+  const out = {};
+  for (const k of Object.keys(identities)) out[k] = JSON.parse(JSON.stringify(identities[k]));
+  return out;
+}
+
+/**
  * 是否是配置的测试固定密钥（仅内部开发；enabled:false 时视为普通密钥，不再放行）。
  */
 function isTestKey(t) {
@@ -281,7 +301,7 @@ function findTokenByCharacter(characterId) {
 
 module.exports = {
   claimIdentity, bindCharacter, clearCharacter, listDeceased, publicDeceased,
-  peekIdentity, isTestKey,
+  peekIdentity, isTestKey, dropIdentity, all,
   rebirthStatus, clearRestriction, deathsWithin,
   findTokenByCharacter,
   load, save,

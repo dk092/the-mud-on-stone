@@ -1337,6 +1337,14 @@ document.getElementById('btn-copy-key')?.addEventListener('click', (e) => copyKe
 document.getElementById('btn-copy-login-key')?.addEventListener('click', (e) => copyKey('#login-key', e.currentTarget));
 document.getElementById('btn-resume-key')?.addEventListener('click', resumeByKey);
 document.getElementById('resume-key')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') resumeByKey(); });
+// 换身份 / 忘密钥：抹掉本机密钥（角色不删，但没有密钥就永远回不来了）
+function forgetKey() {
+  if (!confirm('把这串密钥从这台机器上抹掉？\n荒原只当没你这个人——角色还在，但没了密钥你就永远回不来了。')) return;
+  try { localStorage.removeItem('mud_identity_token'); } catch (e) {}
+  location.reload();
+}
+document.getElementById('btn-forget-key-login')?.addEventListener('click', forgetKey);
+document.getElementById('btn-forget-key-create')?.addEventListener('click', forgetKey);
 // 载入测试密钥（内部）：把服务端下发的固定密钥填进输入框并直接认领
 document.getElementById('btn-load-test-key')?.addEventListener('click', () => {
   const tb = document.getElementById('btn-load-test-key');

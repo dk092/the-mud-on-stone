@@ -1800,3 +1800,6 @@ select {
 
 /* 测试固定密钥入口（内部开发；由服务端 testKey 下发才显示） */
 .test-key-btn { margin-top: 6px; font-size: 12px; padding: 3px 10px; }
+
+/* 换身份 / 忘密钥 */
+.forget-key-btn { margin-top: 10px; }

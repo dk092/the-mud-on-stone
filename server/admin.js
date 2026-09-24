@@ -31,6 +31,7 @@ const learn = require('./learn');
 const permit = require('./permit');
 const snapshot = require('./snapshot');
 const cmdAudit = require('./audit'); // 玩家指令审计（别名，避撞本地 audit() 运营操作审计）
+const identities = require('./identities');   // 身份层（密钥制登录）
 
 const AUDIT_FILE = path.join(dataRoot(), 'admin-audit.log');
 const STARTED_AT = Date.now();
@@ -412,6 +413,30 @@ const OPS = {
     const purged = snapshot.purgeOldSnapshots(keep);
     audit('snapshotPurge', { keep, purged });
     return { ok: true, purged, keep };
+  },
+  identityPurgeTest: () => {
+    // 高危：删除全部 isTest 标记的测试身份（身份记录 + 绑定角色存档），不可恢复
+    const recs = identities.all();
+    const testTokens = Object.keys(recs).filter(t => recs[t].isTest);
+    const removed = [];
+    for (const t of testTokens) {
+      const rec = recs[t];
+      const pid = rec.livingCharacterId || null;
+      if (pid) {
+        const p = world.state.players.get(pid);
+        if (p && p.online && typeof world.leaveWorld === 'function') {
+          try { world.leaveWorld(pid); } catch (e) {}   // 先交回托管再删
+        }
+        try {
+          const f = path.join(dataRoot(), 'world', 'players', String(pid).replace(/[^a-zA-Z0-9_-]/g, '') + '.json');
+          if (fs.existsSync(f)) fs.unlinkSync(f);        // 删角色存档
+        } catch (e) {}
+      }
+      identities.dropIdentity(t);
+      removed.push({ token: t, characterId: pid });
+    }
+    audit('identityPurgeTest', { removed });
+    return { ok: true, purged: removed.length, removed, note: '测试身份与角色存档已删除（不可恢复）' };
   }
 };
 
@@ -482,6 +507,23 @@ function mount(app, io, opts) {
         maxKeyframes: config.persistence && config.persistence.maxKeyframes
       }
     }),
+    identityTest: () => {
+      // 运维视图：列出 config.test 固定密钥建立的测试身份（isTest 标记），供清理决策
+      const recs = identities.all();
+      const tests = [];
+      for (const t of Object.keys(recs)) {
+        const r = recs[t];
+        if (r.isTest) {
+          tests.push({
+            token: t,
+            livingId: r.livingCharacterId || null,
+            deceased: (r.deceased || []).length,
+            hasRestriction: (Number(r.restoreAt) || 0) > 0
+          });
+        }
+      }
+      return { ok: true, total: Object.keys(recs).length, testCount: tests.length, tests };
+    },
     snapshots: () => {
       try {
         const snaps = snapshot.listSnapshots();

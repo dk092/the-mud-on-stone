@@ -338,6 +338,29 @@ VIEWS.cmdAudit = (d) => {
     <p class="hint">审计文件是 JSON-Line append-only，永不删改。谁做了什么出了纠纷，翻这里。</p></div>`;
 };
 
+VIEWS.identityTest = (d) => {
+  const tests = d.tests || [];
+  const rows = tests.map(t => `
+    <tr>
+      <td><code title="${esc(t.token)}">${esc(t.token.slice(0, 24))}…</code></td>
+      <td>${t.livingId ? esc(t.livingId) : '—'}</td>
+      <td class="num">${esc(t.deceased)}</td>
+      <td class="num">${t.hasRestriction ? '是' : '否'}</td>
+    </tr>`).join('');
+  return `
+    <div class="card wide">
+      <h3>测试身份（isTest 标记）</h3>
+      <p class="hint">总身份 ${esc(d.total)} · 测试身份 ${esc(d.testCount)}。测试身份由 config.test 固定密钥建立；「清理全部」会删除其身份记录与角色存档（含在线角色，先踢下线），不可恢复。</p>
+      <div class="table-scroll"><table>
+        <thead><tr><th>密钥</th><th>绑定角色</th><th>已故数</th><th>受限</th></tr></thead>
+        <tbody>${rows || '<tr><td colspan="4" class="empty">没有测试身份。</td></tr>'}</tbody>
+      </table></div>
+      <div class="row">
+        <button class="admin-btn" id="purge-test" type="button">清理全部测试身份</button>
+      </div>
+    </div>`;
+};
+
 // ============ 调度 ============
 async function refresh() {
   try {
@@ -381,6 +404,13 @@ function bindOps() {
       doOp('kick', { playerId: b.dataset.kick });
     };
   });
+  // ===== 测试身份清理 =====
+  const purgeTest = $('purge-test');
+  if (purgeTest) purgeTest.onclick = () => {
+    if (!confirm('删除全部测试身份（身份记录 + 角色存档）？\n⚠️ 不可恢复，只影响 isTest 标记的测试账号。')) return;
+    if (!confirm('再确认一次：测试账号及其角色将彻底删除。')) return;
+    doOp('identityPurgeTest', {});
+  };
   // ===== 快照按钮 =====
   const snapCap = $('snap-capture');
   if (snapCap) snapCap.onclick = () => {
