@@ -553,6 +553,17 @@ const KNOWLEDGE_SUBJECTS = [
   { id: 'medicine',    num: '一一', title: '医学·草药与伤病',        file: '学科-11-医学草药与伤病-引路入门.md',         desc: '草药、外伤、冻伤、预防——身上的伤病' } // digit-ok: 文件路径
 ];
 
+// 生态学科映射（D2 knowledge_seek_ecology 神经元的 L0 数据源）：
+//   玩家查阅下列任一学科时，除记通用 knowledge_view 外，另记一条 L0 事件
+//   'knowledge_seek_ecology'，subject 为生态子学科 id——供 L3 actionConsensus 聚合出
+//   D1 ecology_consensus 的 GROUP_ECOLOGY_CONSENSUS 群体信号。
+//   只收白名单子学科 id（与 behavior-log extra.subject 白名单一致），不塞任何自由文本。
+const ECOLOGY_SUBJECT_MAP = {
+  ecology: 'animal_behavior',   // 生态学·动物行为
+  botany: 'plant_phenology',    // 植物学·粟作与物候（植物物候）
+  climate: 'season_climate'     // 气候气象·冰期与过冬（季节气候）
+};
+
 let _knowledgeStore = null;
 function loadKnowledge() {
   if (_knowledgeStore) return _knowledgeStore;

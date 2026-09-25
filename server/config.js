@@ -373,6 +373,36 @@ const config = {
     seasonalSwingSaturationC: 18
   },
 
+  // ============ 五之三、生态系统行为窗（2026-09-25 · 生态神经元库 P0 地基）============
+  // 【为什么要有它】生态神经元库（docs/03-神经中间件/生态神经元库-...2026-09-25.md）的
+  //   A/B 族神经元需要"繁殖窗/育肥窗/冬眠窗/迁徙窗"这些**季节行为窗口**作为 dendrite 数据源；
+  //   窗口只回答"哪几个月是哪类行为的窗口"，**不碰任何种群数值**——数值仍由 fauna/ecology 照实算。
+  // 【用户定案（2026-09-25）】生态进化（离散度趋向现代习性）是千年/万年尺度的过程，
+  //   游戏 2-3 年内几乎不动大节奏；所有生态机制**剥离"真实模拟"、服务玩家为主**；
+  //   运营的唯一杠杆 = **调节人数带来的压力**（civilization 阈值），不调节其他。
+  //   ⇒ 本段 = "掠食者如何服务玩家"的运营开关：不做死生态仿真，留 mode + 系数，具体手段后续再议。
+  ecosystem: {
+    // —— 季节行为窗（月份 1–12；沿用 seasonOf 口径：春3-5 / 夏6-8 / 秋9-10 / 冬11-2）——
+    windows: {
+      breed:       { months: [3, 4, 5] },            // 繁殖窗：春季产仔（承接 HERD_BIRTH_RATE.spring 基准）
+      fatten:      { months: [9, 10] },              // 育肥窗：秋季储脂（兽群叙事"壮了"）
+      hibernation: { months: [11, 12, 1, 2] },       // 冬眠窗：洞熊蛰伏（B3 hibernation_seek 用）
+      migration:   { months: [10, 11, 2, 3] }        // 迁徙窗：冬前南下 + 春初北返（A4 herd_migrate_pressure 用）
+    },
+    // —— 掠食者管理（服务玩家 · 运营开关；不做死生态仿真）——
+    predator: {
+      // 模式：'natural' = 神经元按当前数值起念头（默认，服务玩家反馈）；运营手段后续再议。
+      mode: 'natural',
+      // 跟随灵敏度：调小 = 掠食者对猎物稀缺更敏感（1.0 = 按设计文档标定走）。
+      followSensitivity: 1.0,
+      // 腐食驻留开关：弃尸是否真的引掠食者驻留分食（false = 只发叙事不驻留，防可玩性损失）。
+      scavengerHangAround: true,
+      // "减少/迁徙"是否作用于种群数值：false（默认）= 只发叙事/事件、**不真减种群**
+      //   ——服务玩家：夜袭玩法不因生态仿真变少；种群走向由 fauna 自然机制决定。
+      reducePopulation: false
+    }
+  },
+
   // ============ 五、籽与芽（L1：农耕起源的触发点）============
   // 【为什么要有这一块】史诗路线图里"猛犸灭绝 = 被迫农耕倒逼"是 2-3 年史诗的核心转折。
   //   而转折点需要一个**世界侧的物**：嚼剩的浆果籽掉在土里，过些天真出了芽——
@@ -592,6 +622,9 @@ function describe() {
       + `；洞内兜底 ${config.body.shelterFloorLife}，火塘 +${config.body.fireBonus}`,
     `籽与芽 seed：${config.seed.enabled ? '启用' : '已关闭'}（${config.seed.sproutDelayMinDays}-${config.seed.sproutDelayMaxDays} 天发芽 / 概率 ${config.seed.sproutChance} / ${config.seed.witherDays} 天枯死 / 上限 ${config.seed.maxSprouts} 株）`
       + ` —— 只做"世界里有芽"这个事实，**不做种植玩法**（L4 的事）`,
+    `生态系统 ecosystem（2026-09-25）：季节窗 繁殖[${config.ecosystem.windows.breed.months}] / 育肥[${config.ecosystem.windows.fatten.months}] / 冬眠[${config.ecosystem.windows.hibernation.months}] / 迁徙[${config.ecosystem.windows.migration.months}]`
+      + `；掠食者 predator.mode=${config.ecosystem.predator.mode}（灵敏度 ${config.ecosystem.predator.followSensitivity} / 驻留 ${config.ecosystem.predator.scavengerHangAround ? '开' : '关'} / 减群 ${config.ecosystem.predator.reducePopulation ? '开' : '关'}，默认关=服务玩家不真减种群）`
+      + ` —— 生态进化是万年尺度，服务玩家为主；运营只调人数压力（civilization 阈值），不调其他`,
     `Lotka-Volterra 捕食项 lv：alpha=${config.extinction.lv.alpha} / 饱和 ${config.extinction.lv.saturation} / 半衰期 ${config.extinction.lv.halfLifeDays} 天`
       + `（用**衰减的** recentHuman，不是只增不减的 pressure.human）`,
     // 【v0.7.21 定案】死因管理**先不做、也不统计**（用户原话见 config.death 头注释）。

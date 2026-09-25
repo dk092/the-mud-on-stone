@@ -6,6 +6,10 @@
 // 权重数值才能"调参"而不是每次改公式。
 // ======================================================================
 
+// 季节行为窗的月份表来自 config.ecosystem.windows（运营可调，不写死）。
+// core.js 已 require('../config')，这里同样 require 一次（config.js 不反向依赖 neuron，无环）。
+const CFG = require('../config');
+
 const DENDRITES = {
   // —— 篝火相关（单位时间实体）
   WOOD_LEFT:        'wood_left',         // 柴堆剩余根数 [0..∞)
@@ -59,6 +63,33 @@ const DENDRITES = {
   // —— 命名系统（name_observer）——
   NAME_RECOGNIZED:      'name_recognized',       // 该玩家是否已被族群认领称呼 (0=没名字, 100=已有称呼)
   NAME_SEMANTIC_MATCH:  'name_semantic_match',   // 当前场景与该玩家称呼语义的匹配度 (0-100)
+
+  // ============ 生态神经元库（2026-09-25 · M0.2）· 16 键族 ============
+  // 【设计口径】数值在 L1（fauna/ecology/worldTick），念头在 L2（神经元）。
+  //   本组 dendrite 只负责把 L1 的原始量翻成 [0,100] 的"需求度/许可度"，不新增任何生态数值。
+  //   铁律 1：本组信号**不进玩家文案**——只驱动世界的念头（叙事模板见 index.js）。
+  //
+  // —— A 族 · 季节行为窗（源：config.ecosystem.windows + seasonOf 口径）——
+  SEASON_PHASE:         'season_phase',         // 季节连续化：春25/夏50/秋75/冬100（raw=月份1-12）
+  BREED_WINDOW:          'breed_window',          // 繁殖窗内 100，否则 0（raw=当前月份）
+  FATTEN_WINDOW:        'fatten_window',         // 育肥窗内 100，否则 0
+  HIBERNATION_WINDOW:   'hibernation_window',     // 冬眠窗内 100，否则 0
+  MIGRATION_WINDOW:     'migration_window',      // 迁徙窗内 100，否则 0
+  TEMP_TREND:           'temp_trend',            // 温度走向（需求度：变冷=100/变暖=0；raw=未来N天℃变化，正=升温）
+  //
+  // —— B 族 · 种群与生态（源：fauna/ecology）——
+  PREY_DENSITY:         'prey_density',          // 食草稀缺度（与 MAMMOTH_DENSITY 同款翻转：100=猎物几乎没了）
+  HERD_FITNESS:         'herd_fitness',         // 兽群健康度 [0,100]（年龄结构+出生率合成，越大越健康）
+  BIRTH_RATE_CURRENT:   'birth_rate_current',    // 当前实际出生率 [0,100]
+  SCAVENGER_ATTRACT:    'scavenger_attract',     // 尸体/肉味暴露度 [0,100]（掠食者侧口径，raw={count,freshness}）
+  PREDATOR_NEAR:        'predator_near',         // 附近掠食者威胁度 [0,100]（狼/鬣狗/猞猁距离×数量）
+  //
+  // —— C 族 · 人类影响（源：worldTick/ecology/civilization）——
+  LARGE_PREY_SCARCITY:  'large_prey_scarcity',  // 大型可猎物稀缺度 = 100−密度（raw=密度比[0,1]）
+  SMALL_PREY_AVAIL:     'small_prey_avail',     // 小型动物+植物可用度 [0,100]（广谱替代品）
+  CORPSE_EXPOSED:       'corpse_exposed',        // 营地侧未掩埋尸体暴露度 [0,100]（与 SCAVENGER_ATTRACT 同语义、不同作用域）
+  DOMESTICATION_PROGRESS: 'domestication_progress', // 驯化/广谱化进度 [0,100]（eraGate:2 后才累积，stage1 恒 0）
+  SELECTIVE_HUNT_RISK:  'selective_hunt_risk',  // 近期是否猎杀带崽母兽（0/100；raw=bool 或 0/1）
 };
 
 // ======================================================================
@@ -233,9 +264,112 @@ function normalize(key, raw, ctx = {}) {
       // 还剩半个保质期 → 50；快到头 → 逼近 100。**新拿到的**（soonest=1）恒为 0。
       return clamp0100((1 - soonest) * 100);
     }
+
+    // ---- 生态神经元库 A 族 · 季节行为窗（M0.2）----
+    case DENDRITES.SEASON_PHASE:
+      // raw = 当前月份(1-12)；按 seasonOf 口径连续化：春25/夏50/秋75/冬100
+      return seasonPhaseOfMonth(raw ?? 1);
+    case DENDRITES.BREED_WINDOW:
+      return inWindow('breed', raw ?? 1) ? 100 : 0;
+    case DENDRITES.FATTEN_WINDOW:
+      return inWindow('fatten', raw ?? 1) ? 100 : 0;
+    case DENDRITES.HIBERNATION_WINDOW:
+      return inWindow('hibernation', raw ?? 1) ? 100 : 0;
+    case DENDRITES.MIGRATION_WINDOW:
+      return inWindow('migration', raw ?? 1) ? 100 : 0;
+    case DENDRITES.TEMP_TREND: {
+      // 需求度：变冷=100（驱动南迁/冬眠），变暖=0。raw=未来N天温度变化℃，正=升温。
+      // 映射：raw=+20℃(大暖)→0；raw=-20℃(大冷)→100；raw=0→50（与 SEASONAL_SHIFT 同款夹断）。
+      const v = clamp0100(((raw ?? 0) + 20) / 40 * 100);
+      return 100 - v;
+    }
+
+    // ---- 生态神经元库 B 族 · 种群与生态（M0.2）----
+    case DENDRITES.PREY_DENSITY: {
+      // 稀缺度（与 MAMMOTH_DENSITY 同款翻转）：raw=食草密度比[0,1]，100=猎物几乎没了。
+      const ratio = raw == null ? 1 : raw;   // 缺省=满密度（不制造虚假紧张）
+      return clamp0100((1 - ratio) * 100);
+    }
+    case DENDRITES.HERD_FITNESS: {
+      // 兽群健康度：raw 已归一化到 [0,1] 时乘 100；若已在 [0,100] 则夹断。
+      const v = raw == null ? 0 : raw;
+      return clamp0100(v <= 1 ? v * 100 : v);
+    }
+    case DENDRITES.BIRTH_RATE_CURRENT: {
+      const v = raw == null ? 0 : raw;
+      return clamp0100(v <= 1 ? v * 100 : v);
+    }
+    case DENDRITES.SCAVENGER_ATTRACT:
+      return normalizeExposedCarcass(raw);
+    case DENDRITES.PREDATOR_NEAR: {
+      const v = raw == null ? 0 : raw;
+      return clamp0100(v <= 1 ? v * 100 : v);
+    }
+
+    // ---- 生态神经元库 C 族 · 人类影响（M0.2）----
+    case DENDRITES.LARGE_PREY_SCARCITY: {
+      // 大型可猎物稀缺度：raw=总密度比[0,1]，越少越缺 → (1-ratio)*100
+      const ratio = raw == null ? 1 : raw;
+      return clamp0100((1 - ratio) * 100);
+    }
+    case DENDRITES.SMALL_PREY_AVAIL: {
+      const v = raw == null ? 0 : raw;
+      return clamp0100(v <= 1 ? v * 100 : v);
+    }
+    case DENDRITES.CORPSE_EXPOSED:
+      return normalizeExposedCarcass(raw);
+    case DENDRITES.DOMESTICATION_PROGRESS: {
+      // 驯化进度：eraGate:2 之前世界层恒喂 0（stage1 不会累积）；这里只归一化。
+      const v = raw == null ? 0 : raw;
+      return clamp0100(v <= 1 ? v * 100 : v);
+    }
+    case DENDRITES.SELECTIVE_HUNT_RISK:
+      return raw ? 100 : 0;
+
     default:
       return clamp0100(raw ?? 0);
   }
+}
+
+// ======================================================================
+// 生态神经元库 · 生态键 normalize（M0.2，2026-09-25）
+// ----------------------------------------------------------------------
+// 【为什么单独抽出】这些 case 读 config.ecosystem.windows，且有对象归一化
+//   （SCAVENGER_ATTRACT / CORPSE_EXPOSED 参考 FOOD_ROT 风格），放在主 switch
+//   末尾以保持既有 case 顺序不动。
+// ======================================================================
+
+/** 月份 → 季节连续化相位（春25/夏50/秋75/冬100）。沿用 seasonOf 口径：
+ *  春 3-5 / 夏 6-8 / 秋 9-10 / 冬 11-2（冬跨年度）。raw 非法月 → 0。 */
+function seasonPhaseOfMonth(month) {
+  const m = Math.round(month);
+  if (m >= 3 && m <= 5) return 25;
+  if (m >= 6 && m <= 8) return 50;
+  if (m >= 9 && m <= 10) return 75;
+  if (m === 11 || m === 12 || m === 1 || m === 2) return 100;
+  return 0;
+}
+
+/** 查 config.ecosystem.windows 里某行为窗在不在指定月份。 */
+function inWindow(winName, month) {
+  const months = CFG.config.ecosystem?.windows?.[winName]?.months;
+  if (!Array.isArray(months)) return false;
+  return months.includes(Math.round(month));
+}
+
+/** 对象归一化：未掩埋尸体/腐肉味暴露度。raw = { count, freshness }；
+ *  count=0 → 0；count 份 × 新鲜度（0..1）×25 ⇒ 4 份新鲜尸体即满标度 100。
+ *  与 FOOD_ROT 同一纪律：口径收敛在 dendrite，调用方只报事实。 */
+function normalizeExposedCarcass(raw) {
+  if (raw == null) return 0;
+  if (typeof raw === 'object') {
+    const count = raw.count || 0;
+    if (count <= 0) return 0;
+    const fresh = raw.freshness == null ? 1 : clamp01(raw.freshness);
+    return clamp0100(count * fresh * 25);
+  }
+  // 调用方已喂数值：<=1 视为 [0,1] 比例（与 HERD_FITNESS 同口径），否则视为已在 [0,100]。
+  return clamp0100(raw <= 1 ? raw * 100 : raw);
 }
 
 function clamp0100(v) {
