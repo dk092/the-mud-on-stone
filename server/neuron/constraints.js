@@ -418,11 +418,47 @@ function handleForageBroaden(neuron, ctx) {
   const self = ctx.world.state.players.get(neuron.playerId);
   const name = self ? self.name : '族人';
   const strong = neuron.axon === AXONS.TRY_PLANT;
+
+  const hosted = getHostedPlayer(neuron, ctx);   // 离线托管玩家；在线 ⇒ null
+  // 在线 ⇒ 只是"念头"（玩家自己去不去采是他的事），绝不代劳。
+  if (!hosted) {
+    return {
+      ok: true, level: 'notice', action: null,
+      notice: strong
+        ? `${name} 这几日连大兽的影子都少见，只好把目光投向草丛里的小兽和挂着果的灌木。`
+        : `${name} 摸了摸空了一半的皮囊，寻思着明儿不如往草深的地方走走，碰碰小兽和野果。`,
+    };
+  }
+
+  // 托管：harsh ⇒ 无人代劳（与照料/掩埋同口径），只提示。
+  if (policyFor(ctx, hosted) === 'harsh') {
+    return {
+      ok: true, level: 'notice', action: null,
+      notice: `托管的 ${hosted.name} 望着空落落的草场，得自己想法子换换口粮。`,
+    };
+  }
+
+  // 弱档（FORAGE_SMALL）只是"寻思"，不真动手——转采是强档（TRY_PLANT）才做的事。
+  if (!strong) {
+    return {
+      ok: true, level: 'notice', action: null,
+      notice: `托管的 ${hosted.name} 摸了摸空了一半的皮囊，寻思着明儿不如往草深的地方走走，碰碰小兽和野果。`,
+    };
+  }
+
+  // 强档：先 dryRun 问一次能不能采，再决定文案（⛔ 不许先说"采到了"再动手）。
+  const forage = ctx.world.tryForageNearby;
+  const canForage = typeof forage === 'function' ? forage(hosted, true) : 'none';
+  if (canForage !== 'ok') {
+    const why = canForage === 'bag_full'
+      ? `托管的 ${hosted.name} 摘了野果想往皮囊里塞，可腰间已经鼓鼓囊囊——先吃掉一些再说。`
+      : `托管的 ${hosted.name} 在近旁转了一圈，这会儿没什么成熟的果子可摘。`;
+    return { ok: true, level: 'notice', action: null, notice: why };
+  }
   return {
-    ok: true, level: 'notice', action: null,
-    notice: strong
-      ? `${name} 这几日连大兽的影子都少见，只好把目光投向草丛里的小兽和挂着果的灌木。`
-      : `${name} 摸了摸空了一半的皮囊，寻思着明儿不如往草深的地方走走，碰碰小兽和野果。`,
+    ok: true, level: 'notice',
+    action: () => { try { forage(hosted, false); } catch (_) { /* 热路径：采集失败不拖垮 tick */ } },
+    notice: `托管的 ${hosted.name} 连日不见大兽，索性在近旁的灌木里摘了些野果，用树叶包好收进皮囊。`,
   };
 }
 

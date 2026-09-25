@@ -2823,10 +2823,9 @@ function appendPathMark(player) {
 
 /** 采集附近成熟食物（交互半径 75m ≈ 15px，已扣除图标中心偏移）
  *  opts.carry=true：采下先收进背包，不当场吃（毒果仍当场吃下，不带进包）。 */
-function harvest(playerId, opts = {}) {
-  const player = state.players.get(playerId);
-  const carry = !!opts.carry;
-  const rangePx = 15;
+/** 近旁最近的一处**成熟可采**食物（查询，**无副作用**）——指令「采集」与托管转采共用同一查找口径，
+ *  ⛔ 别在别处另写一份"找熟果子"的循环（两处各写一套迟早漂开）。 */
+function ripeFoodNear(player, rangePx = 15) {
   let target = null;
   for (const res of state.resources) {
     if (!FOOD_TYPES.has(res.subtype)) continue;
@@ -2835,10 +2834,23 @@ function harvest(playerId, opts = {}) {
       if (!target || d < explore.distancePx(player.x, player.y, target.x + 8, target.y + 8)) target = res;
     }
   }
+  return target;
+}
+
+function harvest(playerId, opts = {}) {
+  const player = state.players.get(playerId);
+  const carry = !!opts.carry;
+  const target = ripeFoodNear(player);
   if (!target) return { ok: false, error: '附近没有可采摘的成熟食物。' };
   // 携带前先看皮囊：塞满了就不收，也不白采（资源不扣）
   if (carry && bagFoodPortions(player) >= BAG_FOOD_CAP) {
     return { ok: false, error: '腰间皮囊已经塞得鼓鼓囊囊，再塞野果就要挤烂了——先吃掉一些再装。' };
+  }
+  // 先定"这颗有没有毒"——必须在扣存量**之前**，托管转采（noPoison）反悔时不白扣。
+  const poisonous = target.subtype === 'berry'
+    && (target.poisonous === true || Math.random() < life.BERRY_POISON_CHANCE);
+  if (poisonous && opts.noPoison) {
+    return { ok: false, error: '那一丛的果子看着不对劲，先不动它。' };
   }
   target.stock--;
   // —— P1：记录一次采集植物的行为（驯化进度 L1 用；不弹给玩家）——
@@ -2862,7 +2874,6 @@ function harvest(playerId, opts = {}) {
   // 按食物表进食：applyFood 会先做一次动作即时刷新，再落效果。
   // 浆果当前默认可食，偶发有毒（未来可把 poisonous 直接挂到地图资源上）。
   let foodId = target.subtype === 'fish' ? 'fish' : 'berry';
-  const poisonous = target.subtype === 'berry' && (target.poisonous === true || Math.random() < life.BERRY_POISON_CHANCE);
   if (poisonous) foodId = 'berry_poison';
   let stored = false;
   let eaten;
@@ -3268,6 +3279,24 @@ function tryBuryNearbyCarcass(player, dryRun = false) {
   if (!defense.buryCarcassCore(player).ok) return false;
   savePlayer(player);
   return true;
+}
+
+// ============ 托管自动转采（C3 forage_broaden 的强档动作 · Q1）============
+/**
+ * 大型猎物稀缺时，托管角色改从近旁的成熟植物/野果上取一份（§1.6：采集属可托管的机械活）。
+ * 查找口径与结算**都走 harvest 那条管道**（ripeFoodNear + harvest），⛔ 不另写一套。
+ * 与指令「采集」的差别：① 不强吃可疑的果子（noPoison——托管不该替玩家赌运气）
+ *                     ② 采到即收进皮囊（carry），不产生玩家报告（叙事由神经元那条 notice 负责）。
+ * @param {boolean} dryRun true = 只看能不能采，返回状态串且**无副作用**
+ * @returns {string|boolean} dryRun: 'ok' | 'none' | 'bag_full'；否则 = 是否真采到了
+ */
+function tryForageNearby(player, dryRun = false) {
+  if (!player || (player.life && player.life.dead)) return dryRun ? 'none' : false;
+  if (!ripeFoodNear(player)) return dryRun ? 'none' : false;
+  if (bagFoodPortions(player) >= BAG_FOOD_CAP) return dryRun ? 'bag_full' : false;
+  if (dryRun) return 'ok';
+  const r = harvest(player.id, { carry: true, noPoison: true });
+  return !!(r && r.ok);
 }
 
 // ============ 拖架联动（v0.5.2）============
@@ -6248,7 +6277,8 @@ const {
 //   （那样"引导完成却没学会托付族里"的人会被当成有人代劳，保护网静默落空）。
 const { tickDecay } = require('./worldTick')({ state, seasonalShiftAt, spoilOpts, foodRotRaw,
                                             countSpoiledFood, clearSpoiledFood, storeAt,
-                                            hostingPolicyFor, tryBuryNearbyCarcass });
+                                            hostingPolicyFor, tryBuryNearbyCarcass,
+                                            tryForageNearby });
 
 module.exports = {
   init,
@@ -6274,6 +6304,7 @@ module.exports = {
   // 坏食管理（v0.7.21 · food_rot_guard）：导出供 _verify 直接断言喂线 / 清理动作
   foodRotRaw, countSpoiledFood, clearSpoiledFood,
   tryBuryNearbyCarcass,   // C2 托管自动掩埋（dryRun 可先问能不能埋）
+  tryForageNearby,        // C3 托管自动转采（dryRun 可先问能不能采）
   // 托管技能化（v0.7.18 · 报告 §5.4）：导出是为了 _verify_steward 能**逐档穷举**保护阶梯，
   //   而不是绕一大圈去猜。判据同"引导 → steward"这条不变量，别在别处再写一份。
   hostingPolicyFor, stewardAllowed, startCaretakerIfAllowed,
