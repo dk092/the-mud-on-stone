@@ -109,19 +109,22 @@ function knowledgeViewConsensus(subjectId, season, windowMs) {
  * @param {string|null} [season]  null/undefined 不过滤季节
  * @param {string|null} [region]  null/undefined 不过滤区域
  * @param {number} [windowMs]     滑窗，默认 7 天
+ * @param {{unit?:string}} [opts] D1 扩展：opts.unit 给定时只统计该文明单元（ctx.unit）的记录
  * @returns {number} 0-100；样本不足或分母为 0 返回 0
  */
-function actionConsensus(action, season, region, windowMs) {
+function actionConsensus(action, season, region, windowMs, opts) {
   const cutoff = Date.now() - _window(windowMs);
   const entries = (_loadBehavior().entries) || [];
+  const unit = (opts && typeof opts.unit === 'string') ? opts.unit : null;
 
   const hit = new Set();   // 做过该 action 的去重玩家
-  const all = new Set();   // 窗内（+季节/区域过滤后）有任意行为记录的去重玩家
+  const all = new Set();   // 窗内（+季节/区域/单元过滤后）有任意行为记录的去重玩家
   for (const e of entries) {
     if (!e || typeof e.ts !== 'number' || e.ts <= cutoff) continue;
     const ctx = e.ctx || {};
     if (season != null && ctx.season !== season) continue;
     if (region != null && ctx.region !== region) continue;
+    if (unit != null && ctx.unit !== unit) continue;
     if (!e.pid) continue;
     all.add(e.pid);
     if (e.action === action) hit.add(e.pid);
@@ -130,6 +133,56 @@ function actionConsensus(action, season, region, windowMs) {
   if (hit.size < MIN_SAMPLE) return 0;
   if (all.size === 0) return 0;
   return clamp0100(hit.size / all.size * 100);
+}
+
+/**
+ * D1 · 文明单元级行为共识：只统计指定文明单元（ctx.unit）内的记录。
+ * 与 actionConsensus 同算法，只是分组键钉在 unit 上（区域不过滤——单元本身就是群体边界）。
+ * @param {string} unitId   文明单元 id（对应 L0 ctx.unit；缺省 'default'）
+ * @param {string} action   规范动作名
+ * @param {string|null} [season]
+ * @param {number} [windowMs]
+ * @returns {number} 0-100
+ */
+function unitActionConsensus(unitId, action, season, windowMs) {
+  const u = (typeof unitId === 'string' && unitId.trim()) ? unitId.trim() : 'default';
+  return actionConsensus(action, season, null, windowMs, { unit: u });
+}
+
+/**
+ * D1 · 文明单元群体信号汇总：返回该单元窗内每个规范动作的共识率 map。
+ *   { [action]: 0-100 } —— 样本不足的动作不出现在 map 里（≈0）。
+ * 这是"某文明单元此刻大家都在做什么"的群体信号输出，供 B3+ 神经元调度按单元读取。
+ * @param {string} unitId
+ * @param {string|null} [season]
+ * @param {number} [windowMs]
+ * @returns {Object<string, number>}
+ */
+function unitGroupConsensus(unitId, season, windowMs) {
+  const u = (typeof unitId === 'string' && unitId.trim()) ? unitId.trim() : 'default';
+  const cutoff = Date.now() - _window(windowMs);
+  const entries = (_loadBehavior().entries) || [];
+
+  const byActionHit = new Map();  // action -> Set(pid)
+  const all = new Set();          // 该单元窗内有任意行为的去重玩家
+  for (const e of entries) {
+    if (!e || typeof e.ts !== 'number' || e.ts <= cutoff) continue;
+    const ctx = e.ctx || {};
+    if (ctx.unit !== u) continue;
+    if (season != null && ctx.season !== season) continue;
+    if (!e.pid) continue;
+    all.add(e.pid);
+    if (!byActionHit.has(e.action)) byActionHit.set(e.action, new Set());
+    byActionHit.get(e.action).add(e.pid);
+  }
+
+  const out = {};
+  if (all.size === 0) return out;
+  for (const [action, hit] of byActionHit) {
+    if (hit.size < MIN_SAMPLE) continue;   // 样本不足不产出信号
+    out[action] = clamp0100(hit.size / all.size * 100);
+  }
+  return out;
 }
 
 /**
@@ -147,16 +200,22 @@ function ecologySeekConsensus(season, windowMs) {
 /**
  * 聚合信号接口（供 B3 神经元调度消费）。
  *   consensusBotany    —— botany 学科查阅共识（既有试点）；
- *   consensusEcology   —— 生态知识查阅群体共识（D1 ecology_consensus 的 GROUP_ECOLOGY_CONSENSUS）。
+ *   consensusEcology   —— 生态知识查阅群体共识（D1 ecology_consensus 的 GROUP_ECOLOGY_CONSENSUS）；
+ *   unitGroup          —— D1：传入 ctx.unit 时附带该文明单元的群体动作信号 map（{action:0-100}）。
  * @param {string} playerId  本期保留但不使用（共识是群体级，不做个性化）
- * @param {{season?: string}} ctx  至少含 {season}
+ * @param {{season?: string, unit?: string}} ctx  至少可含 {season}；D1 可含 {unit}
  */
 function getConsensusSignals(playerId, ctx) {
   const c = ctx || {};
-  return {
+  const out = {
     consensusBotany: knowledgeViewConsensus('botany', c.season),
     consensusEcology: ecologySeekConsensus(c.season)
   };
+  // D1 单元级群体信号：仅在显式给出 unit 时附带（不给则与旧版返回形状完全一致）
+  if (typeof c.unit === 'string' && c.unit.trim()) {
+    out.unitGroup = unitGroupConsensus(c.unit.trim(), c.season);
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -173,6 +232,8 @@ module.exports = {
   knowledgeViewConsensus,
   actionConsensus,
   ecologySeekConsensus,
+  unitActionConsensus,
+  unitGroupConsensus,
   getConsensusSignals,
   DEFAULT_WINDOW_MS,
   _internals: { _reset, _setKnowledgeData, _setBehaviorData, _seasonOf }

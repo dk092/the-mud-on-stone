@@ -148,5 +148,47 @@ ok(mBefore.k === mAfter.k, 'workshop-knowledge.json mtime 未变');
 ok(mBefore.b === mAfter.b, 'behavior-log.json mtime 未变');
 
 // ===========================================================================
+console.log('\n== 8) D1 · 文明单元级聚合：unitActionConsensus / unitGroupConsensus ==');
+// 构造两个文明单元的行为：
+//   clan_mammoth 单元：6 人春季活动 —— m1/m2/m3 做 hunt，m4/m5/m6 做 craft（各 3 人，过样本门槛）
+//   clan_shell   单元：s1/s2 做 craft（仅 2 人，样本不足）
+writeBehavior([
+  { ts: NOW - 3600e3, pid: 'm1', action: 'hunt', ok: true, ctx: { season: 'spring', region: 'river_valley', unit: 'clan_mammoth' } },
+  { ts: NOW - 3600e3, pid: 'm2', action: 'hunt', ok: true, ctx: { season: 'spring', region: 'river_valley', unit: 'clan_mammoth' } },
+  { ts: NOW - 3600e3, pid: 'm3', action: 'hunt', ok: true, ctx: { season: 'spring', region: 'north_steppe', unit: 'clan_mammoth' } },
+  { ts: NOW - 3600e3, pid: 'm4', action: 'craft', ok: true, ctx: { season: 'spring', region: 'river_valley', unit: 'clan_mammoth' } },
+  { ts: NOW - 3600e3, pid: 'm5', action: 'craft', ok: true, ctx: { season: 'spring', region: 'river_valley', unit: 'clan_mammoth' } },
+  { ts: NOW - 3600e3, pid: 'm6', action: 'craft', ok: true, ctx: { season: 'spring', region: 'north_steppe', unit: 'clan_mammoth' } },
+  { ts: NOW - 3600e3, pid: 's1', action: 'craft', ok: true, ctx: { season: 'spring', region: 'river_valley', unit: 'clan_shell' } },
+  { ts: NOW - 3600e3, pid: 's2', action: 'craft', ok: true, ctx: { season: 'spring', region: 'river_valley', unit: 'clan_shell' } }
+]);
+// clan_mammoth：做过 hunt 的去重玩家 = m1,m2,m3 (3)；单元内任意行为去重 = m1..m6 (6) → 50
+const ua = mod.unitActionConsensus('clan_mammoth', 'hunt', 'spring', BIG_WIN);
+ok(ua === 50, "unitActionConsensus('clan_mammoth','hunt','spring') = 50（3/6），实际：" + ua);
+// 跨单元隔离：clan_shell 的 craft 玩家不进 mammoth 分母；craft = m4,m5,m6 (3)/6 → 50
+const ua2 = mod.unitActionConsensus('clan_mammoth', 'craft', null, BIG_WIN);
+ok(ua2 === 50, "clan_mammoth craft = 3/6 = 50（shell 单元被隔离在外），实际：" + ua2);
+// 样本不足：clan_shell craft 分子=2 < 3 → 0
+const ua3 = mod.unitActionConsensus('clan_shell', 'craft', null, BIG_WIN);
+ok(ua3 === 0, "unitActionConsensus('clan_shell','craft') 样本不足(2<3) → 0，实际：" + ua3);
+// 默认单元兜底：空 unitId 落 'default'，这里 default 无记录 → 0
+const ua4 = mod.unitActionConsensus('', 'hunt', null, BIG_WIN);
+ok(ua4 === 0, "空 unitId 落 'default' 无记录 → 0");
+
+// unitGroupConsensus：clan_mammoth 群体信号 map
+const grp = mod.unitGroupConsensus('clan_mammoth', null, BIG_WIN);
+ok(grp && typeof grp === 'object', 'unitGroupConsensus 返回 map：' + JSON.stringify(grp));
+ok(grp.hunt === 50, 'group.hunt = 50（3/6），实际：' + grp.hunt);
+ok(grp.craft === 50, 'group.craft = 50（3/6），实际：' + grp.craft);
+ok(!('s1' in grp) && !('clan_shell' in grp), 'group map 只含动作键，不含 pid / 其他单元');
+
+// getConsensusSignals 带 unit → 附带 unitGroup；不带 unit → 形状与旧版一致
+const sigU = mod.getConsensusSignals('x', { unit: 'clan_mammoth' });
+ok(sigU && typeof sigU.unitGroup === 'object' && sigU.unitGroup.hunt === 50,
+  'getConsensusSignals({unit}) 附带 unitGroup.hunt=50：' + JSON.stringify(sigU.unitGroup));
+const sigPlain = mod.getConsensusSignals('x', {});
+ok(!('unitGroup' in sigPlain), '不传 unit 时不附带 unitGroup（旧调用形状不变）');
+
+// ===========================================================================
 console.log(fails === 0 ? '\nPASS' : `\nFAIL (${fails})`);
 process.exit(fails === 0 ? 0 : 1);

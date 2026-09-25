@@ -52,6 +52,28 @@
 
 **接口文档**：`docs/33-匿名神经元训练数据回流管道-F3-2026-09-25.md`（数据流图 + 授权/去标识化说明 + 与 D1 字段白名单对照表）。
 
+### v0.8.5 · 2026-09-25 · D1：L0 行为采集规模化 + L3 文明单元级共识
+
+> 子线索 D1（`docs/29`）交付：把 v0.8 试点的 L0 采集从「knowledge_view + 透传 result.action」扩为覆盖**狩猎/制作/托管/观察/研究台查阅**五大动作族；L3 共识支持**文明单元级群体信号**（与 B1 `civilization.js` 挂钩）。状态【待评审】。
+
+**① L0 `server/behavior-log.js`**：
+- 新增 **`mapWorldAction(result)`**：把 `world.command` 的宽伞 `scout`（70+ 返回点全塞一个 action）按中文 `result.title` 二级分流成规范枚举——`hunt`（掷矛/屠宰/跟踪/兽道…）、`craft`（打制/搓皮绳/抹墙/工事/熏制…）、`host`（`left_world` 托付族里 + 「托管·…」指令）、`observe`（瞭望/地标/水源/踏勘）、`gather`（捡食/拾荒）、`fire_start/fire_add`、`study`（请教/教手艺）；兜不住归 `other`。直取动作 move/drink/record/fish/search/eat(harvest)/rest(cancelled) 不变。
+- **情境指纹新增 `ctx.unit`**：取 `player.unitId||civUnit`，缺省 `'default'`（与 B1 默认单元同尺）——L3 单元聚合的分组键。玩家暂未挂 membership，现阶段一律 default。
+- `record()` extra 白名单新增 `err`：仅 `ok=false` 时落 ≤40 字失败短码，不抄 message 全文；★隐私铁律不变（仍无 rawCmd/text/args/input/content）。
+
+**② 埋点 `server/index.js`**：`player:command` 处改用 `behaviorLog.mapWorldAction(result)` 落 action（原先透传 `result.action`，scout 全糊一团）；失败短码透传。`workshop.js` 的 knowledge_view / knowledge_seek_ecology 直埋不变。
+
+**③ L3 `server/behavior-consensus.js`（仍★只读无副作用）**：
+- `actionConsensus(action,season,region,windowMs,opts)` 新增第 5 参 `{unit}` 单元过滤（旧 4 参调用零改动）。
+- 新增 **`unitActionConsensus(unitId,action,season,windowMs)`** 与 **`unitGroupConsensus(unitId,season,windowMs)`**（返回 `{action:0-100}` 群体信号 map，样本不足动作不出现）；`getConsensusSignals(pid,{unit})` 带 unit 时附带 `unitGroup`，不带则与试点期形状完全一致。
+- 吞吐：在线混合约 16 人（`docs/19 §五`），单遍 O(n≤5000) 扫描毫秒级可承受；未上 60s 时间缓存（`_verify_seed_curious_consensus` 依赖写后即读新鲜度），mtime 级增量缓存留待 F2 压测。
+
+**④ 回流对齐**：`data-backfill.js` 的 `D1_EXTRA_WHITELIST` 登记 `'ctx.unit'`（D1 新字段只有显式登记才随授权回流）。
+
+**枚举口径文档**：`docs/03-神经中间件/D1-L0动作枚举与覆盖清单-2026-09-25.md`（动作枚举表 + 五族覆盖清单 + ctx/L3 接口对照）。
+
+**验证**：`_verify_behavior_log.js` 新增 §6 mapWorldAction 全枚举分流 / §7 ctx.unit / §8 err 短码；`_verify_behavior_consensus.js` 新增 §8 单元级聚合（跨单元隔离/样本门槛/unitGroup map/向后兼容）。全套验证器仅 3 组既有 FAIL（contract/digit_leak/report，非本线索引入），**0 新增 FAIL**。
+
 ### v0.8.3 · 2026-09-25 · C1：统一知识层（知识项与载体集合模型）
 
 > 子线索 C1（`docs/29`）交付：把 docs/19 §四"知识生命周期"从三个对象（象群 danger 记忆 / 部落 L4 / 情报）抽象为统一模型层。

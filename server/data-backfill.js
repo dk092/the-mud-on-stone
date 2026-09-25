@@ -65,10 +65,11 @@ const WHITELIST = [
   'ctx.vitals.health'
 ];
 
-// D1（L0 行为采集规模化）扩展位：将来 D1 落地新字段（如天气 / 队伍规模 / 工具持有），
-// 在此登记点路径即可进入导出。**当前为空**——未登记的新字段一律不导出，防"顺手带出来"。
+// D1（L0 行为采集规模化）扩展位：D1 落地的新字段在此登记点路径即可进入导出。
+// ctx.unit = 文明单元粗指纹（B1 挂钩），非隐私分组键，登记后随授权回流。
 const D1_EXTRA_WHITELIST = new Set([
-  // 例：'ctx.weather', 'ctx.partySize'   // D1 落地时再登记
+  'ctx.unit'
+  // 例：'ctx.weather', 'ctx.partySize'   // 后续落地再登记
 ]);
 
 // 导出记录里**绝不允许出现**的键（隐私黑名单，双保险）。

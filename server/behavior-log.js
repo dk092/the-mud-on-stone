@@ -21,12 +21,25 @@
 //   entry = {
 //     ts:number, pid:string, action:string, ok:boolean,
 //     ctx:{
-//       region:string, season:string, timeOfDay:string,
+//       region:string, season:string, timeOfDay:string, unit:string,
 //       nearby:{berry:boolean, herd:boolean, spring:boolean, fire:boolean},
 //       vitals:{hunger:number, thirst:number, fatigue:number, health:number}
 //     },
-//     subject?:string   // extra 透传字段（如 knowledge_view 的学科 id）
+//     subject?:string,   // extra 透传字段（如 knowledge_view 的学科 id）
+//     err?:string        // 仅 ok=false 时带的失败短码（≤40 字，不抄 message 全文）
 //   }
+//
+// D1 规模化（2026-09-25）：
+//   · action 经 mapWorldAction(result) 把 world.command 的宽伞 'scout' 按 title 二级分流成
+//     规范枚举（hunt/craft/host/observe/fire_*…），覆盖狩猎/制作/托管/观察四大核心动作族；
+//   · ctx.unit 记录玩家所属文明单元 id（B1 civilization.js 挂钩），缺省 'default'——
+//     L3 据此做单元级群体信号聚合。
+//
+// ★ 动作枚举表（规范 action，与 docs/03-神经中间件/L0 设计稿 §6 + D1 覆盖清单同步）：
+//   move drink record fish search eat gather hunt rest fire_start fire_add
+//   craft host observe knowledge_view knowledge_seek_ecology other
+//   —— knowledge_view / knowledge_seek_ecology 由 workshop.js 直接以字面量埋点，不经
+//     mapWorldAction；其余经 world.command 返回结果映射。兜不住的一律归 'other'（不喂核心共识）。
 
 const path = require('path');
 const fs = require('fs');
@@ -101,15 +114,97 @@ function vitalsOf(p) {
   };
 }
 
+/**
+ * 文明单元粗指纹（B1 挂钩）：玩家所属文明单元 id。
+ * 现阶段玩家尚无 membership 字段，一律落 'default'（与 civilization.js 默认单元同尺）；
+ * 未来玩家挂了 p.unitId 后自动随埋点进日志，无需改本模块。
+ */
+function unitOf(p) {
+  const u = p && (p.unitId || p.civUnit);
+  if (typeof u === 'string' && u.trim()) return u.trim();
+  return 'default';
+}
+
 /** 从 player 对象推导完整 ctx（只取白名单字段，绝不把 player 整体展开进记录）。 */
 function buildCtx(p, ts) {
   return {
     region: regionOf(p),
     season: seasonOf(ts),
     timeOfDay: timeOfDayOf(ts),
+    unit: unitOf(p),
     nearby: nearbyOf(p),
     vitals: vitalsOf(p)
   };
+}
+
+// ---------------------------------------------------------------------------
+// mapWorldAction：world.command 返回结果 → 规范行为枚举（D1 规模化）
+// ---------------------------------------------------------------------------
+// world.command 的 result.action 里 'scout' 是宽伞（瞭望/打制/添柴/施工/托管…全塞一起），
+// 必须结合 result.title（中文章节标题前缀，如「【打制】」「【托管 · …】」）做二级分流，
+// 否则 craft/hunt/host/observe 全糊成 'scout'，L3 共识率无意义。
+//
+// 匹配姿态：title 用「前缀包含」关键词表，顺序即优先级；命中即返回，兜不住归 'other'。
+// 关键词表只列**类别判别词**，不枚举全部 title（标题文案可能随叙事微调，判别词保持稳定）。
+
+/** title 关键词 → 规范动作。按顺序匹配，先命中先生效。 */
+const SCOUT_TITLE_MAP = [
+  // —— 火 ——
+  ['生火', 'fire_start'],
+  ['添柴', 'fire_add'], ['火塘', 'fire_add'],
+  // —— 托管（玩家主动把劳作/看护委托出去）——
+  ['托管', 'host'], ['晾晒托管', 'host'],
+  // —— 狩猎 / 追猎 ——
+  ['掷矛', 'hunt'], ['投掷', 'hunt'], ['猎雄', 'hunt'], ['屠宰', 'hunt'],
+  ['潜行', 'hunt'], ['跟踪', 'hunt'], ['兽道', 'hunt'], ['兽迹', 'hunt'],
+  ['尸骸', 'hunt'], ['威慑', 'hunt'],
+  // —— 采集 / 拾荒 ——
+  ['捡食', 'gather'], ['拾荒', 'gather'],
+  // —— 制作 / 施工 / 修补 ——
+  ['打制', 'craft'], ['搓皮绳', 'craft'], ['抹墙', 'craft'], ['修坑', 'craft'],
+  ['重磨刃口', 'craft'], ['修补石矛', 'craft'], ['石球堆', 'craft'], ['装架', 'craft'],
+  ['上架', 'craft'], ['松架', 'craft'], ['拖架', 'craft'], ['洞口工事', 'craft'],
+  ['掩埋', 'craft'], ['熏制', 'craft'], ['装熏', 'craft'], ['取熏', 'craft'],
+  ['净水过滤', 'craft'], ['敷兽脂', 'craft'], ['包扎', 'craft'], ['分肉', 'craft'],
+  ['取石球', 'craft'], ['卸货', 'craft'], ['堆放', 'craft'],
+  // —— 观察 / 踏勘 ——
+  ['瞭望', 'observe'], ['地标', 'observe'], ['水源', 'observe'], ['踏勘', 'observe'],
+  ['勘探', 'observe'], ['地势料点测绘', 'observe'],
+  // —— 学习 / 请教（知识获取近似信号）——
+  ['请教', 'study'], ['教手艺', 'study'], ['研究成了', 'study']
+];
+
+/** result.action 直取映射（无需 title 判别）。 */
+const DIRECT_ACTION_MAP = {
+  move: 'move',
+  drink: 'drink',
+  record: 'record',
+  fish: 'fish',
+  search: 'search',
+  harvest: 'eat',      // 进食
+  cancelled: 'rest',   // 停下脚步 / 停止当前劳作
+  left_world: 'host'   // 「托付族里」主动歇下 = 离线托管入口
+};
+
+/**
+ * 把 world.command() 的返回结果映射成规范行为枚举。
+ * @param {{action?:string, title?:string}} result world.command 返回值
+ * @returns {string} 规范 action（见文件头枚举表）；未知一律 'other'
+ */
+function mapWorldAction(result) {
+  const r = result || {};
+  const a = String(r.action || '');
+  if (DIRECT_ACTION_MAP[a]) return DIRECT_ACTION_MAP[a];
+  if (a === 'scout') {
+    const t = String(r.title || '');
+    for (const [kw, mapped] of SCOUT_TITLE_MAP) {
+      if (t.includes(kw)) return mapped;
+    }
+    return 'other';
+  }
+  // error / message / report / detail / chat / help / task_started / session_report /
+  // tutorial_restart 等查询/系统/失败类：不喂核心共识，仅留痕。
+  return 'other';
 }
 
 // ---------------------------------------------------------------------------
@@ -136,6 +231,10 @@ function record(player, action, ok, extra) {
   // extra 白名单透传：只收已知安全的键，其余一律丢弃（防调用方顺手塞原文进来）
   if (extra && typeof extra === 'object') {
     if (typeof extra.subject === 'string') entry.subject = extra.subject;
+    // err：仅失败短码（≤40 字），不抄 message 全文；仅 ok=false 时落
+    if (!entry.ok && typeof extra.err === 'string' && extra.err.trim()) {
+      entry.err = extra.err.trim().slice(0, 40);
+    }
   }
   s.entries.push(entry);
   if (s.entries.length > CAP) s.entries = s.entries.slice(-CAP);
@@ -160,6 +259,7 @@ function _reset() {
 module.exports = {
   record,
   readAll,
+  mapWorldAction,
   CAP,
-  _internals: { _reset, _filePath: FILE_PATH }
+  _internals: { _reset, _filePath: FILE_PATH, buildCtx, unitOf }
 };

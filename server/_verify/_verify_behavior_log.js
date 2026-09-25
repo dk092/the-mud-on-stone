@@ -121,5 +121,61 @@ const robo = behaviorLog.readAll().entries;
 ok(robo[0].pid === 'unknown' && robo[0].ctx.region === 'unknown' && robo[0].ctx.vitals.hunger === 0,
   '缺 player 时 pid/region 兜底为 unknown，vitals 兜底为 0（结构仍完整）');
 
+// ===========================================================================
+console.log('\n== 6) D1 · mapWorldAction：宽伞 scout 按 title 二级分流 ==');
+const MW = behaviorLog.mapWorldAction;
+// 直取动作
+ok(MW({ action: 'move' }) === 'move', "result.action='move' → move");
+ok(MW({ action: 'drink' }) === 'drink', "'drink' → drink");
+ok(MW({ action: 'harvest' }) === 'eat', "'harvest'（进食）→ eat");
+ok(MW({ action: 'cancelled' }) === 'rest', "'cancelled'（停下）→ rest");
+ok(MW({ action: 'left_world' }) === 'host', "'left_world'（托付族里）→ host");
+// scout 伞形分流：title 关键词
+ok(MW({ action: 'scout', title: '【打制石斧】' }) === 'craft', "scout【打制…】→ craft");
+ok(MW({ action: 'scout', title: '【搓皮绳】' }) === 'craft', "scout【搓皮绳】→ craft");
+ok(MW({ action: 'scout', title: '【掷矛】' }) === 'hunt', "scout【掷矛】→ hunt");
+ok(MW({ action: 'scout', title: '【猎雄得手】' }) === 'hunt', "scout【猎雄得手】→ hunt");
+ok(MW({ action: 'scout', title: '【托管 · 搬运石球】' }) === 'host', "scout【托管 · …】→ host");
+ok(MW({ action: 'scout', title: '【兽皮晾晒托管】' }) === 'host', "scout【…晾晒托管】→ host");
+ok(MW({ action: 'scout', title: '【瞭望】' }) === 'observe', "scout【瞭望】→ observe");
+ok(MW({ action: 'scout', title: '【水源探查观测报告｜东】' }) === 'observe', "scout【水源…】→ observe");
+ok(MW({ action: 'scout', title: '【生火】' }) === 'fire_start', "scout【生火】→ fire_start");
+ok(MW({ action: 'scout', title: '【添柴】' }) === 'fire_add', "scout【添柴】→ fire_add");
+ok(MW({ action: 'scout', title: '【捡食】' }) === 'gather', "scout【捡食】→ gather");
+// 兜不住的 scout → other（菜单/行囊/日志类不喂核心共识）
+ok(MW({ action: 'scout', title: '【行囊】' }) === 'other', "scout【行囊】→ other");
+ok(MW({ action: 'scout', title: '【当日日志】' }) === 'other', "scout【当日日志】→ other");
+// 系统/查询类 → other
+ok(MW({ action: 'chat' }) === 'other', "action='chat' → other");
+ok(MW({ action: 'error' }) === 'other', "action='error' → other");
+ok(MW({}) === 'other', "空 result → other（不崩）");
+
+// ===========================================================================
+console.log('\n== 7) D1 · ctx.unit 文明单元指纹（B1 挂钩）==');
+behaviorLog._internals._reset();
+behaviorLog.record(mockPlayer('p_u1'), 'hunt', true, {});
+const eUnit = behaviorLog.readAll().entries[0];
+ok(eUnit.ctx && typeof eUnit.ctx.unit === 'string' && eUnit.ctx.unit === 'default',
+  '无 unitId 的玩家 ctx.unit 落默认单元 default（实际：' + eUnit.ctx.unit + '）');
+// 玩家挂了 unitId → 随埋点进日志
+const pUnit = mockPlayer('p_u2'); pUnit.unitId = 'clan_mammoth';
+behaviorLog.record(pUnit, 'craft', true, {});
+const eUnit2 = behaviorLog.readAll().entries[1];
+ok(eUnit2.ctx.unit === 'clan_mammoth', 'p.unitId=clan_mammoth → ctx.unit 透传（实际：' + eUnit2.ctx.unit + '）');
+
+// ===========================================================================
+console.log('\n== 8) D1 · err 失败短码白名单（仅 ok=false 时落，≤40 字截断）==');
+behaviorLog._internals._reset();
+behaviorLog.record(mockPlayer('p_e1'), 'hunt', false, { err: '猎物跑了' });
+behaviorLog.record(mockPlayer('p_e2'), 'hunt', true, { err: '成功了不该带' });
+const eErr = behaviorLog.readAll().entries;
+ok(eErr[0].err === '猎物跑了', '失败记录带 err 短码：' + eErr[0].err);
+ok(!('err' in eErr[1]), '成功记录不带 err（即便调用方误传）');
+// 长短码截断 + 不抄原文
+behaviorLog.record(mockPlayer('p_e3'), 'hunt', false, { err: '一'.repeat(80), rawCmd: '我要猎杀那头猛犸象因为它…' });
+const eLong = behaviorLog.readAll().entries[2];
+ok(typeof eLong.err === 'string' && eLong.err.length <= 40, 'err 截断到 ≤40 字（实际长度：' + (eLong.err && eLong.err.length) + '）');
+ok(!('rawCmd' in eLong), '失败记录也绝不带 rawCmd 原文');
+
 console.log(fails === 0 ? '\nBEHAVIOR LOG OK' : `\n${fails} FAILED`);
 process.exit(fails === 0 ? 0 : 1);

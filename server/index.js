@@ -564,7 +564,16 @@ io.on('connection', (socket) => {
 
     // L0 行为采集（神经元管线）：与 audit 并列，但**绝不带 rawCmd/text**——
     //   audit 是运维排障用（带原文），behavior-log 是神经元分析用（只记动作类型+情境指纹）。
-    try { behaviorLog.record(world.state.players.get(playerId), result.action || 'unknown', !!result.ok, {}); } catch {}
+    //   D1：action 经 mapWorldAction 把宽伞 'scout' 按 title 二级分流成规范枚举；
+    //   失败时只透传 ≤40 字短码（record 内白名单截断，不抄 message 全文）。
+    try {
+      behaviorLog.record(
+        world.state.players.get(playerId),
+        behaviorLog.mapWorldAction(result),
+        !!result.ok,
+        { err: result.ok ? '' : String(result.error || '') }
+      );
+    } catch {}
 
     // 新手引导：指令后检查是否推进进度
     const player = world.state.players.get(playerId);
@@ -1011,6 +1020,9 @@ tickDispatcher.start('60s:world+flush', 60000, () => {
       } else if (ev.kind === 'season_notice') {
         // 换季全局叙事（seasonNarrative 模板库，铁律 1 零裸数）→ 广播全体在线玩家
         io.emit('world:notice', { type: 'season', ts: Date.now(), text: ev.notice });
+      } else if (ev.kind === 'battle_report') {
+        // A3：战役 tick 战报（狩猎/未来入侵共用）——全族广播的叙事流，铁律 1 零裸数
+        io.emit('world:notice', { type: 'battle_report', battleId: ev.battleId, ts: ev.ts || Date.now(), text: ev.text });
       } else if (ev.notice) {
         // 火塘烧尽 / 熏制点出批（smoke.noticeFor 已备好文案）
         io.emit('world:notice', ev.notice);
