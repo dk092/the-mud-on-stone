@@ -32,6 +32,7 @@ const layers = require('./layers');
 const persist = require('./store');
 const { dataRoot } = require('./_dataRoot');
 const behaviorLog = require('./behavior-log'); // L0 行为采集（神经元管线：knowledge_view 埋点）
+const correction = require('./behavior-correction'); // L4 知识校正（C1 认知对齐埋点，只写日志不改权重）
 const MAP_FILE = path.join(__dirname, 'map.json');
 
 let _landmarks = null;
@@ -607,6 +608,9 @@ function knowledgeView(player, subjectId, now) {
   if (s.views.length > KNOWLEDGE_VIEW_CAP) s.views = s.views.slice(-KNOWLEDGE_VIEW_CAP);
   // L0 行为采集：记一次查阅（只记学科 id，不记任何自由文本）
   try { behaviorLog.record(player, 'knowledge_view', true, { subject: subjectId }); } catch {}
+  // L4 C1 认知对齐：记一条"玩家查阅了这门学问"的对齐信号（只写校正日志，不改神经元权重；
+  //   try/catch 兜底——校正模块任何异常都不许影响主流程）
+  try { correction.markAligned(player.id, subjectId, 'knowledge_view', 'inferred'); } catch {}
   saveKnowledge();
   return { ok: true };
 }
