@@ -396,10 +396,19 @@ function handleCorpseHygiene(neuron, ctx) {
     return { ok: true, level: 'notice', action: null,
       notice: `${name} 闻着风里的腥气，皱了皱眉——那具尸首该拖去埋了，不然夜里不太平。` };
   }
-  // 托管：自动掩埋（接 defense/carcass 的掩埋接口，若 world 暴露了就调）
+  // 托管：自动掩埋。**先 dryRun 问一次能不能埋**，再决定文案——
+  //   ⛔ 不能"先发'埋好了'再动手"：还有肉的尸体按守卫是不埋的，谎报等于叙事骗人。
+  const bury = ctx.world.tryBuryNearbyCarcass;
+  const canBury = typeof bury === 'function' ? bury(hosted, true) : 'none';
+  if (canBury !== 'ok') {
+    const why = canBury === 'has_meat'
+      ? `托管的 ${hosted.name} 在尸首边转了转，终究没动手——那上头还有肉没割干净，埋了可惜。`
+      : `托管的 ${hosted.name} 闻着风里的腥气，皱了皱眉——这会儿没什么可埋的。`;
+    return { ok: true, level: 'notice', action: null, notice: why };
+  }
   return {
     ok: true, level: 'notice',
-    action: () => { if (ctx.world.buryNearbyCarcass) ctx.world.buryNearbyCarcass(hosted); },
+    action: () => { try { bury(hosted, false); } catch (_) { /* 热路径：掩埋失败不拖垮 tick */ } },
     notice: `托管的 ${hosted.name} 捏着鼻子，把脚边那具尸首拖到远处埋了，腥气这才散了些。`,
   };
 }

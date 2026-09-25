@@ -67,7 +67,8 @@ let lastSeason = null;   // 闭包内记忆：上一个记账时的季节；null
  */
 module.exports = function createWorldTick(deps) {
   const { state, seasonalShiftAt, spoilOpts, foodRotRaw,
-          countSpoiledFood, clearSpoiledFood, storeAt, hostingPolicyFor } = deps;
+          countSpoiledFood, clearSpoiledFood, storeAt, hostingPolicyFor,
+          tryBuryNearbyCarcass } = deps;
 
 /** 主循环：自然死亡落尸 + 尸体与粮仓按真实时间 + 气温衰败；返回可广播的事件 */
 function tickDecay(now = Date.now()) {
@@ -138,7 +139,9 @@ function tickDecay(now = Date.now()) {
       const deps = {
         smoke,
         // 约束外壳需要：玩家集合（state）+ 坏食清理的两个函数（food_rot_guard 的托管自动处理动作）
-        world: { state, storeAt, spoilOpts, countSpoiledFood, clearSpoiledFood },
+        // + C2 托管自动掩埋（tryBuryNearbyCarcass，dryRun 先问能不能埋再决定文案）
+        world: { state, storeAt, spoilOpts, countSpoiledFood, clearSpoiledFood,
+                 tryBuryNearbyCarcass },
         defense,         // 【v0.7 P2 新增】给 camp_defense handler 用
         fauna,            // 【P2】给 ensureHerdNeurons 喂兽群清单（B1/B2/B3 冬眠神经元按物种注册）
         // ★ 托管策略的**唯一权威判据**：按人算（含 steward 阶梯），由 world.js 注入。

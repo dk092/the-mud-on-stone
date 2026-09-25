@@ -206,7 +206,13 @@ function buildObstacle(player, raw, w) {
 }
 
 // —— 掩埋尸体 ——
-function buryCarcass(player, w) {
+/**
+ * 掩埋的**核心动作**（判定 + 落状态 + 疲劳，**不含玩家报告**）。
+ * 抽出来是为了让"指令路径"与"托管自动掩埋"共用**同一套守卫**，
+ * ⛔ 别在 world.js 那边另写一份（两处各写一套迟早漂开）。
+ * 守卫：① 附近得有残骸 ② 已埋过不重复 ③ **还有肉的不埋**（埋了可惜，先分割干净）。
+ */
+function buryCarcassCore(player) {
   const list = carcass.nearbyAny(player.x, player.y, 10);
   if (!list.length) {
     return { ok: false, error: '附近没有可掩埋的残骸——尸体旁再动手。' };
@@ -223,6 +229,12 @@ function buryCarcass(player, w) {
   carcass.save();
   life.addFatigue(player.life, 5);
   life.refresh(player.life, { night: explore.isNight() });
+  return { ok: true };
+}
+
+function buryCarcass(player, w) {
+  const r = buryCarcassCore(player);
+  if (!r.ok) return { ok: false, error: r.error };
   w.savePlayer(player);
   return {
     ok: true, action: 'scout', title: '【掩埋】',
@@ -477,5 +489,7 @@ module.exports = {
   dispatch, tickNight, resolveRaid,
   setShelters, getShelters, findNearbyShelter, fortFor, meatAttraction,
   load, save,
+  // 掩埋核心（托管自动掩埋与指令 `掩埋尸体` 共用同一套守卫）
+  buryCarcassCore,
   FILE: DEFENSE_FILE
 };

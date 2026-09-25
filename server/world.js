@@ -3247,6 +3247,29 @@ function clearSpoiledFood(player, now = Date.now()) {
   return removed;
 }
 
+// ============ 托管自动掩埋（C2 corpse_hygiene 的强档动作 · Q1）============
+/**
+ * 托管角色处理脚边的弃尸。守卫与指令「掩埋尸体」**同一套**（走 defense.buryCarcassCore），
+ * ⛔ 不在这里另写一份判定——两处各写一套迟早漂开。
+ * 三道守卫：① 附近得有残骸 ② 已埋过不重复 ③ **还有肉的不埋**（埋了可惜，先分割）。
+ * @param {object} player
+ * @param {boolean} dryRun  true = 只看"能不能埋"，返回状态串且**无副作用**
+ *                          （神经元要先据此挑文案，不能先动手再改口）
+ * @returns {string|boolean} dryRun: 'ok' | 'none' | 'buried' | 'has_meat'；否则 = 是否真埋了
+ */
+function tryBuryNearbyCarcass(player, dryRun = false) {
+  if (!player || (player.life && player.life.dead)) return dryRun ? 'none' : false;
+  const list = carcass.nearbyAny(player.x, player.y, 10);
+  const c = (list || [])[0];
+  if (!c) return dryRun ? 'none' : false;
+  if (c.buried) return dryRun ? 'buried' : false;
+  if (c.remaining > 0) return dryRun ? 'has_meat' : false;   // 还有肉 ⇒ 不埋（同指令口径）
+  if (dryRun) return 'ok';
+  if (!defense.buryCarcassCore(player).ok) return false;
+  savePlayer(player);
+  return true;
+}
+
 // ============ 拖架联动（v0.5.2）============
 /**
  * 当前"拖运状态"：拖着什么、装了多少、走多快。
@@ -6225,7 +6248,7 @@ const {
 //   （那样"引导完成却没学会托付族里"的人会被当成有人代劳，保护网静默落空）。
 const { tickDecay } = require('./worldTick')({ state, seasonalShiftAt, spoilOpts, foodRotRaw,
                                             countSpoiledFood, clearSpoiledFood, storeAt,
-                                            hostingPolicyFor });
+                                            hostingPolicyFor, tryBuryNearbyCarcass });
 
 module.exports = {
   init,
@@ -6250,6 +6273,7 @@ module.exports = {
   autoFeedOffline, autoDrinkOffline, settleOfflineLife,
   // 坏食管理（v0.7.21 · food_rot_guard）：导出供 _verify 直接断言喂线 / 清理动作
   foodRotRaw, countSpoiledFood, clearSpoiledFood,
+  tryBuryNearbyCarcass,   // C2 托管自动掩埋（dryRun 可先问能不能埋）
   // 托管技能化（v0.7.18 · 报告 §5.4）：导出是为了 _verify_steward 能**逐档穷举**保护阶梯，
   //   而不是绕一大圈去猜。判据同"引导 → steward"这条不变量，别在别处再写一份。
   hostingPolicyFor, stewardAllowed, startCaretakerIfAllowed,
