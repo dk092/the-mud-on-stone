@@ -926,6 +926,16 @@ function seasonOf(now) {
   return 'winter';
 }
 
+/** 当前是否处于洞熊冬眠窗（读 config.ecosystem.windows.hibernation.months，与神经元 dendrite 同口径）。
+ *  蛰伏状态只由季节窗自然决定——神经元 B3 只发叙事，不改这里的数值（见 AGENTS.md §1.5 单驱动）。 */
+function isHibernationMonth(now = Date.now()) {
+  const months = (CONFIG.config.ecosystem && CONFIG.config.ecosystem.windows
+    && CONFIG.config.ecosystem.windows.hibernation
+    && CONFIG.config.ecosystem.windows.hibernation.months) || [11, 12, 1, 2];
+  const m = new Date(now).getMonth() + 1;
+  return months.includes(m);
+}
+
 function isHerdStressed(h, stepDate) {
   if ((h.stressedUntil || 0) > stepDate) return true;
   const mood = ecology.getMood();
@@ -1554,6 +1564,30 @@ function tick(now = Date.now(), onlinePlayers = []) {
       }
     }
 
+    if (h.kind === 'cave_bear') {
+      // 洞熊：杂食、近洞独居，不是掠食者——它不追人，是占洞的那个。
+      // 冬眠窗（11-2 月）蛰伏：活动量压到平日两成、回到洞口 home 不动、不四处翻找；
+      // 非冬眠季缓慢游荡翻找根茎。冬眠是"可玩事件"的一部分（冬眠期洞可借住/可利用），
+      // 不是"占了洞玩家就死"的惩罚——不做秒杀、不强制驱逐。
+      const hib = isHibernationMonth(now);
+      h.hibernating = hib;
+      if (hib) {
+        h.mode = 'hibernating';
+        h.targetX = Math.round(h.homeX);
+        h.targetY = Math.round(h.homeY);
+        stepToward(h, cfg.grazeSpeedPxMin * 0.2, dtMin);   // 两成活动量：缓缓爬回洞口就蜷住
+      } else {
+        if (h.mode === 'hibernating') { h.mode = 'grazing'; changed = true; }
+        const arrived = stepToward(h, cfg.grazeSpeedPxMin, dtMin);
+        if (arrived || now >= h.nextMoveAt) {
+          const t = grazeTarget(h, now);
+          h.targetX = t.x; h.targetY = t.y;
+          h.nextMoveAt = now + grazingWait();
+          changed = true;
+        }
+      }
+    }
+
     if (h.kind === 'mammoth') {
       tickLifecycle(h, now);                 // 种群随季节生灭（离线补算在内）
       if (h.status === 'gone') continue;     // 绝群：不再游荡/惊逃/姿态
@@ -1674,6 +1708,15 @@ function catchUp(now) {
   if (changed) save();
 }
 
+/** 给神经中间件喂兽群清单（含 species=kind，供 ensureHerdNeurons 做物种门控——洞熊才挂冬眠神经元）。
+ *  返回轻量快照，不暴露可变内部状态。 */
+function allHerds() {
+  return state.herds.map(h => ({
+    id: h.id, kind: h.kind, species: h.kind,
+    x: h.x, y: h.y, status: h.status || 'stable',
+  }));
+}
+
 // ============ 文字呈现 ============
 function dirAndMeters(x, y, hx, hy) {
   const d = explore.distancePx(x, y, hx, hy);
@@ -1746,6 +1789,24 @@ function describeNearby(x, y) {
         tactical.push(`${dir}方：粗重的鼻息与枯枝被踩断的咔嚓声，间或一声低沉的哼鸣。`);
       } else if (d <= cfg.sign) {
         tactical.push(`${dir}方：地上有碗口大的三趾犀蹄印，深陷进冻土，旁边还蹭落了几撮厚毛。`);
+      }
+    }
+
+    if (h.kind === 'cave_bear') {
+      if (d <= cfg.sight) {
+        const scene = h.hibernating
+          ? '那头洞熊蜷在背风的角落里，胸口随呼吸沉沉起伏，鼾声低沉——它这一冬都不会挪窝了。'
+          : '一头洞熊正用前爪刨着冻土翻找根茎，闻到人味，慢悠悠地抬起头，小眼睛里没什么慌意。';
+        tactical.push(`${dir}方：${h.name}。${scene}`);
+        survival.push(h.hibernating
+          ? '熊在洞里睡死了——眼下这洞倒像是能借住一晚，动静轻点别惊着它。'
+          : '洞熊皮厚力大，别正面招惹；它护着这地方，真要用得想办法把它赶走。');
+      } else if (d <= cfg.sound) {
+        tactical.push(h.hibernating
+          ? `${dir}方：背风处传来一阵沉闷的鼾声，像远处在打鼓。`
+          : `${dir}方：粗重的鼻息与冻土被拱开的闷响。`);
+      } else if (d <= cfg.sign) {
+        tactical.push(`${dir}方：地上有巨大的掌印，深深陷进冻土，旁边是被拱翻过的土坑。`);
       }
     }
   }
@@ -2352,6 +2413,8 @@ module.exports = {
   trapped,
   saveTrapped,
   attemptSpear,
+  allHerds,
+  isHibernationMonth,
   // —— 象群对人的姿态阶梯 ——
   updateAwareness,
   probeHerd,
