@@ -25,9 +25,9 @@ const { SCHEMES } = require('./schemes');
 // —— 四族元数据（docs/15 §2.1）——
 const FAMILIES = {
   A: { name: '行为决策', desc: 'firing 后产出 action / notice，作用于玩家或世界行为（现有全部 kind）' },
-  B: { name: '社交认知', desc: '他人称呼 → 认领/否认 → 命名生效 + 群体共识（P1 预留，尚未落地）' },
-  C: { name: '知识关联', desc: '场景 × 身份 × 特征 的关联沉淀（P2 预留，尚未落地）' },
-  D: { name: '观察样本', desc: '玩家间观察描述 → 结构化训练样本，记忆随时间淡化（P1 预留，尚未落地）' },
+  B: { name: '社交认知', desc: '他人称呼 → 认领/否认 → 命名生效 + 群体共识（一期预留，尚未落地）' },
+  C: { name: '知识关联', desc: '场景 × 身份 × 特征 的关联沉淀（二期预留，尚未落地）' },
+  D: { name: '观察样本', desc: '玩家间观察描述 → 结构化训练样本，记忆随时间淡化（一期预留，尚未落地）' },
 };
 
 // —— 预留但未实现的 kind（docs/15 §2.2–2.4；仅作文档，不参与 SCHEMES 核对）——
@@ -57,14 +57,14 @@ const KIND_REGISTRY = {
   player_health:     { family: 'A', domain: '玩家照料', blurb: '伤/病/饿/渴 → 该养伤了' },
   trap_setter:       { family: 'A', domain: '玩家照料', blurb: '托管时附近有兽群 → 自动设陷阱' },
   meat_process:      { family: 'A', domain: '玩家照料', blurb: '洞口有肉 → 托管自动熏/晒/冻存' },
-  seed_curious:      { family: 'A', domain: '玩家照料', blurb: '脚边冒出没见过的芽 → 想试试能不能种（eraGate:2）' },
+  seed_curious:      { family: 'A', domain: '玩家照料', blurb: '脚边冒出没见过的芽 → 想试试能不能种（新石器解锁）' },
   food_rot_guard:    { family: 'A', domain: '玩家照料', blurb: '身边吃食快坏 → 在线提醒/托管自动清坏食' },
   name_observer:     { family: 'A', domain: '玩家照料', blurb: '附近有已被命名的族人、场景吻合 → 想起他' },
   corpse_hygiene:    { family: 'A', domain: '玩家照料', blurb: '身边有没埋的尸体 → 提醒/托管自动掩埋' },
   forage_broaden:    { family: 'A', domain: '玩家照料', blurb: '大型兽不够 → 试试小兽/植物' },
   selective_hunt_hint:{ family: 'A', domain: '玩家照料', blurb: '近期猎过带崽母兽 → 克制念头（纯叙事）' },
-  tend_sprout:       { family: 'A', domain: '玩家照料', blurb: '那株芽得有人照看（eraGate:2）' },
-  domestication_drift:{ family: 'A', domain: '玩家照料', blurb: '老去专采那几丛的惯性（eraGate:2）' },
+  tend_sprout:       { family: 'A', domain: '玩家照料', blurb: '那株芽得有人照看（新石器解锁）' },
+  domestication_drift:{ family: 'A', domain: '玩家照料', blurb: '老去专采那几丛的惯性（新石器解锁）' },
   knowledge_seek_ecology:{ family: 'A', domain: '玩家照料', blurb: '换季/异常 → 想去把生态弄明白' },
   // —— 营地（洞）——
   camp_defense:      { family: 'A', domain: '营地',     blurb: '夜里洞口空+火熄+有肉 → 托管自动加固' },
@@ -78,18 +78,18 @@ const KIND_REGISTRY = {
   herd_migrate_pressure:{ family: 'A', domain: '生态全局', blurb: '在迁徙窗+变冷/被猎狠 → 整群动身' },
   winter_scarcity:   { family: 'A', domain: '生态全局', blurb: '深冬猎物稀缺 → 全生态饿肚子张力' },
   overhunt_warn:     { family: 'A', domain: '生态全局', blurb: '过度狩猎+不可恢复 → 全服哀告叙事' },
-  ecology_consensus: { family: 'A', domain: '生态全局', blurb: '群体生态共识形成 → 校正先验（L3/L4 联动）' },
+  ecology_consensus: { family: 'A', domain: '生态全局', blurb: '群体生态共识形成 → 校正先验（共识与校正联动）' },
   // —— 兽群（每群一个实例）——
   seasonal_breeder:  { family: 'A', domain: '兽群',     blurb: '到繁殖季 → 兽群产仔' },
   prey_flight_stress:{ family: 'A', domain: '兽群',     blurb: '掠食者贴近 → 兽群抬头警觉/惊逃' },
   hibernation_seek:  { family: 'A', domain: '兽群',     blurb: '冬眠季到 → 洞熊找洞蛰伏' },
   // —— 战斗（绑文明单元 unitId，整族 eraGate:2）——
-  battle_scout:      { family: 'A', domain: '战斗',     blurb: '邻接有未探明群体 → 派人探（eraGate:2）' },
-  battle_alert:      { family: 'A', domain: '战斗',     blurb: '敌群接近 → 留人放哨/高度戒备（eraGate:2）' },
-  battle_attack:     { family: 'A', domain: '战斗',     blurb: '敌弱我强+有可图 → 动手（eraGate:2）' },
-  battle_pursue:     { family: 'A', domain: '战斗',     blurb: '敌已溃 → 追（eraGate:2）' },
-  battle_retreat:    { family: 'A', domain: '战斗',     blurb: '战局明显不利 → 脱战（eraGate:2）' },
-  battle_rally:      { family: 'A', domain: '战斗',     blurb: '听到集结号 → 散人聚拢（eraGate:2）' },
+  battle_scout:      { family: 'A', domain: '战斗',     blurb: '邻接有未探明群体 → 派人探（新石器解锁）' },
+  battle_alert:      { family: 'A', domain: '战斗',     blurb: '敌群接近 → 留人放哨/高度戒备（新石器解锁）' },
+  battle_attack:     { family: 'A', domain: '战斗',     blurb: '敌弱我强+有可图 → 动手（新石器解锁）' },
+  battle_pursue:     { family: 'A', domain: '战斗',     blurb: '敌已溃 → 追（新石器解锁）' },
+  battle_retreat:    { family: 'A', domain: '战斗',     blurb: '战局明显不利 → 脱战（新石器解锁）' },
+  battle_rally:      { family: 'A', domain: '战斗',     blurb: '听到集结号 → 散人聚拢（新石器解锁）' },
   // —— C3 · 知识反哺行为（知识项作为神经元输入；无知识永不 firing）——
   herd_trap_avoid:   { family: 'A', domain: '知识反哺', blurb: '本群知道那处陷阱 → 远远绕开（叙事，换道走 fauna 既有管道）' },
   tribe_vigilant:    { family: 'A', domain: '知识反哺', blurb: '手里攥着威胁预警 → 夜里多留个心眼（叙事）' },

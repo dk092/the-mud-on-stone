@@ -200,13 +200,13 @@ function planReincarnation(unitId) {
     executable: false,            // ⛔ D3 未拍板前不可执行
     kept: [
       '身份层 identities.json（账号/身份关系——账号不随文明轮回消失）',
-      'learnedCrafts 被教过的工艺知识（知识私有、只增不减，铁律 4）',
+      'learnedCrafts 被教过的工艺知识（知识私有、只增不减，铁律四）',
       'madeCount 熟练状态机（只增不减、不遗忘）',
       'notebook 玩家私人记事簿（文本机器永不读）',
       'chronicle 编年史记录（封存为"上一代文明的传说"，历史沉积）'
     ],
     reset: [
-      '文明单元阶段 → 1（新部落从零）',
+      '文明单元阶段 → 一（新部落从零）',
       '神经元膜电位 / 激活态重算（基座统一，按新范式包下发）',
       '世界生态（兽群/资源）恢复基线（新荒原）'
     ],
@@ -264,9 +264,9 @@ function describe() {
   const c = cfg();
   return [
     `纪元推进 eraAdvance：${isEnabled() ? '**评估开启**（仍不自动翻档）' : '已关闭（enabled=false，零副作用）'}`,
-    `时间打底 timeBaselineDays=${c.timeBaselineDays}（1:1 真实时间，不快进）`,
+    `时间打底 timeBaselineDays=${c.timeBaselineDays}（一比一真实时间，不快进）`,
     `活跃度加速 activityBoostMax=${c.activityBoostMax}（窗口 ${c.activityWindowDays} 天，饱和 ${c.activitySatPerDay} 当量/天）`,
-    `生态压力门 requireEcologicalPressure=${c.requireEcologicalPressure}；到顶 maxStage=${c.maxStage}（老服待轮回，D3 待拍板）`,
+    `生态压力门 requireEcologicalPressure=${c.requireEcologicalPressure}；到顶 maxStage=${c.maxStage}（老服待轮回，第三项决策待拍板）`,
     ...listRecords().map(r =>
       `  · ${r.unitId}：stage=${r.stage} → ${r.targetStage ?? '已到顶'} ` +
       `进度 ${(r.progress * 100).toFixed(0)}%（时间 ${(r.timeProgress * 100).toFixed(0)}% × 活跃加成 ${(r.activity * 100).toFixed(0)}%）` +

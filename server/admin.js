@@ -460,7 +460,7 @@ function correctionView() {
     }
     return {
       ok: true,
-      note: 'L4 校正闭环：校正结论按文明单元聚合，供范式包微调与运营决策；★不在线改神经元权重。',
+      note: '第四层校正闭环：校正结论按文明单元聚合，供范式包微调与运营决策；★不在线改神经元权重。',
       evidenceTiers: correction.EVIDENCE_TIERS,
       reports,
       knowledgeSamples: samples
