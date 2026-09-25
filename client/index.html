@@ -99,14 +99,47 @@
           <button id="btn-load-test-key" class="ghost-btn test-key-btn" type="button" hidden>载入测试密钥（内部）</button>
         </details>
       </div>
-      <div class="form-row">
-        <label for="player-name">你的名字</label>
-        <input type="text" id="player-name" maxlength="20" placeholder="族人如何称呼你" />
+      <!-- 模样与性别：创建角色不再自起名字——名字是族人日后喊出来的（称呼系统） -->
+      <div class="avatar-select" id="avatar-select">
+        <p class="muted small">选一副模样——族人凭这个认出你。</p>
+        <div class="avatar-options">
+          <label class="avatar-option"><input type="radio" name="avatar" value="spear" /><span class="avatar-icon">🗡️</span><span class="avatar-label">持矛者</span></label>
+          <label class="avatar-option"><input type="radio" name="avatar" value="gather" /><span class="avatar-icon">🍇</span><span class="avatar-label">采果者</span></label>
+          <label class="avatar-option"><input type="radio" name="avatar" value="grind" /><span class="avatar-icon">⚒️</span><span class="avatar-label">磨石者</span></label>
+          <label class="avatar-option"><input type="radio" name="avatar" value="fire" /><span class="avatar-icon">🔥</span><span class="avatar-label">守火者</span></label>
+          <label class="avatar-option"><input type="radio" name="avatar" value="scout" /><span class="avatar-icon">👁️</span><span class="avatar-label">望风者</span></label>
+          <label class="avatar-option"><input type="radio" name="avatar" value="walker" checked /><span class="avatar-icon">🚶</span><span class="avatar-label">负重者</span></label>
+        </div>
       </div>
-      <p class="muted small">分工的事，等你熬过新手引导，族中长者自会问你。——先给自己起个名字。</p>
+      <div class="gender-select" id="gender-select">
+        <div class="gender-options">
+          <label class="gender-option"><input type="radio" name="gender" value="male" checked /><span>男</span></label>
+          <label class="gender-option"><input type="radio" name="gender" value="female" /><span>女</span></label>
+        </div>
+      </div>
+      <p class="muted small">分工的事，等你熬过新手引导，族中长者自会问你。——至于叫什么，族里以后自会给你个称呼。</p>
       <button id="btn-enter" type="button">睁眼入世</button>
       <button id="btn-forget-key-create" class="ghost-btn forget-key-btn" type="button">忘了这串密钥（换一个人）</button>
       <p class="login-error" id="create-error" hidden></p>
+    </div>
+  </div>
+
+  <!-- 称呼系统 · 提议遮罩：观察到其他族人时，给他起个称呼（系统推荐 + 自拟，服务端过滤） -->
+  <div class="login-overlay hidden" id="naming-overlay">
+    <div class="login-card naming-card">
+      <h2>给族人起个称呼</h2>
+      <p class="muted" id="naming-target-desc">—</p>
+      <div class="naming-recommend" id="naming-recommend">
+        <p class="muted small">族人觉得可以这么喊：</p>
+        <div class="recommend-list" id="recommend-list"></div>
+      </div>
+      <div class="form-row">
+        <label for="naming-input">或者你自己想一个</label>
+        <input type="text" id="naming-input" maxlength="6" placeholder="2-6个字，如：溪边石磨" />
+      </div>
+      <p class="login-error" id="naming-error" hidden></p>
+      <button id="btn-naming-propose" type="button">就这么喊他</button>
+      <button id="btn-naming-cancel" class="ghost-btn" type="button">算了</button>
     </div>
   </div>
 
@@ -222,6 +255,14 @@
             <span id="life-fatigue">精神饱满</span>
             <span id="life-temperature">凉爽宜人</span>
           </span>
+        </div>
+      </div>
+      <!-- 称呼认领/否认通知条：有族人喊你时从这里弹出，点认领或否认 -->
+      <div class="name-notify" id="name-notify" hidden>
+        <p id="name-notify-text">—</p>
+        <div class="name-notify-buttons">
+          <button id="btn-name-claim" type="button">认领</button>
+          <button id="btn-name-deny" class="ghost-btn" type="button">否认</button>
         </div>
       </div>
       <div class="terminal" id="terminal" role="log" aria-live="polite" aria-label="荒原记事"></div>

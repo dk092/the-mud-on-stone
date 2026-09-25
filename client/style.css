@@ -1809,3 +1809,142 @@ select {
 .gate-progress { font-size: 12px; color: var(--bone-dim, #b8a98e); margin-bottom: 8px; letter-spacing: 1px; }
 #gate-body { overflow-y: auto; }
 #gate-next { margin-top: 12px; }
+
+/* ============ 称呼系统：头像/性别选择 + 提议遮罩 + 通知条 + 观察列表 ============ */
+/* 创建遮罩：头像六选（图标临时用 emoji，后续可换 SVG） */
+.avatar-select { margin: 10px 0; }
+.avatar-options {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  margin-top: 6px;
+}
+.avatar-option {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 8px 4px;
+  border: 1px solid #5A4F3E;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.2);
+  cursor: pointer;
+  text-align: center;
+}
+.avatar-option:hover { border-color: var(--color-accent); }
+.avatar-option input { position: absolute; opacity: 0; pointer-events: none; }
+.avatar-option:has(input:checked) {
+  border-color: var(--color-accent);
+  background: rgba(138, 154, 123, 0.14);
+}
+.avatar-icon { font-size: 22px; line-height: 1.2; }
+.avatar-label { font-size: 11px; color: var(--color-text-dim); }
+.avatar-option:has(input:checked) .avatar-label { color: var(--color-text); }
+
+/* 性别二选：横向并排 */
+.gender-select { margin: 8px 0 4px; }
+.gender-options { display: flex; gap: 8px; }
+.gender-option {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 7px;
+  border: 1px solid #5A4F3E;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.2);
+  cursor: pointer;
+  font-size: 13px;
+}
+.gender-option:hover { border-color: var(--color-accent); }
+.gender-option input { accent-color: var(--color-accent); }
+.gender-option:has(input:checked) {
+  border-color: var(--color-accent);
+  background: rgba(138, 154, 123, 0.14);
+}
+
+/* 称呼提议遮罩 */
+.naming-card { width: 380px; max-width: 90vw; }
+.naming-recommend { margin: 10px 0; }
+.recommend-list { display: flex; flex-direction: column; gap: 5px; margin-top: 6px; }
+.recommend-item {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 6px 9px;
+  border: 1px dashed #5A4F3E;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.18);
+  cursor: pointer;
+}
+.recommend-item:hover { border-color: var(--color-accent); background: rgba(138, 154, 123, 0.10); }
+.rec-name { color: var(--color-text); font-weight: bold; }
+.rec-reason { color: var(--color-text-dim); font-size: 12px; }
+
+/* 观察报告里的"附近的族人"可点击列表 */
+.others-block { margin-top: 6px; }
+.other-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 5px 8px;
+  margin: 3px 0;
+  border: 1px solid #4a4238;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.22);
+  cursor: pointer;
+}
+.other-row:hover { border-color: var(--color-accent); background: rgba(138, 154, 123, 0.10); }
+.other-avatar { font-size: 16px; flex: none; }
+.other-desc { color: var(--color-text); flex: 1 1 auto; }
+.other-name { color: #D9A441; font-size: 12px; white-space: nowrap; }
+.other-unknown { color: var(--color-text-dim); }
+.other-pending { color: var(--color-text-dim); font-size: 11px; }
+
+/* 顶部认领/否认通知条（terminal 上方） */
+.name-notify {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  margin-bottom: 6px;
+  background: rgba(110, 59, 46, 0.28);
+  border: 1px solid #8a5a44;
+  border-left: 3px solid #C8763E;
+  border-radius: 4px;
+  font-size: 13px;
+}
+.name-notify[hidden] { display: none; }
+.name-notify p { margin: 0; flex: 1 1 auto; color: #E6D8C4; }
+.name-notify-buttons { display: flex; gap: 6px; flex: none; }
+.name-notify-buttons button {
+  padding: 5px 14px;
+  font-size: 13px;
+  border-radius: 3px;
+  border: 1px solid var(--color-border);
+  background: var(--color-accent);
+  color: #1a1611;
+  cursor: pointer;
+}
+.name-notify-buttons button.ghost-btn {
+  background: transparent;
+  color: var(--color-text-dim);
+}
+.name-notify-buttons button.ghost-btn:hover { color: var(--color-text); border-color: var(--color-accent); }
+
+/* 侧栏名册：头像 emoji 一格 */
+.sr-avatar { font-size: 13px; flex: none; }
+
+/* 手机端适配 */
+@media (max-width: 768px) {
+  .avatar-options { grid-template-columns: repeat(2, 1fr); }
+  .other-row { flex-wrap: wrap; }
+  .name-notify { flex-direction: column; align-items: stretch; }
+  .name-notify-buttons { justify-content: flex-end; }
+}
+@media (max-width: 380px) {
+  .avatar-options { grid-template-columns: repeat(2, 1fr); }
+  .rec-reason { display: none; }
+}

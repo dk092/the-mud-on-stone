@@ -8,6 +8,15 @@ let currentLiving = null;   // identity:claim 返回的活角色（用于"回到
 let me = null;                       // 当前角色（含 marks）
 let ecologyMood = null;
 
+// ============ 称呼系统：观察 → 提议 → 认领 ============
+// 头像 emoji 临时方案（后续可能换 SVG/文字符号）；key 与服务端 player.avatar 对齐
+const AVATAR_MAP = { spear: '🗡️', gather: '🍇', grind: '⚒️', fire: '🔥', scout: '👁️', walker: '🚶' };
+const AVATAR_LABEL = { spear: '持矛者', gather: '采果者', grind: '磨石者', fire: '守火者', scout: '望风者', walker: '负重者' };
+function avatarEmoji(a) { return AVATAR_MAP[a] || '🚶'; }
+function avatarLabel(a) { return AVATAR_LABEL[a] || '族人'; }
+let namingTarget = null;     // 正在给其起称呼的目标 { playerId, avatar, gender, description }
+let pendingProposal = null;  // 正等我认领的提议 { fromId, name }
+
 // ============ DOM ============
 const $ = (id) => document.getElementById(id);
 const els = {
@@ -17,7 +26,18 @@ const els = {
   ecologyMood: $('ecology-mood'),
   loginOverlay: $('login-overlay'),
   createOverlay: $('create-overlay'),
-  playerName: $('player-name'),
+  // 称呼系统：提议遮罩 + 认领/否认通知条
+  namingOverlay: $('naming-overlay'),
+  namingTargetDesc: $('naming-target-desc'),
+  recommendList: $('recommend-list'),
+  namingInput: $('naming-input'),
+  namingError: $('naming-error'),
+  btnNamingPropose: $('btn-naming-propose'),
+  btnNamingCancel: $('btn-naming-cancel'),
+  nameNotify: $('name-notify'),
+  nameNotifyText: $('name-notify-text'),
+  btnNameClaim: $('btn-name-claim'),
+  btnNameDeny: $('btn-name-deny'),
   btnEnter: $('btn-enter'),
   roleOverlay: $('role-overlay'),
   btnChooseRole: $('btn-choose-role'),
@@ -257,14 +277,101 @@ function renderReport(report) {
     // 生存经验：单独一段，语气更像"隐约觉得"
     html += `<p class="narr-warn">${survival.map(s => dimNums(esc(s))).join(' ')}。</p>`;
   }
+  // 附近的其他族人：头像 + 描述，可点击 → 打开称呼提议遮罩
+  const others = report.others || [];
+  if (others.length) {
+    html += `<div class="others-block"><div class="narr-title">附近的族人——</div>`;
+    for (const o of others) {
+      const known = o.claimedName ? `（${esc(o.claimedName)}）` : '<span class="other-unknown">（还没人喊过他）</span>';
+      const pending = o.pendingForMe ? '<span class="other-pending">· 你已提议，等他应</span>' : '';
+      const clickable = o.pendingForMe ? '' : ' data-action="open-naming"';
+      html += `<div class="other-row"${clickable} data-pid="${esc(o.playerId)}">`
+        + `<span class="other-avatar">${avatarEmoji(o.avatar)}</span>`
+        + `<span class="other-desc">${esc(o.description || '')}</span>`
+        + `<span class="other-name">${known}${pending}</span>`
+        + `</div>`;
+    }
+    html += `</div>`;
+  }
   div.innerHTML = html || '<p class="narr-empty">周围没什么异常。</p>';
   const wrap = document.createElement('div');
   wrap.className = 'term-line narr';
   wrap.innerHTML = `<span class="term-time">${nowTime()}</span>`;
+  // 可点击族人 → 打开称呼提议遮罩
+  for (const row of div.querySelectorAll('.other-row[data-action="open-naming"]')) {
+    row.addEventListener('click', () => {
+      const pid = row.dataset.pid;
+      const o = others.find(x => String(x.playerId) === String(pid));
+      if (o) openNaming(o);
+    });
+  }
   wrap.appendChild(div);
   els.terminal.appendChild(wrap);
   els.terminal.scrollTop = els.terminal.scrollHeight;
   while (els.terminal.children.length > 200) els.terminal.removeChild(els.terminal.firstChild);
+}
+
+// ---- 称呼提议遮罩：从观察列表点开，系统先给推荐，也可自拟 ----
+function openNaming(target) {
+  namingTarget = target;
+  els.namingTargetDesc.textContent = target.description
+    ? `${avatarEmoji(target.avatar)} ${target.description}`
+    : '一个族人。';
+  els.recommendList.innerHTML = '<p class="muted small">族人正歪着脑袋琢磨……</p>';
+  els.namingInput.value = '';
+  els.namingError.hidden = true;
+  els.namingOverlay.classList.remove('hidden');
+  socket.emit('name:recommend', { targetId: target.playerId }, (ack) => {
+    if (!ack || !ack.ok || !ack.names || !ack.names.length) {
+      els.recommendList.innerHTML = '<p class="muted small">一时想不出什么妥当的称呼，自己想一个吧。</p>';
+      return;
+    }
+    renderRecommend(ack.names);
+  });
+}
+function renderRecommend(names) {
+  els.recommendList.innerHTML = '';
+  for (const n of names) {
+    const div = document.createElement('div');
+    div.className = 'recommend-item';
+    div.innerHTML = `<span class="rec-name">${esc(n.name)}</span>`
+      + `<span class="rec-reason">${esc(n.reason || '')}</span>`;
+    div.addEventListener('click', () => {
+      els.namingInput.value = n.name;
+      els.namingInput.focus();
+    });
+    els.recommendList.appendChild(div);
+  }
+}
+function closeNaming() {
+  els.namingOverlay.classList.add('hidden');
+  namingTarget = null;
+}
+// 服务端过滤失败的提示词（侮辱 / 出戏），其余原样回显
+function namingErrorText(err) {
+  if (!err) return '这称呼喊不出口，换一个。';
+  if (/侮辱|辱骂|不妥|脏话/.test(err)) return '这称呼不妥，换一个。';
+  if (/出戏|时代|现代|穿越/.test(err)) return '这词不像这个时代的话。';
+  return err;
+}
+function proposeName() {
+  if (!namingTarget || !socket) return;
+  const name = els.namingInput.value.trim();
+  if (!name) {
+    els.namingError.textContent = '总得想个称呼。';
+    els.namingError.hidden = false;
+    return;
+  }
+  els.namingError.hidden = true;
+  socket.emit('name:propose', { targetId: namingTarget.playerId, name }, (ack) => {
+    if (ack && ack.ok) {
+      termAdd(`你喊了他一声『${esc(name)}』，等他应不应。`, 'system');
+      closeNaming();
+    } else {
+      els.namingError.textContent = namingErrorText(ack && ack.error);
+      els.namingError.hidden = false;
+    }
+  });
 }
 
 function updateLife(life) {
@@ -625,10 +732,11 @@ function connect() {
     updateLife(player.life);
     if (!els.mapOverlay.hidden) drawMapWithCamera();
     // 分工后置（v0.7.17 P4）：未选活计的新角色，开局不谎报分工
+    // 单人系统消息不显示名字（名字由族人日后称呼），统一第一人称
     if (player.roleChosen) {
-      termAdd(`<b>${esc(player.name)}</b> 睁开了双眼。（分工：${esc(roleName(player.role))}）`, 'enter');
+      termAdd(`你睁开了双眼。（分工：${esc(roleName(player.role))}）`, 'enter');
     } else {
-      termAdd(`<b>${esc(player.name)}</b> 睁开了双眼。荒原在眼前铺开，你两手空空，什么都得从头学。`, 'enter');
+      termAdd(`你睁开了双眼。荒原在眼前铺开，你两手空空，什么都得从头学。`, 'enter');
     }
   });
 
@@ -793,8 +901,10 @@ function connect() {
   });
 
   // 族人聊天（说 xxx）——口耳相传的唯一渠道
-  socket.on('world:chat', ({ from, text }) => {
-    termAdd(`<b class="chat-from">${esc(from)}</b>：${esc(text)}`, 'chat');
+  // fromName：服务端下发的称呼（claimedName 或兜底"一个族人"）；不再显示 player.name（新角色名字为 null）
+  socket.on('world:chat', ({ from, fromName, text }) => {
+    const who = fromName || from || '一个族人';
+    termAdd(`<b class="chat-from">${esc(who)}</b>：${esc(text)}`, 'chat');
   });
 
   // 全员名册（在线 + 离线托管角色）
@@ -812,9 +922,32 @@ function connect() {
     }
   });
 
+  // 称呼系统 · 出站事件（服务端 → 前端）
+  // 有人喊你 → 顶部通知条，认领 / 否认
+  socket.on('name:proposed', ({ fromId, fromAvatar, fromGender, name, observation }) => {
+    pendingProposal = { fromId, name };
+    const who = fromGender === 'female' ? '女人' : '男人';
+    els.nameNotifyText.textContent = `一个${who}（${avatarEmoji(fromAvatar)} ${avatarLabel(fromAvatar)}）喊你『${name}』。`
+      + (observation ? ' ' + observation : '');
+    els.nameNotify.hidden = false;
+  });
+  // 称呼被认领：targetId 是被喊的人。是自己 → 认领成功；是别人 → 他应了
+  socket.on('name:claimed', ({ targetId, name }) => {
+    if (me && String(targetId) === String(me.id)) {
+      termAdd(`你认领了称呼『${esc(name)}』，以后族人这么喊你。`, 'system');
+    } else {
+      termAdd(`他应了『${esc(name)}』这个称呼——往后就这么喊他。`, 'system');
+    }
+  });
+  socket.on('name:denied', ({ targetId, name }) => {
+    termAdd(`那人没应『${esc(name)}』这个称呼。`, 'system');
+  });
+  socket.on('name:consensus', ({ targetId, name }) => {
+    termAdd(`族里都喊他『${esc(name)}』——这称呼就算定下了。`, 'system');
+  });
+
   // 玩家层 · 记事簿：门禁与文案**全部由服务端给**（前端不写第二份判据，免得两处漂开）
-  socket.on('notebook:update', (res) => {
-    if (!res) return;
+  socket.on('notebook:update', (res) => {    if (!res) return;
     if (res.action === 'clear' && res.ok && !res.needConfirm) notebookAskClear = false;
     renderNotebook(res);
   });
@@ -1035,7 +1168,9 @@ function claimIdentity(token) {
 // 活角色存在 → 显示"归来"登录遮罩
 function showLogin(living, deceased) {
   currentLiving = living;
-  els.loginName.textContent = living.name || '无名者';
+  // 名字不再自起：优先称呼（claimedName），兜底旧存档 name，再兜底"无名族人"；头像一并画出
+  const selfName = living.claimedName || living.name || '无名族人';
+  els.loginName.textContent = living.avatar ? `${avatarEmoji(living.avatar)} ${selfName}` : selfName;
   els.loginRole.textContent = roleName(living.role);
   els.loginNote.textContent = living.note || roleNote(living.role);
   els.loginAge.textContent = (living.age != null ? living.age : '数');
@@ -1345,9 +1480,29 @@ els.btnResume.addEventListener('click', () => {
   });
 });
 
-// "睁眼入世"：创建新角色进世界（分工留到引导收尾再选）
+// "睁眼入世"：创建新角色进世界（分工留到引导收尾再选；不再自起名字，改选头像+性别）
 els.btnEnter.addEventListener('click', enterWorld);
-els.playerName.addEventListener('keydown', (e) => { if (e.key === 'Enter') enterWorld(); });
+
+// 称呼提议遮罩：提交 / 取消 / 回车提交
+els.btnNamingPropose.addEventListener('click', proposeName);
+els.btnNamingCancel.addEventListener('click', closeNaming);
+els.namingInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') proposeName(); });
+
+// 称呼认领 / 否认通知条
+els.btnNameClaim.addEventListener('click', () => {
+  if (!pendingProposal || !socket) return;
+  socket.emit('name:claim', { fromId: pendingProposal.fromId, name: pendingProposal.name, accept: true }, () => {
+    els.nameNotify.hidden = true;
+    pendingProposal = null;
+  });
+});
+els.btnNameDeny.addEventListener('click', () => {
+  if (!pendingProposal || !socket) return;
+  socket.emit('name:claim', { fromId: pendingProposal.fromId, name: pendingProposal.name, accept: false }, () => {
+    els.nameNotify.hidden = true;
+    pendingProposal = null;
+  });
+});
 
 // ============ 密钥制登录（无账号、无找回：密钥即身份） ============
 // 复制密钥
@@ -1411,17 +1566,15 @@ els.btnChooseRole.addEventListener('click', chooseRole);
   r.addEventListener('keydown', (e) => { if (e.key === 'Enter') chooseRole(); }));
 
 function enterWorld() {
-  const name = els.playerName.value.trim();
-  if (!name) {
-    els.createError.textContent = '先给自己起个名字。';
-    els.createError.hidden = false;
-    return;
-  }
+  // 创建角色不再输入名字：选头像 + 性别即可（名字由族人日后称呼）
+  const avatarEl = document.querySelector('input[name="avatar"]:checked');
+  const genderEl = document.querySelector('input[name="gender"]:checked');
+  const avatar = avatarEl ? avatarEl.value : 'walker';
+  const gender = genderEl ? genderEl.value : 'male';
   els.createError.hidden = true;
-  socket.emit('player:enter', {
-    token: identityToken,
-    name
-  }, (res) => {
+  const payload = { token: identityToken, avatar, gender };
+  if (playerId) payload.playerId = playerId;   // 重连/换身份回来时带上
+  socket.emit('player:enter', payload, (res) => {
     if (res && !res.ok) {
       els.createError.textContent = res.error || '进入失败';
       els.createError.hidden = false;
@@ -1664,8 +1817,10 @@ function renderSideRoster(list) {
   for (const p of others) {
     const li = document.createElement('li');
     li.className = 'side-roster-item' + (p.online ? '' : ' offline');
+    const displayName = p.claimedName || p.name || '无名族人';
     li.innerHTML = `<span class="sr-dot"></span>`
-      + `<span class="sr-name">${esc(p.name)}</span>`
+      + `<span class="sr-avatar">${avatarEmoji(p.avatar)}</span>`
+      + `<span class="sr-name">${esc(displayName)}</span>`
       + `<span class="sr-role">${esc(roleName(p.role))}</span>`
       + `<span class="sr-state">${p.online ? '在荒原上' : '洞中托管'}</span>`;
     els.sideRoster.appendChild(li);
