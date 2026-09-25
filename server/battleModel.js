@@ -75,7 +75,7 @@ const TIERS = Object.freeze({
 // D6 指挥模式——开放决策点，绝不擅自当默认值读。
 const COMMAND_MODE_STUB = Object.freeze({
   decision: null,   // null = 待作者拍板；候选 'player_direction_ai_detail'（讨论倾向）
-  note: 'D6 指挥模式待作者拍板：讨论倾向"玩家下大方向 + AI 执行细节"，未定案',
+  note: '指挥模式（开放决策点）待作者拍板：讨论倾向"玩家下大方向 + AI 执行细节"，未定案',
 });
 
 /** 士气 → 战力乘子：[0,100] 映射到 [0.7, 1.3]，中点(50)=1.0。 */
