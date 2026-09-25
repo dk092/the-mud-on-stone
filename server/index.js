@@ -222,7 +222,8 @@ app.get('/api/workshop/meta', (_req, res) => {
       { key: 'landmarks', title: '地标', public: true, count: workshop.publicLandmarks().length },
       { key: 'tutorial', title: '已授技能', public: true, count: workshop.publicTutorial().observationSkills.length },
       { key: 'skills', title: '私有技能库', public: false },
-      { key: 'discovery', title: '探索进度', public: false }
+      { key: 'discovery', title: '探索进度', public: false },
+      { key: 'knowledge', title: '知识库（十一门学科）', public: false, count: 11 }
     ]
   });
 });
@@ -293,6 +294,34 @@ app.post('/api/workshop/research/:id/collect', (req, res) => {
   const r = workshop.researchCollect(auth.player, req.params.id, Date.now());
   if (!r.ok) return res.status(r.status || 400).json({ ok: false, error: r.error });
   res.json(r);
+});
+
+// ============ 知识库（W4）：十一门学科引路入门 + 查阅活跃度 ============
+// GET  /api/workshop/knowledge          —— 学科列表 + 个人最近查阅 + 全局最近查阅 + 活跃度（token 门禁，读无副作用）
+// POST /api/workshop/knowledge/view     —— 记录一次查阅事件（token 门禁，有副作用写盘）
+// GET  /api/workshop/knowledge/:id/doc  —— 读取单篇学科文档 md 原文（token 门禁，读无副作用）
+function knowledgeAuth(req) {
+  const token = (req.query && req.query.token) || (req.body && req.body.token) || '';
+  return workshopAuth(token);
+}
+app.get('/api/workshop/knowledge', (req, res) => {
+  const auth = knowledgeAuth(req);
+  if (!auth.ok) return res.status(401).json({ ok: false, reason: auth.reason });
+  res.json({ ok: true, data: workshop.knowledgeList(auth.player) });
+});
+app.post('/api/workshop/knowledge/view', (req, res) => {
+  const auth = knowledgeAuth(req);
+  if (!auth.ok) return res.status(401).json({ ok: false, reason: auth.reason });
+  const r = workshop.knowledgeView(auth.player, req.body && req.body.subjectId, Date.now());
+  if (!r.ok) return res.status(r.status || 400).json({ ok: false, error: r.error });
+  res.json({ ok: true });
+});
+app.get('/api/workshop/knowledge/:id/doc', (req, res) => {
+  const auth = knowledgeAuth(req);
+  if (!auth.ok) return res.status(401).json({ ok: false, reason: auth.reason });
+  const r = workshop.knowledgeDoc(req.params.id);
+  if (!r.ok) return res.status(r.status || 400).json({ ok: false, error: r.error });
+  res.json({ ok: true, data: r });
 });
 
 // ============ Socket：纯文字指令交互 ============

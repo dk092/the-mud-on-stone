@@ -24,7 +24,7 @@ const DEEP = (function () {
     const alias = { landmark: 'landmarks' };  // 兼容 singular 写法 ?tab=landmark
     let t = q.get('tab') || '';
     if (t) t = alias[t] || t;
-    const known = ['physics', 'species', 'landmarks', 'materials', 'skills', 'research', 'reports'];
+    const known = ['physics', 'species', 'landmarks', 'materials', 'skills', 'knowledge', 'research', 'reports'];
     if (known.indexOf(t) >= 0) out.tab = t;
     out.id = q.get('id') || '';
   } catch (e) { /* 参数解析失败：退回默认页 */ }
@@ -278,6 +278,7 @@ function initTabs() {
 async function render() {
   if (currentTab === 'research') return renderResearch();
   if (currentTab === 'reports') return renderReports();
+  if (currentTab === 'knowledge') return renderKnowledge();
   const handlers = {
     physics: renderPublicList, species: renderPublicList, materials: renderPublicList,
     landmarks: renderPublicList, skills: renderPrivateSkills
@@ -572,6 +573,209 @@ async function collect(id) {
   const r = await fetch('/api/workshop/research/' + encodeURIComponent(id) + '/collect?token=' + encodeURIComponent(token), { method: 'POST' });
   await r.json();
   await refreshResearch();
+}
+
+// ============ 知识库（W4）：十一门学科引路入门 + 查阅活跃度浮出 ============
+
+// 相对时间叙事（不裸报秒数/分钟数，按火候分段，原始人口吻）
+function timeAgo(ts) {
+  if (!ts) return '还没人翻过';
+  const diff = Date.now() - ts;
+  if (diff < 60000) return '刚刚有人翻过';
+  if (diff < 300000) return '方才还有人在读';
+  if (diff < 1800000) return '今晨有人翻阅';
+  if (diff < 43200000) return '今日有人读过';
+  if (diff < 172800000) return '这两天有人翻过';
+  if (diff < 604800000) return '这几日有人读过';
+  return '前些日子有人翻过';
+}
+// 查阅次数定性词（不裸报数字，按热度分段）
+function heatWord(count) {
+  if (!count) return '还没人翻过';
+  if (count < 3) return '零星有人翻阅';
+  if (count < 8) return '不时有人来读';
+  if (count < 20) return '常有人翻阅';
+  return '门庭若市的一卷';
+}
+// 学科 id → 标题（供个人/全局最近查阅浮出用）
+function subjTitle(id) {
+  const m = (window.__kbSubjects || []).find(s => s.id === id);
+  return m ? m.title : id;
+}
+
+// 简易 Markdown → HTML 渲染（覆盖知识库文档用到的元素：标题/列表/粗体/行内代码/代码块/引用/表格/段落/分割线）
+function renderMarkdown(md) {
+  const lines = String(md || '').split('\n');
+  let html = '';
+  let inCode = false, codeLang = '', codeBuf = [];
+  let inTable = false, tableBuf = [];
+  let inList = false, listType = '';
+  function closeList() { if (inList) { html += '</' + listType + '>'; inList = false; listType = ''; } }
+  function closeTable() {
+    if (inTable && tableBuf.length >= 2) {
+      const header = tableBuf[0].split('|').slice(1, -1).map(c => c.trim());
+      const rows = tableBuf.slice(2).map(r => r.split('|').slice(1, -1).map(c => c.trim()));
+      html += '<table><thead><tr>' + header.map(h => '<th>' + inline(h) + '</th>').join('') + '</tr></thead><tbody>';
+      for (const row of rows) html += '<tr>' + row.map(c => '<td>' + inline(c) + '</td>').join('') + '</tr>';
+      html += '</tbody></table>';
+    }
+    inTable = false; tableBuf = [];
+  }
+  function inline(s) {
+    return esc(s)
+      .replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')
+      .replace(/`([^`]+)`/g, '<code>$1</code>');
+  }
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    // 代码块
+    if (line.trim().startsWith('```')) {
+      if (!inCode) { closeList(); closeTable(); inCode = true; codeLang = line.trim().slice(3); codeBuf = []; }
+      else {
+        html += '<pre><code' + (codeLang ? ' class="lang-' + esc(codeLang) + '"' : '') + '>' + esc(codeBuf.join('\n')) + '</code></pre>';
+        inCode = false; codeLang = ''; codeBuf = [];
+      }
+      continue;
+    }
+    if (inCode) { codeBuf.push(line); continue; }
+    // 表格行
+    if (line.trim().startsWith('|') && line.trim().endsWith('|')) {
+      closeList();
+      if (!inTable) { inTable = true; tableBuf = []; }
+      tableBuf.push(line.trim());
+      continue;
+    } else { closeTable(); }
+    // 标题
+    const h = line.match(/^(#{1,4})\s+(.*)$/);
+    if (h) { closeList(); const level = h[1].length; html += '<h' + level + '>' + inline(h[2]) + '</h' + level + '>'; continue; }
+    // 分割线
+    if (/^-{3,}$/.test(line.trim())) { closeList(); html += '<hr>'; continue; }
+    // 引用
+    if (line.trim().startsWith('>')) { closeList(); html += '<blockquote>' + inline(line.trim().replace(/^>\s*/, '')) + '</blockquote>'; continue; }
+    // 无序列表
+    if (/^\s*[-*]\s+/.test(line)) {
+      if (!inList || listType !== 'ul') { closeList(); html += '<ul>'; inList = true; listType = 'ul'; }
+      html += '<li>' + inline(line.replace(/^\s*[-*]\s+/, '')) + '</li>';
+      continue;
+    }
+    // 有序列表
+    if (/^\s*\d+\.\s+/.test(line)) {
+      if (!inList || listType !== 'ol') { closeList(); html += '<ol>'; inList = true; listType = 'ol'; }
+      html += '<li>' + inline(line.replace(/^\s*\d+\.\s+/, '')) + '</li>';
+      continue;
+    }
+    // 空行
+    if (!line.trim()) { closeList(); continue; }
+    // 普通段落
+    closeList();
+    html += '<p>' + inline(line) + '</p>';
+  }
+  closeList(); closeTable();
+  if (inCode) html += '<pre><code>' + esc(codeBuf.join('\n')) + '</code></pre>';
+  return html;
+}
+
+// 知识库主渲染：活跃度浮出（个人/全局最近查阅）+ 十一学科卡片网格 + 文档详情
+async function renderKnowledge() {
+  if (!needAuth()) return;
+  const res = await getJSON('/api/workshop/knowledge?token=' + encodeURIComponent(token));
+  if (!res.ok) { main.innerHTML = '<div class="ws-col"><p class="ws-error">加载失败：' + esc(res.reason || '') + '</p></div>'; return; }
+  const data = res.data || {};
+  window.__kbSubjects = data.subjects || [];
+  const personal = data.personalRecent || [];
+  const global = data.globalRecent || [];
+
+  // 浮出层：个人最近查阅 + 全局最近查阅（气泡形式，赛博霓虹 × 石器质感）
+  let floatHTML = '<div class="kb-float-row">';
+  floatHTML += '<div class="kb-float kb-float-me"><h4>你最近查阅</h4>';
+  if (personal.length) {
+    floatHTML += '<div class="kb-bubbles">' + personal.map(p =>
+      '<span class="kb-bubble kb-bubble-me" title="' + esc(subjTitle(p.subjectId)) + '">' +
+      esc(subjTitle(p.subjectId)) + '<i class="kb-bubble-time">' + esc(timeAgo(p.at)) + '</i></span>'
+    ).join('') + '</div>';
+  } else {
+    floatHTML += '<p class="kb-empty">还没翻过任何一卷——挑一门点开看看。</p>';
+  }
+  floatHTML += '</div>';
+  floatHTML += '<div class="kb-float kb-float-others"><h4>其他族人最近查阅</h4>';
+  if (global.length) {
+    floatHTML += '<div class="kb-bubbles">' + global.map(g =>
+      '<span class="kb-bubble ' + (g.self ? 'kb-bubble-me' : 'kb-bubble-other') + '" title="' + esc(subjTitle(g.subjectId)) + '">' +
+      (g.self ? '你' : '族人') + ' · ' + esc(subjTitle(g.subjectId)) +
+      '<i class="kb-bubble-time">' + esc(timeAgo(g.at)) + '</i></span>'
+    ).join('') + '</div>';
+  } else {
+    floatHTML += '<p class="kb-empty">还没有其他族人翻过书——你可以做第一个。</p>';
+  }
+  floatHTML += '</div></div>';
+
+  // 十一学科卡片网格
+  let gridHTML = '<div class="kb-grid" id="kb-grid">';
+  for (const sub of data.subjects) {
+    const hot = heatWord(sub.viewCount);
+    const recent = sub.lastViewedAt && (Date.now() - sub.lastViewedAt < 1800000);
+    gridHTML += '<div class="kb-card" data-id="' + esc(sub.id) + '" tabindex="0" role="button">' +
+      '<div class="kb-card-num">' + esc(sub.num) + '</div>' +
+      '<div class="kb-card-body">' +
+        '<h3 class="kb-card-title">' + esc(sub.title) + '</h3>' +
+        '<p class="kb-card-desc">' + esc(sub.desc) + '</p>' +
+        '<div class="kb-card-meta">' +
+          '<span class="kb-heat">' + esc(hot) + '</span>' +
+          (recent ? '<span class="kb-pulse">有人在读</span>' : '') +
+        '</div>' +
+      '</div>' +
+    '</div>';
+  }
+  gridHTML += '</div>';
+
+  main.innerHTML = '<div class="kb-wrap">' + floatHTML +
+    '<h3 class="kb-section-title">十一门学科 · 引路入门</h3>' +
+    gridHTML +
+    '<section class="kb-doc" id="kb-doc" hidden></section>' +
+    '</div>';
+
+  // 绑定卡片点击：记录查阅 → 拉取文档 → 渲染
+  document.querySelectorAll('.kb-card').forEach(card => {
+    const open = function () {
+      document.querySelectorAll('.kb-card').forEach(c => c.classList.remove('sel'));
+      card.classList.add('sel');
+      openKnowledgeDoc(card.dataset.id);
+    };
+    card.addEventListener('click', open);
+    card.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } });
+  });
+}
+
+// 打开单篇学科文档：POST 记录查阅 → GET 文档内容 → 渲染 markdown
+async function openKnowledgeDoc(subjectId) {
+  const docEl = $('#kb-doc');
+  if (!docEl) return;
+  docEl.hidden = false;
+  docEl.innerHTML = '<p class="ws-loading">正在拂开石尘、展开这卷典籍……</p>';
+  docEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  // 记录查阅（有副作用；失败不阻塞阅读）
+  fetch('/api/workshop/knowledge/view?token=' + encodeURIComponent(token), {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ subjectId: subjectId })
+  }).catch(() => {});
+  // 拉取文档
+  try {
+    const res = await getJSON('/api/workshop/knowledge/' + encodeURIComponent(subjectId) + '/doc?token=' + encodeURIComponent(token));
+    if (!res.ok || !res.data) { docEl.innerHTML = '<p class="ws-error">这卷典籍拉不出来——' + esc((res && res.error) || '稍后再试') + '</p>'; return; }
+    const sub = res.data.subject || {};
+    docEl.innerHTML = '<div class="kb-doc-head">' +
+      '<button class="ws-btn ws-btn-ghost kb-doc-back" type="button">← 回到学科目录</button>' +
+      '<h2 class="kb-doc-title">' + esc(sub.num ? sub.num + ' · ' : '') + esc(sub.title || '') + '</h2>' +
+      '</div>' +
+      '<div class="kb-doc-body">' + renderMarkdown(res.data.content) + '</div>';
+    docEl.querySelector('.kb-doc-back').addEventListener('click', () => {
+      docEl.hidden = true;
+      document.querySelectorAll('.kb-card').forEach(c => c.classList.remove('sel'));
+      $('#kb-grid').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  } catch (e) {
+    docEl.innerHTML = '<p class="ws-error">典籍展开失败——稍后再试。</p>';
+  }
 }
 
 // ---------- 启动 ----------
