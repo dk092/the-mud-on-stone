@@ -90,6 +90,8 @@ const DENDRITES = {
   CORPSE_EXPOSED:       'corpse_exposed',        // 营地侧未掩埋尸体暴露度 [0,100]（与 SCAVENGER_ATTRACT 同语义、不同作用域）
   DOMESTICATION_PROGRESS: 'domestication_progress', // 驯化/广谱化进度 [0,100]（eraGate:2 后才累积，stage1 恒 0）
   SELECTIVE_HUNT_RISK:  'selective_hunt_risk',  // 近期是否猎杀带崽母兽（0/100；raw=bool 或 0/1）
+  // —— D 族 · 知识校正（L3 共识联动；M0.3 补 D1 ecology_consensus 用）——
+  GROUP_ECOLOGY_CONSENSUS: 'group_ecology_consensus', // L3 群体对生态行为的共识强度 [0,100]（多数族人近来在查/做什么）
 };
 
 // ======================================================================
@@ -325,6 +327,13 @@ function normalize(key, raw, ctx = {}) {
     }
     case DENDRITES.SELECTIVE_HUNT_RISK:
       return raw ? 100 : 0;
+
+    // ---- D 族 · 知识校正（M0.3）----
+    case DENDRITES.GROUP_ECOLOGY_CONSENSUS: {
+      // L3 群体共识强度：raw 已归一化到 [0,1] 时乘 100。stage1 未接 L3 ⇒ 恒喂 0。
+      const v = raw == null ? 0 : raw;
+      return clamp0100(v <= 1 ? v * 100 : v);
+    }
 
     default:
       return clamp0100(raw ?? 0);

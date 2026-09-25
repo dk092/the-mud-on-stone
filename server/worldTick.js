@@ -35,6 +35,7 @@ const neuron = require('./neuron');
 const naming = require('./naming');     // 命名系统：name_observer 信号喂线
 const tutorial = require('./tutorial');
 const skills = require('./skills');
+const seasonNarrative = require('./seasonNarrative');   // 换季/生态事件叙事文案（铁律 1 零裸数）
 
 // chronicle 依赖 ai.js，ai 不可用时静默降级（与 fauna.js 同一套惰性 require 写法）
 let chronicle = null;
@@ -76,11 +77,30 @@ function tickDecay(now = Date.now()) {
     if (lastSeason === null) {
       lastSeason = s;   // 进程启动后第一轮：锚定当下季节，不向史册要"上一季"
     } else if (s !== lastSeason) {
-      const text = SEASON_TEXTS[lastSeason + '->' + s];
+      const prev = lastSeason;
+      const transition = prev + '->' + s;
+      const text = SEASON_TEXTS[transition];
       lastSeason = s;
       if (text && chronicle && typeof chronicle.recordWorldEvent === 'function') {
         chronicle.recordWorldEvent({ type: 'season', text, ts: nowMs });
       }
+      // —— 换季 notice：从叙事模板库按 SEASONAL_SHIFT 强度档挑一条，全局广播 ——
+      // 【节流】本分支只在季节真正跳变的那一轮跑一次（lastSeason 已推进），
+      //   同季节内反复 tick 不重发；进程重启首 tick 锚定基线也不补发。
+      try {
+        const shiftRatio = typeof seasonalShiftAt === 'function' ? seasonalShiftAt(240, nowMs) : 0;
+        const noticeText = seasonNarrative.pickSeasonText(transition, shiftRatio);
+        if (noticeText) {
+          events.push({
+            kind: 'season_notice',
+            level: 'info',
+            notice: noticeText,
+            global: true,
+            transition,
+            ts: nowMs,
+          });
+        }
+      } catch (e2) { console.warn('[worldTick] 换季叙事推送失败：', e2.message); }
     }
   } catch (e) { console.warn('[worldTick] 换季入史失败：', e.message); }
   // 自然死亡（老象寿终）→ 落成尸体，供"拾荒"

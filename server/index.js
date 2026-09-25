@@ -1004,6 +1004,9 @@ tickDispatcher.start('60s:world+flush', 60000, () => {
           // 兜底：不知道发给谁 → 广播（旧逻辑兼容）
           io.emit('world:notice', noticeObj);
         }
+      } else if (ev.kind === 'season_notice') {
+        // 换季全局叙事（seasonNarrative 模板库，铁律 1 零裸数）→ 广播全体在线玩家
+        io.emit('world:notice', { type: 'season', ts: Date.now(), text: ev.notice });
       } else if (ev.notice) {
         // 火塘烧尽 / 熏制点出批（smoke.noticeFor 已备好文案）
         io.emit('world:notice', ev.notice);

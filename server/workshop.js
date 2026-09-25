@@ -619,6 +619,13 @@ function knowledgeView(player, subjectId, now) {
   if (s.views.length > KNOWLEDGE_VIEW_CAP) s.views = s.views.slice(-KNOWLEDGE_VIEW_CAP);
   // L0 行为采集：记一次查阅（只记学科 id，不记任何自由文本）
   try { behaviorLog.record(player, 'knowledge_view', true, { subject: subjectId }); } catch {}
+  // L0 行为采集（D2 knowledge_seek_ecology 数据源）：生态学科查阅 → 另记一条
+  //   knowledge_seek_ecology，subject 为生态子学科 id。try/catch 兜底——埋点失败
+  //   绝不影响查阅主流程（与上面 knowledge_view 同纪律）。
+  const ecoSub = ECOLOGY_SUBJECT_MAP[subjectId];
+  if (ecoSub) {
+    try { behaviorLog.record(player, 'knowledge_seek_ecology', true, { subject: ecoSub }); } catch {}
+  }
   // L4 C1 认知对齐：记一条"玩家查阅了这门学问"的对齐信号（只写校正日志，不改神经元权重；
   //   try/catch 兜底——校正模块任何异常都不许影响主流程）
   try { correction.markAligned(player.id, subjectId, 'knowledge_view', 'inferred'); } catch {}
@@ -647,6 +654,6 @@ module.exports = {
   // 研究台（W3）
   researchTopics, researchStart, researchActive, researchDone, researchGet, researchCollect,
   // 知识库（W4）
-  knowledgeList, knowledgeView, knowledgeDoc, KNOWLEDGE_SUBJECTS,
+  knowledgeList, knowledgeView, knowledgeDoc, KNOWLEDGE_SUBJECTS, ECOLOGY_SUBJECT_MAP,
   _internal: { DANGER_TEXT, DENSITY_TEXT, BEAST_HABIT, SKILL_NOTE, slopeFeel }
 };

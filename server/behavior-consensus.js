@@ -133,15 +133,29 @@ function actionConsensus(action, season, region, windowMs) {
 }
 
 /**
- * 聚合信号接口（供 B3 神经元调度消费）。本期只交付 botany 试点信号。
+ * 生态知识查阅群体共识（D1 ecology_consensus 神经元数据源 GROUP_ECOLOGY_CONSENSUS）。
+ * 复用通用 actionConsensus：窗内做过 'knowledge_seek_ecology' 的去重玩家 / 窗内有任意
+ * 行为记录的去重玩家 × 100。样本不足（分子 < MIN_SAMPLE）或分母为 0 → 0。
+ * @param {string|null} [season]  null/undefined 不过滤季节
+ * @param {number} [windowMs]    滑窗，默认 7 天
+ * @returns {number} 0-100
+ */
+function ecologySeekConsensus(season, windowMs) {
+  return actionConsensus('knowledge_seek_ecology', season, null, windowMs);
+}
+
+/**
+ * 聚合信号接口（供 B3 神经元调度消费）。
+ *   consensusBotany    —— botany 学科查阅共识（既有试点）；
+ *   consensusEcology   —— 生态知识查阅群体共识（D1 ecology_consensus 的 GROUP_ECOLOGY_CONSENSUS）。
  * @param {string} playerId  本期保留但不使用（共识是群体级，不做个性化）
  * @param {{season?: string}} ctx  至少含 {season}
- * @returns {{consensusBotany: number}}
  */
 function getConsensusSignals(playerId, ctx) {
   const c = ctx || {};
   return {
-    consensusBotany: knowledgeViewConsensus('botany', c.season)
+    consensusBotany: knowledgeViewConsensus('botany', c.season),
+    consensusEcology: ecologySeekConsensus(c.season)
   };
 }
 
@@ -158,6 +172,7 @@ function _reset() {
 module.exports = {
   knowledgeViewConsensus,
   actionConsensus,
+  ecologySeekConsensus,
   getConsensusSignals,
   DEFAULT_WINDOW_MS,
   _internals: { _reset, _setKnowledgeData, _setBehaviorData, _seasonOf }

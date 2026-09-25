@@ -408,6 +408,304 @@ const SCHEMES = {
     minIntervalMs: 600_000,                     // 10 分钟才看一眼
     scope: 'player',
   },
+
+  // ======================================================================
+  // 生态神经元库（2026-09-25 · M0.3）· 新增 16 kind
+  // ----------------------------------------------------------------------
+  // 纪律（AGENTS.md §1.5）：gates 管许可 / weights 管驱动力；需求度用正权；
+  //   每个 kind 标注 driveScale=正权和×35、单主项满标度 E_inf、全满最高档 E_inf、gate 关时静息。
+  // 【用户定案】生态是千年尺度，服务玩家为主；predator.reducePopulation=false 时
+  //   A1/A2 只发叙事、不真减种群；不新增任何玩家可见生态数值。
+  // ======================================================================
+
+  // ============ A1 predator_follow_prey · 掠食者跟随猎物（生态级 global）============
+  // 读：PREY_DENSITY（猎物稀缺度，100=几乎没了）· HERD_FITNESS（兽群健康，100=健康）· SCAVENGER_ATTRACT（腐肉味）
+  // 想：猎物没了 → 狼/鬣狗不想待了。门：PREY_DENSITY ≥ 25（猎物还够 → 念头关着）。
+  // 标定（driveScale = 正权和(0.5+0.3)×35 = 28）：
+  //   猎物彻底空（稀缺100）+ 群瘦(FITNESS=0) + 无腐肉 → drive=0.5*100=50 → 50/28=1.79 → E_inf≈95 → 强档（迁徙叙事）
+  //   猎物少一半（稀缺50）+ 群瘦 + 无腐肉     → drive=25 → 25/28=0.89 → E_inf≈71 → 弱档（徘徊叙事）
+  //   猎物充足（稀缺<25）                     → gates 关 → 静息
+  //   ⚠️ reducePopulation=false 时只发"狼群在远处徘徊/动身南迁"叙事，**不真减种群**（保住夜袭玩法）。
+  predator_follow_prey: {
+    weights: {
+      [DENDRITES.PREY_DENSITY]:      +0.5,   // 猎物稀缺度（dendrite 已翻转）→ 正权
+      [DENDRITES.HERD_FITNESS]:     -0.4,   // 兽群健康 → 抑制迁徙念头（负权抑制）
+      [DENDRITES.SCAVENGER_ATTRACT]: +0.3,   // 有腐肉味 → 还想再留一会（调制项）
+    },
+    gates: { [DENDRITES.PREY_DENSITY]: 25 },
+    threshold: 55, decay: 0.002, cooldownMs: 3600_000, minIntervalMs: 1800_000,
+    scope: 'global',
+  },
+
+  // ============ A2 scavenger_attracted · 腐食驻留（生态级 global）============
+  // 读：CORPSE_EXPOSED（弃尸暴露度）· NIGHT · SEASON_PHASE。
+  // 门：CORPSE_EXPOSED ≥ 30（有可闻尸味才起念头）；NIGHT ≥ 1（夜里才聚——鬣狗/狼夜行）。
+  // 标定（driveScale = 正权和(1.0+0.2+0.2)×35 = 49）：
+  //   夜+弃尸高(100)+冬(phase=100) → drive=100+20+20=140 → 140/49=2.86 → E_inf≈99 → 强档（驻留分食）
+  //   夜+弃尸中(50)+冬             → drive=50+20+20=90 → 90/49=1.84 → E_inf≈95 → 中档（试探靠近）
+  //   白天(NIGHT=0)                 → gates 关 → 静息
+  scavenger_attracted: {
+    weights: {
+      [DENDRITES.CORPSE_EXPOSED]: +1.0,   // 唯一强主项
+      [DENDRITES.NIGHT]:          +0.2,   // 夜行性调制
+      [DENDRITES.SEASON_PHASE]:   +0.2,   // 冬天更饥（腐食依赖更重）
+    },
+    gates: { [DENDRITES.CORPSE_EXPOSED]: 30, [DENDRITES.NIGHT]: 1 },
+    threshold: 55, decay: 0.004, cooldownMs: 1800_000, minIntervalMs: 900_000,
+    scope: 'global',
+  },
+
+  // ============ A3 ecosystem_cascade · 生态级联（生态级 global）============
+  // 读：LARGE_PREY_SCARCITY（大型稀缺）· CLIMATE_IMPACT（栖息地收缩）· SMALL_PREY_AVAIL（小东西可得）。
+  // 想：大型兽枯竭 + 气候变 → 植被/小动物占比在悄悄变（广谱革命的世界侧信号）。
+  // 门：LARGE_PREY_SCARCITY ≥ 50（大型兽还多 → 无所谓级联）。
+  // 标定（driveScale = 正权和(0.6+0.3+0.2)×35 = 38.5）：
+  //   稀缺100 单主项 → drive=60 → 60/38.5=1.56 → E_inf≈91 → 强档（"草甸在变样"叙事）
+  //   稀缺100+气候100+小东西100 → drive=60+30+20=110 → 110/38.5=2.86 → E_inf≈99 → 最高档
+  //   稀缺<50 → gates 关 → 静息。⚠️ 只发叙事/写 ecology 级联标记，**不直接动 fauna 数值**。
+  ecosystem_cascade: {
+    weights: {
+      [DENDRITES.LARGE_PREY_SCARCITY]: +0.6,   // 大型稀缺 → 主驱动
+      [DENDRITES.CLIMATE_IMPACT]:      +0.3,   // 气候收缩叠加
+      [DENDRITES.SMALL_PREY_AVAIL]:    +0.2,   // 小东西起来了（调制）
+    },
+    gates: { [DENDRITES.LARGE_PREY_SCARCITY]: 50 },
+    threshold: 55, decay: 0.001, cooldownMs: 86400_000, minIntervalMs: 3600_000,
+    scope: 'global',
+  },
+
+  // ============ A4 herd_migrate_pressure · 兽群迁徙压力（生态级 global）============
+  // 读：MIGRATION_WINDOW · PREY_DENSITY（稀缺）· TEMP_TREND（冷暖走向）· POPULATION_PRESSURE（猎压力）。
+  // 门：MIGRATION_WINDOW ≥ 50（不在迁徙窗 → 不会有这念头——铁律8：念头分季节）。
+  // 标定（driveScale = 正权和(0.5+0.4+0.3+0.3)×35 = 52.5）：
+  //   单门满标度（迁徙窗=100，其余0） → drive=50 → 50/52.5=0.95 → E_inf≈74 → 中档（开始动身）
+  //   迁徙窗+猎物稀缺+变冷+高猎压    → drive=50+40+30+30=150 → 150/52.5=2.86 → E_inf≈99 → 强档（整群动身）
+  //   非迁徙窗                        → gates 关 → 静息（哪怕猎物再稀缺，也不在错的季节走）
+  herd_migrate_pressure: {
+    weights: {
+      [DENDRITES.MIGRATION_WINDOW]:    +0.5,
+      [DENDRITES.PREY_DENSITY]:        +0.4,   // 猎物稀缺（dendrite 翻转）→ 想走
+      [DENDRITES.TEMP_TREND]:          +0.3,   // 变冷 → 想南迁（需求度：降温=100）
+      [DENDRITES.POPULATION_PRESSURE]: +0.3,   // 被猎狠 → 想走
+    },
+    gates: { [DENDRITES.MIGRATION_WINDOW]: 50 },
+    threshold: 55, decay: 0.002, cooldownMs: 3600_000, minIntervalMs: 1800_000,
+    scope: 'global',
+  },
+
+  // ============ A5 winter_scarcity · 严冬生态紧（生态级 global）============
+  // 读：SEASON_PHASE（冬=100）· PREY_DENSITY（猎物稀缺）· BIRTH_RATE_CURRENT（出生率，负）。
+  // 门：SEASON_PHASE ≥ 90（只有深冬才起这念头——春/夏/秋 gate 关）。
+  // 标定（driveScale = 正权和(0.5+0.4)×35 = 31.5）：
+  //   深冬(100)+猎物稀缺(100) → drive=50+40=90 → 90/31.5=2.86 → E_inf≈99 → 强档（全生态饿肚子张力）
+  //   仅深冬(猎物尚可)         → drive=50 → 50/31.5=1.59 → E_inf≈92 → 中档（严冬叙事）
+  //   非深冬                    → gates 关 → 静息。⚠️ 只调制叙事/夜袭权重，数值仍走 L1。
+  winter_scarcity: {
+    weights: {
+      [DENDRITES.SEASON_PHASE]:      +0.5,   // 越近深冬越紧
+      [DENDRITES.PREY_DENSITY]:      +0.4,   // 猎物稀缺叠加
+      [DENDRITES.BIRTH_RATE_CURRENT]: -0.3,   // 有新生 → 生态尚有生机（抑制）
+    },
+    gates: { [DENDRITES.SEASON_PHASE]: 90 },
+    threshold: 55, decay: 0.002, cooldownMs: 7200_000, minIntervalMs: 3600_000,
+    scope: 'global',
+  },
+
+  // ============ B1 seasonal_breeder · 季节繁殖（per-herd）============
+  // 读：BREED_WINDOW · BIRTH_RATE_CURRENT · POPULATION_PRESSURE（负）。
+  // 门：BREED_WINDOW ≥ 50（非繁殖季 → 不生——承接 HERD_BIRTH_RATE.spring 基准）。
+  // 标定（driveScale = 正权和(0.6+0.3)×35 = 31.5）：
+  //   繁殖窗+出生率0+无猎压       → drive=0.6*100=60 → 60/31.5=1.90 → E_inf≈95 → 强档（正常产仔）
+  //   繁殖窗+出生率0+高猎压(100)  → drive=60−0.5*100=10 → 10/31.5=0.32 → E_inf≈31 → 不触发（被猎狠→不繁殖）
+  //   非繁殖窗                     → gates 关 → 静息。axon 走 fauna 既有繁殖路径（发事件不直接改数值）。
+  seasonal_breeder: {
+    weights: {
+      [DENDRITES.BREED_WINDOW]:        +0.6,   // 季节主驱动
+      [DENDRITES.BIRTH_RATE_CURRENT]:  +0.3,   // 兽群自身状态（密度/年龄结构合成）
+      [DENDRITES.POPULATION_PRESSURE]: -0.5,   // 猎压力 → 抑制繁殖（负权抑制）
+    },
+    gates: { [DENDRITES.BREED_WINDOW]: 50 },
+    threshold: 55, decay: 0.002, cooldownMs: 86400_000, minIntervalMs: 3600_000,
+    scope: 'herd',
+  },
+
+  // ============ B2 prey_flight_stress · 掠食逼近惊逃（per-herd）============
+  // 读：PREDATOR_NEAR（掠食者距离×数量）· PREY_DENSITY · NIGHT。
+  // 门：PREDATOR_NEAR ≥ 30（没掠食者靠近 → 不起惊逃念头）。
+  // 标定（driveScale = 正权和(0.7+0.2+0.1)×35 = 35）：
+  //   掠食逼近(100)+猎物稀+夜 → drive=70+20+10=100 → 100/35=2.86 → E_inf≈99 → 强档（惊逃/戒备）
+  //   仅掠食逼近(100)          → drive=70 → 70/35=2.0 → E_inf≈96 → 中档（抬头警觉）
+  //   掠食远(<30)               → gates 关 → 静息。axon 调兽群惊逃阈值/情绪。
+  prey_flight_stress: {
+    weights: {
+      [DENDRITES.PREDATOR_NEAR]: +0.7,   // 主驱动：掠食者贴近
+      [DENDRITES.PREY_DENSITY]:   +0.2,   // 猎物少 → 更易受惊
+      [DENDRITES.NIGHT]:          +0.1,   // 夜里更慌
+    },
+    gates: { [DENDRITES.PREDATOR_NEAR]: 30 },
+    threshold: 60, decay: 0.01, cooldownMs: 600_000, minIntervalMs: 300_000,
+    scope: 'herd',
+  },
+
+  // ============ B3 hibernation_seek · 冬眠蛰伏（per-herd · 洞熊专属）============
+  // 读：HIBERNATION_WINDOW · TEMP_ENV（负：越暖越不想蛰）· FATIGUE。
+  // 门：HIBERNATION_WINDOW ≥ 50（非冬眠季 → 不蛰）。物种门（cave_bear）在注册层过滤——
+  //   map 当前无 cave_bear spawn ⇒ 本 kind 恒无实例/恒静息（P2 再 spawn）。
+  // 标定（driveScale = 正权和(0.7+0.2)×35 = 31.5）：
+  //   冬眠窗+极寒(TEMP_ENV≈-30→归一化0)+累 → drive=70+0+20=90 → 90/31.5=2.86 → E_inf≈99 → 强档（蛰伏）
+  //   仅冬眠窗(不冷不累)                 → drive=70 → 70/31.5=2.22 → E_inf≈97 → 中档
+  //   非冬眠窗                            → gates 关 → 静息。
+  hibernation_seek: {
+    weights: {
+      [DENDRITES.HIBERNATION_WINDOW]: +0.7,   // 季节主驱动
+      [DENDRITES.TEMP_ENV]:           -0.4,   // 越暖（TEMP_ENV 大）越不想蛰（负权抑制）
+      [DENDRITES.FATIGUE]:            +0.2,   // 累 → 想找洞
+    },
+    gates: { [DENDRITES.HIBERNATION_WINDOW]: 50 },
+    threshold: 55, decay: 0.001, cooldownMs: 86400_000, minIntervalMs: 3600_000,
+    scope: 'herd',
+  },
+
+  // ============ C1 overhunt_warn · 过度狩猎警示（global 叙事）============
+  // 读：MAMMOTH_DENSITY（稀缺度）· POPULATION_PRESSURE（猎压）· IRRECOVERABLE。
+  // 门：MAMMOTH_DENSITY ≥ 60（还很丰 → 闭嘴）。
+  // 标定（driveScale = 正权和(0.6+0.4+0.8)×35 = 63）：
+  //   IRRECOVERABLE=100 单满          → drive=80 → 80/63=1.27 → E_inf≈85 → 高档（"它们回不来了"）
+  //   稀缺100+猎压100+不可恢复100     → drive=60+40+80=180 → 180/63=2.86 → E_inf≈99 → 最高档（全服哀告）
+  //   ⚠️ 这是"世界的叹息"不是玩家惩罚 → 冷却 6h，避免刷屏。
+  overhunt_warn: {
+    weights: {
+      [DENDRITES.MAMMOTH_DENSITY]:    +0.6,   // 越少越紧张（稀缺度翻转）
+      [DENDRITES.POPULATION_PRESSURE]: +0.4,   // 猎压越高越该喊
+      [DENDRITES.IRRECOVERABLE]:       +0.8,   // 不可恢复 → 单独满标度就到高档
+    },
+    gates: { [DENDRITES.MAMMOTH_DENSITY]: 60 },
+    threshold: 55, decay: 0.002, cooldownMs: 21600_000, minIntervalMs: 3600_000,
+    scope: 'global',
+  },
+
+  // ============ C2 corpse_hygiene · 弃尸掩埋念头（player）============
+  // 读：CORPSE_EXPOSED（身边弃尸）· NIGHT · FATIGUE（负）。
+  // 门：CORPSE_EXPOSED ≥ 50（没弃尸 → 不该起掩埋念头）。
+  // 标定（driveScale = 正权和(0.8+0.2)×35 = 35）：
+  //   弃尸100+夜100 → drive=80+20=100 → 100/35=2.86 → E_inf≈99 → 强档（拖走/掩埋）
+  //   弃尸60 单主项 → drive=48 → 48/35=1.37 → E_inf≈87 → 弱档（闻着味了）
+  //   无弃尸          → gates 关 → 静息。在线推叙事；托管可自动掩埋（接 defense）。
+  corpse_hygiene: {
+    weights: {
+      [DENDRITES.CORPSE_EXPOSED]: +0.8,   // 主驱动：身边有没埋的尸体
+      [DENDRITES.NIGHT]:          +0.2,   // 夜里有味更招掠食者（调制）
+      [DENDRITES.FATIGUE]:        -0.2,   // 太累懒得拖
+    },
+    gates: { [DENDRITES.CORPSE_EXPOSED]: 50 },
+    threshold: 55, decay: 0.004, cooldownMs: 1800_000, minIntervalMs: 900_000,
+    scope: 'player',
+  },
+
+  // ============ C3 forage_broaden · 转广谱念头（player）============
+  // 读：LARGE_PREY_SCARCITY（大型稀缺）· SMALL_PREY_AVAIL（小东西可得）· HUNGER（饿）。
+  // 门：LARGE_PREY_SCARCITY ≥ 50（大型兽还多 → 没必要转）。
+  // 标定（driveScale = 正权和(0.6+0.3+0.2)×35 = 38.5）：
+  //   稀缺100+小东西100+饿100 → drive=60+30+20=110 → 110/38.5=2.86 → E_inf≈99 → 强档（试试小的/植物）
+  //   稀缺60 单主项           → drive=36 → 36/38.5=0.94 → E_inf≈74 → 弱档
+  //   大型还多(<50)            → gates 关 → 静息。叙事提示，不强制转型。
+  forage_broaden: {
+    weights: {
+      [DENDRITES.LARGE_PREY_SCARCITY]: +0.6,   // 主驱动：大型兽不够了
+      [DENDRITES.SMALL_PREY_AVAIL]:    +0.3,   // 小东西/植物好找
+      [DENDRITES.HUNGER]:              +0.2,   // 饿了更愿意将就
+    },
+    gates: { [DENDRITES.LARGE_PREY_SCARCITY]: 50 },
+    threshold: 55, decay: 0.003, cooldownMs: 3600_000, minIntervalMs: 1800_000,
+    scope: 'player',
+  },
+
+  // ============ C4 selective_hunt_hint · 带崽母兽克制念头（player 叙事）============
+  // 读：SELECTIVE_HUNT_RISK（近期杀过带崽母兽）· HERD_FITNESS · NIGHT（负）。
+  // 门：SELECTIVE_HUNT_RISK ≥ 1（近期没犯过 → 不起这念头）。
+  // 标定（driveScale = 正权和(0.7+0.2)×35 = 31.5）：
+  //   风险100+群尚健100 → drive=70+20=90 → 90/31.5=2.86 → E_inf≈99 → 强档（"那头带着崽……"）
+  //   风险100 单主项    → drive=70 → 70/31.5=2.22 → E_inf≈97 → 中档
+  //   近期没犯           → gates 关 → 静息。纯叙事提示，不做强制（玩家仍可杀）。
+  selective_hunt_hint: {
+    weights: {
+      [DENDRITES.SELECTIVE_HUNT_RISK]: +0.7,   // 主驱动：近期刚猎了带崽母兽
+      [DENDRITES.HERD_FITNESS]:        +0.2,   // 群还健 → 更该留着（提示）
+      [DENDRITES.NIGHT]:               -0.1,   // 夜里看不清崽 → 淡化
+    },
+    gates: { [DENDRITES.SELECTIVE_HUNT_RISK]: 1 },
+    threshold: 55, decay: 0.003, cooldownMs: 7200_000, minIntervalMs: 3600_000,
+    scope: 'player',
+  },
+
+  // ============ C5 tend_sprout · 照料芽（eraGate:2 · 当前 dormant）============
+  // seed_curious 的姊妹：前者"想试试能不能种"，后者"这株芽得有人照看"。
+  // ⚠️ 与 seed_curious 同纪律：除 FIRST_SEED_TRY 外不得有任何正权重（"没芽永不 firing"）。
+  // 标定（driveScale = 正权和(1.0)×35 = 35）：
+  //   有芽(100)+不饿不累 → drive=100 → 100/35=2.86 → E_inf≈99 → 强档（去照看/松土）
+  //   没芽               → gates(FIRST_SEED_TRY≥50) 关 → 静息。eraGate:2 在 stage1 恒 dormant。
+  tend_sprout: {
+    eraGate: 2,
+    weights: {
+      [DENDRITES.FIRST_SEED_TRY]: +1.0,   // 唯一的正主项
+      [DENDRITES.HUNGER]:         -0.2,   // 饿得慌顾不上照料
+      [DENDRITES.FATIGUE]:        -0.3,   // 累 → 抑制
+    },
+    gates: { [DENDRITES.FIRST_SEED_TRY]: 50 },
+    threshold: 55, decay: 0.003, cooldownMs: 1800_000, minIntervalMs: 900_000,
+    scope: 'player',
+  },
+
+  // ============ C6 domestication_drift · 专采惯性（eraGate:2 · 当前 dormant）============
+  // 读：DOMESTICATION_PROGRESS（长期专采同种的沉淀）· SEASON_PHASE · HUNGER（负）。
+  // 门：DOMESTICATION_PROGRESS ≥ 1（从没专采过 → 没这惯性）。
+  // 标定（driveScale = 正权和(0.7+0.2)×35 = 31.5）：
+  //   驯化进度100+果季75 → drive=70+15=85 → 85/31.5=2.70 → E_inf≈99 → 强档（老去那几丛）
+  //   stage1：DOMESTICATION_PROGRESS 恒 0 → gates 关；叠 eraGate:2 双保险恒 dormant。
+  domestication_drift: {
+    eraGate: 2,
+    weights: {
+      [DENDRITES.DOMESTICATION_PROGRESS]: +0.7,   // 主驱动：专采沉淀
+      [DENDRITES.SEASON_PHASE]:           +0.2,   // 果熟季更想回那几丛
+      [DENDRITES.HUNGER]:                 -0.2,   // 饿得慌就不挑地方了
+    },
+    gates: { [DENDRITES.DOMESTICATION_PROGRESS]: 1 },
+    threshold: 55, decay: 0.001, cooldownMs: 86400_000, minIntervalMs: 3600_000,
+    scope: 'player',
+  },
+
+  // ============ D1 ecology_consensus · 群体生态共识校正（global）============
+  // 读：GROUP_ECOLOGY_CONSENSUS（L3 多数族人近来在做什么生态行为）· SEASON_PHASE。
+  // 门：GROUP_ECOLOGY_CONSENSUS ≥ 50（群体还没形成生态共识 → 不起校正念头）。
+  // 标定（driveScale = 正权和(0.6+0.2)×35 = 28）：
+  //   共识100 单主项 → drive=60 → 60/28=2.14 → E_inf≈97 → 强档（"大伙都这么做"的先验）
+  //   stage1 未接 L3 ⇒ 信号恒 0 → gates 关 → 静息。只调 dendrite 归一化/叙事，不改权重。
+  ecology_consensus: {
+    weights: {
+      [DENDRITES.GROUP_ECOLOGY_CONSENSUS]: +0.6,   // 主驱动：群体共识强度
+      [DENDRITES.SEASON_PHASE]:            +0.2,   // 季节调制
+    },
+    gates: { [DENDRITES.GROUP_ECOLOGY_CONSENSUS]: 50 },
+    threshold: 60, decay: 0.001, cooldownMs: 86400_000, minIntervalMs: 3600_000,
+    scope: 'global',
+  },
+
+  // ============ D2 knowledge_seek_ecology · 生态知识查阅念头（player · L4 联动）============
+  // 读：SEASONAL_SHIFT（换季突变）· TEMP_TREND · FIRST_SEED_TRY。
+  // 门：SEASONAL_SHIFT ≥ 40（"天在变"才想查）。
+  // 标定（driveScale = 正权和(0.6+0.4+0.3)×35 = 45.5）：
+  //   换季100 单满 → drive=60 → 60/45.5=1.32 → E_inf≈87 → 强档（该去弄明白了）
+  //   换季100+变冷100+有芽100 → drive=60+40+30=130 → 130/45.5=2.86 → E_inf≈99 → 最高档
+  knowledge_seek_ecology: {
+    weights: {
+      [DENDRITES.SEASONAL_SHIFT]: +0.6,   // 换季突变 → 想弄明白
+      [DENDRITES.TEMP_TREND]:     +0.4,   // 变冷/变暖 → 想知道还会怎么变
+      [DENDRITES.FIRST_SEED_TRY]: +0.3,   // 见新芽 → 想查这是什么
+    },
+    gates: { [DENDRITES.SEASONAL_SHIFT]: 40 },
+    threshold: 60, decay: 0.003, cooldownMs: 3600_000, minIntervalMs: 1800_000,
+    scope: 'player',
+  },
 };
 
 module.exports = { SCHEMES };
