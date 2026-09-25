@@ -96,6 +96,11 @@ function handle(axon, neuron, ctx) {
       return handleCampBarricate(neuron, ctx);
     }
 
+    // ============ 命名观察（name_observer）：想起附近那个有称呼的族人 ============
+    case AXONS.NAME_REMINDER: {
+      return handleNameReminder(neuron, ctx);
+    }
+
     default:
       return { ok: false, reason: `未知 axon: ${axon}` };
   }
@@ -271,6 +276,47 @@ function handleCampBarricate(neuron, ctx) {
       ? noticeParts.join('，') + '。'
       : `洞口已经堵得严实（${total} 块工事），暂时不用再加固。`,
     level: 'warn',
+  };
+}
+
+// ============ 命名观察 handler（绑定 playerId）============
+/**
+ * name_observer firing：附近有个已被族群认领称呼的族人，且当前场景与称呼语义吻合。
+ * 纯叙事提醒——不做任何动作，只给一句"想起他"的轻话。
+ * 文案里带上那个族人称呼和他称呼里的特征，让记忆落到具体的人。
+ */
+function handleNameReminder(neuron, ctx) {
+  const self = ctx.world.state.players.get(neuron.playerId);
+  if (!self) return { ok: false, reason: '观察者不在世上' };
+  // 找最近的、有称呼的、在线的、非自己的族人（60px 内）
+  let nearest = null, bestD = Infinity;
+  for (const p of ctx.world.state.players.values()) {
+    if (p.id === self.id) continue;
+    if (!p.online || (p.life && p.life.dead)) continue;
+    const nm = p.naming;
+    if (!nm || !nm.claimedName) continue;
+    const d = (p.x - self.x) ** 2 + (p.y - self.y) ** 2;
+    if (d < 60 * 60 && d < bestD) { bestD = d; nearest = p; }
+  }
+  if (!nearest) return { ok: false, reason: '附近没有有称呼的族人' };
+  const who = nearest.naming.claimedName;
+  const feat = nearest.naming.semanticSlots && nearest.naming.semanticSlots.slots
+    ? nearest.naming.semanticSlots.slots.feature
+    : '';
+  // 根据特征字挑一句"他总在……"的回忆
+  let memory = '他常在这一带出没。';
+  if (feat) {
+    if (feat.includes('磨')) memory = '他总在这溪边磨石片。';
+    else if (feat.includes('望') || feat.includes('守')) memory = '他总站在高处四下望风。';
+    else if (feat.includes('猎') || feat.includes('追')) memory = '他追起兽来不要命。';
+    else if (feat.includes('火')) memory = '他拢的火最耐久。';
+    else if (feat.includes('采')) memory = '他认得哪丛果子最甜。';
+  }
+  return {
+    ok: true,
+    level: 'notice',
+    action: null,
+    notice: `你想起了族人『${who}』——${memory}`,
   };
 }
 

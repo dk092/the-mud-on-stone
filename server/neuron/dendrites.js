@@ -53,6 +53,9 @@ const DENDRITES = {
   // —— v0.7.21 坏食管理（food_rot_guard）——
   FOOD_ROT:           'food_rot',             // 身边吃食的腐坏紧迫度 (0=都新鲜, 100=已经有坏的了)
   FOOD_SAFETY:        'food_safety',          // 认不认得出吃食坏了 (0/100) —— 作**前提条件**用
+  // —— 命名系统（name_observer）——
+  NAME_RECOGNIZED:      'name_recognized',       // 该玩家是否已被族群认领称呼 (0=没名字, 100=已有称呼)
+  NAME_SEMANTIC_MATCH:  'name_semantic_match',   // 当前场景与该玩家称呼语义的匹配度 (0-100)
 };
 
 // ======================================================================
@@ -136,6 +139,8 @@ function normalize(key, raw, ctx = {}) {
     //   它不作权重（不驱动任何行为），只当**前提条件**（`gates`）——铁律 8 第一类：
     //   看不出坏没坏的人，脑子里**没有"这肉要坏了"这回事**，那就不该起这个念头。
     case DENDRITES.FOOD_SAFETY:
+    // NAME_RECOGNIZED：该玩家是否已被族群认领称呼（0/100）。作门控——没名字的人不会被"想起"。
+    case DENDRITES.NAME_RECOGNIZED:
       return raw ? 100 : 0;
     case DENDRITES.HOSTED_COUNT: {
       // 托管族人数量 → 0=没人手, 4人=100

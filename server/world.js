@@ -38,6 +38,8 @@ const skills = require('./skills');   // 观察类技能 + 工艺"被教"知识�
 const elder = require('./elder');     // 族中长者（**布景**，不是角色：有位置、不可杀、不动、不落盘）
 const detailCards = require('./detailCards'); // F1 状态机详情卡注册表（docs/06：key → 文本块，不弹数字）
 const physics = require('./physics'); // H8 落石/石矛物理对应（纯函数无环：抛体积分 + 滚石能量积分 + 初速/动能/伤害）
+const naming = require('./naming');     // 命名系统：观察—称呼—认领（创建角色不输入名字，由族人称呼）
+const nameSemantics = require('./nameSemantics'); // 称呼结构化拆词 + 训练样本（方案 A，不做向量化）
 const lut = require('./lut');           // H10 离散度查表系统（预计算网格：命中查表免实时计算，表外实时补表）
 const lutTables = require('./lutTables'); // H10 表注册表（require 即注册：boulder_roll/spear_throw/scare_atten/terrain_slope）
 // ⚠️ 别名 `sessionReport` 而不是 `report`：本文件 `observe()` 里有一个**同名的局部量**
@@ -947,6 +949,10 @@ function savePlayer(player) {
   ensureDirs();
   const data = {
     id: player.id, name: player.name, role: player.role,
+    // 命名系统：avatar/gender/naming 必须落盘（重启后称呼与长相不能丢）
+    avatar: player.avatar || 'walker',
+    gender: player.gender || 'male',
+    naming: player.naming || null,
     x: player.x, y: player.y,
     life: player.life, marks: player.marks, materials: player.materials || { pebble: 0, flint: 0, wood: 0, rope: 0, shell: 0, lime: 0, fiber: 0, clay: 0, mortar: 0 },
     inventory: player.inventory || [],
@@ -1154,10 +1160,14 @@ function globalDedupeName(name) {
  * 玩家进入世界（建立角色 / 重连顶替 / 离线托管回归）
  * @returns {{ok:boolean, isNew:boolean, player:object, report:object, notices:Array, briefing:object}}
  */
-function enterWorld(socket, { playerId, name, role, token } = {}) {
+function enterWorld(socket, { playerId, avatar, gender, token } = {}) {
   // 1) 世界中已有该角色：在线重连（顶替旧连接）或离线托管中（回归）
   if (playerId && state.players.has(playerId)) {
     const exist = state.players.get(playerId);
+    // 老角色兜底：补 avatar/gender/naming（命名系统上线前的存档没有这些字段）
+    if (!exist.avatar) exist.avatar = 'walker';
+    if (!exist.gender) exist.gender = 'male';
+    naming.initNaming(exist);
     if (exist.online) {
       // 重连/多标签页顶替：旧连接解除角色绑定，避免旧连接断开时误触离场
       if (exist.socket?.data) exist.socket.data.playerId = null;
@@ -1186,7 +1196,7 @@ function enterWorld(socket, { playerId, name, role, token } = {}) {
     const MEAT_KINDS = ['meat', 'rabbit', 'badger', 'fish', 'dried_meat', 'half_dried'];
     const meatStocked = (exist.inventory || []).some(i => i.type === 'food' && MEAT_KINDS.includes(i.kind) && (i.portions || 0) > 0);
     const briefing = life.generateBriefing(exist.life, {
-      offlineMs, name: exist.name, before: exist.offlineSnapshot || null, advanced: meatStocked
+      offlineMs, name: exist.name || '族人', before: exist.offlineSnapshot || null, advanced: meatStocked
     });
     // 【这一趟 · 交代】回归简报上捎半句提示：走之前交代过的事，敲「报告」能翻回来。
     //    （与玩家层那条 `Hint` 同一个位置、同一个用意：把入口教给玩家，不靠他自己发现。）
@@ -1286,6 +1296,10 @@ function enterWorld(socket, { playerId, name, role, token } = {}) {
       _sessionEvents: []
     };
     state.players.set(player.id, player);
+    // 老角色兜底：命名系统上线前的存档没有 avatar/gender/naming 字段
+    if (!player.avatar) player.avatar = 'walker';
+    if (!player.gender) player.gender = 'male';
+    naming.initNaming(player);
     // 【S4 §3.7 第 5 条】兜底回归：存档里带来的"未解锁活计"一律中止——与 leaveWorld 同一条口径。
     //   （正常路径下 leaveWorld 已清过；这里兜的是"停机期间被人为改过存档 / 老存档"这类边角。）
     permit.suspendUnpermitted(player, (text) => life.recordLifeEvent(player.life, 'event', text));
@@ -1327,7 +1341,9 @@ function enterWorld(socket, { playerId, name, role, token } = {}) {
       ? { anchors: halfBuiltCenters, radius: 250, excludeRects }
       : { excludeRects };
     const spawn = explore.randomSpawnPosition(WORLD_W, WORLD_H, null, spawnOpts);
-    const finalName = globalDedupeName((name || '无名族人').trim().slice(0, 20));
+    // 【命名系统】创建角色不输入名字：name=null，由别的族人观察后给称呼（avatar/gender 决定长相）
+    const newAvatar = ['spear', 'gather', 'grind', 'fire', 'scout', 'walker'].includes(avatar) ? avatar : 'walker';
+    const newGender = (gender === 'female') ? 'female' : 'male';
 
     // 预点亮 marks：就近完整洞 + 起点 200px 内的资源 + 300px 内的地标
     const initialConfirmed = [];
@@ -1372,8 +1388,10 @@ function enterWorld(socket, { playerId, name, role, token } = {}) {
 
     player = {
       id: generatePlayerId(),
-      name: finalName,
-      role: ['scout', 'crafter', 'spearer', 'leader', 'member'].includes(role) ? role : 'member',
+      name: null,          // 【命名系统】新角色没有名字，由族人观察后给称呼
+      avatar: newAvatar,   // 头像标识（持矛/采果/磨石/守火/望风/负重）
+      gender: newGender,   // 'male' | 'female'
+      role: 'member',     // 分工后置：开局一律 member，引导收尾或「转职」再选
       facing: '北',   // 朝向：相对方位系统的基准（DIRECTIONS 键）；北=洞内朝外默认值
       x: spawn.x, y: spawn.y,
       life: life.createLifeState({ startAgeMs: randomSpawnAgeMs() }),
@@ -1412,19 +1430,20 @@ function enterWorld(socket, { playerId, name, role, token } = {}) {
     };
     player.life.inShelter = false;
     state.players.set(player.id, player);
+    naming.initNaming(player);   // 命名系统：初始化称呼状态（pending/history/consensus）
     if (token) {
       identities.bindCharacter(token, player.id);
       player.identityToken = token;
     }
     savePlayer(player);
     // —— Level D-1: 新族人降临入史（type:'world'）——
-    // 只记"首次创建角色"这一遭；老角色回归不记账。用角色名，不用 ID；文案零裸数。
+    // 只记"首次创建角色"这一遭；老角色回归不记账。新角色还没有名字（由族人称呼），故不提名。
     try {
       chronicle.recordWorldEvent({
         type: 'world',
-        text: `远方来了新的族人，名叫${player.name}，带着一捧火种。`,
+        text: `远方来了新的族人，带着一捧火种。`,
         ts: Date.now(),
-        meta: { event: 'new_player', playerName: player.name },
+        meta: { event: 'new_player', playerId: player.id },
       });
     } catch (err) { console.warn(`[world] 新族人入史失败：${err.message}`); }
   }
@@ -1437,7 +1456,7 @@ function enterWorld(socket, { playerId, name, role, token } = {}) {
   const briefing = life.generateBriefing(player.life, {
     offlineMs: isNew ? 0 : Date.now() - (saved?.lastSeen || Date.now()),
     isNewMember: isNew,
-    name: player.name,
+    name: player.name || '族人',   // 新角色还没名字，单人系统简报里用泛称（不显示称呼）
     advanced: meatStocked && !isNew
   });
   return {
@@ -1541,6 +1560,10 @@ function publicPlayer(p) {
     id: p.id, name: p.name, role: p.role,
     // v0.7.17 P4：分工后置 —— 前端据此判断"是否已选活计"（未选时开局不谎报分工）
     roleChosen: !!p.roleChosen,
+    // 命名系统：avatar/gender 决定长相；claimedName 是族人给的称呼（未认领时为 null）
+    avatar: p.avatar || 'walker',
+    gender: p.gender || 'male',
+    claimedName: (p.naming && p.naming.claimedName) || null,
     x: Math.round(p.x), y: Math.round(p.y),
     life: life.describeLife(p.life),
     marks: p.marks
@@ -1716,11 +1739,27 @@ function observe(playerId) {
   }
 
   // 追加：其他玩家踪迹（共享世界）
+  //   【命名系统】d<=10：看得见人 → tactical 只留一行短句（不提名），详细描述走 report.others 数组；
+  //   d<=40：只看见脚印。被观察的人若无名字，描述基于 avatar/gender/role/状态/场景生成。
+  report.others = [];
   for (const other of state.players.values()) {
     if (other.id === player.id) continue;
+    if (other.life && other.life.dead) continue;
     const d = explore.distancePx(player.x, player.y, other.x, other.y);
     if (d <= 10) {
-      report.tactical.push(`不远处有族人 ${other.name}（${roleName(other.role)}）。`);
+      const desc = describeOtherPlayer(player, other);
+      report.tactical.push('不远处有族人。');
+      const pendingForMe = !!(other.naming && other.naming.pending.some(p => p.fromId === player.id));
+      report.others.push({
+        playerId: other.id,
+        avatar: other.avatar || 'walker',
+        gender: other.gender || 'male',
+        role: other.role,
+        distance: Math.round(d),
+        description: desc,
+        claimedName: (other.naming && other.naming.claimedName) || null,
+        pendingForMe,
+      });
     } else if (d <= 40) {
       const footBearing = Math.atan2(other.y - player.y, other.x - player.x) * 180 / Math.PI;
       report.tactical.push(`地上有新鲜的人类足迹，通向${bearing.sideWord(player.facing, footBearing)}。`);
@@ -1780,6 +1819,29 @@ function observe(playerId) {
 
 function roleName(r) {
   return { scout: '追踪者', crafter: '工匠', spearer: '矛手', leader: '首领', member: '族人' }[r] || '族人';
+}
+
+/**
+ * 生成对一个看得见的族人的观察描述（命名系统：没名字时基于 avatar/gender/role/状态/场景成文）。
+ * 已被认领称呼的人，额外用 nameSemantics.enrichObservation 补一句"名副其实"的细节。
+ */
+function describeOtherPlayer(self, other) {
+  const avatar = naming.AVATAR_NAME[other.avatar] || '族人';
+  const gender = naming.GENDER_NAME[other.gender] || '族人';
+  const parts = [`一个${gender}的${avatar}`];
+  // 分工
+  if (other.role && other.role !== 'member') parts.push(`像是个${roleName(other.role)}`);
+  // 当前活计
+  if (other.task && other.task.purpose) parts.push(`正${other.task.purpose}`);
+  // 生命状态
+  const L = other.life || {};
+  if (L.wounded) parts.push("像是受了伤，动作发沉");
+  else if ((L.fatigue || 0) > 60) parts.push("一脸疲惫");
+  else if ((L.hunger ?? 100) < 30) parts.push("肚子瘪着，像饿了一阵");
+  let base = parts.join('，') + '。';
+  // 已被认领称呼：用语义样本反哺更贴合的描述
+  try { base = nameSemantics.enrichObservation(other, base); } catch (e) {}
+  return base;
 }
 
 // 逝者名录：列出本身份已故角色"往哪边去了、再没回来"
@@ -3593,7 +3655,9 @@ function scoutWater(playerId, arg) {
 function chat(playerId, text) {
   const player = state.players.get(playerId);
   if (!text) return { ok: false, error: '想说什么？（用法：说 东边三里有泉眼）' };
-  const payload = { from: player.name, text, ts: Date.now() };
+  // 【命名系统】玩家间交互显示称呼（认领后的称呼，未认领则"一个族人"）；单人系统消息不显示名
+  const fromName = naming.getDisplayName(player);
+  const payload = { from: player.name, fromName, text, ts: Date.now() };
   // 传说播撒：文本中出现正式地名 → 其他在线者获得 suspected 残片
   for (const other of state.players.values()) {
     if (other.id === player.id) continue;
@@ -3605,13 +3669,13 @@ function chat(playerId, text) {
       other.marks.suspected.push({
         id: lm.id, type: 'landmark', x: lm.x, y: lm.y,
         name: lm.name, fragment: lm.fragment || lm.name,
-        from: player.name, heardAt: Date.now()
+        from: fromName, heardAt: Date.now()
       });
       // suspected 上限 50：超出淘汰最久未验证的一条
       while (other.marks.suspected.length > SUSPECTED_CAP) other.marks.suspected.shift();
       other.socket?.emit('world:notice', {
         type: 'rumor', ts: Date.now(),
-        text: `【道听途说】${player.name} 提到了「${lm.fragment || lm.name}」。亲眼看过后它才会留在你的地图上。`
+        text: `【道听途说】${fromName} 提到了「${lm.fragment || lm.name}」。亲眼看过后它才会留在你的地图上。`
       });
       savePlayer(other);
     }

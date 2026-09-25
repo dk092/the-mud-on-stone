@@ -32,6 +32,9 @@ const AXONS = {
 
   // —— 坏食管理（kind: food_rot_guard，v0.7.21）
   FOOD_ROT_GUARD:     'food_rot_guard',     // 身边吃食要坏了：在线提醒处置 / 托管自动清掉坏食
+
+  // —— 命名系统（kind: name_observer）
+  NAME_REMINDER:      'name_reminder',      // 附近有已命名的族人、场景与称呼语义吻合 → 想起他
 };
 
 const KIND_TO_AXONS = {
@@ -43,6 +46,7 @@ const KIND_TO_AXONS = {
   player_health:  [AXONS.HEALTH_SEEK_GO],
   camp_defense:   [AXONS.CAMP_BARRICATE],
   food_rot_guard: [AXONS.FOOD_ROT_GUARD],
+  name_observer:  [AXONS.NAME_REMINDER],
 };
 
 function pickFor(kind, strength) {

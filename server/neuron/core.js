@@ -468,6 +468,12 @@ function makeFoodRotGuardNeuron(neuronId, playerId) {
   return makeNeuronFromScheme('food_rot_guard', neuronId, { playerId });
 }
 
+/** 玩家级：命名观察（name_observer）。
+ *  附近有已被族群认领称呼的族人、且当前场景与称呼语义吻合 → 想起他（轻量叙事提醒）。 */
+function makeNameObserverNeuron(neuronId, playerId) {
+  return makeNeuronFromScheme('name_observer', neuronId, { playerId });
+}
+
 // ======================================================================
 // 导出
 // ======================================================================
@@ -492,5 +498,7 @@ module.exports = {
   makeSeedCuriousNeuron,
   // —— N5 坏食管理（v0.7.21）——
   makeFoodRotGuardNeuron,
+  // —— 命名观察（name_observer）——
+  makeNameObserverNeuron,
   makeNeuronFromScheme,
 };

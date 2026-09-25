@@ -32,6 +32,7 @@ const carcass = require('./carcass');
 const larder = require('./larder');
 const smoke = require('./smoke');
 const neuron = require('./neuron');
+const naming = require('./naming');     // 命名系统：name_observer 信号喂线
 const tutorial = require('./tutorial');
 const skills = require('./skills');
 
@@ -279,6 +280,12 @@ function tickDecay(now = Date.now()) {
         //   【铁律 8 第一类】看不出坏没坏的人，脑子里没有"这肉要坏了"这回事 ⇒ 不该起这个念头。
         sig[D.FOOD_ROT] = require('./neuron/dendrites').normalize(D.FOOD_ROT, foodRotRaw(p, nowMs));
         sig[D.FOOD_SAFETY] = skills.knowsFoodSafety(p) ? 100 : 0;
+        // —— 命名观察（name_observer）：附近有没有已被命名的族人 + 场景语义匹配 ——
+        try {
+          const ns = naming.observerNameSignals(p, state.players.values());
+          sig[D.NAME_RECOGNIZED] = ns.NAME_RECOGNIZED;
+          sig[D.NAME_SEMANTIC_MATCH] = ns.NAME_SEMANTIC_MATCH;
+        } catch (e) {}
         return sig;
       };
       // getCampSignals：给每个完整洞防御神经元喂信号（OBSTACLE_GAP / FIRE_OUT / MEAT_ATTRACT / NIGHT / RECENT_RAID / HOSTED_COUNT）

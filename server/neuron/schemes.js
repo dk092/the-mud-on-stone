@@ -381,6 +381,33 @@ const SCHEMES = {
     minIntervalMs: 15 * 60_000,
     scope: 'camp',
   },
+
+  // ============ name_observer 命名观察（玩家级 · 轻量不打扰）============
+  // 【要它干什么】附近有个**已被族群认领称呼**的族人，且当前场景与他称呼的语义吻合
+  //   （叫"溪边石磨"的人此刻就在溪边磨石）→ 你心里冒出一句"想起他"。
+  //   这是叙事性的轻提醒，不是行为驱动——权重轻、阈值高、冷却长，绝不抢主循环。
+  //
+  // 【权重 vs 门控（§1.5）】NAME_RECOGNIZED 是**前提条件**（附近得有个有名字的人），
+  //   写成 gates 而不是正权——否则"没名字"也会被别的正项推过阈值。
+  //   NAME_SEMANTIC_MATCH 是唯一的驱动力：场景与称呼语义越吻合越想起。
+  // 场景（信号 0~100）：
+  //   没名字（gate 关）           → 静息，永不 firing
+  //   有名字 + 语义匹配 30         → drive=18 → E_inf≈69 < 80 → 不响
+  //   有名字 + 语义匹配 60         → drive=36 → E_inf≈90 → 弱响（"想起了他"）
+  //   有名字 + 语义匹配 100        → drive=60 → E_inf≈99 → 强响
+  name_observer: {
+    weights: {
+      [DENDRITES.NAME_SEMANTIC_MATCH]: +0.6,   // 唯一正驱动：场景与称呼语义吻合度
+    },
+    gates: {
+      [DENDRITES.NAME_RECOGNIZED]: 1,          // 附近得有个已被认领称呼的族人
+    },
+    threshold: 80,                              // 高阈值：别动不动就想起谁
+    decay: 0.002,                               // 慢衰减（记忆是淡的，不是急的）
+    cooldownMs: 1800_000,                       // 30 分钟冷却（同一场景别反复念）
+    minIntervalMs: 600_000,                     // 10 分钟才看一眼
+    scope: 'player',
+  },
 };
 
 module.exports = { SCHEMES };

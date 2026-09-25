@@ -28,6 +28,7 @@ const haul = require('./haul');
 const defense = require('./defense');
 const civilization = require('./civilization');
 const neuron = require('./neuron');
+const naming = require('./naming');   // 命名系统：观察—称呼—认领（socket 事件装配处）
 const lut = require('./lut');      // H10 离散度查表（补表缓存/统计落盘）
 const audit = require('./audit');   // 指令审计日志（Phase 1b：JSON-Line append-only，运维查询用）
 const snapshot = require('./snapshot');  // 关键帧快照（Phase 1c：定期冻结世界态，带 SHA1 哈希）
@@ -396,8 +397,9 @@ io.on('connection', (socket) => {
   }
 
   // 进入世界：建立角色 / 角色回归（playerId 由客户端 localStorage 持久化；新建走 token）
-  socket.on('player:enter', ({ playerId, name, role, token } = {}, ack) => {
-    const result = world.enterWorld(socket, { playerId, name, role, token });
+  // 【命名系统】新建角色只选 avatar + gender，不输入名字（name=null，由族人称呼）
+  socket.on('player:enter', ({ playerId, avatar, gender, token } = {}, ack) => {
+    const result = world.enterWorld(socket, { playerId, avatar, gender, token });
     if (!result.ok) {
       if (typeof ack === 'function') ack(result);
       return;
@@ -703,6 +705,88 @@ io.on('connection', (socket) => {
     if (typeof ack === 'function') ack({ ok: true, role: p.role });
   });
 
+  // ============================================================
+  // 命名系统 socket 事件（观察—称呼—认领）
+  // ============================================================
+  // 给范围内玩家（与 target 相距 ≤30px 的在线者）发事件
+  function emitToRange(target, event, payload) {
+    for (const p of world.state.players.values()) {
+      if (!p.online || !p.socket) continue;
+      const dx = p.x - target.x, dy = p.y - target.y;
+      if (dx * dx + dy * dy <= 30 * 30) p.socket.emit(event, payload);
+    }
+  }
+
+  // 推荐称呼：基于目标的观察特征 + 词源池给 3-5 个候选
+  socket.on('name:recommend', ({ targetId } = {}, ack) => {
+    const meId = socket.data.playerId;
+    if (!meId) { if (typeof ack === 'function') ack({ ok: false, error: '请先建立角色' }); return; }
+    const me = world.state.players.get(meId);
+    const target = world.state.players.get(targetId);
+    if (!me || !target) { if (typeof ack === 'function') ack({ ok: false, names: [] }); return; }
+    const names = naming.recommendNames(me, target);
+    if (typeof ack === 'function') ack({ ok: true, names });
+  });
+
+  // 提议称呼：过滤 + 距离 + 去重，写入 target.naming.pending，并向 target 发 name:proposed
+  socket.on('name:propose', ({ targetId, name } = {}, ack) => {
+    const meId = socket.data.playerId;
+    if (!meId) { if (typeof ack === 'function') ack({ ok: false, error: '请先建立角色' }); return; }
+    const me = world.state.players.get(meId);
+    const target = world.state.players.get(targetId);
+    if (!me || !target) { if (typeof ack === 'function') ack({ ok: false, error: '找不到这个族人。' }); return; }
+    const r = naming.proposeName(me, target, name);
+    if (!r.ok) { if (typeof ack === 'function') ack(r); return; }
+    // 通知被喊者
+    if (target.socket) {
+      target.socket.emit('name:proposed', {
+        fromId: me.id,
+        fromAvatar: me.avatar || 'walker',
+        fromGender: me.gender || 'male',
+        name: String(name).trim(),
+        observation: naming.describeTargetBrief(target),
+      });
+    }
+    // 提议后立刻查群体共识（同区域≥50% 提议同一称呼 → 事实生效）
+    const nearby = [...world.state.players.values()].filter(p => {
+      const dx = p.x - target.x, dy = p.y - target.y;
+      return dx * dx + dy * dy <= 60 * 60;
+    });
+    const consensusName = naming.checkConsensus(target, nearby);
+    if (consensusName) {
+      world.savePlayer(target);
+      emitToRange(target, 'name:consensus', { targetId: target.id, name: consensusName });
+      io.emit('world:roster', roster());
+    }
+    if (typeof ack === 'function') ack({ ok: true });
+  });
+
+  // 认领 / 否认：accept=true 认领，accept=false 否认
+  socket.on('name:claim', ({ fromId, name, accept } = {}, ack) => {
+    const meId = socket.data.playerId;
+    if (!meId) { if (typeof ack === 'function') ack({ ok: false, error: '请先建立角色' }); return; }
+    const me = world.state.players.get(meId);   // me 是被喊者本人
+    if (!me) { if (typeof ack === 'function') ack({ ok: false, error: '找不到你。' }); return; }
+    if (accept) {
+      const r = naming.claimName(me, fromId, name);
+      if (!r.ok) { if (typeof ack === 'function') ack(r); return; }
+      world.savePlayer(me);
+      // 范围内所有人收到 name:claimed
+      emitToRange(me, 'name:claimed', { targetId: me.id, name: r.name });
+      io.emit('world:roster', roster());
+      if (typeof ack === 'function') ack({ ok: true, name: r.name });
+    } else {
+      naming.denyName(me, fromId, name);
+      world.savePlayer(me);
+      // 通知提议者
+      const proposer = world.state.players.get(fromId);
+      if (proposer && proposer.socket) {
+        proposer.socket.emit('name:denied', { targetId: me.id, name });
+      }
+      if (typeof ack === 'function') ack({ ok: true });
+    }
+  });
+
   // 断线：角色保留在世界中（位置/状态存档），下次回归
   // 守卫：只有当前绑定该角色的连接断开才离场（多标签页顶替后旧连接断开不误删）
   socket.on('disconnect', () => {
@@ -729,6 +813,8 @@ function loadPlayerSafe(id) {
 function roster() {
   return [...world.state.players.values()].map(p => ({
     id: p.id, name: p.name, role: p.role,
+    avatar: p.avatar || 'walker', gender: p.gender || 'male',
+    claimedName: (p.naming && p.naming.claimedName) || null,
     x: Math.round(p.x), y: Math.round(p.y),
     online: !!p.online,
     caretakerMode: p.online ? null : (p.caretaker?.mode || null),
@@ -1027,6 +1113,7 @@ function flushAllState() {
     ['文明阶段', () => civilization.save()],
     ['全局生态', () => ecology.save()],
     ['神经元', () => neuron.save()],
+    ['称呼语义样本', () => naming.save()],
     ['离散度查表', () => lut.save()],
     ['指令审计', () => audit.flush()]
   ];

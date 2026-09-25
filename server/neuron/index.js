@@ -13,7 +13,7 @@ const fs = require('fs');
 const path = require('path');
 const persist = require('../store');
 const { dataRoot } = require('../_dataRoot');
-const { NeuronGraph, makeFireGuardNeuron, makeWaterSeekerNeuron, makeFoodGatherNeuron, makePlayerSleepNeuron, makePlayerWarmthNeuron, makePlayerHealthNeuron, makeCampDefenseNeuron, makeHunterPressureNeuron, makeTrapSetterNeuron, makeMeatProcessNeuron, makeShelterRepairNeuron, makeMedicalTreatNeuron, makeSeedCuriousNeuron, makeFoodRotGuardNeuron } = require('./core');
+const { NeuronGraph, makeFireGuardNeuron, makeWaterSeekerNeuron, makeFoodGatherNeuron, makePlayerSleepNeuron, makePlayerWarmthNeuron, makePlayerHealthNeuron, makeCampDefenseNeuron, makeHunterPressureNeuron, makeTrapSetterNeuron, makeMeatProcessNeuron, makeShelterRepairNeuron, makeMedicalTreatNeuron, makeSeedCuriousNeuron, makeFoodRotGuardNeuron, makeNameObserverNeuron } = require('./core');
 const { DENDRITES, normalize } = require('./dendrites');
 const constraints = require('./constraints');
 
@@ -97,6 +97,10 @@ function ensurePlayerCareNeurons(playerId) {
   // N5 坏食管理（v0.7.21）：身边吃食快坏 → 在线提醒 / 托管自动清掉坏食
   if (!graph.get(`food_rot_${playerId}`)) {
     graph.add(makeFoodRotGuardNeuron(`food_rot_${playerId}`, playerId));
+  }
+  // 命名观察：附近有已被命名的族人、场景吻合时 → 想起他（轻量叙事，不打扰主循环）
+  if (!graph.get(`name_obs_${playerId}`)) {
+    graph.add(makeNameObserverNeuron(`name_obs_${playerId}`, playerId));
   }
 }
 
