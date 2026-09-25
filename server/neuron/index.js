@@ -16,6 +16,10 @@ const { dataRoot } = require('../_dataRoot');
 const { NeuronGraph, makeFireGuardNeuron, makeWaterSeekerNeuron, makeFoodGatherNeuron, makePlayerSleepNeuron, makePlayerWarmthNeuron, makePlayerHealthNeuron, makeCampDefenseNeuron, makeHunterPressureNeuron, makeTrapSetterNeuron, makeMeatProcessNeuron, makeShelterRepairNeuron, makeMedicalTreatNeuron, makeSeedCuriousNeuron, makeFoodRotGuardNeuron, makeNameObserverNeuron, makePredatorFollowPreyNeuron, makeScavengerAttractedNeuron, makeEcosystemCascadeNeuron, makeHerdMigratePressureNeuron, makeWinterScarcityNeuron, makeSeasonalBreederNeuron, makePreyFlightStressNeuron, makeHibernationSeekNeuron, makeOverhuntWarnNeuron, makeCorpseHygieneNeuron, makeForageBroadenNeuron, makeSelectiveHuntHintNeuron, makeTendSproutNeuron, makeDomesticationDriftNeuron, makeEcologyConsensusNeuron, makeKnowledgeSeekEcologyNeuron } = require('./core');
 const { DENDRITES, normalize } = require('./dendrites');
 const constraints = require('./constraints');
+const registry = require('./registry');
+// 注意：civilization 不在此处 require——它加载期会覆写 CFG 的单元门禁 provider，
+//   会改变 core.isDormant() 的读路（验证器 _verify_neuron_core [13] 用全局 stage provider 直测）。
+//   单元级状态只在 adminSnapshot() 被运营后台调用时才惰性取（见下）。
 
 // 全局/兽群级"世界的念头"kind：不走约束外壳，在事件循环里直接发 notice（同 hunter_pressure）。
 // 这些是世界自己的行为倾向，不是玩家行为 ⇒ 没有 action、只有叙事。
@@ -395,6 +399,37 @@ function defaultPlayerSignals(player, opts = {}) {
   };
 }
 
+// ======================================================================
+// D3 · 注册目录 / 监控快照 / 生命周期手动操作（docs/15 §3.1–3.2 / §5）
+// ----------------------------------------------------------------------
+// adminSnapshot()：只读快照，喂运营后台「神经元」面板（目录 + 四族 + 单元级激活/休眠）。
+// sleepNeuron / wakeNeuron：手动改 hibernated（CPU 休眠态），全部经 admin.js 的 audit 落日志；
+//   ⚠️ 它们不动 eraGate（认知门禁）——dormant kind 永远不 firing 是 core.isDormant 的硬保证。
+// ======================================================================
+function adminSnapshot() {
+  if (!initialized) init();
+  // 惰性取文明单元容器（避免在模块加载期覆写 CFG provider，见上方注释）
+  let civ = null;
+  try { civ = require('../civilization'); } catch (e) {}
+  return registry.snapshot(graph.neurons, { civilization: civ });
+}
+
+/** 手动休眠某神经元（hibernated=true）。返回是否真的动了。 */
+function sleepNeuron(id) {
+  const n = graph.get(id);
+  if (!n) return { ok: false, error: `没有神经元 ${id}` };
+  n.hibernated = true;
+  return { ok: true, id, kind: n.kind };
+}
+
+/** 手动唤醒某神经元（hibernated=false）。 */
+function wakeNeuron(id) {
+  const n = graph.get(id);
+  if (!n) return { ok: false, error: `没有神经元 ${id}` };
+  n.hibernated = false;
+  return { ok: true, id, kind: n.kind };
+}
+
 module.exports = {
   init, restore, save, tick,
   graph, defaultFireSignals, defaultPlayerSignals,
@@ -403,6 +438,8 @@ module.exports = {
   ensurePlayerCareNeurons, ensureFireGuard, ensureCampDefenseNeurons,
   ensureEcosystemGlobal, ensureHerdNeurons,
   getConsensusBias,
+  // D3 · 注册目录 / 监控 / 生命周期
+  registry, adminSnapshot, sleepNeuron, wakeNeuron,
   _internals: { NeuronGraph: graph, ensureFireGuard, ensurePlayerCareNeurons, ensureCampDefenseNeurons },
 };
 

@@ -11,6 +11,48 @@
 
 ## 十三、开发日志（Changelog）
 
+### v0.8.7 · 2026-09-25 · B2：同服区域分片底座 + 战役临时合并/还原
+
+> 子线索 B2（`docs/29`）交付：方案 X（同服区域分片，已定案）的工程底座——世界按区域分片、片间交互最少化；跨片最密集场景（大型狩猎/军事冲突）按战役临时合并相关片、结束自动还原；单进程承载。状态【待评审】。
+
+**① 新文件 `server/sharding.js`（注册表 + 片间事件路由，约 260 行）**：
+- **注册表**：`shards()` / `shardAt(x,y)` / `shardsNear(x,y,r)` 回答"坐标落在哪片 / 战场碰到哪几片"。关闭态（默认）世界=单片 `world`；开启态按 `config.sharding.regions` 划分，缺省 2×2 网格。
+- **事件路由**：`on(type, handler, {shard})` / `emit(ev)`——事件默认不出片（片间交互最少化），全局订阅者照收；目标片正被某战役并走时，事件流水进战役合并上下文（`mergeEvents(battleId)`）。
+- **铁律 2/4 不分裂世界**：本模块**不搬移任何世界状态**——玩家/兽群/资源/尸体仍各归其模块、同处一份共享世界。它只做"圈范围"的注册表，未来"按片错峰 tick"的消费方来读它即可；在那之前是接口齐全、零副作用的骨架。
+- **战役合并钩子对接 A1**：`prepareBattleMerge(shardIds)` 返回 `{merged, onMerge, onRestore}`，形状严格匹配 `battleRuntime.start` 的 `spec.shards`——战役启动自动并片、`settle` 末尾自动还原，**不另起炉灶**。冲突校验先全量校验再落地（半并状态不残留）；`onRestore` 幂等。
+
+**② 开关可配（`config.sharding.enabled`，默认 false）**：
+- 关闭态：`shardAt` 恒返 `world`；`prepareBattleMerge` 返回空钩子（onMerge/onRestore=null）——与 battleRuntime 今天"不带 shards"的行为**完全一致**，现有玩法零影响。
+- 开启态：分片路由生效，合并态在内存随战役生灭。
+
+**③ 纪律遵守（docs/27 §3.5）**：
+- 不裸起 `setInterval`；不导出 `save()`、不落盘（布局来自 config；合并态与 battleRuntime 同一取舍——进程重启后战役句柄消失，但被困巨兽等实体仍在各自模块存档里）；审计入口仍唯一挂在 `world.command`，本模块路由是世界内部投递管道、不产生审计记录；日志不写死模块数量。
+
+**验证器 `_verify/_verify_shard_merge.js`（全绿）**：开关关闭回归（钩子为空、无合并残留）→ 开启后坐标路由与片间隔离 → 真 battleRuntime 全链（启动并片 → 合并窗口内审计照常落盘不丢不重、store 原语写的片内状态完整 → 结算自动还原）→ 异常路径（结算钩子炸也还原 / 重复并片冲突不殃及在先战役 / 重复 teardown 幂等）。沙箱 `MUD_DATA_DIR` 隔离。
+
+**既有基线**：3 组既有 FAIL（contract / report / digit_leak）为 README 拆分遗留与 A1/A2 数字漏标，非本线索引入，本线索未新增 FAIL。
+
+### v0.8.6 · 2026-09-25 · D3：神经元注册目录 + 监控面板 + 单元级生命周期
+
+> 子线索 D3（`docs/29`）交付：按 `docs/15` 把"神经元有哪些、属哪一族、绑什么主体、谁在休眠"从靠人记得的约定，落成**可被自动核对的数据**。状态【待评审】。
+
+**① 新文件 `server/neuron/registry.js`（只读目录，约两百行）**：
+- **四族认知分类**（docs/15 §2.1 唯一口径）：A 行为决策 / B 社交认知 / C 知识关联 / D 观察样本。现有 37 个 kind 全部归 A（它们 firing 后都产 action/notice）；B/C/D 真实 kind（name_recognition / name_consensus / assoc_* / obs_sample）尚未落地，登记在 `PLANNED_KINDS` 预留。
+- **`KIND_REGISTRY` = 已实现 kind 的唯一注册目录**：每个 kind 标注 family / domain（A 族内子分组：火塘/玩家照料/营地/生态全局/兽群/战斗）/ blurb。
+- **`audit()` 自动核对**：SCHEMES ↔ KIND_REGISTRY 严格双向一致 + family 合法。新增 kind 漏登记 ⇒ 红（验收①）。A2 六个战斗 kind 已并入，不重复注册。
+- **`snapshot(graph, {civilization})` 只读快照**：byFamily / byDomain / byKind 实时聚合（不写死模块数量，§3.5）+ `unitReport` 按文明单元汇总激活/休眠。
+
+**② 运营后台「神经元」面板（docs/22 §六之二）**：
+- 后端：`admin.js` 新增只读视图 `neuron`（调 `neuron.adminSnapshot()`，惰性 require civilization——避免模块加载期覆写 CFG 单元门禁 provider 而打破 `_verify_neuron_core` [13]）；新增写操作 `neuronSleep` / `neuronWake`（手动 CPU 休眠/唤醒，走 `audit()` 落日志；**不动 eraGate**——dormant kind 永不 firing 是 `core.isDormant()` 的硬保证，铁律 8）。
+- 前端：`client/admin.html` 加「神经元」tab；`client/admin.js` 渲染四族计数 / 注册目录全表 / **文明单元级激活-休眠**（配合 B1 方案 X：同服旧石器部落 stage1 的战斗念头 dormant、新石器城邦 stage2 同源念头 active）/ 运行实例膜电位与休眠·唤醒按钮。
+
+**③ 验证器 `_verify/_verify_neuron_registry.js`（24 断言全绿）**：
+- kind 清单自动核对（SCHEMES↔目录双向 + 族别合法 + 37 kind）；
+- 单元级激活/休眠：stage1 单元战斗念头 dormant，喂满信号膜电位恒 0、过 graph.tick 零事件（铁律 8）；单元翻档 stage2 后同源念头激活；同服双纪元并存；
+- 手动 sleep/wake hibernated 翻转；admin 快照聚合自洽。
+
+**纪律遵守**：registry 只读不落盘（不进 flushAllState）；未改 schemes/core 动力学；未触碰他人并行改动（config/world/worldTick/huntBattle/sharding）。既有 3 组 FAIL（contract / report / digit_leak）非本线索引入，未新增。
+
 ### v0.8.5 · 2026-09-25 · A3：猛犸狩猎挂到战役运行时 + tick 战报流
 
 > 子线索 A3（`docs/29`）交付：把现有猛犸狩猎（侦查→驱赶→落坑→围困→收尾→结算）**无损迁移**到 A1 战役运行时上，每 tick 吐一条**叙事化战报**（铁律 1：零裸数；铁律 5：只写可见之事），结算胜负都入 `chronicle`。为未来"入侵/raid"留好同一个战报管道。状态【待评审】。

@@ -221,8 +221,80 @@ VIEWS.culture = (d) => {
     <div class="card wide"><h3>翻档史</h3><ul class="plain">${hist || '<li class="empty">尚无。</li>'}</ul></div>`;
 };
 
-VIEWS.chronicles = (d) => {
-  const rows = (d.entries || []).map(e => `<tr>
+// D3 · 神经元注册目录 / 监控面板（docs/15 §5）
+VIEWS.neuron = (d) => {
+  const fam = d.byFamily || {}, fams = d.families || {};
+  const auditOk = !!(d.audit && d.audit.ok);
+  const famCards = ['A', 'B', 'C', 'D'].map(f => `
+    <div class="kv"><span>${f} · ${esc((fams[f] && fams[f].name) || f)}</span>
+      <b class="tag">${esc(fam[f] || 0)} 实例</b></div>`).join('');
+  const catRows = (d.catalog || []).map(c => `
+    <tr>
+      <td>${esc(c.kind)}</td>
+      <td><span class="tag">${esc(c.family)}</span></td>
+      <td>${esc(c.domain)}</td>
+      <td class="num">${esc(c.scope)}</td>
+      <td class="num">${esc(c.eraGate)}</td>
+      <td>${c.hasGates ? '✓' : '—'}</td>
+      <td class="zh">${esc(c.blurb)}</td>
+    </tr>`).join('');
+  const unitRows = (d.units || []).map(u => `
+    <tr>
+      <td>${esc(u.unitId)}</td>
+      <td class="num">${esc(u.stage)}</td>
+      <td class="num">${esc(u.bound)}</td>
+      <td><b class="tag green">${esc(u.active)}</b> / <span class="tag red">${esc(u.dormant)}</span></td>
+      <td class="zh">${(u.kinds || []).map(k => esc(k.kind) + (k.dormant ? '(休)' : '')).join('、')}</td>
+    </tr>`).join('');
+  const instRows = (d.instances || []).map(n => `
+    <tr class="${n.dormant ? 'dead' : ''}">
+      <td>${esc(n.id)}<div class="sub">${esc(n.kind)} · ${esc(n.domain)}</div></td>
+      <td><span class="tag">${esc(n.family)}</span></td>
+      <td>${n.unitId ? esc('单元 ' + n.unitId) : (n.playerId ? esc('玩家 ' + n.playerId) : (n.shelterId ? esc('洞 ' + n.shelterId) : '全局'))}</td>
+      <td class="num">${esc(n.membrane)} / ${esc(n.threshold)}</td>
+      <td class="num">${esc(n.totalFired)}</td>
+      <td>${n.dormant ? '<span class="tag red">门禁休眠</span>' : (n.hibernated ? '<span class="tag">CPU休眠</span>' : '<span class="tag green">活跃</span>')}</td>
+      <td>${n.dormant ? '—' : (n.hibernated
+        ? `<button class="admin-btn tiny" data-nwake="${esc(n.id)}">唤醒</button>`
+        : `<button class="admin-btn tiny" data-nsleep="${esc(n.id)}">休眠</button>`)}</td>
+    </tr>`).join('');
+  const planned = (d.planned || []).map(p => `<li><b class="tag">${esc(p.family)}</b> ${esc(p.kind)} — ${esc(p.blurb)}</li>`).join('');
+  return `<div class="card-grid">
+      <div class="card"><h3>总览（${esc(d.total)} 实例）</h3>
+        ${famCards}
+        <div class="kv"><span>CPU 休眠</span><b>${esc(d.hibernated)}</b></div>
+        <div class="kv"><span>门禁休眠（dormant）</span><b class="tag red">${esc(d.dormant)}</b></div>
+        <div class="kv"><span>目录核对</span><b class="tag ${auditOk ? 'green' : 'red'}">${auditOk ? '一致' : '漂移'}</b></div>
+      </div>
+      <div class="card"><h3>四族口径（docs/15）</h3>
+        <div class="kv"><span>A 行为决策</span><b>${esc((fams.A && fams.A.desc) || '')}</b></div>
+        <div class="kv"><span>B/C/D</span><b>社交 / 知识关联 / 观察样本（预留）</b></div>
+        <p class="hint">dormant kind 永不 firing、永不推 notice（铁律 8）。</p>
+      </div>
+    </div>
+    <div class="card wide"><h3>注册目录（${(d.catalog || []).length} kind）</h3>
+      <div class="table-scroll"><table>
+        <thead><tr><th>kind</th><th>族</th><th>域</th><th>scope</th><th>eraGate</th><th>门控</th><th>作用</th></tr></thead>
+        <tbody>${catRows || '<tr><td colspan="7" class="empty">无。</td></tr>'}</tbody></table>
+      </div>
+    </div>
+    <div class="card wide"><h3>文明单元级激活/休眠（配合 B1）</h3>
+      <div class="table-scroll"><table>
+        <thead><tr><th>单元</th><th>阶段</th><th>绑定</th><th>激活/休眠</th><th>绑定 kind</th></tr></thead>
+        <tbody>${unitRows || '<tr><td colspan="5" class="empty">尚无按单元绑定的神经元。</td></tr>'}</tbody></table>
+      </div>
+      <p class="hint">同服可并存不同纪元的单元：旧石器单元的战斗念头 dormant，新石器单元的同源念头激活。</p>
+    </div>
+    <div class="card wide"><h3>运行实例（${(d.instances || []).length}）</h3>
+      <div class="table-scroll"><table>
+        <thead><tr><th>id / kind</th><th>族</th><th>归属</th><th>膜电位/阈值</th><th>累计触发</th><th>状态</th><th>操作</th></tr></thead>
+        <tbody>${instRows || '<tr><td colspan="7" class="empty">尚无实例。</td></tr>'}</tbody></table>
+      </div>
+    </div>
+    <div class="card wide"><h3>预留未落地 kind（B/C/D 族）</h3><ul class="plain">${planned || '<li class="empty">无。</li>'}</ul></div>`;
+};
+
+VIEWS.chronicles = (d) => {  const rows = (d.entries || []).map(e => `<tr>
     <td>${esc(e.expeditionNo)}</td><td>${esc(e.year)}</td>
     <td class="zh">${esc((e.zh || '').slice(0, 120))}…</td>
     <td>${esc(e.textSource || '—')}</td>
@@ -403,6 +475,13 @@ function bindOps() {
       if (!confirm('把这位族人交回托管（不删档）？')) return;
       doOp('kick', { playerId: b.dataset.kick });
     };
+  });
+  // ===== D3 · 神经元手动休眠/唤醒（CPU 休眠态，不改 eraGate）=====
+  document.querySelectorAll('[data-nsleep]').forEach(b => {
+    b.onclick = () => doOp('neuronSleep', { id: b.dataset.nsleep });
+  });
+  document.querySelectorAll('[data-nwake]').forEach(b => {
+    b.onclick = () => doOp('neuronWake', { id: b.dataset.nwake });
   });
   // ===== 测试身份清理 =====
   const purgeTest = $('purge-test');

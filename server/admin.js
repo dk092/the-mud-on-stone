@@ -32,6 +32,7 @@ const permit = require('./permit');
 const snapshot = require('./snapshot');
 const cmdAudit = require('./audit'); // 玩家指令审计（别名，避撞本地 audit() 运营操作审计）
 const identities = require('./identities');   // 身份层（密钥制登录）
+const neuron = require('./neuron');          // D3 · 神经元注册目录 / 监控面板
 
 const AUDIT_FILE = path.join(dataRoot(), 'admin-audit.log');
 const STARTED_AT = Date.now();
@@ -439,6 +440,12 @@ function ecologyPanel() {
   };
 }
 
+function neuronView() {
+  try {
+    return neuron.adminSnapshot();
+  } catch (e) { return { ok: false, error: String(e && e.message || e) }; }
+}
+
 function stockView() {
   let stores = [];
   try {
@@ -593,6 +600,20 @@ const OPS = {
     audit('snapshotPurge', { keep, purged });
     return { ok: true, purged, keep };
   },
+  neuronSleep: (a) => {
+    const id = String(a && a.id || '').trim();
+    if (!id) return { ok: false, error: '缺少 id' };
+    const r = neuron.sleepNeuron(id);
+    audit('neuronSleep', r);
+    return r;
+  },
+  neuronWake: (a) => {
+    const id = String(a && a.id || '').trim();
+    if (!id) return { ok: false, error: '缺少 id' };
+    const r = neuron.wakeNeuron(id);
+    audit('neuronWake', r);
+    return r;
+  },
   identityPurgeTest: () => {
     // 高危：删除全部 isTest 标记的测试身份（身份记录 + 绑定角色存档），不可恢复
     const recs = identities.all();
@@ -671,6 +692,7 @@ function mount(app, io, opts) {
   const VIEWS = {
     overview, players, ecology: ecologyView, ecologyPanel, stock: stockView,
     culture: cultureView,
+    neuron: neuronView,
     chronicles: () => ({ ok: true, entries: chronicle.listEntries() }),
     audit: () => ({ ok: true, lines: readAudit(60) }),
     config: () => ({
