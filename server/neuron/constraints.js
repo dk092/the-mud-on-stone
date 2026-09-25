@@ -416,13 +416,19 @@ function handleReturnToPatch(neuron, ctx) {
   };
 }
 
-/** D2 knowledge_seek_ecology：换季/异常 → 想去查生态学科。 */
+/** D2 knowledge_seek_ecology：换季/异常 → 想去查生态学科。
+ *  【托管纪律（铁律 1.6）】求知是**主动行为**——只给**在线**玩家递一句叙事提示；
+ *    托管/离线不代劳（托管只做机械活，翻典籍得本人起念头，托管不会替他翻皮子）。
+ *    离线 firing ⇒ notice 为空（index.js 见 result.notice 为空就不推送）。
+ *  文案零裸数（铁律 1）：用处境词，不出现温度数字/百分比。 */
 function handleKnowledgeHint(neuron, ctx) {
   const self = ctx.world.state.players.get(neuron.playerId);
-  const name = self ? self.name : '族人';
+  if (!self || !self.online || (self.life && self.life.dead)) {
+    return { ok: true, level: 'notice', action: null, notice: null };
+  }
   return {
     ok: true, level: 'notice', action: null,
-    notice: `${name} 觉得这阵子天时鸟兽都有些异样，想着回头去工作室翻翻那些记着鸟兽习性的皮子。`,
+    notice: '这阵子天时鸟兽都有些异样——回头去工作室翻翻那些记着鸟兽习性的皮子？',
   };
 }
 
