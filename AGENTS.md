@@ -80,4 +80,5 @@
       验证器里**手搓的角色补了 `p.tutorial`**（否则落进老档兼容分支，断言是假绿/假红）
 - [ ] **死因开关（铁律 7）**：动过 `judgeDeath` / `enterWorld` 出生门禁 ⇒ 确认 `config.death.enforce` 的可执行读点**仍然只有那两个**，
       **没在别处另写一份"现在关着"的判据**；关闭态下也**没**把 `malicious` / `judgedAs` 写进 `identities.json`（"不统计"= 一个键都不写）
+- [ ] **文档防漂移（docs/38 G3）**：改过 `docs/30`–`docs/38` / README / `docs/README` 的状态或内容 ⇒ `node tools/check_doc_sync.js` **0 FAIL**（头部四要素 / 标题编号 / 无滞后词 / README §二 与 docs/README 索引双源一致）
 - [ ] **发版纪律**：`git status` 干净；**清理未知改动前先看 diff**（别无脑 `checkout --`）——验证留档已归零时间戳，正常不会脏树；上线以 tag 为准，**只在低活跃时段发版**
