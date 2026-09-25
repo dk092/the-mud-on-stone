@@ -40,6 +40,11 @@ const skills = require('./skills');
 let chronicle = null;
 try { chronicle = require('./chronicle'); } catch (e) { /* 可选依赖 */ }
 
+// behavior-consensus（L3 统计共识引擎，B2 并行实现）：L2 试点把群体粟作关注度作为
+// seed_curious 的 FIRST_SEED_TRY raw.consensusBotany 调制项。模块尚未落地时静默降级为 0。
+let consensus = null;
+try { consensus = require('./behavior-consensus'); } catch (e) { /* 可选依赖（B2 并行中） */ }
+
 // ============ 季节更替入史（Level D-1 · type:'season'）============
 // 真实季节口径：fauna.seasonOf(nowMs) 按公历月返回 spring/summer/autumn/winter。
 // 只在"从一个季节变到另一个"的那一瞬间记一次——首 tick 只锚定基线不记账；
@@ -265,13 +270,27 @@ function tickDecay(now = Date.now()) {
           const d = Math.hypot(s.x - p.x, s.y - p.y);
           if (d < nearestDist) nearestDist = d;
         }
-        // normalize 期望 { nearestDist, count }；没有芽就给 0（seed_curious 永不凭空 firing）
+        // L2 试点（2026-09-25）：L3 群体共识信号 consensusBotany(0..100) 作为
+        //   FIRST_SEED_TRY raw 的调制项——多数族人近来在看粟作/botany 知识 ⇒ 更想试试。
+        //   【热路径容错铁律】共识模块缺失(B2 并行中)或调用炸了一律降级为 0，绝不阻塞 tick。
+        //   季节口径优先复用 B2 的 _internals._seasonOf(nowMs)；拿不到就传 null（全季节共识）。
+        let consensusBotany = 0;
+        if (consensus && typeof consensus.getConsensusSignals === 'function') {
+          try {
+            const season = (consensus._internals && typeof consensus._internals._seasonOf === 'function')
+              ? consensus._internals._seasonOf(nowMs)
+              : null;
+            consensusBotany = (consensus.getConsensusSignals(playerId, { season }) || {}).consensusBotany || 0;
+          } catch (e) { consensusBotany = 0; }
+        }
+        // normalize 期望 { nearestDist, count, consensusBotany? }；没有芽就给 0（seed_curious 永不凭空 firing）
         sig[D.FIRST_SEED_TRY] = nearSprouts.length
           ? {
               nearestDist: Math.round(nearestDist),
               count: nearSprouts.length,
               berryNear: !!berryNear,
-              seasonalShift: Math.round(seasonalShiftAt(p.y, nowMs) * 100)
+              seasonalShift: Math.round(seasonalShiftAt(p.y, nowMs) * 100),
+              consensusBotany
             }
           : 0;
         // —— v0.7.21 坏食管理（food_rot_guard 的输入）——

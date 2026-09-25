@@ -50,6 +50,9 @@ const DENDRITES = {
   POPULATION_PRESSURE: 'population_pressure', // **当前**狩猎强度（衰减量，不是累计量）(0=无人猎, 100=饱和)
   SEASONAL_SHIFT:     'seasonal_shift',       // 换季突变强度 (0=季中平稳, 100=正在换季)
   FIRST_SEED_TRY:     'first_seed_try',       // 近旁有从没见过的芽 (0=没有, 100=就在脚边)
+                                              //   raw 可带 consensusBotany(0..100, L3 共识引擎
+                                              //   behavior-consensus.getConsensusSignals 注入的群体
+                                              //   粟作关注度)作调制项；不是独立 dendrite 键。
   // —— v0.7.21 坏食管理（food_rot_guard）——
   FOOD_ROT:           'food_rot',             // 身边吃食的腐坏紧迫度 (0=都新鲜, 100=已经有坏的了)
   FOOD_SAFETY:        'food_safety',          // 认不认得出吃食坏了 (0/100) —— 作**前提条件**用
@@ -195,10 +198,15 @@ function normalize(key, raw, ctx = {}) {
       return clamp0100(ratio * 100);
     }
     case DENDRITES.FIRST_SEED_TRY: {
-      // 近旁有芽 → 值得去看看。raw = { nearestDist, count, berryNear?, seasonalShift? }
+      // 近旁有芽 → 值得去看看。raw = { nearestDist, count, berryNear?, seasonalShift?, consensusBotany? }
       // 【为什么把季节/果丛放在这里而不是 weights】本引擎 decay 极小 ⇒ 除主驱动外不能有
       //   第二个正权重（否则"没芽"时也可能被别的正项推过阈值）。所以它们做成**调制**：
       //   只在**已有芽**的前提下把值往上抬，没有芽时恒为 0。
+      // consensusBotany（L3 试点，2026-09-25）：来自 L3-统计共识引擎
+      //   （behavior-consensus.getConsensusSignals），取值 0..100——多数族人近来在查粟作/
+      //   botany 知识 ⇒ 群体共识把"想去试试"的念头再往上抬一档。走 raw 对象调制而非独立
+      //   dendrite：不新增 DENDRITES 键、不改 schemes.js 权重、不破坏 seed_curious 唯一正驱动。
+      //   系数 0.1 ⇒ 满值 100 最多 +10（A4 定案：最大 +10）。
       if (!raw || typeof raw !== 'object') return 0;
       const count = raw.count || 0;
       if (count <= 0) return 0;
@@ -208,6 +216,7 @@ function normalize(key, raw, ctx = {}) {
       let v = Math.max(near, many) * 0.6 + near * 0.4;
       if (raw.seasonalShift) v += raw.seasonalShift * 0.15; // 正在换季 → 更想试试
       if (raw.berryNear) v += 15;                           // 附近有野果丛 → 知道这地能长东西
+      if (raw.consensusBotany) v += raw.consensusBotany * 0.1; // 群体共识：多数族人在看粟作知识 → 更想试试
       return clamp0100(v);
     }
     case DENDRITES.FOOD_ROT: {
