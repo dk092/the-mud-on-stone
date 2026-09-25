@@ -36,6 +36,7 @@ const naming = require('./naming');     // 命名系统：name_observer 信号�
 const tutorial = require('./tutorial');
 const skills = require('./skills');
 const seasonNarrative = require('./seasonNarrative');   // 换季/生态事件叙事文案（铁律 1 零裸数）
+const battleRuntime = require('./battleRuntime');       // A1 通用战役运行时（五要素引擎；叶子模块，无环）
 
 // chronicle 依赖 ai.js，ai 不可用时静默降级（与 fauna.js 同一套惰性 require 写法）
 let chronicle = null;
@@ -477,6 +478,10 @@ function tickDecay(now = Date.now()) {
       }
     } catch (e) { console.error('[world] neuron tick 失败：', e.message); }
   } catch (e) { console.error('[world] smoke tick 失败：', e.message); }
+  // —— A1：通用战役运行时推进（tick 战报制；无活动战役时零开销）——
+  //   ⛔ 不裸起 setInterval：本调用挂在现有的 60s:world+flush tickDispatcher 上。
+  //   战役战报先攒在 battle.reports 里，题材侧（A3 迁移狩猎后）再决定怎么广播/入史。
+  try { battleRuntime.tick(nowMs); } catch (e) { console.warn('[battleRuntime] tick 失败：', e.message); }
   return events;
 }
   return { tickDecay };

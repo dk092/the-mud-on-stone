@@ -11,6 +11,30 @@
 
 ## 十三、开发日志（Changelog）
 
+### v0.8.1 · 2026-09-25 · A1：通用战役运行时（五要素引擎骨架）
+
+> 子线索 A1（`docs/29`）交付：把现有"猛犸狩猎流程"的生命周期提炼为与题材无关的战役运行时。
+> 本版是**引擎骨架**（状态：【待评审】），狩猎流程尚未迁移——迁移由 A3 做。
+
+**新增 `server/battleRuntime.js`**（约 280 行，叶子模块，不 require world，无环）：
+- **五要素参数化**：调用方在 `start(spec)` 时注入 `participants`（攻击/防御/第三方，多参与方）、`target`（战利品钩子）、`battlefield`（坐标/半径/地形/季节）、`stateMachine`（阶段序列可配，默认 `scout→contact→engage→pursue→settle`，狩猎可换 `scout→drive→trap→besiege→finish→settle`，入侵可换 `scout→contact→pillage→pursue→settle`）、`settlement`（胜负钩子 + 伤亡规则）。
+- **生命周期**：`start → tick(now) → advance(stage) → settle(outcome, result) → teardown`。`settle` 自动调 `teardown`；幂等；异常路径（onRestore 抛错）也保证战役从注册表移除、无残留。
+- **战役期间临时合并相关片**（docs/19 §五）：`spec.shards.{ onMerge, onRestore, merged }`——start 时调 `onMerge`，teardown 时调 `onRestore`。引擎不假设片长什么样，只保证"合并必发生、还原必发生"。
+- **tick 战报制**（D5 已定案）：每 tick 产生一条叙事战报 `{ts, stage, text}`，**无数值化**（铁律 1），存在 `battle.reports`，由题材侧决定怎么广播/入史。
+- **tick 走哪里**：⛔ 不裸起 `setInterval`（docs/27 §3.5）。`battleRuntime.tick(now)` 挂在现有 `60s:world+flush`（tickDispatcher）定时器上——在 `worldTick.js` 的 `tickDecay` 末尾以 try/catch 调用，无活动战役时零开销。
+- **时长上限**：`maxDurationMs`（默认 3 小时）到点强制 `DRAW`，防战役挂死。
+- **持久化边界（刻意取舍）**：战役句柄在内存，不落盘；underlying 实体（被困巨兽 / 兽群 / 尸体 / 拖架）仍由 `fauna` / `carcass` 各自落盘。进程重启后句柄消失，但被困巨兽仍在坑里、玩家仍可走既有指令收尾。A3 迁移狩猎时再决定是否把战役句柄也落盘。
+- **⛔ D7 伤亡规则（开放决策点）**：`settlement.casualtyRule` 默认 `null`。未拍板时 `settle` 跳过伤亡应用、在战报里记一条"（伤亡如何处置——还没个定法，这一遭先不记账。）"并打 warn 日志；**绝不擅自填"永久死亡+繁衍补充"或任何其他倾向**。拍板后由调用方传入函数即可。
+
+**验证 `server/_verify/_verify_battle_runtime.js`**（沙箱 `MUD_DATA_DIR`，9 组断言全绿）：
+启动五要素齐全 → tick 产出无数字战报 → advance 阶段迁移 → D7 null 跳过伤亡/teardown 还原无残留 → 同一引擎跑 raid 题材（不同 stages + 第三方参与方）→ 超时长强制 DRAW 且 D7 已配置时被调用 → onRestore 抛错不残留 → 缺必填 start 抛错 → settle 幂等。
+
+**未动既有行为**：`worldTick.js` 只在末尾加了一行 `try { battleRuntime.tick(nowMs); }`，`_verify_hunt_*.js` / `_verify_fauna_*.js` / `_verify_tickDispatcher.js` / `_verify_injection_guard.js` / `_verify_shutdown.js` / `_verify_store.js` 全部保持绿。
+
+**待作者拍板项（A1 范围内）**：
+- D7 伤亡规则：讨论倾向"永久死亡 + 繁衍补充"，**未拍板**。引擎已参数化，传入即生效。
+- 战役句柄是否落盘（重启后是否要恢复未结算战役）：本版默认不落盘，待 A3 迁移时定。
+
 ### v0.8.0 · 2026-09-25 · 第二个分水岭：族群文明的知识体系化开启
 
 > 从 v0.8.0 起进入**第二个大的分水岭阶段**：第一阶段（v0.1–v0.7.22）解决"角色如何在荒原上活下来"；第二阶段解决"**族群如何把经验沉淀成知识，知识又如何反哺观察与行为**"。本轮为阶段开局，命名 / 知识 / 行为进化三线齐落（文档先行，代码随设计稿落）：
