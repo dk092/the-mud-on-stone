@@ -1160,7 +1160,10 @@ function globalDedupeName(name) {
  * 玩家进入世界（建立角色 / 重连顶替 / 离线托管回归）
  * @returns {{ok:boolean, isNew:boolean, player:object, report:object, notices:Array, briefing:object}}
  */
-function enterWorld(socket, { playerId, avatar, gender, token } = {}) {
+//   【命名系统】线上玩家不输入名字（player:enter 只给 avatar/gender）；新角色 name=null，由族人称呼。
+//   但 enterWorld 仍可选接 `name`——给种子/老档/验证器手搓角色用：显式给名即视为"已有称呼"，
+//   跳过社会命名流程。线上真实玩家不传 name，行为与命名系统定案一致（name=null）。
+function enterWorld(socket, { playerId, avatar, gender, token, name } = {}) {
   // 1) 世界中已有该角色：在线重连（顶替旧连接）或离线托管中（回归）
   if (playerId && state.players.has(playerId)) {
     const exist = state.players.get(playerId);
@@ -1431,17 +1434,23 @@ function enterWorld(socket, { playerId, avatar, gender, token } = {}) {
     player.life.inShelter = false;
     state.players.set(player.id, player);
     naming.initNaming(player);   // 命名系统：初始化称呼状态（pending/history/consensus）
+    // 显式给名（种子/老档/验证器）：视为"已有称呼"，直接落 player.name（不再走社会命名）。
+    //   线上真实玩家不传 name ⇒ player.name 保持 null，由族人观察后给称呼（命名系统定案）。
+    if (name) player.name = globalDedupeName(String(name).trim());
     if (token) {
       identities.bindCharacter(token, player.id);
       player.identityToken = token;
     }
     savePlayer(player);
     // —— Level D-1: 新族人降临入史（type:'world'）——
-    // 只记"首次创建角色"这一遭；老角色回归不记账。新角色还没有名字（由族人称呼），故不提名。
+    // 只记"首次创建角色"这一遭；老角色回归不记账。
+    // 显式给名者（种子/老档/测试）入史提名；线上无名新角色还没有称呼，故用泛称。
     try {
       chronicle.recordWorldEvent({
         type: 'world',
-        text: `远方来了新的族人，带着一捧火种。`,
+        text: player.name
+          ? `「${player.name}」带着一捧火种，到荒原上来了。`
+          : `远方来了新的族人，带着一捧火种。`,
         ts: Date.now(),
         meta: { event: 'new_player', playerId: player.id },
       });
@@ -2831,6 +2840,11 @@ function harvest(playerId, opts = {}) {
     return { ok: false, error: '腰间皮囊已经塞得鼓鼓囊囊，再塞野果就要挤烂了——先吃掉一些再装。' };
   }
   target.stock--;
+  // —— P1：记录一次采集植物的行为（驯化进度 L1 用；不弹给玩家）——
+  //   专采同一种植物 → C6 domestication_drift 的长期行为信号。
+  if (ecology && typeof ecology.noteGather === 'function') {
+    ecology.noteGather(target.subtype, opts.now || Date.now());
+  }
   // —— L1：嚼剩 / 落下的籽（农耕起源的触发点）——
   // 只做"世界里有籽"这个事实，**不提示玩家**、不弹任何数字。
   // 过些天它自己决定发不发芽（ecology.tickSprouts）。能不能种出来是玩家社群的事（L4）。

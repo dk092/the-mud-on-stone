@@ -124,6 +124,8 @@ function tickDecay(now = Date.now()) {
     };
     // —— L1：推进籽与芽（掉落的籽到期发芽 / 无人照料的芽枯死）——
     if (ecology && typeof ecology.tickSprouts === 'function') ecology.tickSprouts(nowMs);
+    // —— P1：推进驯化/广谱化进度（eraGate:2 才累积；stage1 恒 0）——
+    if (ecology && typeof ecology.tickDomestication === 'function') ecology.tickDomestication(nowMs);
     for (const e of smoke.tick(nowMs, { countNear })) {
       const nt = smoke.noticeFor(e);
       if (nt) events.push({ ...e, notice: nt });
@@ -169,6 +171,36 @@ function tickDecay(now = Date.now()) {
       if (ecology && typeof ecology.grasslandRatio === 'function') {
         climateImpact = 1 - ecology.grasslandRatio(nowMs);
       }
+      // —— P1：大型食草总密度比（A3 ecosystem_cascade 的 LARGE_PREY_SCARCITY 原始值）——
+      //   raw = 大型食草物种总数量 / 总 K；normalize 内部做 (1-ratio)*100。
+      //   大型食草 = mammoth / rhino / wild_horse / wild_ass / aurochs。
+      const LARGE_PREY_SPECIES = new Set(['mammoth', 'rhino', 'wild_horse', 'wild_ass', 'aurochs']);
+      const SMALL_PREY_SPECIES = new Set(['deer', 'antelope']);
+      let largePreyRatio = 1, smallPreyAvail = 0.5;
+      if (fauna.state && fauna.state.herds) {
+        let lCount = 0, lCap = 0, sCount = 0, sCap = 0;
+        for (const h of fauna.state.herds) {
+          if (!h || h.status === 'gone') continue;
+          const kind = h.species || h.kind;
+          if (LARGE_PREY_SPECIES.has(kind)) {
+            lCount += h.count || 0;
+            lCap += h.capacity || (typeof fauna.effectiveCapacity === 'function'
+              ? fauna.effectiveCapacity(kind, nowMs) : 12);
+          } else if (SMALL_PREY_SPECIES.has(kind)) {
+            sCount += h.count || 0;
+            sCap += h.capacity || 8;
+          }
+        }
+        largePreyRatio = lCap > 0 ? Math.max(0, Math.min(1, lCount / lCap)) : 1;
+        // 小型兽密度 + 浆果资源 → SMALL_PREY_AVAIL 基准值
+        const smallDensity = sCap > 0 ? sCount / sCap : 0.5;
+        let berryCount = 0;
+        for (const r of state.resources) {
+          if (r && r.subtype === 'berry' && (r.stock || 0) > 0) berryCount++;
+        }
+        const berryMod = Math.min(1, berryCount / 8);  // 8 丛以上浆果 = 满值
+        smallPreyAvail = Math.max(0, Math.min(1, smallDensity * 0.6 + berryMod * 0.4));
+      }
       deps.globalSignals = {
         mammothPopDensity,           // [0,1] 越低越危险
         anyIrrecoverable,            // bool
@@ -187,17 +219,43 @@ function tickDecay(now = Date.now()) {
           : 0,
         // 换季突变强度：全图用中部纬度代表（玩家级信号另外按本人坐标算一遍）
         seasonalShift: seasonalShiftAt(240, nowMs),
+        // P1：大型食草总密度比（A3 LARGE_PREY_SCARCITY 原始值，[0,1]）
+        largePreyRatio,
+        // P1：小型动物+植物可用度（A3 SMALL_PREY_AVAIL 原始值，[0,1]）
+        smallPreyAvail,
+        // P1：驯化进度（[0,1]，eraGate:2 之前恒 0；C6 domestication_drift 用）
+        domesticationProgress: (ecology && typeof ecology.getDomesticationProgress === 'function')
+          ? ecology.getDomesticationProgress() : 0,
       };
 
-      // getGlobalSignals：喂给全局 hunter_pressure neuron 的 dendrite 原始值
-      deps.getGlobalSignals = () => ({
-        [neuron.DENDRITES.MAMMOTH_DENSITY]: deps.globalSignals.mammothPopDensity,
-        [neuron.DENDRITES.HUMAN_IMPACT]:    deps.globalSignals.humanImpact,
-        [neuron.DENDRITES.CLIMATE_IMPACT]:  deps.globalSignals.climateImpact,
-        [neuron.DENDRITES.IRRECOVERABLE]:   deps.globalSignals.anyIrrecoverable,
-        [neuron.DENDRITES.POPULATION_PRESSURE]: deps.globalSignals.populationPressure,
-        [neuron.DENDRITES.SEASONAL_SHIFT]:     deps.globalSignals.seasonalShift,
-      });
+      // getGlobalSignals：喂给全局神经元（hunter_pressure + 生态库 A/B/C1/D1 族）的 dendrite 原始值
+      deps.getGlobalSignals = () => {
+        const sig = {
+          [neuron.DENDRITES.MAMMOTH_DENSITY]: deps.globalSignals.mammothPopDensity,
+          [neuron.DENDRITES.HUMAN_IMPACT]:    deps.globalSignals.humanImpact,
+          [neuron.DENDRITES.CLIMATE_IMPACT]:  deps.globalSignals.climateImpact,
+          [neuron.DENDRITES.IRRECOVERABLE]:   deps.globalSignals.anyIrrecoverable,
+          [neuron.DENDRITES.POPULATION_PRESSURE]: deps.globalSignals.populationPressure,
+          [neuron.DENDRITES.SEASONAL_SHIFT]:     deps.globalSignals.seasonalShift,
+          // P1 A3 ecosystem_cascade 输入
+          [neuron.DENDRITES.LARGE_PREY_SCARCITY]: deps.globalSignals.largePreyRatio,
+          [neuron.DENDRITES.SMALL_PREY_AVAIL]:    deps.globalSignals.smallPreyAvail,
+        };
+        // D1 ecology_consensus 的 GROUP_ECOLOGY_CONSENSUS：L3 群体生态知识查阅共识（0-100）。
+        //   来源 = behavior-consensus.getConsensusSignals().consensusEcology（S3 埋点聚合：
+        //   窗内做过 knowledge_seek_ecology 的去重玩家占比）。dendrite normalize 会再夹一次。
+        //   【热路径容错】共识模块缺失/调用炸一律降级 0，绝不阻塞 tick（与 consensusBotany 同纪律）。
+        if (consensus && typeof consensus.getConsensusSignals === 'function') {
+          try {
+            const season = (consensus._internals && typeof consensus._internals._seasonOf === 'function')
+              ? consensus._internals._seasonOf(nowMs)
+              : null;
+            sig[neuron.DENDRITES.GROUP_ECOLOGY_CONSENSUS] =
+              (consensus.getConsensusSignals(null, { season }) || {}).consensusEcology || 0;
+          } catch (e) { /* 降级 0：群体尚未形成生态共识 */ }
+        }
+        return sig;
+      };
       // getFireSignals：给每个火塘守卫神经元喂信号
       const getFireSignals = (fire) => {
         let hostedNear = null, minD = Infinity;
@@ -279,6 +337,17 @@ function tickDecay(now = Date.now()) {
         // —— L1/L2 完备化（2026-09-22）：换季突变 + 近旁的芽（seed_curious 的输入）——
         const D = require('./neuron/dendrites').DENDRITES;
         sig[D.SEASONAL_SHIFT] = Math.round(seasonalShiftAt(p.y, nowMs) * 100);
+        // D2 knowledge_seek_ecology 的 TEMP_TREND：未来 N 天气温走向（带符号 ℃，正=升温）。
+        //   与 seasonalShiftAt 同源（life.ambientTempC），但**保留符号**——SEASONAL_SHIFT 取绝对值表
+        //   "变多少"，TEMP_TREND 要"往哪边走"；normalize(TEMP_TREND) 再把它翻成 变冷=100/变暖=0。
+        //   lookahead 天数读 config.climate（与 seasonalShiftAt 同口径）；算炸降级 0（季中平稳）。
+        try {
+          const cli = CONFIG.config.climate || {};
+          const lookDays = cli.seasonalLookaheadDays || 30;
+          const tNow = life.ambientTempC(nowMs, p.y);
+          const tLater = life.ambientTempC(nowMs + lookDays * 24 * 3600 * 1000, p.y);
+          sig[D.TEMP_TREND] = tLater - tNow;
+        } catch (e) { sig[D.TEMP_TREND] = 0; }
         // 冷痛强度（fire_guard / player_warmth 的正驱动）：同一个摄氏环境温度再喂一份
         sig[D.TEMP_GAP] = require('./neuron/dendrites').normalize(D.TEMP_GAP, tempEnv);
         const nearSprouts = (ecology && typeof ecology.sproutsNear === 'function')
@@ -319,6 +388,12 @@ function tickDecay(now = Date.now()) {
         //   【铁律 8 第一类】看不出坏没坏的人，脑子里没有"这肉要坏了"这回事 ⇒ 不该起这个念头。
         sig[D.FOOD_ROT] = require('./neuron/dendrites').normalize(D.FOOD_ROT, foodRotRaw(p, nowMs));
         sig[D.FOOD_SAFETY] = skills.knowsFoodSafety(p) ? 100 : 0;
+        // —— P1 C6 domestication_drift：驯化进度（全局生态值，[0,1]）——
+        //   eraGate:2 之前 ecology.getDomesticationProgress() 恒返回 0 ⇒ stage1 dormant。
+        sig[D.DOMESTICATION_PROGRESS] = (ecology && typeof ecology.getDomesticationProgress === 'function')
+          ? ecology.getDomesticationProgress() : 0;
+        // SEASON_PHASE：raw=当前月份(1-12)，normalize 连续化（春25/夏50/秋75/冬100）
+        sig[D.SEASON_PHASE] = new Date(nowMs).getMonth() + 1;
         // —— 命名观察（name_observer）：附近有没有已被命名的族人 + 场景语义匹配 ——
         try {
           const ns = naming.observerNameSignals(p, state.players.values());
