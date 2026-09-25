@@ -57,9 +57,19 @@ const raw = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'map.json'), '
 const caves = raw.layers.find(l => l.name === 'elements').objects.filter(o => o.type === 'cave')
   .map(o => ({ x: o.x + (o.width || 16) / 2, y: o.y + (o.height || 16) / 2 }));
 for (const sp of fauna.TARGET80) {
+  // map spawn 可能已把某物种顶到 K（如洞熊 2 群×2=4=K，P2 新增远端洞熊后）。
+  // 此时 spawnHerd 会因 cur>=K 直接返回 null。为仍验证生成逻辑：满载时临时把既有
+  // 一群 count 减 1 腾容量，验证完删掉生成群、还原原 count，不污染后续断言。
+  const existingOfSp = fauna.state.herds.filter(h => h.kind === sp);
+  const curTotal = existingOfSp.reduce((s, h) => s + (h.count || 0), 0);
+  let freedHerd = null;
+  if (curTotal >= fauna.effectiveCapacity(sp) && existingOfSp.length) {
+    freedHerd = existingOfSp[0];
+    freedHerd.count -= 1;
+  }
   const h = fauna.spawnHerd(sp);
   assert(!!h, `可生成新${sp}群（当前未满载）`);
-  if (!h) continue;
+  if (!h) { if (freedHerd) freedHerd.count += 1; continue; }
   const card = fauna.GENERATION_CARDS[sp];
   assert(inAnyRect(h.x, h.y, card.boxes), `${sp} 落点 (${h.x},${h.y}) 在允许框内`);
   if (card.exclude && card.exclude.length) {
@@ -75,6 +85,8 @@ for (const sp of fauna.TARGET80) {
   }
   const minD = Math.min(...fauna.state.herds.filter(o => o.id !== h.id).map(o => dist(h.x, h.y, o.x, o.y)));
   assert(minD > 60, `${sp} 落点与既有兽群距离 ${Math.round(minD)}px > 60px`);
+  // 还原临时腾的容量（生成群本身保留在 state.herds——后续断言要找 generated wild_horse）
+  if (freedHerd) freedHerd.count += 1;
 }
 
 console.log('== 生成实体结构（docs/10/02 §三）==');
