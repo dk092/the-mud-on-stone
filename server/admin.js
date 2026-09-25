@@ -424,7 +424,7 @@ function ecologyPanel() {
       tier: '只读',
       label: '掠食者管理开关（运行时配置）', source: 'config.ecosystem.predator'
     },
-    domestication: ecoMetric(0, '未开启', '驯化进度（eraGate:2 后累积，stage1 恒 0）', '神经元占位'),
+    domestication: ecoMetric(0, '未开启', '驯化进度（eraGate:2 后累积，stage1 恒 0）', '神经元占位'), // digit-ok: 运营面板内部标注 eraGate 阶段号，非玩家可见文案
     civilization: {
       value: civStage,
       stageCn: civStage === 1 ? '狩猎' : civStage === 2 ? '前农耕萌芽' : '农耕',
