@@ -418,6 +418,34 @@ const config = {
     worldExtent: { w: 800, h: 496 }
   },
 
+  // ============ 五之五、纪元推进与老服生命周期（B3 · server/eraAdvance.js）============
+  // 【⛔ D1 / D3 均为开放决策点（docs/19 §2.3/§2.4），本块是"参数化方案 + 待拍板"】
+  //   · D1 推进公式：progress = timeProgress × (1 + activity × activityBoostMax)
+  //     ——时间打底 + 活跃度加速。讨论倾向如此，但**未拍板**：
+  //       enabled=false（当前默认）⇒ eraAdvance.tick() 零副作用，运营仍手翻档（现状不变）。
+  //   · D3 老服到顶：建议纪元重置为新文明轮回，玩家积累部分保留——
+  //     保留/重置清单与拍板项见 docs/37。本模块只产计划对象，不执行任何重置。
+  // 【铁律 2：1:1 真实时间，禁止系统快进】
+  //   timeProgress 只按真实流逝算；activity 放大的是"文明被人逼得快"，不是世界时钟跑快。
+  // 【autoAdvance=false 基调】即便 enabled=true、ready=true，本模块也**不翻档**——
+  //   翻档仍由运营调 civilization.setUnitStage()。拍板后要自动翻档，再加开关。
+  eraAdvance: {
+    // 总开关：false（**当前默认**）= 连评估都不跑，与本块不存在时行为一致
+    enabled: false,
+    // 时间打底：从进入本阶段起，经过这么多**真实天**，时间进度达到 1.0
+    timeBaselineDays: 365,
+    // 活跃度加速系数：活跃度归一化后最多把时间进度放大这么多倍（0=纯时间打底；1=满活跃翻倍）
+    activityBoostMax: 1.0,
+    // 活跃度采样窗口（天）：保留口径用，窗口内活跃密度归一化（拍板后标定）
+    activityWindowDays: 7,
+    // 活跃度饱和锚点：这么多"活跃当量/天"对应 activity=1（拍板后标定）
+    activitySatPerDay: 16,
+    // 生态压力门：农耕是"人多兽少"逼出来的（文明进化与时代更迭.md）。true=未过生态判据不算 ready
+    requireEcologicalPressure: true,
+    // 最高阶段：到顶即老服，标记"待轮回"（D3 拍板前不处理）
+    maxStage: 3
+  },
+
   // ============ 五、籽与芽（L1：农耕起源的触发点）============
   // 【为什么要有这一块】史诗路线图里"猛犸灭绝 = 被迫农耕倒逼"是 2-3 年史诗的核心转折。
   //   而转折点需要一个**世界侧的物**：嚼剩的浆果籽掉在土里，过些天真出了芽——

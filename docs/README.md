@@ -57,6 +57,8 @@
 | `33-匿名神经元训练数据回流管道-F3-2026-09-25.md` | F3 交付：回流四约束数据流图（在线服 L0 behavior-log → 离线去标识 staging → 训练侧）· 单独授权/默认关闭/去标识化/服务器不跑 tick 的代码落点 · HMAC 假名+日桶降精度 · 字段白名单 vs D1 对照表 · 默认关闭验证器说明 | **数据合规与匿名回流**（`server/data-backfill.js` 已落地；玩家授权 UI / 出站通道未接） |
 | `34-代差战斗模型数值表-2026-09-25.md` | A2 交付：骑兵 vs 步兵基准战力表 · 地形修正（旷野/密林/山地/洞窟）· 季节远征修正 · 士气乘子 · 战力比→五档叙事 · 可复算场景表（同文明对拼=even / 代差=overwhelm / 地形把碾压拉回相持）· §3.4 四分歧点参数化 · D6/D7 待拍板清单 | **代差战斗数值账本**（`server/battleModel.js` 纯函数；数值不暴露给玩家，铁律 1） |
 | `35-L4校正闭环与C1知识项接口-D2-2026-09-25.md` | D2 交付：L4 校正从日志升级为闭环——按文明单元聚合对齐/偏离报告（`unitReport`/`unitReports`）· 偏离样本经 `behavior-correction-bridge.js` 显式登记为 C1 知识项（`kind:l4_correction`，载体=文明单元弱引用）· 运营后台 `/api/admin/correction` 面板 | **L4 闭环与 C1 接缝**（`server/behavior-correction.js` 扩展 + 新桥模块；★仍不在线改神经元权重） |
+| `36-统一知识层-C2三大对象接入映射-2026-09-25.md` | C2 交付：三对象接 C1 知识层——猛犸象群 `recordDanger` 镜像 `trap_location`（载体=herd，群全灭摘挂、不跨代）· 部落 L4 十一门学科 ⇄ `lore_subject`（查阅=挂载体、同学问幂并共享）· A3 战役结算自动产 `enemy_habit` 情报（载体=参战猎人、无人参战不创建）· 三对象映射表与边界 | **知识账本三投影**（`server/fauna.js`/`workshop.js`/`huntBattle.js` 镜像；行为读口暂未切，C3 再切） |
+| `37-纪元推进与老服生命周期-D1D3待拍板方案-2026-09-25.md` | B3 交付：纪元推进公式参数化（时间打底 timeBaselineDays × 活跃度加速 activityBoostMax）· ready 仍不翻档（autoAdvance=false 基调）· 范式包按文明单元下发 `getParadigmPack` · 老服到顶轮回计划（`planReincarnation` 只产计划、executable=false）含玩家积累保留清单 · D1/D3 待拍板清单 | **纪元推进与老服生命周期**（`server/eraAdvance.js`；默认 enabled=false 零副作用；D1/D3 待作者拍板） |
 
 ## 二、本次整合解决的冲突与去重
 

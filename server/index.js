@@ -28,6 +28,7 @@ const transport = require('./transport');
 const haul = require('./haul');
 const defense = require('./defense');
 const civilization = require('./civilization');
+const eraAdvance = require('./eraAdvance'); // B3：纪元推进评估（enabled=false 默认零副作用；范式包/老服轮回计划）
 const neuron = require('./neuron');
 const naming = require('./naming');   // 命名系统：观察—称呼—认领（socket 事件装配处）
 const nameSemantics = require('./nameSemantics');   // 称呼语义训练样本（真正持盘的持久化模块；naming.save 只是它的委托）
@@ -955,6 +956,9 @@ tickDispatcher.start('60s:world+flush', 60000, () => {
   // 玩家增长统计（Level B-2：netPlayerGrowth 联动）→ 喂给 ecology 历史
   const onlinePlayers = [...world.state.players.values()].filter(p => p.online);
   try { ecology.recordPlayerCount(world.state.players.size, onlinePlayers.length, Date.now()); } catch (e) {}
+  // B3 纪元推进评估（D1/D3 开放决策点）：enabled=false（默认）时 tick() 直接返回 null、零副作用；
+  //   开启后也只评估记录、不翻档（autoAdvance=false 基调）。先喂在线人数作活跃信号。
+  try { eraAdvance.tick(Date.now(), { onlinePlayers: onlinePlayers.length }); } catch (e) {}
   fauna.tick(Date.now(), onlinePlayers);
   // 兽群世界事件（如象群灭绝）→ 全服广播（社会后果：不点名，靠共享命运约束）
   try { for (const nt of fauna.drainNotices()) io.emit('world:notice', nt); } catch (e) {}
@@ -1136,6 +1140,7 @@ function flushAllState() {
     ['玩家记事簿', () => notebook.save()],
     ['统一知识层', () => knowledge.save()],
     ['文明阶段', () => civilization.save()],
+    ['纪元推进评估', () => eraAdvance.save()],
     ['全局生态', () => ecology.save()],
     ['神经元', () => neuron.save()],
     // 称呼语义样本：真正持盘的是 nameSemantics（naming.save 只是它的委托）。

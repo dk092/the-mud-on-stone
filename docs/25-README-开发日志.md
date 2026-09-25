@@ -11,6 +11,46 @@
 
 ## 十三、开发日志（Changelog）
 
+### v0.8.10 · 2026-09-25 · B3：纪元推进机制与老服生命周期（D1/D3 待拍板）
+
+> 子线索 B3（`docs/29`）交付：落地纪元推进的**参数化评估骨架**与老服到顶处理的**文档方案**。
+> ⛔ D1（推进公式）/ D3（老服轮回）均为开放决策点——本次只做"参数化 + 待拍板文档"，
+> `config.eraAdvance.enabled=false`（默认）时 `tick()` 零副作用，线上行为与改动前完全一致。
+> 方案与待拍板清单见 `docs/37`。
+
+**① 推进机制参数化（`server/eraAdvance.js`）**：
+- 公式 `progress = timeProgress × (1 + activity × activityBoostMax)`——时间打底（铁律 2：1:1 真实时间，不快进）+ 活跃度加速（经验×需求）。
+- `ready` 仍要求过既有 `civilization.thresholds` 生态判据（农耕是"人多兽少"逼出来的）；且 **ready=true 也不翻档**（autoAdvance=false 基调延续），翻档仍由运营 `setUnitStage()`。
+- 配置入口 `config.eraAdvance`：`timeBaselineDays/activityBoostMax/activitySatPerDay/requireEcologicalPressure/maxStage` 全可配。
+
+**② 范式包按文明单元下发**：
+- `getParadigmPack(unitId)` 只读返回该单元当前阶段该激活/该休眠的 eraGate 与神经元 kind（复用 `neuron/registry.catalog`），为"新服=原始纪元、老服=农耕/春秋纪元"提供下发接口。
+
+**③ 老服轮回（D3）**：
+- `planReincarnation(unitId)` 只产出计划对象（保留/重置/待拍板清单），`executable=false`，⛔ 不执行任何重置。玩家积累保留清单见 `docs/37 §3.2`。
+
+**接线与验证**：60s tick（tickDispatcher 既有定时器）守卫调用，默认关闭态 no-op；`flushAllState` 加 `eraAdvance.save()`。契约测试 `_verify/_verify_era_advance.js` 全绿。
+
+### v0.8.9 · 2026-09-25 · C2：统一知识层接三大对象（象群=最小文明单元原型）
+
+> 子线索 C2（`docs/29`）交付：把 C1（`server/knowledge.js`）的知识项模型接上线索分解指定的三个世界对象——猛犸象群 / 部落 L4 知识库 / 文明对抗情报。三者共用"产生→存储→传播→灭失"同一机制，只是表达复杂度不同。状态【待评审】。映射文档见 `docs/36`。
+
+**① 猛犸象群（行为记忆隐式存储）**：
+- `server/fauna.js` 惰性 require `knowledge`；`recordDanger` 落坑全群目睹后**镜像** emit 一条 `trap_location` 知识项，载体=`{kind:'herd',id}`，传播 `within_group`。
+- `recordExtinction`（象群全灭）开头调 `knowledge.onCarrierDead({kind:'herd',id})`——铁律 4：陷阱知识随群消失、不跨代继承。
+- **行为侧一行未动**：避让/拒绝前进/换道仍读 `h.memory.dangers`；知识层只是并行账本投影。披毛犀 `hasMemory:false` 早退不 emit（天然对照）。
+
+**② 部落 L4 知识库（显式条目）**：
+- `knowledge.js` `KIND` 新增 `lore_subject`（C2 扩展 kind）。
+- `server/workshop.js` `knowledgeView`：玩家查阅十一门学科 ⇒ emit `lore_subject`，topic=`lore:<subjectId>`，载体=该玩家；同学问多人查阅幂并、carriers 累加（=知识共享/代际教学落点）。
+
+**③ 文明对抗（情报条目，随 A3 战报自动产生）**：
+- `server/huntBattle.js` 新增 `emitIntelligence(battle,result)`，在公共出口 `writeChronicle`（胜/负/平/中止四钩共用）内调：战役结算 ⇒ emit `enemy_habit`，topic=`hunt:<猎物id>`，载体=参战猎人。无人参战 ⇒ emit 零载体返回 null（从未被发现=情报不存在）。
+
+**④ 传播结算 tick**：`server/worldTick.js` 每轮 `knowledge.settle(nowMs)`（不裸起定时器，挂现有 60s tickDispatcher）。
+
+**⑤ 纪律与验证**：三处镜像全 try/catch 兜底、失败不影响主流程；payload 只放结构标识（铁律 8 不弹现代词、不下发玩家）；载体只是弱引用字符串键（§1.8 不进 players）；落盘仍只走 store.js。新增 `server/_verify/_verify_knowledge_integration.js`（MUD_DATA_DIR 沙箱，三对象全链+负例+静态纪律）；`_verify_fauna*.js` 全套与既有验证器不新增 FAIL。行为读口暂未切到知识层，留待 C3 神经元反哺。
+
 ### v0.8.8 · 2026-09-25 · D2：L4 知识校正闭环 + C1 知识项接口
 
 > 子线索 D2（`docs/29`）交付：L4 校正从"只写日志"升级为**闭环反馈**——校正结论（对齐/偏离）按文明单元聚合后作为范式包微调与运营决策输入；并与 C1 统一知识层打通（偏离样本=知识项来源之一）。状态【待评审】。设计与接口见 `docs/35`。
