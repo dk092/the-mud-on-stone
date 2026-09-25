@@ -30,6 +30,9 @@ const rs = world.enterWorld(fakeSocket, { name: '察者', role: 'scout' });
 const pm = world.state.players.get(rm.player.id);
 const ps = world.state.players.get(rs.player.id);
 const pmId = rm.player.id;
+// 【口径】分工后置（v0.7.17）后 enterWorld 一律落 member、不解构 role 选项；
+// 第 5 例要的是"一个真 scout 即便会了工序也仍收原始观测（不越权给指导）"，故手搓后显式定岗。
+ps.role = 'scout'; ps.roleChosen = true;
 
 function reset(player) {
   player.craftState = {};
