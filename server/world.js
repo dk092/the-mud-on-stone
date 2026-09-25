@@ -26,6 +26,7 @@ const carcass = require('./carcass');   // 尸体实体（杀完之后：分割/
 const larder = require('./larder');     // 储藏点：洞内堆放点 / 冻窖（冬储；**系统不发仓**）
 const smoke = require('./smoke');       // 火塘 / 熏沟 / 熏房（大型狩猎的后半场：保温 + 量产）
 const transport = require('./transport'); // 拖架 / 印第安雪橇（搬运工具：背 50kg → 拖 200kg）
+const huntBattle = require('./huntBattle'); // A3：猛犸狩猎 ↔ A1 战役运行时 适配层（观察/呈现层，不改结算）
 const neuron = require('./neuron');       // 神经中间件 v0.7（神经元引擎：状态机生物化的行为决策层）
 const CONFIG = require('./config');     // 运营调控单一入口（托管策略 / 围猎曲线 / 携带上限 / 分割速率 / 拖架）
 const quant = require('./quant');       // 存量/量感措辞唯一出处（铁律 1 + 审计 A3：不给裸数）
@@ -5443,6 +5444,8 @@ function checkHerdPitCollisions() {
         timestamp: Date.now()
       };
       events.push(ev);
+      // A3：把这头落坑巨兽挂到战役运行时上（开一场围困战役；失败不影响原流程）
+      try { huntBattle.onPitfall(ev); } catch (e) { console.warn('[huntBattle] onPitfall 钩子异常：', e.message); }
       // 触发即破损（可修复复用，docs/trap-reuse-and-mammoth-memory.md §二）：
       // 坑保留在共享层转 broken；owner 私有 mark 同步破损态（象群记险由 fauna.recordDanger 负责）
       traps.patchTrap(pit.id, {
@@ -5759,6 +5762,9 @@ function spearKillCmd(playerId, target) {
     lines.push('它浑身一僵，长鼻猛地向上一扬，发出一声沉闷的低吼，然后重重塌进坑里，尘土飞扬。');
     lines.push('不动了。');
 
+    // A3：这场围猎 VICTORY —— 战役结算 + 入史（失败不影响本指令返回）
+    try { huntBattle.onSpearKill(victim.id, player.name); } catch (e) { console.warn('[huntBattle] onSpearKill 钩子异常：', e.message); }
+
     // 落尸：整头巨兽留在原地（按体重出肉，一次拿不走）——杀完之后才是重头戏
     const meatLabel = victim.kind === 'mammoth' ? '猛犸肉' : '兽肉';
     const c = carcass.spawnFromVictim(victim, { byName: player.name, source: 'trap' });
@@ -5995,6 +6001,8 @@ function huntBullCmd(playerId) {
   if (Math.random() > factor) {
     lines.push('人墙才一合拢，它就红了眼，低着头硬冲出一条口子——你们没能拦下它，地上只留下几道深脚印。');
     savePlayer(player);
+    // A3：正面猎雄失手 → 战役 DEFEAT（失败也入史）
+    try { huntBattle.onBullHuntOutcome({ player, herd: target, success: false, lines }); } catch (e) {}
     return { ok: true, action: 'scout', title: '【围拦未成】', lines, ...observe(playerId) };
   }
 
@@ -6003,9 +6011,12 @@ function huntBullCmd(playerId) {
   if (!loss || loss.killed <= 0) {
     lines.push('你们逼了上去，它却趁乱钻进同群后面——到底没能当场按倒它。');
     savePlayer(player);
+    try { huntBattle.onBullHuntOutcome({ player, herd: target, success: false, lines }); } catch (e) {}
     return { ok: true, action: 'scout', title: '【围拦未成】', lines, ...observe(playerId) };
   }
   lines.push('几条石矛同时递上去——它轰然侧倒，扬起一片尘土。一头壮年公象，就这么撂在了荒原上。');
+  // A3：正面猎雄得手 → 战役 VICTORY（成功也入史）
+  try { huntBattle.onBullHuntOutcome({ player, herd: target, success: true, lines }); } catch (e) {}
   // 落尸：整头留在原地（回头再分割搬运）
   carcass.spawn({
     kind: 'mammoth',

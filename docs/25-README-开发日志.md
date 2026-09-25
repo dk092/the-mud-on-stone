@@ -11,6 +11,33 @@
 
 ## 十三、开发日志（Changelog）
 
+### v0.8.5 · 2026-09-25 · A3：猛犸狩猎挂到战役运行时 + tick 战报流
+
+> 子线索 A3（`docs/29`）交付：把现有猛犸狩猎（侦查→驱赶→落坑→围困→收尾→结算）**无损迁移**到 A1 战役运行时上，每 tick 吐一条**叙事化战报**（铁律 1：零裸数；铁律 5：只写可见之事），结算胜负都入 `chronicle`。为未来"入侵/raid"留好同一个战报管道。状态【待评审】。
+
+**① 新文件 `server/huntBattle.js`（观察/呈现层，约四百行）**：
+- 三条钩子挂在既有流程上，**不改一行结算逻辑**：
+  - `onPitfall(ev)`：`world.checkHerdPitCollisions` 在 `trapFromHerd` 后调用 → 开一场 `kind='hunt_mammoth'` 战役，锚定 `victimId`，状态机 stages = `scout/drive/trap/besiege/finish/settle`。
+  - `onSpearKill(victimId, hunterName)`：`world.spearKillCmd` 刺杀得手后调用 → 战役 VICTORY。
+  - `onBullHuntOutcome({player,herd,success,lines})`：`world.huntBullCmd` 正面拦公象的成/败两条返回前各调用一次 → 开一场短促战役立刻结算。
+- `siegeOnTick(battle,now,dtMs)`：每 tick 读 `fauna.trapped` 真实状态——阶段迁移（愤怒→疲惫→绝望）吐一句叙事；象群回坑救援来回吐一句（防抖）；检测到 `victim.escaped`/`victim.dead(无 killedBy)` 自动 settle DEFEAT。
+- **D7 伤亡规则**：所有 hunt 战役 `settlement.casualtyRule=null`，绝不擅自填"永久死亡+繁衍补充"。
+
+**② 战报管道（tick → 玩家 → 编年史）**：
+- `worldTick.js` 60s 循环改调 `huntBattle.tick(now)`（内部调 `battleRuntime.tick`），把新战报包成 `{kind:'battle_report', battleId, text}` 事件。
+- `index.js` 世界 tick 事件分发新增 `ev.kind==='battle_report'` 分支 → `io.emit('world:notice', {type:'battle_report', battleId, text})`（复用既有 `world:notice` 广播通道，不新增 socket 事件名）。
+- 结算钩子 `onVictory/onDefeat/onDraw/onAbort` 走 `chronicle.recordWorldEvent({type:'hunt_mammoth_victory|defeat|draw|abort', text, meta})`——**成功失败都留痕**（Level D-1 世界事件编年史，不触发四格漫画流水线，与既有成功狩猎复盘解耦）。
+
+**③ 不破坏既有玩法（验证基线）**：
+- 围猎分工 / 象群救援（`herd_rescue`）/ 收尾刺杀 / 拖架运输 / 正面猎雄 / 三种猎杀模式叙事——一行结算逻辑没动；钩子全 try/catch 兜底，失败不影响原指令返回值。
+- `_verify_hunt_commands` / `_verify_hunt_balance` / `_verify_hunt_roles` / `_verify_hunt_not_hostable` / `_verify_fauna*` / `_verify_transport` / `_verify_battle_runtime` / `_verify_battle_model` 全绿。
+
+**新增验证器**：`_verify/_verify_hunt_battle_report.js`（落坑开战役 / tick 战报流 / 阶段迁移叙事 / 刺杀 VICTORY 入史 / 自然困死 DEFEAT / 象群救援脱逃 DEFEAT / 正面猎雄一锤定音 / 全文无阿拉伯数字 / D7 casualtyRule=null / 失败也入史）。
+
+**开放决策点（不擅自定案）**：
+- ⛔ D7 伤亡规则仍为 null（A1 已参数化，A3 不设默认值）。
+- 战役句柄不落盘（进程重启后被困巨兽仍在坑里，玩家继续「刺」即恢复；A1 骨架刻意取舍）。
+
 ### v0.8.2 · 2026-09-25 · A2：战斗神经元 + 代差战斗模型（复用层原型）
 
 > 子线索 A2（`docs/29`）交付：落地 `docs/19 §3.3` 的复用层——把"狩猎猛犸 = 文明入侵"共用的**战斗念头**与**代差数值**做出来，与 A1 战役运行时对接。状态【待评审】。
