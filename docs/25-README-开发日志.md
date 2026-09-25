@@ -11,6 +11,23 @@
 
 ## 十三、开发日志（Changelog）
 
+### v0.8.4 · 2026-09-25 · F3：匿名神经元训练数据回流管道（合规骨架）
+
+> 子线索 F3（`docs/29`）交付：按 `docs/19 §六`（已定案）的回流四约束，把 L0 behavior-log 中**已单独授权**的记录去标识化后落成离线 staging 文件。本版是**管道骨架 + 合规闸门**，状态【待评审】——不接玩家授权 UI、不接对外出站网络。
+
+**新增 `server/data-backfill.js`**（叶子模块，不 require world/tickDispatcher）：
+- **四约束钉在代码里**：①单独授权（`backfill-consent.json` 逐 pid 登记 `{grantedAt,v}`，可 revoke）；②默认关闭（`config.dataBackfill.enabled=false`，env `MUD_DATA_BACKFILL=1` 才开；关闭态 `exportBatch()` 直接 return 0、连文件都不建）；③去标识化（pid→`HMAC_SHA256(salt,pid)` 稳定假名、精确 ts→本地零点日桶、字段白名单 + 隐私黑名单 `FORBIDDEN_KEYS` 双保险）；④服务器不跑游戏 tick（无 `setInterval`/`setTimeout`、不 require world/worldTick；导出只能由离线脚本显式调 `exportBatch()`）。
+- **★隐私双保险**：源头 `behavior-log.js` 本就不收原文；导出侧白名单摘完字段后再扫一遍黑名单，D1 将来误塞原文键会被整条丢弃。
+- **在线/离线隔离**：behavior-log.json 是世界本地存档（只读），导出产物 `backfill-export.json` 是旁路 staging，tick/广播/flushAllState 都不碰；离线沙盒（D2 已定案不联网）走同一代码，作者本地开 env。
+- **D1 扩展位**：`D1_EXTRA_WHITELIST`（当前空 Set）——D1 落地新字段时登记点路径即进导出，不改剥字段逻辑。
+- 落盘只走 `store.js`（consent + staging 均原子写）；本模块无长生命周期游戏态，**不需进 flushAllState**。
+
+**配置**：`config.js` 新增 `dataBackfill.enabled=false` 块（默认关）。
+
+**验证 `server/_verify/_verify_data_compliance.js`**（`MUD_DATA_DIR` 沙箱，18 断言全绿）：默认关闭零流出 → 未授权有记录也零流出 → 授权后去标识化（无原始 pid/有稳定 pseudo/ts 变日桶/白名单在位/黑名单不命中/salt 不离服务器/同 pid 两次 pseudo 一致）→ revoke 后不再流出 → 源码静态扫描无 tick 钩子 → 导出只读 behavior-log 不改写。
+
+**接口文档**：`docs/33-匿名神经元训练数据回流管道-F3-2026-09-25.md`（数据流图 + 授权/去标识化说明 + 与 D1 字段白名单对照表）。
+
 ### v0.8.3 · 2026-09-25 · C1：统一知识层（知识项与载体集合模型）
 
 > 子线索 C1（`docs/29`）交付：把 docs/19 §四"知识生命周期"从三个对象（象群 danger 记忆 / 部落 L4 / 情报）抽象为统一模型层。

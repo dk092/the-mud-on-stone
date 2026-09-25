@@ -454,6 +454,15 @@ const config = {
     maxKeyframes: 12            // 保留最近 12 份（约 6 小时）；0 = 不删
   },
 
+  // ============ 数据回流：匿名神经元训练数据回流（F3 · docs/33）============
+  // 【四约束】单独授权 / 默认关闭 / 去标识化 / 服务器不跑游戏 tick（docs/19 §六）。
+  //   enabled:false（**当前默认**）⇒ data-backfill.exportBatch() 是 no-op，零流出。
+  //   在线服 / 离线沙盒共用此开关；离线沙盒只在作者本地 env MUD_DATA_BACKFILL=1 时开。
+  //   详见 server/data-backfill.js 文件头与 docs/33。
+  dataBackfill: {
+    enabled: false
+  },
+
   // ============ 测试固定密钥（内部开发专用）============
   // 【用途】不用传统登录、只认密钥：测试/开发时用这个固定密钥一键进入，省得每次抄随机串。
   // 【B 方案 · 持久化】测试角色进度照常写入 identities.json / world 存档，重启保留；

@@ -160,6 +160,7 @@
 | **玩家行为进化（神经元全域 · L0/L3/L4 试点）** | ✅ 已实现（v0.8.0 试点） | 五层架构见 `docs/03-神经中间件/大神经元模型-玩家行为进化-整体框架-2026-09-25.md`。本轮落地：**L0 行为采集**（`behavior-log.js`：动作枚举 + 粗粒度情境指纹埋点，★隐私铁律——**不记录玩家输入原文**）→ **L3 统计共识**（`behavior-consensus.js`：L0 × workshop 查阅记录 → 群体级信号，★只读无副作用）→ **L4 知识校正**（`behavior-correction.js`：证据三档知识基线 × 群体共识率 → 对齐/偏离校正日志，★**永不在线改神经元权重**）；L2 侧试点 **seed_curious 共识信号注入**（粟作物候端到端链路）。验证 `_verify_behavior_log.js` / `_verify_behavior_consensus.js` / `_verify_behavior_correction.js` / `_verify_seed_curious_consensus.js` |
 | **通用战役运行时（五要素引擎 · A1 骨架）** | ⏳ 骨架已落（v0.8.1，待评审） | `server/battleRuntime.js`：把"狩猎 = 入侵"的共同生命周期抽象成参数化引擎——**五要素**（参与方 / 目标战利品 / 战场 / 状态机 / 结算）由调用方注入，PVE 与文明冲突共用 `start → tick → settle → teardown`；**战役期间临时合并相关片**（`shards.onMerge/onRestore`，结束还原、状态无残留）；**tick 战报制**（D5 已定案，每 tick 出一条叙事战报，与神经元 tick 同构）；tick 挂在现有 `60s:world+flush`（tickDispatcher）上，**不裸起 setInterval**。⛔ **D7 伤亡规则为开放决策点**：`settlement.casualtyRule` 默认 `null`，未拍板时跳过伤亡应用、只记一条"待作者拍板"，绝不擅自填"永久死亡+繁衍补充"。本版为引擎骨架，**狩猎流程尚未迁移**（A3 做迁移）；战役句柄在内存、不落盘（underlying 实体仍由 fauna/carcass 各自落盘）。验证 `_verify/_verify_battle_runtime.js` |
 | **统一知识层（C1 模型骨架）** | ✅ 已实现（v0.8.3，待评审） | `server/knowledge.js`：把"猛犸陷阱记忆 / 部落 L4 知识 / 文明情报"抽象为同一生命周期——**知识项**（陷阱位置/威胁预警/猎物路线/敌人习性）+ **载体集合**（弱引用 `{kind,id}`，不进 state.players）+ **传播参数化**（scope/latencyMs/trigger）+ **两大灭失条件**（载体全灭=知识消失立墓碑；从未被发现=知识根本不存在）。铁律 4：死亡即摘挂、不继承。**纯模型层、不接既有行为**；C2（象群/部落/情报接入）与 C3（知识反哺神经元）见 `docs/32`。落盘 `.data/world/knowledge.json`（persist 原子写，已进 flushAllState）。验证 `_verify/_verify_knowledge_lifecycle.js` |
+| **匿名训练数据回流（F3 合规管道）** | ⏳ 骨架已落（v0.8.4，待评审） | `server/data-backfill.js`：把 L0 behavior-log 中**已单独授权**的记录做去标识化后落成离线 staging 文件——四约束（docs/19 §六）：**单独授权**（`backfill-consent.json` 逐 pid 登记/可撤销）/ **默认关闭**（`config.dataBackfill.enabled=false`，env `MUD_DATA_BACKFILL=1` 才开）/ **去标识化**（pid→HMAC 假名、ts→日桶、字段白名单+隐私黑名单双保险）/ **服务器不跑游戏 tick**（无 setInterval、不 require world/tickDispatcher，导出只能离线脚本显式调）。★不记输入原文（与 behavior-log 同源）。D1 扩展位 `D1_EXTRA_WHITELIST` 预留。详见 `docs/33`。验证 `_verify/_verify_data_compliance.js` |
 
 ### 开发文档索引（v0.7 体系 · v0.8 第二阶段扩充）
 
@@ -196,6 +197,7 @@
 | **神经元战略设计讨论（多服纪元/统一战役/知识生命周期）** | 神经元系统未来往哪走？（定位三阶段 / 文明单元 eraGate / 统一战役引擎（狩猎=入侵同构）/ 知识生命周期（四阶段+两大灭失）/ 网游合规定案；**D1–D8 开放决策点**） | `docs/19-神经元战略设计讨论-2026-09-25.md` |
 | **对标游戏与 AI 模型参考** | 别的游戏/模型怎么做的？（Dawn of Man / Dwarf Fortress / RimWorld / Kenshi / Songs of Syx / **大荒先民** / BT-FSM-Utility / AI Storyteller / 信息扩散 / 跨代文化学习…对照本项目机制全表） | `docs/20-对标游戏与AI模型参考-2026-09-25.md` |
 | **统一知识层（C1）数据结构与 C2 接入接口** | 知识生命周期机制层怎么落地？（知识项/载体弱引用/传播参数化/两大灭失条件；C2 象群=最小文明单元原型接入契约） | `docs/32-统一知识层-C1知识项模型与C2接口-2026-09-25.md` |
+| **匿名训练数据回流管道（F3）** | 行为数据怎么合规回流给训练侧？（四约束数据流图/授权登记/HMAC 假名去标识/字段白名单 vs D1/默认关闭验证） | `docs/33-匿名神经元训练数据回流管道-F3-2026-09-25.md` |
 
 
 ---
