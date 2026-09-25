@@ -495,6 +495,10 @@ smoke: {
 | `life:briefing` | `{ status, source, title, offlineDuration, timeline, summary, suggestion, notebookHint?, reportHint? }` | 回归简报（育婴日志）。`notebookHint` 只是"你走之前留下过一段话"这一句**存在性提醒**，**不含薄子内容**（那份文本机器永不读取）；`reportHint` 是"走之前交代过、敲「报告」能翻回来"的入口提示 |
 | `session:report` | `{ mode, at, title, lines[], note }` | **这一趟 · 交代**（v0.7.20）。`mode='left'` = 打「托付族里」主动歇下后盖屏的卡片；`mode='review'` = 打「报告」回看同一张卡片（落在终端里）。`lines` 为空时看 `note`（"还没歇下过"）。内容由 `server/report.js` 拼装，**角色层**数据（不是玩家层记事簿） |
 | `chronicle:update` | `{ id, expeditionNo, zh, en, comic, ... }` | 史记 / 四格漫画逐格进度 |
+| `name:proposed` | `{ fromId, fromAvatar, fromGender, name, observation }` | 称呼系统：有人观察后给你提议称呼（带一句速写 `observation`），本人认领 / 否认 |
+| `name:claimed` | `{ targetId, name }` | 称呼被认领：是本人即认领成功，是别人则"他应了这个称呼" |
+| `name:denied` | `{ targetId, name }` | 称呼被本人否认：等下一个称呼 |
+| `name:consensus` | `{ targetId, name }` | 同区域过半数提议同一称呼 → 事实生效（不等本人点头） |
 
 ### Socket.IO 内建连接事件（客户端同样监听）
 
