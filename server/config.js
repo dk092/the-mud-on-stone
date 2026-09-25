@@ -658,12 +658,30 @@ let _stageProvider = null;
  */
 function eraUnlocked(eraGate) { return civilizationStage() >= (eraGate || 1); }
 
+/**
+ * 某个念头/行为在**指定文明单元**是否已存在（B1 · eraGate 降级到单元级）。
+ * 同服内旧石器部落与新石器城邦可以并存：同一念头对前者 dormant、对后者激活。
+ * 单元级 provider 由 civilization.js 注入；没注入时（裸 config / 老验证器）退回全局默认阶段。
+ * @param {string|number} unitId 文明单元 id（空 = 默认单元）
+ * @param {number} eraGate 该念头所需的文明阶段
+ */
+function eraUnlockedIn(unitId, eraGate) {
+  if (_unitEraProvider) return !!_unitEraProvider(unitId, eraGate);
+  return civilizationStage() >= (eraGate || 1);
+}
+
+/** 由 civilization.js 在 load() 后注入"单元级门禁"函数 (unitId, eraGate)=>boolean。 */
+function setUnitEraProvider(fn) { _unitEraProvider = typeof fn === 'function' ? fn : null; }
+let _unitEraProvider = null;
+
 module.exports = {
   config,
   KG_PER_PORTION,
   civilizationStage,
   setStageProvider,
   eraUnlocked,
+  eraUnlockedIn,
+  setUnitEraProvider,
   partyFactor,
   partyEnough,
   bullPartyFactor,

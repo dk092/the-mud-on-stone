@@ -17,6 +17,7 @@ const skills = require('./skills');   // 引导授予技能 / 工艺知识（与
 const identities = require('./identities');
 const identityClaim = require('./identityClaim');   // 身份公共摘要层（socket 与工作室 REST 同口径）
 const notebook = require('./notebook');   // 玩家层 · 记事簿（**机器永不读它的文本**，见模块头）
+const knowledge = require('./knowledge');   // 统一知识层（C1：知识项/载体/传播/灭失；弱引用，不 require world）
 const lock = require('./lock');     // 单实例锁（P0-2）：世界态是进程内存单例，多进程 = 多片荒原
 // 以下模块只为"关闭时把状态全部落盘"而引入（原先 gracefulShutdown 只存三样，见 flushAllState）
 const carcass = require('./carcass');
@@ -86,6 +87,8 @@ world.init();
 // 玩家层 · 记事簿：**刻意在 world.init() 之外载入**。
 //   世界层不认识它（也永远不该认识）——它属于玩家层，只有本文件这个"装配处"同时看得见两边。
 notebook.load();
+// 统一知识层：纯模型层（不认识世界），与世界层并行载入；载体只是弱引用。
+knowledge.load();
 // 恢复历史编年史记与漫画归档
 chronicle.restoreAll();
 // 编年史流水线进度：全局广播（围猎系统下一轮以文字形态接回）
@@ -1119,6 +1122,7 @@ function flushAllState() {
     ['营地防御', () => defense.save()],
     ['身份层', () => identities.save()],
     ['玩家记事簿', () => notebook.save()],
+    ['统一知识层', () => knowledge.save()],
     ['文明阶段', () => civilization.save()],
     ['全局生态', () => ecology.save()],
     ['神经元', () => neuron.save()],

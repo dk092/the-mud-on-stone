@@ -11,6 +11,25 @@
 
 ## 十三、开发日志（Changelog）
 
+### v0.8.3 · 2026-09-25 · C1：统一知识层（知识项与载体集合模型）
+
+> 子线索 C1（`docs/29`）交付：把 docs/19 §四"知识生命周期"从三个对象（象群 danger 记忆 / 部落 L4 / 情报）抽象为统一模型层。
+> 本版是**纯模型骨架**（状态：【待评审】）——三大对象接入由 C2 做；本版不接任何既有行为，`_verify_fauna_*` 等全绿是红线。
+
+**新增 `server/knowledge.js`**（约 400 行，叶子模块，**不 require world**，无环）：
+- **知识项**：`kind`（trap_location / threat_warning / prey_route / enemy_habit，C2 可扩）+ `topic` 语义键（同 kind+topic 幂等合并）+ `payload` 黑盒（本模块永不读其内容）。
+- **载体集合**：carriers 只是弱引用 `{kind,id}` 键集合——**不持有载体实体、不进 state.players**（§1.8 布景不是角色）；谁死了由调用方调 `onCarrierDead(ref)` 摘挂。
+- **传播参数化**：`propagation.{scope, latencyMs, trigger}`——scope（within_group 群内警告 / contact 当面 / cultural 文化级）记录在项上；`latencyMs` 是真计时（transmit 排 pending，到期由 `settle(nowMs)` 惰性结算）；候选名单由调用方按世界几何圈定（本模块不知道兽群在哪）。
+- **两大灭失条件可触发**：① **载体全灭**=最后一个载体摘空 ⇒ 项立 `extinct`，墓碑留档（`listExtinct` 仅审计），`have/query` 永不可见、不借尸还魂；② **从未被发现**=`emit` 无载体 ⇒ 返回 null 不创建（未暴露的陷阱=威胁知识为零）。
+- **铁律 4 落点**：死亡即摘挂、**不继承给新载体**；同 topic 灭失后再被发现=新 kid、新条目。
+- **落盘纪律**：只走 `store.js`（persist 别名），文件 `.data/world/knowledge.json`；已加进 `index.js` 的 `flushAllState()`（`_verify_shutdown` 自动核对）。**不裸起任何周期定时器**（传播到期靠公开入口惰性结算）。
+- **时钟纪律**：模块自带 `clockNow`——公开入口收到 nowMs 即推进它，未传 nowMs 的惰性 settle 跟着注入时钟走（测试大 dt 快进不会被墙钟一口气结清 pending）。
+
+**验证 `server/_verify/_verify_knowledge_lifecycle.js`**（沙箱 `MUD_DATA_DIR`，29 断言全绿）：
+负例先行（零载体 emit=null / 未暴露陷阱 query 恒 null）→ 产生（象群目睹落坑）→ 传播（latencyMs=1000：500ms 未学会、1500ms 学会）→ 单载体死亡摘挂不灭失 → 最后载体全灭=灭失（query/have 全空、墓碑留档）→ 灭失不复活（同 topic 再发现=新 kid）→ save/load 往返状态与墓碑完整恢复 → 静态纪律（不 require world / 不裸定时器 / 不直写 JSON）。
+
+**接口文档**：`docs/32-统一知识层-C1知识项模型与C2接口-2026-09-25.md`（数据结构 + C2 三对象接入契约 + C3 神经元反哺入口 `have(ref)`）。
+
 ### v0.8.1 · 2026-09-25 · A1：通用战役运行时（五要素引擎骨架）
 
 > 子线索 A1（`docs/29`）交付：把现有"猛犸狩猎流程"的生命周期提炼为与题材无关的战役运行时。
