@@ -467,6 +467,19 @@ const config = {
     noticeRadiusPx: 120
   },
 
+  // ============ 统一知识层 · 行为读口开关（H1 · docs/39，2026-09-25）============
+  // 【为什么要有它】C2 已把象群落坑"镜像写"进知识账本（recordDanger → knowledge.emit），
+  //   C3 神经元 herd_trap_avoid 已读知识项起"绕行念头"；但此前象群**实际换道/避让**仍读
+  //   fauna 本地 h.memory.dangers——念头与走道各读各的，会对不上（念头还在说绕路，本地记忆淡了
+  //   象群却走回老路）。H1 把避让读口切到由 knowledge.trap_location 知识项驱动，二者同读一个账本。
+  // driveHerdDetour:true（**默认**）= 本群在知识账本里持有的险点才真避让；无 trap_location 知识项
+  //   ⇒ 不绕行、照常走旧道（C3 负例，铁律 8：没吃过陷阱亏的群脑子里没有"绕路"这回事）；
+  //   载体随群灭绝被摘挂 ⇒ 新群不是载体 ⇒ 不继承旧险（铁律 4）。
+  // driveHerdDetour:false = 完全退回旧管道 h.memory.dangers，行为与切换前逐字节一致（可回退）。
+  knowledge: {
+    driveHerdDetour: true
+  },
+
   // ============ 神经中间件 · 引擎结构参数（2026-09-22 · A 方案率模型）============
   // 这些数值决定"什么时候该 firing"，属平衡量 ⇒ 按 AGENTS.md §1 放 config，运营改一行即可调。
   neuron: {

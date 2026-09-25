@@ -624,6 +624,7 @@ function seasonalOffsetY(now = Date.now()) {
 function grazeTarget(h, now = Date.now()) {
   const mem = h.memory;
   let t = null;
+  const dangers = herdDangerList(h, now); // H1：避让读口由知识项驱动（无知识⇒空⇒不绕行）
   for (let i = 0; i < 8; i++) {
     const ang = Math.random() * Math.PI * 2;
     const r = Math.sqrt(Math.random()) * KINDS[h.kind].roamRadius;
@@ -633,8 +634,8 @@ function grazeTarget(h, now = Date.now()) {
       y: clamp(h.homeY + seasonY + Math.sin(ang) * r, MARGIN, WORLD_H - MARGIN)
     };
     // 危险记忆避让：目标点落在记险范围里 → 重掷（找不到干净点就用最后一次的）
-    if (!mem || !mem.dangers || !mem.dangers.length) break;
-    if (!mem.dangers.some(dg => dangerActive(h, dg, now) &&
+    if (!dangers.length) break;
+    if (!dangers.some(dg => dangerActive(h, dg, now) &&
       explore.distancePx(t.x, t.y, dg.x, dg.y) < (dg.weight >= 2 ? DANGER_RADIUS_STRONG : DANGER_RADIUS))) break;
   }
   return t;
@@ -724,6 +725,7 @@ function legPoints(c, hr) {
 function grazeNear(h, anchor, rngPx, now = Date.now()) {
   const mem = h.memory;
   let t = null;
+  const dangers = herdDangerList(h, now); // H1：避让读口由知识项驱动
   for (let i = 0; i < 8; i++) {
     const ang = Math.random() * Math.PI * 2;
     const r = Math.sqrt(Math.random()) * rngPx;
@@ -731,8 +733,8 @@ function grazeNear(h, anchor, rngPx, now = Date.now()) {
       x: clamp(anchor.x + Math.cos(ang) * r, MARGIN, WORLD_W - MARGIN),
       y: clamp(anchor.y + Math.sin(ang) * r, MARGIN, WORLD_H - MARGIN)
     };
-    if (!mem || !mem.dangers || !mem.dangers.length) break;
-    if (!mem.dangers.some(dg => dangerActive(h, dg, now) &&
+    if (!dangers.length) break;
+    if (!dangers.some(dg => dangerActive(h, dg, now) &&
       explore.distancePx(t.x, t.y, dg.x, dg.y) < (dg.weight >= 2 ? DANGER_RADIUS_STRONG : DANGER_RADIUS))) break;
   }
   return t;
@@ -746,6 +748,35 @@ const DANGER_RADIUS        = 25;  // 记险避让半径（weight1，≈125m）
 const DANGER_RADIUS_STRONG = 40;  // 永久记险避让半径（weight≥2，≈200m）
 const MEMORY_CAP           = 12;  // 每群最多记住的危险点数（超限淘汰最旧）
 const REFUSAL_NOTICE_GAP   = 12 * 3600 * 1000; // "拒绝前进"广播节流
+
+// ============ H1 · 知识驱动绕行读口（docs/39）============
+// 本群"此刻真会去避让的危险点清单"。driveHerdDetour=true（默认）时，避让由统一知识层
+//   trap_location 知识项驱动：本群在知识账本里持有的险点才生效——
+//   · 无 trap_location 知识项 ⇒ 返回空 ⇒ 象群照常走旧道、不绕行（C3 负例 / 铁律 8）；
+//   · 载体随群灭绝被摘挂（recordExtinction → onCarrierDead）⇒ 新群不是载体 ⇒ 不继承旧险（铁律 4）。
+// 几何/重量/淡忘细节仍取 fauna 本地记忆（docs/36 §2.4：群内部分遗忘不投影进知识层），
+//   本地记险点必须在知识账本里也有同坐标(15px)一条才真生效。
+// driveHerdDetour=false ⇒ 原样返回 h.memory.dangers（旧管道，行为与切换前逐字节一致，可回退）。
+// ⚠️ 知识层不可用/读失败一律 fail-open 退回本地：账本故障绝不把象群直接送回陷阱。
+function herdDangerList(h, now = Date.now()) {
+  const mem = h.memory;
+  const local = (mem && Array.isArray(mem.dangers)) ? mem.dangers : [];
+  const on = CONFIG.config.knowledge && CONFIG.config.knowledge.driveHerdDetour;
+  if (!on) return local;
+  if (!knowledgeMod || !h.id) return local;
+  let known;
+  try {
+    known = knowledgeMod.have({ kind: 'herd', id: h.id }, { kind: knowledgeMod.KIND.TRAP_LOCATION });
+  } catch (e) { return local; } // 账本读炸 ⇒ fail-open 本地
+  if (!Array.isArray(known) || !known.length) return []; // ← 负例：本群没有任何陷阱知识 ⇒ 不绕行
+  const pts = [];
+  for (const it of known) {
+    const p = it && it.payload;
+    if (p && Number.isFinite(p.x) && Number.isFinite(p.y)) pts.push(p);
+  }
+  if (!pts.length) return [];
+  return local.filter(dg => pts.some(p => explore.distancePx(dg.x, dg.y, p.x, p.y) <= 15));
+}
 
 /** 危险记忆是否仍活跃 */
 function dangerActive(h, dg, now = Date.now()) {
@@ -761,9 +792,9 @@ function dangerActive(h, dg, now = Date.now()) {
 function dangerRefusal(h, pt, now = Date.now()) {
   // 只有猛犸会"拒绝前进"：鹿群只记险不拒行；披毛犀无危险记忆（落此行下方的 null）
   if (h.kind !== 'mammoth') return null;
-  const mem = h.memory;
-  if (!mem || !mem.dangers || !mem.dangers.length) return null;
-  for (const dg of mem.dangers) {
+  const dangers = herdDangerList(h, now); // H1：避让读口由知识项驱动（无知识⇒空⇒不拒行）
+  if (!dangers.length) return null;
+  for (const dg of dangers) {
     if (!dangerActive(h, dg, now)) continue;
     const r = (dg.weight >= 2 || dg.permanent) ? DANGER_RADIUS_STRONG : DANGER_RADIUS;
     if (explore.distancePx(pt.x, pt.y, dg.x, dg.y) < r) return dg;
@@ -2463,6 +2494,7 @@ module.exports = {
   recordDanger,
   dangerActive,
   dangerRefusal,
+  herdDangerList,
   dropOldestDanger,
   // —— 象群生命周期（v0.4.8 起；v0.4.9 加年龄结构 + 性别；v0.7.0 加 K-选择恢复曲线）——
   tickLifecycle,

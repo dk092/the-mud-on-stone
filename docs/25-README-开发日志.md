@@ -11,6 +11,22 @@
 
 ## 十三、开发日志（Changelog）
 
+### v0.8.12 · 2026-09-25 · H1：知识驱动行为读口切换（象群绕行从 mem.dangers 切到 trap_location 知识项）
+
+> 子线索 H1（`docs/38`）交付：把 C2 的"镜像写"升级为**知识项驱动真实行为**——象群绕行读口不再只读 fauna 本地 `h.memory.dangers`，改由统一知识层 `trap_location` 知识项**门控**。状态【待评审】。依据 `docs/36`（行为读口暂未切，本文切它）、`docs/32 §五`、铁律 4/8。
+
+**① 新增读口 `fauna.herdDangerList(h, now)`（gate 式）**：
+- `config.knowledge.driveHerdDetour=true`（默认）：先问 `knowledge.have(本群,TRAP_LOCATION)`——本群在账本里持有的险点才真避让；**无知识项 ⇒ 返回空 ⇒ 不绕行、照常走旧道**（C3 负例 / 铁律 8）。本地记险点必须与账本已知坐标(15px)对上才生效。
+- 接入三处避让读口：`grazeTarget` / `grazeNear`（游荡点避开险地半径）/ `dangerRefusal`（行进腿下一站踩进险地 ⇒ 原地驻足拒行）。
+- **几何/重量/两天淡忘/老象丢最旧段仍取 fauna 本地记忆**（docs/36 §2.4：群内部分遗忘不投影进 C1 账本）——"知道不知道"归账本，"躲多远、记多久"归生物记忆。
+- 账本读失败一律 **fail-open 回退本地**，账本故障绝不把象群送回陷阱。
+
+**② 可回退开关**：`config.knowledge.driveHerdDetour=false` ⇒ `herdDangerList` 原样返回 `h.memory.dangers`，与切换前逐字节一致。
+
+**③ 写口不动**：`recordDanger` 仍双写本地记忆 + 镜像 `knowledge.emit`；`abandonWaterFor`（同地二次落坑 weight≥2 的真换道）仍由 `recordDanger` 写路径触发；`recordExtinction` 群灭摘挂不变（铁律 4：群灭知识灭失、新群不继承）。神经元 `herd_trap_avoid` 未改——它本就读 `knowledge.have`，现与走道**同读一个账本**，闭环不再脱节。
+
+**验证**：`_verify/_verify_knowledge_behavior.js`（19 断言，MUD_DATA_DIR 沙箱）——端到端落坑→知识项→拒行+换道+念头 firing / **无知识项走旧道负例** / **开关回退旧管道** / 群灭摘挂不跨代。全套 `_run_all.js` ALL PASS，既有 `_verify_fauna_*`/`_verify_knowledge_*`/`_verify_neuron_*` 全绿。行为差异对照表见 `docs/39 §三`。
+
 ### v0.8.11 · 2026-09-25 · C3：知识反哺行为神经元（知识项 → 念头 → 行为）
 
 > 子线索 C3（`docs/29`）交付：让 C1/C2 统一知识层反喂行为——**有陷阱知识的象群产生绕行念头**、**有威胁预警的部落产生戒备念头**。状态【待评审】。依据 `docs/19` §4.4、`docs/15` C 族。
