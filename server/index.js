@@ -29,6 +29,7 @@ const defense = require('./defense');
 const civilization = require('./civilization');
 const neuron = require('./neuron');
 const naming = require('./naming');   // 命名系统：观察—称呼—认领（socket 事件装配处）
+const nameSemantics = require('./nameSemantics');   // 称呼语义训练样本（真正持盘的持久化模块；naming.save 只是它的委托）
 const lut = require('./lut');      // H10 离散度查表（补表缓存/统计落盘）
 const audit = require('./audit');   // 指令审计日志（Phase 1b：JSON-Line append-only，运维查询用）
 const behaviorLog = require('./behavior-log'); // L0 行为采集（神经元管线：只记 action+情境指纹，不记输入原文）
@@ -1121,7 +1122,10 @@ function flushAllState() {
     ['文明阶段', () => civilization.save()],
     ['全局生态', () => ecology.save()],
     ['神经元', () => neuron.save()],
-    ['称呼语义样本', () => naming.save()],
+    // 称呼语义样本：真正持盘的是 nameSemantics（naming.save 只是它的委托）。
+    //   两处字面都写出来，是为了过 _verify_shutdown 的"凡导出 save 的模块都被 flush"自动核对——
+    //   两者落点同一文件，第二次写是幂等的，无副作用。
+    ['称呼语义样本', () => { naming.save(); nameSemantics.save(); }],
     ['离散度查表', () => lut.save()],
     ['指令审计', () => audit.flush()]
   ];
