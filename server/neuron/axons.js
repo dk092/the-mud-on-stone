@@ -91,6 +91,13 @@ const KIND_TO_AXONS = {
   domestication_drift:  [AXONS.RETURN_TO_PATCH],
   ecology_consensus:    [AXONS.CONSENSUS_BIAS],
   knowledge_seek_ecology:[AXONS.KNOWLEDGE_HINT],
+  // —— A2 · 战斗神经元族（eraGate:2，stage1 恒 dormant）——
+  battle_scout:   [AXONS.BATTLE_SCOUT_GO],
+  battle_alert:    [AXONS.BATTLE_ALERT_STAND, AXONS.BATTLE_ALERT_HIGH],
+  battle_attack:  [AXONS.BATTLE_ATTACK_GO],
+  battle_pursue:   [AXONS.BATTLE_PURSUE_GO],
+  battle_retreat:  [AXONS.BATTLE_RETREAT_GO],
+  battle_rally:    [AXONS.BATTLE_RALLY_GO],
 };
 
 function pickFor(kind, strength) {
@@ -112,6 +119,9 @@ function pickFor(kind, strength) {
       return strength >= 75 ? AXONS.HAUL_BACK : AXONS.BURY_SUGGEST;
     case 'forage_broaden':
       return strength >= 75 ? AXONS.TRY_PLANT : AXONS.FORAGE_SMALL;
+    // —— A2 · 战斗族分档：警戒强档（敌众/贴脸）走 HIGH，否则 STAND ——
+    case 'battle_alert':
+      return strength >= 70 ? AXONS.BATTLE_ALERT_HIGH : AXONS.BATTLE_ALERT_STAND;
     default:
       return allowed[0];
   }

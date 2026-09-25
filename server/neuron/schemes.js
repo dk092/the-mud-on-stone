@@ -706,6 +706,139 @@ const SCHEMES = {
     threshold: 60, decay: 0.003, cooldownMs: 3600_000, minIntervalMs: 1800_000,
     scope: 'player',
   },
+
+  // ======================================================================
+  // A2 · 战斗神经元族（2026-09-25 · docs/19 §3.3 复用层）· 新增 6 kind
+  // ----------------------------------------------------------------------
+  // 【认知边界（铁律 8）整族 eraGate:2】旧石器部落只有"被夜袭/围猎猛犸"的状态机驱动；
+  //   "有组织地攻击/追击/集结另一群人"要等前农耕萌芽（驯养马匹、剩余可掠、邻接文明单元）
+  //   之后才存在于脑子里。stage1 恒 dormant：注册/持久化/接口全在，膜电位恒 0、永不 firing。
+  // 【纪律（§1.5）】gates 管"许可"（无敌人不警戒 / 敌未溃不追 / 无号不聚），weights 管"多想"。
+  //   每个 kind 标 driveScale=正权和×35、单主项满标度 E_inf、全满 E_inf、gate 关时静息。
+  // 【铁律 1】本组只产出"念头"（axon 事件），数值在 battleModel.js，对玩家只出叙事。
+  // 【D6 指挥模式 · 待作者拍板】本组 firing 后默认走"玩家下大方向 + AI 执行细节"的混合方向
+  //   （docs/19 §3.7 D6 讨论倾向，非已定案）。本族不擅自写死指挥细节，axon 只表达"起了这个念头"。
+  // ======================================================================
+
+  // ============ battle_scout 侦查（unit/camp 级 · eraGate:2）============
+  // 读：ENEMY_UNSCOUTED（邻接有未探明群体）· WAR_SPOIL（打听有什么可图）· HOSTED。
+  // 门：ENEMY_UNSCOUTED ≥ 1——没有未知邻接地带就不派探子（"无目标不侦查"）。
+  // 标定（driveScale = 正权和(0.6+0.25+0.1)×35 = 33.25）：
+  //   有陌生群体(100)+无可图(0)+不托管 → drive=60 → 60/33.25=1.80 → E_inf≈96 → 派人探
+  //   有陌生群体(100)+有可图(100)+托管(100) → drive=60+25+10=95 → 2.86 → E_inf≈99（强探）
+  //   边界都摸清(0) → gates 关 → 静息。
+  battle_scout: {
+    eraGate: 2,
+    weights: {
+      [DENDRITES.ENEMY_UNSCOUTED]: +0.6,   // 主驱动：邻接有不认识的群体
+      [DENDRITES.WAR_SPOIL]:        +0.25,  // 打听明白有什么可图（调制）
+      [DENDRITES.HOSTED]:           +0.1,   // 托管自动放哨探路（调制项，不单独触发）
+    },
+    gates: { [DENDRITES.ENEMY_UNSCOUTED]: 1 },
+    threshold: 60, decay: 0.004, cooldownMs: 1800_000, minIntervalMs: 900_000,
+    scope: 'camp',
+  },
+
+  // ============ battle_alert 警戒（unit/camp 级 · eraGate:2）============
+  // 读：ENEMY_NEAR（敌接近度）· NIGHT · FIRE_OUT · HOSTED_COUNT。
+  // 门：ENEMY_NEAR ≥ 1——★"无敌人不警戒"（任务硬约束）。没敌群靠近时绝不放哨紧张。
+  // 标定（driveScale = 正权和(0.7+0.2+0.15+0.1)×35 = 40.25）：
+  //   敌贴脸(100)+夜(100)+火熄(100)+有人手(100) → drive=70+20+15+10=115 → 2.86 → E_inf≈99 → HIGH
+  //   仅敌近(100)其余0                  → drive=70 → 70/40.25=1.74 → E_inf≈91 → STAND（留人放哨）
+  //   无敌(0)                           → gates 关 → 静息。
+  battle_alert: {
+    eraGate: 2,
+    weights: {
+      [DENDRITES.ENEMY_NEAR]:    +0.7,     // 主驱动：敌群贴多近
+      [DENDRITES.NIGHT]:         +0.2,     // 夜里更紧
+      [DENDRITES.FIRE_OUT]:      +0.15,    // 洞口火熄=敌敢摸上来
+      [DENDRITES.HOSTED_COUNT]:   +0.1,    // 有人手才能分班放哨
+    },
+    gates: { [DENDRITES.ENEMY_NEAR]: 1 },
+    threshold: 60, decay: 0.008, cooldownMs: 300_000, minIntervalMs: 300_000,
+    scope: 'camp',
+  },
+
+  // ============ battle_attack 攻击（unit/camp 级 · eraGate:2）============
+  // 读：ENEMY_WEAKNESS（敌相对我方劣势）· WAR_SPOIL（可图）· WAR_MORALE（士气）。
+  // 门：ENEMY_PRESENT≥1（接战照面）· WAR_SPOIL≥1（无利不起早）· ENEMY_WEAKNESS≥30（没基本胜算不浪战）。
+  // 标定（driveScale = 正权和(0.6+0.3+0.2)×35 = 38.5）：
+  //   敌弱(100)+可图(100)+士气高(100) → drive=60+30+20=110 → 2.86 → E_inf≈99 → 动手
+  //   略占优(WEAKNESS=40)+可图(100)+士气(50) → drive=24+30+10=64 → 1.66 → E_inf≈91 → 打
+  //   敌强(WEAKNESS=0)                → gates(WEAKNESS<30) 关 → 静息（不打无把握之仗）
+  battle_attack: {
+    eraGate: 2,
+    weights: {
+      [DENDRITES.ENEMY_WEAKNESS]: +0.6,    // 主驱动：敌弱我强才打
+      [DENDRITES.WAR_SPOIL]:      +0.3,    // 有战利品可图
+      [DENDRITES.WAR_MORALE]:     +0.2,    // 士气高更敢打
+    },
+    gates: {
+      [DENDRITES.ENEMY_PRESENT]: 1,
+      [DENDRITES.WAR_SPOIL]:     1,
+      [DENDRITES.ENEMY_WEAKNESS]: 30,     // 没基本胜算不浪战
+    },
+    threshold: 60, decay: 0.006, cooldownMs: 1800_000, minIntervalMs: 600_000,
+    scope: 'camp',
+  },
+
+  // ============ battle_pursue 追击（unit/camp 级 · eraGate:2）============
+  // 读：ENEMY_ROUTED（敌已溃）· CAVALRY_PURSUIT（有骑兵可追）· WAR_MORALE · FATIGUE。
+  // 门：ENEMY_ROUTED ≥ 1——敌没溃退绝不追击（不追着严整之敌跑）。
+  // 标定（driveScale = 正权和(0.7+0.25+0.15)×35 = 38.5）：
+  //   敌溃(100)+有骑兵(100)+士气高(100)+不累(0) → drive=70+25+15=110 → 2.86 → E_inf≈99 → 追
+  //   敌溃(100)+无骑兵(0)+士气(50)             → drive=70+0+7.5=77.5 → 2.0 → E_inf≈96（徒步也追）
+  //   敌未溃(0)                                  → gates 关 → 静息。FATIGUE 只负向抑制。
+  battle_pursue: {
+    eraGate: 2,
+    weights: {
+      [DENDRITES.ENEMY_ROUTED]:    +0.7,   // 主驱动：敌溃了
+      [DENDRITES.CAVALRY_PURSUIT]: +0.25,  // 代差：骑兵才追得动（徒步也能追一段）
+      [DENDRITES.WAR_MORALE]:      +0.15,  // 士气高追得动
+      [DENDRITES.FATIGUE]:         -0.2,   // 累了不追
+    },
+    gates: { [DENDRITES.ENEMY_ROUTED]: 1 },
+    threshold: 60, decay: 0.01, cooldownMs: 300_000, minIntervalMs: 180_000,
+    scope: 'camp',
+  },
+
+  // ============ battle_retreat 撤退（unit/camp 级 · eraGate:2）============
+  // 读：OUR_LOSSES（我方伤亡/不利）· ENEMY_OVERWHELM（敌压来）· WOUNDED。
+  // 门：OUR_LOSSES ≥ 40——小挫不撤，战局明显不利才起脱战念头。
+  // 标定（driveScale = 正权和(0.7+0.4+0.2)×35 = 45.5）：
+  //   伤亡重(100)+敌压(100)+有伤员(100) → drive=70+40+20=130 → 2.86 → E_inf≈99 → 撤
+  //   仅伤亡重(100)+敌未压(0)          → drive=70 → 1.54 → E_inf≈89 → 撑不住要撤
+  //   小挫(20)                          → gates(<40) 关 → 静息（不轻易溃散）
+  battle_retreat: {
+    eraGate: 2,
+    weights: {
+      [DENDRITES.OUR_LOSSES]:      +0.7,   // 主驱动：己方伤亡/战局崩
+      [DENDRITES.ENEMY_OVERWHELM]: +0.4,   // 敌压倒性压来
+      [DENDRITES.WOUNDED]:         +0.2,   // 抬着伤员更想脱战
+    },
+    gates: { [DENDRITES.OUR_LOSSES]: 40 },
+    threshold: 60, decay: 0.01, cooldownMs: 600_000, minIntervalMs: 180_000,
+    scope: 'camp',
+  },
+
+  // ============ battle_rally 集结（unit/camp 级 · eraGate:2）============
+  // 读：MUSTER_SIGNAL（烟燧号角）· ALLY_SCATTERED（人手散）· BATTLE_NEARBY（近处交火）· WAR_MORALE。
+  // 门：MUSTER_SIGNAL ≥ 1——没集结号令不散人聚拢（"无号不聚"）。
+  // 标定（driveScale = 正权和(0.6+0.3+0.1)×35 = 35）：
+  //   有号(100)+人散(100)+近处打(100)+士气(50) → drive=60+30+5=95 → 2.71 → E_inf≈99 → 聚拢
+  //   有号(100)+人已齐(0)+无战事(0)          → drive=5 → 0.14 → E_inf≈14 <60 → 不必聚
+  //   无号(0)                                  → gates 关 → 静息。
+  battle_rally: {
+    eraGate: 2,
+    weights: {
+      [DENDRITES.ALLY_SCATTERED]: +0.6,    // 主驱动：散在各处的人该拢回来
+      [DENDRITES.BATTLE_NEARBY]:  +0.3,    // 近处在交火要聚拢增援
+      [DENDRITES.WAR_MORALE]:     +0.1,    // 士气高更响应号令
+    },
+    gates: { [DENDRITES.MUSTER_SIGNAL]: 1 },
+    threshold: 60, decay: 0.008, cooldownMs: 600_000, minIntervalMs: 300_000,
+    scope: 'camp',
+  },
 };
 
 module.exports = { SCHEMES };

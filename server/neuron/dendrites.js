@@ -92,6 +92,34 @@ const DENDRITES = {
   SELECTIVE_HUNT_RISK:  'selective_hunt_risk',  // 近期是否猎杀带崽母兽（0/100；raw=bool 或 0/1）
   // —— D 族 · 知识校正（L3 共识联动；M0.3 补 D1 ecology_consensus 用）——
   GROUP_ECOLOGY_CONSENSUS: 'group_ecology_consensus', // L3 群体对生态行为的共识强度 [0,100]（多数族人近来在查/做什么）
+
+  // ============ A2 · 战斗神经元族（2026-09-25 · docs/19 §3.3 复用层）============
+  // 【设计口径】与生态族同纪律：数值在 L1（battleModel.js / battleRuntime.js），
+  //   念头在 L2（神经元）。本组 dendrite 只把战场事实翻成 [0,100] 的"需求度/许可度"。
+  // 【认知边界（铁律 8）】整族 eraGate:2——旧石器部落只会被夜袭/狩猎状态机驱动，
+  //   "有组织地攻击/追击/集结另一群人"是前农耕萌芽（驯养/剩余/邻接单元）之后的念头。
+  //   stage1 恒 dormant：注册、持久化、接口全在，但膜电位恒 0、永不 firing。
+  // 【铁律 1】本组信号**不进玩家文案**——只驱动战场念头；对外只出叙事，不弹数值。
+  //
+  // —— 侦查 / 警戒 ——
+  ENEMY_UNSCOUTED:   'enemy_unscouted',   // 邻接边界有未探明的陌生群体 (0/100)；侦查的门
+  ENEMY_NEAR:        'enemy_near',         // 敌对群体接近度 [0,100]（距离×数量）；警戒的门+主驱动
+  ENEMY_PRESENT:     'enemy_present',     // 已与敌对群体接战照面 (0/100)；攻击的门
+  // —— 攻击 ——
+  ENEMY_WEAKNESS:    'enemy_weakness',    // 敌相对我方劣势度 [0,100]（100=敌很弱、可打；0=敌强）
+  WAR_SPOIL:         'war_spoil',         // 此战可图的战利品/收益诱惑 [0,100]；攻击的门（无利不起早）
+  // —— 追击 ——
+  ENEMY_ROUTED:      'enemy_routed',      // 敌已溃退/溃散 (0/100)；追击的门
+  CAVALRY_PURSUIT:   'cavalry_pursuit',   // 我方有骑兵可实施追击（代差信号 0/100）
+  // —— 撤退 ——
+  OUR_LOSSES:        'our_losses',         // 我方伤亡/战局不利度 [0,100]（撤退的门+主驱动）
+  ENEMY_OVERWHELM:   'enemy_overwhelm',   // 敌压倒性优势 [0,100]（撤退驱动）
+  // —— 集结 ——
+  MUSTER_SIGNAL:     'muster_signal',     // 有集结号令/烟燧信号 (0/100)；集结的门
+  ALLY_SCATTERED:    'ally_scattered',    // 己方人手离散度 [0,100]（散得越开越要聚）
+  BATTLE_NEARBY:     'battle_nearby',     // 近处正在交火 [0,100]（聚拢增援）
+  // —— 共享调制 ——
+  WAR_MORALE:        'war_morale',        // 我方临阵士气 [0,100]（越高越敢打/追）
 };
 
 // ======================================================================
@@ -331,6 +359,29 @@ function normalize(key, raw, ctx = {}) {
     // ---- D 族 · 知识校正（M0.3）----
     case DENDRITES.GROUP_ECOLOGY_CONSENSUS: {
       // L3 群体共识强度：raw 已归一化到 [0,1] 时乘 100。stage1 未接 L3 ⇒ 恒喂 0。
+      const v = raw == null ? 0 : raw;
+      return clamp0100(v <= 1 ? v * 100 : v);
+    }
+
+    // ============ A2 · 战斗神经元族归一化（2026-09-25）============
+    // 纪律同生态族：口径收敛在 dendrites，调用方只报战场事实。
+    // 布尔/0-1 标志键 → 100/0；比例键 → ≤1 视为 [0,1] 乘 100，否则夹断。
+    case DENDRITES.ENEMY_UNSCOUTED:
+    case DENDRITES.ENEMY_PRESENT:
+    case DENDRITES.ENEMY_ROUTED:
+    case DENDRITES.MUSTER_SIGNAL:
+    case DENDRITES.CAVALRY_PURSUIT:
+      // 这些是"有没有这回事"的门控信号：true/非0 → 100，否则 0。
+      return raw ? 100 : 0;
+    case DENDRITES.ENEMY_NEAR:
+    case DENDRITES.ENEMY_WEAKNESS:
+    case DENDRITES.WAR_SPOIL:
+    case DENDRITES.OUR_LOSSES:
+    case DENDRITES.ENEMY_OVERWHELM:
+    case DENDRITES.ALLY_SCATTERED:
+    case DENDRITES.BATTLE_NEARBY:
+    case DENDRITES.WAR_MORALE: {
+      // 连续度信号：raw 已在 [0,1] 比例 ⇒ ×100；已在 [0,100] ⇒ 夹断。
       const v = raw == null ? 0 : raw;
       return clamp0100(v <= 1 ? v * 100 : v);
     }

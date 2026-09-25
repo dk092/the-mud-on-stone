@@ -11,6 +11,30 @@
 
 ## 十三、开发日志（Changelog）
 
+### v0.8.2 · 2026-09-25 · A2：战斗神经元 + 代差战斗模型（复用层原型）
+
+> 子线索 A2（`docs/29`）交付：落地 `docs/19 §3.3` 的复用层——把"狩猎猛犸 = 文明入侵"共用的**战斗念头**与**代差数值**做出来，与 A1 战役运行时对接。状态【待评审】。
+
+**① 六个战斗神经元（`neuron/schemes.js` 扩展）**：
+- 新增 kind：`battle_scout / battle_alert / battle_attack / battle_pursue / battle_retreat / battle_rally`。
+- **整族 eraGate:2**（认知边界铁律 8）：旧石器部落脑子里没有"有组织地攻击/追击另一群人"，stage1 恒 dormant——注册/持久化/接口全在，膜电位恒 0、永不 firing。
+- **gates 管许可、weights 管多想**（§1.5 纪律）：无敌人不警戒（`ENEMY_NEAR≥1`）、敌未溃不追（`ENEMY_ROUTED≥1`）、无号不聚（`MUSTER_SIGNAL≥1`）、小挫不撤（`OUR_LOSSES≥40`）、无利不打（`WAR_SPOIL≥1`+没基本胜算不浪战）。
+- 配套：`dendrites.js` 加战斗树突族（`ENEMY_NEAR/ENEMY_WEAKNESS/WAR_SPOIL/OUR_LOSSES/...`，口径收敛在归一化）；`axons.js` 加对应轴突（`BATTLE_ALERT_STAND/HIGH` 分档）；`core.js` 加六个工厂 + `unitId` 单元级 eraGate（有 unitId 读 `eraUnlockedIn`，否则退回全局，向后兼容）。
+
+**② 代差战斗模型（`server/battleModel.js`，纯函数）**：
+- 基准：骑兵 3.0 vs 旧石器步兵 1.0；乘地形（旷野冲 ×1.5 / 林道 ×0.6 / 洞窟强攻折半）、乘季节（深冬远征 ×0.5，守方不受）、乘士气 [0.7,1.3] → 战力比 → 五档（overwhelm/edge/even/disadvantage/rout）。
+- 可复算：同文明对拼=ratio 1.0/even；骑兵旷野夏季=5.84/overwhelm（代差碾压）；密林+战术防御=1.15/even（地形把碾压拉回相持）。
+- **§3.4 四分歧点全参数化**：防御方智能（instinct/tactical）/后果深度（event/lasting）/目标可灭性（部落不可灭、只能击退掠夺）/第三方参与方。
+- **铁律 1**：数值只在内部，`playerFacing` 只给档位 `lean`，不弹比率/战力。
+
+**开放决策点（不擅自定案）**：
+- ⛔ **D6 指挥模式**：`battleModel.COMMAND_MODE_STUB.decision=null`，讨论倾向"玩家下大方向+AI 执行细节"，待作者拍板。
+- ⛔ **D7 伤亡规则**：本模块不算伤亡，不导出 casualty 函数；仍走 A1 的 `settlement.casualtyRule=null`。
+
+**验证**：`_verify/_verify_battle_model.js`（21 断言全绿：基准表/代差边界/地形季节士气方向/四分歧点/D6D7 纪律/铁律1）；`_verify_neuron_core.js` 新增 [13]（战斗神经元注册/gates/stage1 dormant/解锁后生成端 firing），全套 75 通过 0 失败。
+
+**数值文档**：`docs/34-代差战斗模型数值表-2026-09-25.md`。
+
 ### v0.8.4 · 2026-09-25 · F3：匿名神经元训练数据回流管道（合规骨架）
 
 > 子线索 F3（`docs/29`）交付：按 `docs/19 §六`（已定案）的回流四约束，把 L0 behavior-log 中**已单独授权**的记录去标识化后落成离线 staging 文件。本版是**管道骨架 + 合规闸门**，状态【待评审】——不接玩家授权 UI、不接对外出站网络。
