@@ -260,6 +260,185 @@ function ecologyView() {
   };
 }
 
+// ============ 生态神经元面板（运营只读 · S2） ============
+// 设计目的：运营唯一杠杆 = 调节人数带来的压力（civilization 阈值）。
+// 本面板把 L1 生态数值（fauna/ecology/life/config）聚合成一屏，每条同时给数值+档位词，
+// 让运营判断"粮够不够过冬 / 压力是否够触发文明阈值"。
+// ⚠️ 只读：本函数不写任何生态状态，也不挂 POST/PUT——定案"运营不调其他生态量"。
+const SEASON_CN = { spring: '春', summer: '夏', autumn: '秋', winter: '冬' };
+const PREDATOR_KINDS = ['wolf', 'hyena', 'lynx', 'cave_bear'];
+const PREY_KINDS = ['mammoth', 'deer', 'rhino', 'wild_horse', 'wild_ass', 'aurochs', 'antelope'];
+
+/** 密度比档位：≥0.7 丰饶 / 0.4-0.7 正常 / 0.2-0.4 紧张 / <0.2 危急 */
+function densityTier(r) {
+  if (r >= 0.7) return '丰饶';
+  if (r >= 0.4) return '正常';
+  if (r >= 0.2) return '紧张';
+  return '危急';
+}
+/** 压力档位：≥0.7 高 / 0.4-0.7 中 / <0.4 低 */
+function pressureTier(p) {
+  if (p >= 0.7) return '高';
+  if (p >= 0.4) return '中';
+  return '低';
+}
+/** 收缩档位：≥0.7 严重 / 0.4-0.7 明显 / <0.4 轻微 */
+function climateTier(c) {
+  if (c >= 0.7) return '严重';
+  if (c >= 0.4) return '明显';
+  return '轻微';
+}
+/** 统一指标壳：value=数值（运营看），tier=档位词（对照玩家感知），label/source 溯源 */
+function ecoMetric(value, tier, label, source) { return { value, tier, label, source }; }
+
+function ecologyPanel() {
+  const now = Date.now();
+  const month = new Date(now).getMonth() + 1;
+  const season = life.seasonOf(now);
+
+  // —— 季节窗（config.ecosystem.windows）——
+  const win = (config.ecosystem && config.ecosystem.windows) || {};
+  const inWindow = (w) => !!(w && Array.isArray(w.months) && w.months.includes(month));
+  const windows = {
+    breed: inWindow(win.breed),
+    fatten: inWindow(win.fatten),
+    hibernation: inWindow(win.hibernation),
+    migration: inWindow(win.migration),
+    label: '季节窗', source: 'config.ecosystem.windows'
+  };
+
+  // —— 换季突变强度 [0,1]（SEASONAL_SHIFT 数据源，全图用中部纬度代表）——
+  let seasonalShift = 0;
+  try { seasonalShift = typeof world.seasonalShiftAt === 'function' ? world.seasonalShiftAt(240, now) : 0; } catch (e) {}
+
+  // —— 物种种群 / 承载量 K（按 kind 聚合存活兽群）——
+  const herds = (fauna.state && fauna.state.herds) || [];
+  const byKind = {};
+  for (const h of herds) {
+    if (!h || h.status === 'gone') continue;
+    byKind[h.kind] = byKind[h.kind] || { count: 0, capacity: 0, herds: 0, irrecoverable: false };
+    byKind[h.kind].count += num(h.count, 0);
+    byKind[h.kind].capacity += (typeof fauna.effectiveCapacity === 'function'
+      ? fauna.effectiveCapacity(h.kind, now)
+      : num(h.capacity, (fauna.HERD_CAPACITY || {})[h.kind] || 12));
+    byKind[h.kind].herds++;
+    if (h.irrecoverable) byKind[h.kind].irrecoverable = true;
+  }
+  const species = {};
+  const kindsTable = fauna.HERD_CAPACITY || {};
+  for (const kind of Object.keys(kindsTable)) {
+    const agg = byKind[kind] || { count: 0, capacity: 0, herds: 0, irrecoverable: false };
+    const ratio = agg.capacity > 0 ? agg.count / agg.capacity : 0;
+    species[kind] = {
+      value: { count: agg.count, capacity: Math.round(agg.capacity * 10) / 10, herds: agg.herds, ratio: Math.round(ratio * 100) / 100 },
+      tier: agg.count <= 0 ? '灭绝' : densityTier(ratio),
+      label: (fauna.KINDS && fauna.KINDS[kind] && fauna.KINDS[kind].label) || kind,
+      source: 'fauna',
+      irrecoverable: !!agg.irrecoverable
+    };
+  }
+
+  // —— 猛犸密度比（hunter_pressure 神经元 MAMMOTH_DENSITY 数据源）——
+  const mm = byKind['mammoth'] || { count: 0, capacity: 0 };
+  const mammothRatio = mm.capacity > 0 ? Math.max(0, Math.min(1, mm.count / mm.capacity)) : 1;
+
+  // —— 大型猎物总密度（草食，非掠食者）——
+  let preyCount = 0, preyCap = 0;
+  for (const k of PREY_KINDS) {
+    const a = byKind[k]; if (!a) continue;
+    preyCount += a.count; preyCap += a.capacity;
+  }
+  const preyRatio = preyCap > 0 ? preyCount / preyCap : 1;
+
+  // —— 掠食者数量（狼/鬣狗/猞猁/洞熊）——
+  let predatorCount = 0;
+  const predatorBreakdown = {};
+  for (const k of PREDATOR_KINDS) {
+    const c = (byKind[k] ? byKind[k].count : 0);
+    predatorBreakdown[k] = c;
+    predatorCount += c;
+  }
+
+  // —— 狩猎压力：当前（衰减量，喂 civilization.populationPressure）+ 累计（编年史用）——
+  const saturation = (config.extinction && config.extinction.lv && config.extinction.lv.saturation) || 120;
+  let recentP = 0;
+  try { recentP = fauna.recentHuntingPressure ? fauna.recentHuntingPressure(now) : 0; } catch (e) {}
+  const populationPressure = Math.min(1, recentP / saturation);
+  const cumHuman = (fauna.state && fauna.state.global && fauna.state.global.pressure) ? fauna.state.global.pressure.human : 0;
+
+  // —— 栖息地收缩（CLIMATE_IMPACT 数据源）——
+  let grass = 1;
+  try { grass = ecology.grasslandRatio(now); } catch (e) {}
+  const climateImpact = Math.max(0, Math.min(1, 1 - grass));
+
+  // —— 不可恢复标记（IRRECOVERABLE 数据源）——
+  let anyIrrecoverable = false;
+  for (const k of Object.keys(species)) if (species[k].irrecoverable) anyIrrecoverable = true;
+
+  // —— 掠食者管理开关（只读展示运行时值）——
+  const predCfg = (config.ecosystem && config.ecosystem.predator) || {};
+
+  // —— 文明阶段（运营调节人数压力的核心指标）——
+  const civStage = civilization.stage();
+  const civPending = civilization.pending();
+  const civTh = (config.civilization && config.civilization.thresholds) || {};
+  const nextRule = civStage === 1 ? civTh.toStage2 : civStage === 2 ? civTh.toStage3 : null;
+
+  return {
+    ok: true,
+    ts: now,
+    readOnly: true,   // 显式声明：本面板不提供任何修改生态数值的操作
+    season: {
+      value: SEASON_CN[season] || season,
+      raw: season, month,
+      label: '当前季节', source: 'life.seasonOf'
+    },
+    windows,
+    seasonalShift: ecoMetric(Math.round(seasonalShift * 100) / 100,
+      seasonalShift >= 0.7 ? '剧变' : seasonalShift >= 0.3 ? '过渡' : '平稳',
+      '换季突变强度', 'world.seasonalShiftAt'),
+    mammothDensity: ecoMetric(Math.round(mammothRatio * 100) / 100, densityTier(mammothRatio), '猛犸密度比', 'fauna'),
+    preyDensity: ecoMetric(Math.round(preyRatio * 100) / 100, densityTier(preyRatio), '大型猎物总密度', 'fauna'),
+    predatorCount: {
+      value: predatorCount,
+      breakdown: predatorBreakdown,
+      tier: predatorCount > 0 ? '在场' : '绝迹',
+      label: '掠食者总数（狼/鬣狗/猞猁/洞熊）', source: 'fauna'
+    },
+    huntingPressure: ecoMetric(Math.round(populationPressure * 100) / 100, pressureTier(populationPressure), '当前狩猎压力（衰减量）', 'fauna.recentHuntingPressure'),
+    cumulativePressure: ecoMetric(Math.round(num(cumHuman, 0) * 100) / 100, '累计', '累计狩猎压力（只增不减）', 'fauna.global.pressure.human'),
+    habitatShrink: ecoMetric(Math.round(climateImpact * 100) / 100, climateTier(climateImpact), '栖息地收缩度', 'ecology.grasslandRatio'),
+    grasslandRatio: ecoMetric(Math.round(grass * 100) / 100, climateTier(1 - grass), '草原比例', 'ecology.grasslandRatio'),
+    irrecoverable: {
+      value: anyIrrecoverable,
+      tier: anyIrrecoverable ? '已不可恢复' : '可逆',
+      label: '猛犸不可恢复标记', source: 'fauna.herds[].irrecoverable'
+    },
+    predatorConfig: {
+      value: {
+        mode: predCfg.mode || 'natural',
+        followSensitivity: num(predCfg.followSensitivity, 1.0),
+        scavengerHangAround: !!predCfg.scavengerHangAround,
+        reducePopulation: !!predCfg.reducePopulation
+      },
+      tier: '只读',
+      label: '掠食者管理开关（运行时配置）', source: 'config.ecosystem.predator'
+    },
+    domestication: ecoMetric(0, '未开启', '驯化进度（eraGate:2 后累积，stage1 恒 0）', '神经元占位'),
+    civilization: {
+      value: civStage,
+      stageCn: civStage === 1 ? '狩猎' : civStage === 2 ? '前农耕萌芽' : '农耕',
+      populationPressure: Math.round(populationPressure * 100) / 100,
+      pending: civPending,
+      nextThreshold: nextRule,
+      autoAdvance: !!(config.civilization && config.civilization.autoAdvance),
+      tier: civPending ? '待翻档' : '稳定',
+      label: '文明阶段（运营调节人数压力的核心指标）', source: 'civilization'
+    },
+    species
+  };
+}
+
 function stockView() {
   let stores = [];
   try {
@@ -490,7 +669,7 @@ function mount(app, io, opts) {
   });
 
   const VIEWS = {
-    overview, players, ecology: ecologyView, stock: stockView,
+    overview, players, ecology: ecologyView, ecologyPanel, stock: stockView,
     culture: cultureView,
     chronicles: () => ({ ok: true, entries: chronicle.listEntries() }),
     audit: () => ({ ok: true, lines: readAudit(60) }),
