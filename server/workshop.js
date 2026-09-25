@@ -31,6 +31,7 @@ const skillsMod = require('./skills');
 const layers = require('./layers');
 const persist = require('./store');
 const { dataRoot } = require('./_dataRoot');
+const behaviorLog = require('./behavior-log'); // L0 行为采集（神经元管线：knowledge_view 埋点）
 const MAP_FILE = path.join(__dirname, 'map.json');
 
 let _landmarks = null;
@@ -604,6 +605,8 @@ function knowledgeView(player, subjectId, now) {
   const s = loadKnowledge();
   s.views.push({ playerId: player.id, subjectId, at: now });
   if (s.views.length > KNOWLEDGE_VIEW_CAP) s.views = s.views.slice(-KNOWLEDGE_VIEW_CAP);
+  // L0 行为采集：记一次查阅（只记学科 id，不记任何自由文本）
+  try { behaviorLog.record(player, 'knowledge_view', true, { subject: subjectId }); } catch {}
   saveKnowledge();
   return { ok: true };
 }

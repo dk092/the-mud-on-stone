@@ -31,6 +31,7 @@ const neuron = require('./neuron');
 const naming = require('./naming');   // 命名系统：观察—称呼—认领（socket 事件装配处）
 const lut = require('./lut');      // H10 离散度查表（补表缓存/统计落盘）
 const audit = require('./audit');   // 指令审计日志（Phase 1b：JSON-Line append-only，运维查询用）
+const behaviorLog = require('./behavior-log'); // L0 行为采集（神经元管线：只记 action+情境指纹，不记输入原文）
 const snapshot = require('./snapshot');  // 关键帧快照（Phase 1c：定期冻结世界态，带 SHA1 哈希）
 const tickDispatcher = require('./tickDispatcher'); // 统一调度三个世界时间定时器（Phase 1a）
 
@@ -556,6 +557,10 @@ io.on('connection', (socket) => {
         brief: (result.message || result.help || result.title || '').trim()
       });
     } catch {}
+
+    // L0 行为采集（神经元管线）：与 audit 并列，但**绝不带 rawCmd/text**——
+    //   audit 是运维排障用（带原文），behavior-log 是神经元分析用（只记动作类型+情境指纹）。
+    try { behaviorLog.record(world.state.players.get(playerId), result.action || 'unknown', !!result.ok, {}); } catch {}
 
     // 新手引导：指令后检查是否推进进度
     const player = world.state.players.get(playerId);
