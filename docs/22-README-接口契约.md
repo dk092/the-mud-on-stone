@@ -84,7 +84,7 @@
 | GET | `/api/map-meta` | 地图元数据：世界尺寸、`regions` / `shelters`（7 洞）/ `landmarks`，前端启动时一次拉全 |
 | GET | `/api/logs/:pid/:channel.txt` | 当日日志下载，`channel` = `online`（亲手记录）/ `offline`（托管记录）；纯文本直下，手机可直接打开 |
 | GET | `/admin` | 运营后台页面（`client/admin.html`，八个视图；见 §六之二） |
-| GET | `/api/admin/:view` | 后台只读快照：`overview` / `players` / `ecology` / `stock` / `culture` / `chronicles` / `audit` / `config` |
+| GET | `/api/admin/:view` | 后台只读快照：`overview` / `players` / `ecology` / `ecologyPanel` / `stock` / `culture` / `neuron`（D3 注册目录/单元级生命周期）/ `correction`（D2 按文明单元的对齐/偏离校正报告）/ `chronicles` / `audit` / `config` / `identityTest` / `snapshots` / `cmdAudit` |
 | POST | `/api/admin/op` | 后台写操作（`{ op, … }`）：`broadcast` / `policy` / `stage` / `autoAdvance` / `kick`。需 `x-admin-token` |
 | GET | `/api/seed` | 固定测试角色「燧」的 playerId 与名称 |
 
@@ -145,6 +145,7 @@
 | 生态 · 兽群 | 情绪、狩猎压力、**灭绝归因（人为% / 气候%）**、草地存留、各群规模 | 归因是编年史素材——玩家永远看不到百分比，只会读到叙事 |
 | 过冬家底 | 粮仓 / 冻窖存量、火塘余烬、熏沟熏房、尸体（是否冻透作废）、陷阱 | 直接回答"这个冬天活不活得下去" |
 | 文明 · 技艺 | 当前阶段、进阶判据、**技能传播表**（谁会 / 谁熟） | 技能只能面对面传授 ⇒ 这张表就是部落真实的科技树，人死了就带走 |
+| 校正（D2） | **按文明单元**的对齐/偏离校正账本（`/api/admin/correction`）：每单元 total/aligned/deviation、按动作·证据档·偏离方向分组、最近偏离清单、已登记知识项数 | L4 闭环出口——"这一族人在哪些事上对齐/背离教科书"，供范式包微调与运营决策；★只读、**不在线改神经元权重**；裸共识率仅运营可见 |
 | 编年史 | 史记列表 + 正文摘要 + 来源（AI / 模板） | 供运营审核与线下活动取材 |
 | 运营操作 | **全服公告**、托管策略三档、**时代门禁翻档**、自动翻档开关 | 翻档是本作最重的运营动作（铁律 8 §8.4：判据全是生态压力，翻档由人类下指令） |
 | 审计 | 最近 60 条写操作 | 网络通行需求；本作所有高危动作都可追溯 |

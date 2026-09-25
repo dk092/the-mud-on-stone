@@ -11,6 +11,23 @@
 
 ## 十三、开发日志（Changelog）
 
+### v0.8.8 · 2026-09-25 · D2：L4 知识校正闭环 + C1 知识项接口
+
+> 子线索 D2（`docs/29`）交付：L4 校正从"只写日志"升级为**闭环反馈**——校正结论（对齐/偏离）按文明单元聚合后作为范式包微调与运营决策输入；并与 C1 统一知识层打通（偏离样本=知识项来源之一）。状态【待评审】。设计与接口见 `docs/35`。
+
+**① `server/behavior-correction.js` 扩展（不改既有校正逻辑）**：
+- `markAligned` / `markDeviation` 末尾新增可选 `opts.unit`——传入才写 `entry.unit`；旧调用不传 opts 则不带 unit 字段（向后兼容）。
+- 新增 `unitReport(unitId, recentLimit=10)` 与 `unitReports()`：按文明单元聚合校正日志，产出 `{total, aligned, deviation, byAction, byTier, deviationDir, recent}` 账本。无 unit 的历史记录归 `'default'`（与 L0 `ctx.unit` 缺省同尺）。★只读校正日志，不在线改神经元权重。
+
+**② 新文件 `server/behavior-correction-bridge.js`（约 116 行，L4↔C1 唯一接缝）**：
+- `sampleToKnowledge(deviationEntry, unitId)`：把一条 deviation 记录翻译成一次 `knowledge.emit()`，`kind='l4_correction'`（docs/32 §二允许 KIND 扩展）、topic 幂等键 `correction:<unit>:<action>:<direction>`、载体=`{kind:'unit',id}`、传播=文化级/代际（teaching）。
+- 非 deviation 记录不登记知识项；同键重复 emit 幂等合并。`exportUnitDeviations` 批量导出、`unitKnowledgeSamples` 反查。
+- 为何单开桥：L4 铁律要求"沙箱 world/ 下只出现 correction-log.json"，故不直接 require knowledge；且桥是显式按需调用，L4 在线跑批绝不自动 emit。**不改 knowledge.js 核心**。
+
+**③ 运营后台**：`admin.js` `VIEWS` 新增 `correction`（`GET /api/admin/correction`），返回全部文明单元的校正报告 + 各单元已登记知识项数。裸共识率仅运营可见（铁律 1）。
+
+**④ 纪律**：两文件均远低于 1500 行/80KB；无新定时器；落盘仍只走 store.js；L4 与桥源码均不 require neuron（验证器正则钉死）。`_verify_behavior_correction.js` 扩 §7–§9 全绿；全套 `_run_all.js` 仅 3 组既有 FAIL（contract/report/digit_leak，非本线索引入）。
+
 ### v0.8.7 · 2026-09-25 · B2：同服区域分片底座 + 战役临时合并/还原
 
 > 子线索 B2（`docs/29`）交付：方案 X（同服区域分片，已定案）的工程底座——世界按区域分片、片间交互最少化；跨片最密集场景（大型狩猎/军事冲突）按战役临时合并相关片、结束自动还原；单进程承载。状态【待评审】。

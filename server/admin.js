@@ -33,6 +33,8 @@ const snapshot = require('./snapshot');
 const cmdAudit = require('./audit'); // 玩家指令审计（别名，避撞本地 audit() 运营操作审计）
 const identities = require('./identities');   // 身份层（密钥制登录）
 const neuron = require('./neuron');          // D3 · 神经元注册目录 / 监控面板
+const correction = require('./behavior-correction');      // D2 · L4 知识校正
+const correctionBridge = require('./behavior-correction-bridge'); // D2 · 校正样本→C1 知识项桥
 
 const AUDIT_FILE = path.join(dataRoot(), 'admin-audit.log');
 const STARTED_AT = Date.now();
@@ -446,6 +448,26 @@ function neuronView() {
   } catch (e) { return { ok: false, error: String(e && e.message || e) }; }
 }
 
+// D2 · L4 校正闭环面板：按文明单元铺开"对齐/偏离"账本（只读校正日志 + C1 知识项反查）
+function correctionView() {
+  try {
+    const reports = correction.unitReports();
+    // 附每个单元已登记的校正样本知识项数（C1 桥接读数；失败不阻塞主报告）
+    const samples = {};
+    for (const unit of Object.keys(reports)) {
+      try { samples[unit] = correctionBridge.unitKnowledgeSamples(unit).length; }
+      catch { samples[unit] = 0; }
+    }
+    return {
+      ok: true,
+      note: 'L4 校正闭环：校正结论按文明单元聚合，供范式包微调与运营决策；★不在线改神经元权重。',
+      evidenceTiers: correction.EVIDENCE_TIERS,
+      reports,
+      knowledgeSamples: samples
+    };
+  } catch (e) { return { ok: false, error: String(e && e.message || e) }; }
+}
+
 function stockView() {
   let stores = [];
   try {
@@ -614,8 +636,7 @@ const OPS = {
     audit('neuronWake', r);
     return r;
   },
-  identityPurgeTest: () => {
-    // 高危：删除全部 isTest 标记的测试身份（身份记录 + 绑定角色存档），不可恢复
+  identityPurgeTest: () => {    // 高危：删除全部 isTest 标记的测试身份（身份记录 + 绑定角色存档），不可恢复
     const recs = identities.all();
     const testTokens = Object.keys(recs).filter(t => recs[t].isTest);
     const removed = [];
@@ -693,6 +714,7 @@ function mount(app, io, opts) {
     overview, players, ecology: ecologyView, ecologyPanel, stock: stockView,
     culture: cultureView,
     neuron: neuronView,
+    correction: correctionView,
     chronicles: () => ({ ok: true, entries: chronicle.listEntries() }),
     audit: () => ({ ok: true, lines: readAudit(60) }),
     config: () => ({

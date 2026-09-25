@@ -84,6 +84,21 @@ function append(entry) {
 }
 
 // ---------------------------------------------------------------------------
+// D2 闭环扩展（2026-09-25）：校正结论按文明单元聚合 → 范式包微调 / 运营决策输入
+// ---------------------------------------------------------------------------
+// ★铁律不变：聚合报告**只读校正日志**，不在线改神经元权重、不写任何神经元状态；
+//   它只是把"这一族人在哪些事上对齐/偏离教科书"算成一份给离线训练（T2/T3）
+//   与运营后台看的账本。单位字段 `unit` 与 L0 behavior-log 的 ctx.unit 同源（缺省 'default'）。
+
+const DEFAULT_UNIT = 'default';
+
+/** 把文明单元 id 归一化成字符串键；空/缺省 → 'default'（与 L0 ctx.unit 同尺）。 */
+function normalizeUnit(unit) {
+  if (typeof unit === 'string' && unit.trim()) return unit.trim();
+  return DEFAULT_UNIT;
+}
+
+// ---------------------------------------------------------------------------
 // C1 认知对齐（正反馈信号）—— 只写日志，不改权重
 // ---------------------------------------------------------------------------
 
@@ -96,17 +111,21 @@ function append(entry) {
  * @param {string} subjectId    学科 id（physics/math/.../medicine，与 KNOWLEDGE_SUBJECTS 同源）
  * @param {string} action       对齐行为键（如 'knowledge_view'）
  * @param {string} [evidenceTier] 证据档（direct/supported/inferred），默认 'inferred'
+ * @param {{unit?:string}} [opts]  D2：可选 { unit } 文明单元 id（缺省 'default'）
  * @returns {{ok:true}}
  */
-function markAligned(playerId, subjectId, action, evidenceTier) {
-  append({
+function markAligned(playerId, subjectId, action, evidenceTier, opts) {
+  const entry = {
     ts: Date.now(),
     type: 'aligned',
     playerId: playerId == null ? null : String(playerId),
     subjectId: subjectId == null ? null : String(subjectId),
     action: String(action || 'unknown'),
     evidenceTier: evidenceTier || EVIDENCE_TIERS.INFERRED
-  });
+  };
+  const unit = (opts && typeof opts.unit === 'string') ? opts.unit : null;
+  if (unit != null) entry.unit = normalizeUnit(unit);
+  append(entry);
   return { ok: true };
 }
 
@@ -126,10 +145,11 @@ function markAligned(playerId, subjectId, action, evidenceTier) {
  * @param {number} knowledgeBaseline 教科书/作者推演基线（0–1）
  * @param {string} evidenceTier      证据档（direct/supported/inferred）
  * @param {'above'|'below'} deviationDirection  偏离方向：above=共识高于基线 / below=低于基线
+ * @param {{unit?:string}} [opts]    D2：可选 { unit } 文明单元 id（缺省 'default'）
  * @returns {{ok:true}}
  */
-function markDeviation(action, context, consensusRate, knowledgeBaseline, evidenceTier, deviationDirection) {
-  append({
+function markDeviation(action, context, consensusRate, knowledgeBaseline, evidenceTier, deviationDirection, opts) {
+  const entry = {
     ts: Date.now(),
     type: 'deviation',
     action: String(action || 'unknown'),
@@ -139,7 +159,10 @@ function markDeviation(action, context, consensusRate, knowledgeBaseline, eviden
     evidenceTier: evidenceTier || EVIDENCE_TIERS.INFERRED,
     deviationDirection: (deviationDirection === 'above' || deviationDirection === 'below')
       ? deviationDirection : 'below'
-  });
+  };
+  const unit = (opts && typeof opts.unit === 'string') ? opts.unit : null;
+  if (unit != null) entry.unit = normalizeUnit(unit);
+  append(entry);
   return { ok: true };
 }
 
@@ -175,6 +198,92 @@ function readCorrectionLog() {
 }
 
 // ---------------------------------------------------------------------------
+// D2 闭环：按文明单元聚合校正结论（范式包微调 / 运营决策输入；只读日志）
+// ---------------------------------------------------------------------------
+
+/**
+ * 把单条校正记录归到所属文明单元。
+ * 带了显式 entry.unit 就用它；历史/无单位记录一律归 'default'（与 L0 ctx.unit 同尺）。
+ */
+function unitOfEntry(e) {
+  return normalizeUnit(e && e.unit);
+}
+
+/**
+ * D2 · 单文明单元校正报告：把 correction-log 里属于该单元的记录聚合成一份账本。
+ * 这是"闭环反馈"的在线出口——离线训练（T2/T3）与运营后台据此判断
+ * "这一族人在哪些学科/行为上对齐教科书、在哪些事上长期偏离"，
+ * 进而决定范式包微调方向与运营动作；★全程不回写神经元权重。
+ *
+ * @param {string} unitId 文明单元 id（缺省 'default'）
+ * @param {number} [recentLimit=10] 报告尾部保留的最近偏离条数
+ * @returns {{
+ *   unit:string, total:number, aligned:number, deviation:number,
+ *   byAction:Object<string,{aligned:number,deviation:number}>,
+ *   byTier:{direct:number,supported:number,inferred:number},
+ *   deviationDir:{above:number,below:number},
+ *   recent:Array<object>, updatedAt:number
+ * }}
+ */
+function unitReport(unitId, recentLimit) {
+  const u = normalizeUnit(unitId);
+  const limit = (typeof recentLimit === 'number' && recentLimit > 0)
+    ? Math.min(200, Math.floor(recentLimit)) : 10;
+  const s = state();
+  const rep = {
+    unit: u,
+    total: 0, aligned: 0, deviation: 0,
+    byAction: {},
+    byTier: { direct: 0, supported: 0, inferred: 0 },
+    deviationDir: { above: 0, below: 0 },
+    recent: [],
+    updatedAt: s.updatedAt || 0
+  };
+  for (const e of s.entries) {
+    if (!e || unitOfEntry(e) !== u) continue;
+    rep.total += 1;
+    const action = String(e.action || 'unknown');
+    if (!rep.byAction[action]) rep.byAction[action] = { aligned: 0, deviation: 0 };
+    const tier = (e.evidenceTier && rep.byTier[e.evidenceTier] !== undefined)
+      ? e.evidenceTier : EVIDENCE_TIERS.INFERRED;
+    if (e.type === 'aligned') {
+      rep.aligned += 1;
+      rep.byAction[action].aligned += 1;
+      rep.byTier[tier] += 1;
+    } else if (e.type === 'deviation') {
+      rep.deviation += 1;
+      rep.byAction[action].deviation += 1;
+      rep.byTier[tier] += 1;
+      if (e.deviationDirection === 'above' || e.deviationDirection === 'below') {
+        rep.deviationDir[e.deviationDirection] += 1;
+      }
+    }
+  }
+  // 最近偏离（只取 deviation，时间倒序——日志本身是时间正序，从尾往前挑）
+  const dev = [];
+  for (let i = s.entries.length - 1; i >= 0 && dev.length < limit; i--) {
+    const e = s.entries[i];
+    if (e && e.type === 'deviation' && unitOfEntry(e) === u) dev.push(e);
+  }
+  rep.recent = dev;
+  return rep;
+}
+
+/**
+ * D2 · 全文明单元校正报告：把日志里出现过的每个 unit 各算一份 unitReport。
+ * 供运营后台"校正"面板一次性铺开所有单元。
+ * @returns {Object<string, ReturnType<unitReport>>}
+ */
+function unitReports() {
+  const s = state();
+  const units = new Set([DEFAULT_UNIT]);
+  for (const e of s.entries) units.add(unitOfEntry(e));
+  const out = {};
+  for (const u of units) out[u] = unitReport(u);
+  return out;
+}
+
+// ---------------------------------------------------------------------------
 // 测试钩子
 // ---------------------------------------------------------------------------
 function _reset() {
@@ -189,6 +298,9 @@ module.exports = {
   markDeviation,
   checkEraGate,
   readCorrectionLog,
+  unitReport,
+  unitReports,
   CAP,
-  _internals: { _reset, _filePath: FILE_PATH }
+  DEFAULT_UNIT,
+  _internals: { _reset, _filePath: FILE_PATH, normalizeUnit, unitOfEntry }
 };

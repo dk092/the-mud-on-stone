@@ -142,5 +142,84 @@ ok(worldFiles.length === 1 && worldFiles[0] === 'correction-log.json',
   '沙箱 world/ 下只产生 correction-log.json 一个文件（不碰其它状态）：' + worldFiles.join(','));
 ok(neuronKeysBefore === 0, 'require 链未把 neuron/ 目录模块拉进缓存（实际 neuron 模块数=' + neuronKeysBefore + '）');
 
+// ===========================================================================
+// D2 闭环扩展（2026-09-25）：单元打标 + 单元聚合报告 + C1 知识项桥
+console.log('\n== 7) D2 · opts.unit 文明单元打标（缺省兜底 default）==');
+correction._internals._reset();
+correction.markAligned('p_u1', 'botany', 'knowledge_view', 'inferred', { unit: 'tribe-river' });
+correction.markDeviation('observe_sprout', { season: 'spring' }, 0.21, 0.6, 'inferred', 'below', { unit: 'tribe-river' });
+correction.markDeviation('gather', null, 0.8, 0.5, 'direct', 'above', { unit: 'tribe-hill' });
+// 不带 opts.unit 的历史记录 → 归 'default'
+correction.markAligned('p_legacy', 'physics', 'knowledge_view');
+
+const tagged = correction.readCorrectionLog().entries;
+ok(tagged[0].unit === 'tribe-river' && tagged[1].unit === 'tribe-river',
+  'markAligned/markDeviation 的 opts.unit 透传进 entry.unit');
+ok(tagged[3].unit === undefined, '不带 opts.unit 的旧调用不写 unit 字段（向后兼容）');
+
+// ===========================================================================
+console.log('\n== 8) D2 · unitReport / unitReports：按文明单元聚合校正结论 ==');
+const repRiver = correction.unitReport('tribe-river');
+ok(repRiver.unit === 'tribe-river' && repRiver.total === 2,
+  'tribe-river 报告 total=2（实际 ' + repRiver.total + '）');
+ok(repRiver.aligned === 1 && repRiver.deviation === 1, 'aligned=1 / deviation=1');
+ok(repRiver.byAction['observe_sprout'] && repRiver.byAction['observe_sprout'].deviation === 1,
+  'byAction 分组：observe_sprout.deviation=1');
+ok(repRiver.deviationDir.below === 1 && repRiver.deviationDir.above === 0,
+  'deviationDir：below=1 / above=0');
+ok(repRiver.byTier.inferred === 2, 'byTier：inferred=2（对齐+偏离同档）');
+ok(Array.isArray(repRiver.recent) && repRiver.recent.length === 1
+  && repRiver.recent[0].action === 'observe_sprout',
+  'recent 只收 deviation 且时间倒序（首条=observe_sprout）');
+
+const repHill = correction.unitReport('tribe-hill');
+ok(repHill.total === 1 && repHill.deviation === 1 && repHill.deviationDir.above === 1,
+  'tribe-hill 隔离统计：total=1/deviation=1/above=1（' + JSON.stringify({ t: repHill.total, a: repHill.deviationDir.above }) + '）');
+
+const repDefault = correction.unitReport('default');
+ok(repDefault.total === 1 && repDefault.aligned === 1,
+  '历史无 unit 记录归入 default：total=1/aligned=1');
+
+const all = correction.unitReports();
+ok(Object.keys(all).sort().join(',') === 'default,tribe-hill,tribe-river',
+  'unitReports 铺开全部出现过的单元：' + Object.keys(all).sort().join(','));
+ok(all['tribe-river'].recent.length === 1, 'unitReports 内嵌报告与 unitReport 一致');
+
+// ===========================================================================
+console.log('\n== 9) D2 · 桥：校正 deviation 样本 → C1 知识项（接口级，不改 knowledge.js 核心）==');
+const bridge = require('../behavior-correction-bridge');
+const knowledge = require('../knowledge');
+knowledge.load();   // 沙箱全新，空壳
+
+const devEntry = correction.readCorrectionLog().entries[1]; // tribe-river / observe_sprout / below
+const item = bridge.sampleToKnowledge(devEntry, 'tribe-river');
+ok(item && item.kind === bridge.CORRECTION_KIND && item.topic === 'correction:tribe-river:observe_sprout:below',
+  'sampleToKnowledge 产出 kind=' + bridge.CORRECTION_KIND + ' / topic 幂等键就位');
+ok(item.carriers.some(c => c.kind === 'unit' && c.id === 'tribe-river'),
+  '载体=文明单元弱引用 {kind:unit,id:tribe-river}：' + JSON.stringify(item.carriers));
+ok(item.payload && item.payload.source === 'l4_correction' && item.payload.direction === 'below',
+  'payload 黑盒带 source/direction/baseline（仅服务端可见）');
+ok(item.propagation.scope === knowledge.SCOPE.CULTURAL, '传播=文化级（代际共享）');
+
+// 幂等：同单元同 action+direction 再导一次 → 合并载体，不新增 kid
+const kidBefore = item.kid;
+const item2 = bridge.sampleToKnowledge(devEntry, 'tribe-river');
+ok(item2 && item2.kid === kidBefore, '重复导出同 deviation ⇒ 同 kind+topic 幂等合并（kid 不变）');
+
+// 反查：该单元知道的校正样本知识项
+const known = bridge.unitKnowledgeSamples('tribe-river');
+ok(known.length === 1 && known[0].kid === kidBefore,
+  'unitKnowledgeSamples(tribe-river) 反查到 1 条校正样本知识项');
+ok(bridge.unitKnowledgeSamples('tribe-hill').length === 0,
+  'tribe-hill 未导出过 ⇒ 0 条（隔离）');
+
+// 非 deviation 入参 ⇒ null（不建知识项）
+ok(bridge.sampleToKnowledge(correction.readCorrectionLog().entries[0], 'tribe-river') === null,
+  'aligned 记录不登记知识项（只有 deviation 才是"偏离样本"）');
+
+// 桥不碰神经元权重：源码不 require neuron
+const bridgeSrc = fs.readFileSync(_bcPath.join(__dirname, '..', 'behavior-correction-bridge.js'), 'utf8');
+ok(!/require\s*\(\s*['"]\.\/neuron/.test(bridgeSrc), '桥源码不 require ./neuron（在线不改神经元）');
+
 console.log(fails === 0 ? '\nBEHAVIOR CORRECTION OK' : `\n${fails} FAILED`);
 process.exit(fails === 0 ? 0 : 1);
