@@ -39,7 +39,11 @@
 
 ## 二、当前实现情况
 
-> **当前版本：v0.7.22（2026-09-25 核对）**。下表"✅ 已实现"行登记至 v0.7.22；**docs/11 F1–F10、docs/12 G1–G3、docs/13 H1–H10 / W1–W3 已全部落地**（出肉量级校准 / 尸体实体取肉 / 公共储藏 / 冻窖熏制 / 军事级图层 / 拾荒捡食 / 托管补齐 / 落石·石矛物理 / 物理机制完善 / 离散度查表 / 知识中心接口+独立页+研究台），各批状态表见 `docs/11` / `docs/12` / `docs/13`；**"代码 vs 需求"差距盘点与后续编码需求见 §十八**。
+> **当前版本：v0.8.0（2026-09-25 核对；`package.json` 已同步 0.8.0）**。下表"✅ 已实现"行登记至 v0.8.0；**docs/11 F1–F10、docs/12 G1–G3、docs/13 H1–H10 / W1–W3 已全部落地**（出肉量级校准 / 尸体实体取肉 / 公共储藏 / 冻窖熏制 / 军事级图层 / 拾荒捡食 / 托管补齐 / 落石·石矛物理 / 物理机制完善 / 离散度查表 / 知识中心接口+独立页+研究台），各批状态表见 `docs/11` / `docs/12` / `docs/13`；**"代码 vs 需求"差距盘点与后续编码需求见 §十八**。
+
+> **阶段总览（第二个大的分水岭）**：
+> - **第一阶段（v0.1–v0.7.22，2026-09-14~24）**：单一共享世界 · 生存托管 · 狩猎生态 · 神经中间件（12 神经元全链）· 新架构 Phase 1（大文件切分 / tickDispatcher / 审计快照定案）——主题是**"角色如何在荒原上活下来"**。
+> - **第二阶段（v0.8.0 起，2026-09-25 开启）**：族群文明的知识体系化——**命名系统**（观察—称呼—认领）、**知识库 / 工作室**（十一学科引路入门）、**玩家行为进化**（神经元 L0 采集 → L3 共识 → L4 校正 五层架构试点）、**历法**（十九年置闰 / 十字架刻度）、**资料生产**（短名词源 / 观察模板 / 古文字词条库）——主题是**"族群把经验沉淀成知识，知识反哺观察与行为"**。落地清单见 §十三 v0.8.0 与下文「开发文档索引」。
 
 > 历史阶段：**v0.7.18（2026-09-23）**。在 v0.7.17 基础上，本轮做**上线阻断项（P0）的代码侧修复**——把"能不能开服"从"代码 OK、部署形态不 OK"推到"部署形态也具备"。四件事：**存档原子写 + 坏档留证**（`server/store.js`，全仓唯一落盘入口）、**单实例锁**（`server/lock.js`，防多实例分裂世界）、**运营后台鉴权 fail-closed**（不再"没令牌就默认放行本机"）、**镜像声明数据卷 + 启动横幅**（`Dockerfile`）。详见 `上线检查报告-2026-09-23.md` 与 §十三。
 
@@ -128,8 +132,11 @@
 | **单实例锁（防多实例分裂世界）** | ✅ 已实现（v0.7.18） | `server/lock.js` —— 世界态是**进程内存单例**，两个进程共用一份 `.data` 会各跑一片荒原并互相覆盖存档（违铁律 2 / 4）。启动时在数据目录写 `instance.lock`（记 pid / 时间 / 数据目录），持有者还活着就**拒绝启动并退出**（exit 1）；持有者已死则警告后接管（`kill -9` 不留死锁）。逃生口 `MUD_ALLOW_MULTI`。防线 `_verify_lock.js`（38 断言） |
 | **运营后台鉴权 fail-closed** | ✅ 已实现（v0.7.18） | 原先"未配 `MUD_ADMIN_TOKEN` 就只放行回环"，判据取自 `req.ip` ⇒ 伪造 `X-Forwarded-For` 或"代理与容器同 host network"都能让公网无令牌进后台。现在：回环判据改用 **socket 真实对端地址**（`req.socket.remoteAddress`），且监听非回环时若未配令牌则**自动生成一次性令牌并打进启动日志**（fail-closed）。防线 `_verify_admin_auth.js`（36 断言）。详见 §六之二 |
 | **镜像声明数据卷 + 启动横幅** | ✅ 已实现（v0.7.18） | `Dockerfile` 声明 `VOLUME ["/app/server/.data"]` 且 `ENV MUD_DATA_DIR` 与之一致（不一致 = 静默存到卷外面）；启动时打印数据目录并明示"必须落在持久存储 / 实例数必须锁死"。防线 `_verify_deploy.js`（15 断言）。详见 §十 |
+| **命名系统（观察—称呼—认领）** | ✅ 已实现（v0.8.0） | 新角色**无名字**（创建只选头像 + 性别，`name=null`）；称呼由**其他玩家在观察后给出**（系统推荐 + 玩家自输入）；被喊者收提醒后**认领或否认**，否认等下一个称呼；**族群全体用同一称呼呼喊时，即使未认领也事实生效**；认领后**单人系统交互不显示名字、玩家间交互显示称呼**。落点：`server/naming.js`（状态核心，不直接 emit）+ `server/identityClaim.js`（socket 与工作室 REST 共用认领摘要）+ `server/nameFilter.js`（词库 + 规则两层：只挡现代侮辱词 / 出戏词，不限制古朴短名）+ `server/nameSemantics.js`（**方案 A 结构化拆词**：称呼拆为 方位/特征/身份 三槽位 → 关联角色场景与身份 → 训练样本反哺观察系统，不做向量化）。服务端全逻辑 + 前端全交互均已落地，验证 `_verify_identity_claim.js` 等 |
+| **知识库 / 工作室（登录后额外知识界面）** | ✅ 已实现（v0.8.0） | `client/workshop.*`（独立页 / 游戏内弹层双开互不干扰）+ `server/workshop.js`（**唯一数据层**，REST `/api/workshop/*`，不建 Socket.IO、不 enterWorld；吸收并废弃旧 `studio.js`）：**知识库 tab 接入十一学科引路入门**（`docs/14-知识库/`，物理学→医学）＋查阅事件记**活跃度（个人 / 全局轨迹）**；研究台探索面板**已探索 vs 未探索（迷雾）**；区域首次踏入（北境 / 中部 / 南境）自动入史册并深链知识中心。验证 `_verify_workshop_*.js` |
+| **玩家行为进化（神经元全域 · L0/L3/L4 试点）** | ✅ 已实现（v0.8.0 试点） | 五层架构见 `docs/03-神经中间件/大神经元模型-玩家行为进化-整体框架-2026-09-25.md`。本轮落地：**L0 行为采集**（`behavior-log.js`：动作枚举 + 粗粒度情境指纹埋点，★隐私铁律——**不记录玩家输入原文**）→ **L3 统计共识**（`behavior-consensus.js`：L0 × workshop 查阅记录 → 群体级信号，★只读无副作用）→ **L4 知识校正**（`behavior-correction.js`：证据三档知识基线 × 群体共识率 → 对齐/偏离校正日志，★**永不在线改神经元权重**）；L2 侧试点 **seed_curious 共识信号注入**（粟作物候端到端链路）。验证 `_verify_behavior_log.js` / `_verify_behavior_consensus.js` / `_verify_behavior_correction.js` / `_verify_seed_curious_consensus.js` |
 
-### 开发文档索引（v0.7 体系）
+### 开发文档索引（v0.7 体系 · v0.8 第二阶段扩充）
 
 | 文档 | 回答什么 | 位置 |
 |---|---|---|
@@ -147,6 +154,19 @@
 | **F1–F10 本次功能落码计划** | 第一批十个功能怎么落？（F1 详情卡 → F10 地标标准地图，**全部 ✅**） | `docs/11-本次功能落码计划/README.md` |
 | **G1–G3 遗留项落码计划** | 第二批三个遗留项（plaster 应用 / 兽群持久化 / AI 图修正，**全部 ✅**） | `docs/12-遗留项落码计划/README.md` |
 | **H1–H10 / W1–W3 下一批落码计划** | 第三批（出肉校准→离散查表→知识中心，**全部 ✅**）；含知识中心（工作室）详细口径与 §十八 差距来源 | `docs/13-下一批落码计划/README.md` |
+| **大神经元模型·玩家行为进化整体框架（五层架构）** | 玩家行为怎么变成文明进化？（L0–L4 五层 / 训练三层次 / 八数据源 / 证据三档校正） | `docs/03-神经中间件/大神经元模型-玩家行为进化-整体框架-2026-09-25.md` |
+| **L0 行为采集 / L3 统计共识 / L4 校正机制（三件套）** | 观察数据怎么采、群体共识怎么聚、知识怎么反哺？（数据模型 / 算法 / 校正设计；**代码已落地**） | `docs/03-神经中间件/L0-行为采集数据模型设计-2026-09-25.md` · `L3-统计共识引擎算法设计-2026-09-25.md` · `L4-校正机制详细设计-2026-09-25.md` |
+| **试点·粟作物候端到端链路** | 农耕起源试点怎么走通？（籽与芽 → seed_curious → 共识信号注入，**代码已落地**） | `docs/03-神经中间件/试点-粟作物候端到端链路设计-2026-09-25.md` |
+| **全域神经元管理系统（设计方案 + 架构补充）** | 神经元从"行为决策层"扩展到"认知数据层"？（A/B/C/D 四族 / 注册目录 / 监控 / 生命周期 / 演化闭环；设计方案待评审） | `docs/03-神经中间件/全域神经元管理系统-设计方案-2026-09-25.md` + `docs/15-神经元全域管理系统-架构补充.md` |
+| **中国命名史查询依据** | 名字为什么是"呼喊不是标签"？（四要素 / 证据三档 / 13 类短名模式；命名系统的史实底座） | `docs/14-中国命名史查询依据.md` |
+| **知识库·十一学科引路入门** | 玩家登录后能查什么？（11 门学科 / 后端接口映射 / 素材源对照） | `docs/14-知识库/README.md` |
+| **知识管理系统优化方案** | 知识中心往哪升级？（统一知识管理系统 / P0–P3 分期 / 完全开放知识库） | `docs/16-知识管理系统优化方案.md` |
+| **资料生产（短名词源 / 观察模板 / 古文字词条库）** | 命名与观察生成器的运行时词源？（location 30 / feature 50 / identity 24 词 + 观察模板 126 条 + 古文字 27 字） | `docs/17-资料生产/README.md` |
+| **历法三件套（核心准则 / 观测分工推演 / 19 年置闰几何）** | 原始人怎么数日子？（双轨观测 / 自然分工 / 置闰数学 / 耕种绳协议 / 刻度偏移方程） | `docs/02-时代规则/历法-核心准则-双轨观测与自然分工.md` + `历法-原始人类观测分工推演-2026-09-25.md` + `历法-19年置闰与十字架刻度几何-原理分析-2026-09-25.md` |
+| **文明进化引擎（因果规则手册 + 主干剧本回归测试）** | 文明阶段怎么推进、怎么验证？（因果规则 / 标准剧本） | `docs/02-时代规则/文明进化引擎-因果规则手册-2026-09-25.md` + `文明进化主干标准剧本-回归测试-2026-09-25.md` |
+| **文明落地方案·双游戏文明进度联合** | 两作文明进度怎么联合？（单服务器文明阶段推进架构） | `docs/00-服务器史诗/文明落地方案-双游戏文明进度联合-2026-09-25.md` |
+| **核心思维·作者主权与推理合规准则** | 游戏内"正确"由谁定？（作者主权 / 证据三档 / 合规边界） | `docs/00-服务器史诗/核心思维-作者主权与推理合规准则-2026-09-25.md` |
+| **刻痕·历法·文字框架论** | 甲骨文怎么在游戏内落户？（刻痕起源考古证伪 / 四层框架论 / 变异—选择—遗传） | `docs/18-刻痕历法文字与框架论.md` |
 
 ---
 
@@ -165,12 +185,15 @@ index.js  ── Express 静态托管 + 6 个 HTTP 路由 + Socket 事件 + 真�
    ├─ explore.js    方向/时长/目的解析、可视范围（昼夜/岩洞火塘）、八方向向量、经验地图数据
    ├─ chronicle.js  复盘→史记→四格漫画 异步流水线 + 编年史归档
    ├─ ai.js         LLM 史记（可配置/模板降级）+ 文生图下载 / SVG 占位
-   └─ seed.js       固定测试角色「燧」（id 稳定，便于回归）
+   ├─ seed.js       固定测试角色「燧」（id 稳定，便于回归）
+   ├─ naming.js     观察—称呼—认领命名核心（nameFilter 防现代词 / nameSemantics 拆词成样本）
+   ├─ workshop.js   知识中心唯一数据层（REST /api/workshop/*，双开不互扰）
+   └─ behavior-*.js L0 行为采集 → L3 统计共识 → L4 知识校正（★只读、在线不改权重）
 ```
 
-**前端（`client/`）**：`index.html` 为文字终端主界面（角色建立、荒原记事、状态栏、指令输入）；`chronicle.html` 为世界史册页；`app.js` 负责 Socket 连接、文字渲染、地图 Canvas 叠层查看（地图非主玩法，仅作空间参考）；`style.css` 为岩画 / 荒原低饱和风格。
+**前端（`client/`）**：`index.html` 为文字终端主界面（角色建立——选头像+性别、不输入名字、荒原记事、状态栏、指令输入）；`chronicle.html` 为世界史册页；`workshop.*` 为工作室（知识库 / 研究台 / 命名交互）；`admin.html` 为运营后台；`app.js` 负责 Socket 连接、文字渲染、地图 Canvas 叠层查看（地图非主玩法，仅作空间参考）；`style.css` 为岩画 / 荒原低饱和风格。
 
-**通信**：Socket.IO 纯文字双向；HTTP REST 仅用于史册 / 生态 / 种子查询与外部只读接入。
+**通信**：Socket.IO 纯文字双向；HTTP REST 用于史册 / 生态 / 种子 / 工作室（`/api/workshop/*`）/ 身份认领（`/api/identity/*`）等查询与外部只读接入。
 
 **持久化（运行时目录 `.data/`，已被 `.gitignore` / `.dockerignore` 排除）**：
 
@@ -710,6 +733,20 @@ LLM 要求输出严格 JSON `{zh, en}`；调用失败自动降级为基于真实
 ---
 
 ## 十三、开发日志（Changelog）
+
+### v0.8.0 · 2026-09-25 · 第二个分水岭：族群文明的知识体系化开启
+
+> 从 v0.8.0 起进入**第二个大的分水岭阶段**：第一阶段（v0.1–v0.7.22）解决"角色如何在荒原上活下来"；第二阶段解决"**族群如何把经验沉淀成知识，知识又如何反哺观察与行为**"。本轮为阶段开局，命名 / 知识 / 行为进化三线齐落（文档先行，代码随设计稿落）：
+
+**① 命名系统（观察—称呼—认领）**——新角色**无名字**（创建只选头像 + 性别，`name=null`）；称呼由**其他玩家在观察后给出**（系统推荐 + 玩家自输入，`server/naming.js` 状态核心，不直接 emit socket）；被喊者收提醒后**认领或否认**，否认等下一个称呼；**族群全体用同一称呼呼喊时，即使未认领也事实生效**；认领后**单人系统交互不显示名字、玩家间交互显示称呼**。配套两道防线：`nameFilter.js`（词库 + 规则两层：只挡现代侮辱词 / 出戏词，不限制古朴短名）+ `nameSemantics.js`（**方案 A 结构化拆词**——认领称呼拆为 方位/特征/身份 三槽位，关联角色场景与身份信息成**训练样本**反哺观察系统；不做向量化）。`identityClaim.js` 统一 socket（`identity:claim / identity:probe`）与工作室 REST（`/api/identity/*`）两路"密钥 → 身份 → 活角色摘要"逻辑，避免两处漂移。
+
+**② 知识库 / 工作室（登录后额外知识界面）**——`client/workshop.*` + `server/workshop.js`（**唯一数据层**：REST `/api/workshop/*`，不建 Socket.IO、不 enterWorld、双开互不干扰；吸收并废弃旧 `studio.js` 的叙事化词表）：知识库 tab 接入**十一学科引路入门**（`docs/14-知识库/`，物理学→医学）+ **查阅活跃度浮出**（个人 / 全局轨迹）；研究台探索面板**已探索 vs 未探索**（探索迷雾）；T1 区域探索入史（北境 / 中部 / 南境首次踏入自动入史册）+ 史册页 `?type=` 过滤 / 分类筛选 / 时间线 + 深链知识中心（`workshop ?tab=`）。
+
+**③ 玩家行为进化（神经元全域管理系统 · L0/L3/L4 试点落地）**——`docs/03-神经中间件/大神经元模型-玩家行为进化-整体框架-2026-09-25.md` 定五层架构（L0 采集 / L1 个体 / L2 关联 / L3 共识 / L4 校正），本轮落地管线三件：**L0 行为采集**（`behavior-log.js`：动作枚举 + 粗粒度情境指纹，★隐私铁律——**不记输入原文**，无 rawCmd / text / message 字段）、**L3 统计共识**（`behavior-consensus.js`：L0 × workshop 查阅记录 → 群体级信号，★只读无副作用、绝不写盘）、**L4 知识校正**（`behavior-correction.js`：证据三档知识基线 × L3 群体共识率 → 对齐/偏离校正日志 `correction-log.json`，★**永不在线修改神经元权重**）；L2 侧试点 **seed_curious 共识信号注入**（粟作物候端到端链路）。全架构与 A/B/C/D 四族扩展、P1/P2/P3 分期见 `docs/15-神经元全域管理系统-架构补充.md` + `docs/03-神经中间件/全域神经元管理系统-设计方案-2026-09-25.md`（待评审）。
+
+**④ 历法 / 文明 / 命名史等文档定稿**——历法三件套（`docs/02-时代规则/历法-核心准则-双轨观测与自然分工.md` / `历法-原始人类观测分工推演-2026-09-25.md` / `历法-19年置闰与十字架刻度几何-原理分析-2026-09-25.md`：十九年置闰数学 / 耕种绳协议 / 刻度偏移方程 / 十字架几何）；文明进化引擎（因果规则手册 + 主干标准剧本回归测试 + 架构图）；文明落地方案（**双游戏文明进度联合**：单服务器文明阶段推进架构）；`docs/14-中国命名史查询依据.md`（四要素【案例/原理/史实/来源】+ 证据三档【已查证/待核/一方称】+ 13 类短名模式，命名系统的史实底座）；`docs/17-资料生产/`（短名词源扩充 location 30 / feature 50 / identity 24 词、观察描述模板库 126 条、古文字词条库 27 字——三份数据均与基础词表 / nameFilter 零冲突校验）；`docs/18-刻痕历法文字与框架论.md`（刻痕起源考古证伪 + 四层框架论）；`docs/00-服务器史诗/核心思维-作者主权与推理合规准则-2026-09-25.md`。
+
+**⑤ 版本与验证**——`package.json` 0.7.22 → **0.8.0**；`server/_verify/` 新增行为管线 / 命名认领 / 工作室 / seed_curious 共识等验证器，总量 **120 个**。
 
 ### v0.7.21 · 2026-09-23 · 死因管理整体关闭 + 系统不再发仓 + 新增技能「辨食」（用户定案三条）
 
@@ -1719,65 +1756,85 @@ LLM 要求输出严格 JSON `{zh, en}`；调用失败自动降级为基于真实
 TheMudOnStone/
 ├── AGENTS.md           # 所有 AI 协作约束（铁律 / 目录约定 / 数据卫生 / 收工自检）
 ├── server/
-│   ├── index.js        # 服务入口：Express + Socket.IO + 1 小时生命循环 + 优雅关闭 + 崩溃兜底
-│   ├── store.js        # 持久化原语（v0.7.18：写 .tmp → fsync → rename 原子落盘；坏档留 .corrupt）
-│   ├── lock.js         # 单实例锁（v0.7.18：世界态是进程内存单例，第二个实例拒绝启动）
-│   ├── world.js        # 全局共享世界主脑（地图资源 / 玩家 / 托管 / 事件 / 组外指令）
-│   ├── commands/       # 指令分组（14 组，每组导出 dispatch(raw, playerId, worldRef)）
+│   ├── index.js        # 服务入口：Express + Socket.IO + tickDispatcher 装配 + 优雅关闭 + 崩溃兜底
+│   ├── _dataRoot.js    # 数据根解析（MUD_DATA_DIR 沙箱隔离；各模块加载期就读，须 require 前置）
+│   ├── store.js        # 持久化原语（原子写 .tmp→fsync→rename；坏档留 .corrupt；全仓唯一落盘入口）
+│   ├── lock.js         # 单实例锁（世界态是进程内存单例，第二个实例拒绝启动）
+│   ├── tickDispatcher.js # 周期定时器唯一出口（5s:tasks+caretaker / 1h:life / 60s:world+flush）
+│   ├── audit.js        # 指令审计（append-only、永不回退；快照排除）
+│   ├── snapshot.js     # 运维快照 / 回滚（save 是刻意留的空存根）
+│   ├── world.js        # 全局共享世界主脑（5450 行 · 9 分片：worldMedical / worldScout /
+│   │                   #   worldHostingTick / worldHide / worldFireTravois / worldOps /
+│   │                   #   worldCraftQuery / worldTick / worldConflict；注入清单守卫见 _verify_injection_guard）
+│   ├── commands/       # 指令分组（24 个文件：index 委派 + 23 组）
 │   │   ├── index.js    #   顺序委派入口（新指令组在此登记）
-│   │   ├── scout.js hunt.js craft.js trap.js larder.js smoke.js
-│   │   ├── transport.js hosting.js state.js
-│   │   └── conflict.js medical.js repair.js defense.js
-│   ├── life.js         # 24h 仿真生命体系 + 食物规则表（FOODS）+ 季节气温
+│   │   └── scout hunt craft trap larder smoke transport hosting state conflict medical
+│   │       repair defense elder learn research scavenge detail landmark enhance haul export plaster
+│   ├── life.js         # 24h 仿真生命体系 + 食物规则表（FOODS）+ 季节气温（config.body 标定）
 │   ├── caretaker.js    # 离线角色托管（归洞/补给/休息，育婴日志）
-│   ├── fauna.js        # 共享兽群（猛犸/鹿）：游荡/惊逃/迁徙/危险记忆/三层呈现
-│   ├── ecology.js      # 生态状态：狩猎压力→情绪→惊扰难度
-│   ├── explore.js      # 文字探索底层：方向/距离/经验地图/出生点
+│   ├── fauna.js / faunaPosture.js / faunaSpear.js / faunaTrapped.js  # 共享兽群：游荡/惊逃/迁徙/
+│   │                   #   危险记忆/姿态阶梯/刺杀/被困个体（fauna.js 2124 行 · 3 分片）
+│   ├── ecology.js      # 生态状态：狩猎压力→情绪→惊扰难度 + 承载量动态
+│   ├── explore.js      # 文字探索底层：方向/距离/经验地图/出生点/探索迷雾
 │   ├── tracking.js     # 长期象群跟踪（1:1 四阶段，约 4.2h）
-│   ├── construction.js # 通用施工状态机（陷坑 / 落石 / 冻窖 / 熏沟 / 熏房）
-│   ├── construction_deadfall.js # 落石陷阱分步逻辑
-│   ├── traps.js        # 世界共享陷阱物理层（落盘 traps.json，离线也触发）
-│   ├── trap_trigger.js # 陷阱触发与捕获态（wounded / captured）
-│   ├── trap_repair.js  # 陷阱破损修复工序（v0.6.3：不再一用即弃）
+│   ├── construction.js / construction_deadfall.js # 通用施工状态机（陷坑/落石/冻窖/熏沟/熏房）
+│   ├── traps.js / trap_trigger.js / trap_repair.js # 陷阱物理层 / 触发捕获态 / 破损修复
 │   ├── carcass.js      # 尸体实体：出肉 / 分割 / 腐坏 / 冻结（火塘保温）
 │   ├── larder.js       # 公共粮仓 + 冻窖（按所在地气温结算腐坏）
 │   ├── smoke.js        # 火塘 / 熏沟 / 熏房三类世界实体（火半径内尸体不冻透）
-│   ├── transport.js    # 拖架（travois）世界实体：两级运力
+│   ├── transport.js / haul.js # 拖架（travois）世界实体：两级运力 / 搬运
 │   ├── defense.js      # 营地防御：洞口工事 / 掩埋尸体 / 夜间野兽侵扰
+│   ├── layers.js / physics.js / lut.js / lutTables.js / map.json
+│   │                   # 军事级地形图层 / 物理机制 / 离散度查表 / 全局地图 2400×1488
 │   ├── quant.js        # 存量与量感的唯一措辞出处（玩家文案禁裸“份”）
 │   ├── config.js       # 平衡与运营调控唯一入口（config.describe() 打印全表）
 │   ├── death.js        # 非即时濒死窗口 + 叙事碑文
 │   ├── identities.js   # 一人一活身份层 + 逝者名录（死因约束 v0.7.21 起整体关闭：enforce=false）
-│   ├── neuron/         # L2 神经中间件（v0.7）：core / dendrites / axons / schemes
-│   │                   #   / constraints / arbiter / index —— 六环生命回路
-│   ├── tutorial.js     # 新手引导（v0.7.17：十步·不可跳过·系统代「族中长者」讲）
-│   ├── skills.js       # 观察类技能 + 工艺"被教过"状态（v0.7.17；独立于 learn.js 的 madeCount 红线）
-│   ├── bearing.js      # 相对方位词（v0.7.17；托管起行 / 到达不报距离与时长数字）
+│   ├── tutorial.js     # 新手引导（十步·不可跳过·系统代「族中长者」讲）
+│   ├── skills.js       # 观察类技能 + 工艺"被教过"状态（独立于 learn.js 的 madeCount 红线）
+│   ├── learn.js / permit.js # 学习系统状态机 / 离线许可（在线启动、未解锁项离线中止）
+│   ├── elder.js        # 族中长者（布景不是角色：不进 state.players；只教不代工）
+│   ├── notebook.js     # 玩家层记事簿（★机器永不读文本；只走 canAccess / hasAny）
+│   ├── report.js       # 主动下线「托付族里」+「这一趟·交代」报告
+│   ├── naming.js / identityClaim.js / nameFilter.js / nameSemantics.js
+│   │                   # 命名系统：观察—称呼—认领状态核心 / 身份认领公共摘要 /
+│   │                   #   称呼安全防线（防现代侮辱词与出戏词）/ 结构化拆词训练样本
+│   ├── workshop.js     # 知识中心（工作室）唯一数据层（REST /api/workshop/*；吸收旧 studio.js）
+│   ├── behavior-log.js / behavior-consensus.js / behavior-correction.js
+│   │                   # 玩家行为进化：L0 行为采集（★不记输入原文）/ L3 统计共识 / L4 知识校正
 │   ├── chronicle.js    # 复盘→史记→四格漫画 异步流水线 + 归档
 │   ├── ai.js           # LLM 史记（可配置/模板降级）+ 文生图/SVG 占位
+│   ├── admin.js        # 运营后台（/admin；鉴权 fail-closed）
 │   ├── seed.js         # 固定测试角色「燧」
-│   ├── map.json        # 全局地图 2400×1488（Tiled 兼容；含 shelter 环境参数）
-│   ├── _verify/        # 可复现验证脚本 65 个（+ client/_verify_keys.js，共 66；cd server && node _verify/_run_all.js）
-│   └── package.json    # 依赖声明（version 0.7.18）
+│   ├── neuron/         # L2 神经中间件：core / dendrites / axons / schemes / constraints /
+│   │                   #   arbiter / index —— 率模型 + 门控 + G1 仲裁 + 约束外壳
+│   ├── _verify/        # 可复现验证脚本 120 个（cd server && node _verify/_run_all.js）
+│   └── package.json    # 依赖声明（version 0.8.0）
 ├── client/
-│   ├── index.html      # 文字终端主界面：角色建立（含分工遮罩）+ 荒原记事 + 状态栏
-│   ├── chronicle.html  # 世界史册页（/chronicle）
-│   ├── admin.html      # 运营后台（/admin；`admin.js` 同目录）
+│   ├── index.html      # 文字终端主界面：角色建立（选头像+性别，不输入名字）+ 荒原记事 + 状态栏
+│   ├── chronicle.html  # 世界史册页（/chronicle；?type= 过滤 / 分类 / 时间线）
+│   ├── workshop.html / workshop.css / workshop.js # 工作室：知识库 / 研究台 / 命名交互
+│   ├── admin.html / admin.js  # 运营后台（/admin）
 │   ├── style.css       # 岩画/荒原低饱和风格
-│   ├── device.js       # 三档设备判定（phone / tablet / desktop；粗指针 + 视口宽 + UA 交叉）
+│   ├── device.js       # 三档设备判定（phone / tablet / desktop）
 │   ├── keys.js         # 快捷键 / 手柄（一键一功能、一功能至多两键）
+│   ├── map-standard.svg # 标准地图（地标）
 │   ├── _verify_keys.js # 键位系统约束测试（node client/_verify_keys.js）
 │   └── app.js          # Socket、UI、文字渲染、相机化地图 Canvas 叠层
-├── tools/
+├── tools/              # 试玩 / 演示 / 查表脚本 + 输出样例
 │   ├── playthrough.js  # 试玩脚本：模拟 scout 从出生到首次围猎（输出对话框）
 │   ├── playthrough_1h.js # 1 小时全链路模拟（虚拟时钟 + 沙箱：在线→托管→双汇报）
 │   ├── simulate_winter_hunt.js # 冬季围猎全链模拟
+│   ├── lut_inspect.js / map_inspect.js # 离散查表 / 地图巡检工具
+│   ├── cmds_list.txt / commands_smoke_* # 指令清单 / 指令冒烟输出与报告
 │   └── *_dialog.txt / *_report.txt # 各模拟脚本的输出样例
-├── docs/               # 设计规格库：00-定档与spec / 01-核心系统 / 02-时代规则 /
-│                       #   02-玩法设计 / 03-场景与托管 / _archive（归档）
-├── Dockerfile          # 容器化部署
+├── docs/               # 设计规格库：00–18 编号体系（含 03-神经中间件 / 14-知识库 / 17-资料生产
+│                       #   与根级文档：14 命名史依据 / 15 神经元全域架构补充 / 16 知识管理优化 /
+│                       #   18 刻痕历法文字框架论；_archive 为归档）；新设计一律走 docs/，见「开发文档索引」
+├── Dockerfile          # 容器化部署（VOLUME 声明 .data 持久卷）
 ├── .dockerignore
 ├── .gitignore
+├── LICENSE
 └── README.md
 ```
 
