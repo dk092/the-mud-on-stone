@@ -550,7 +550,7 @@ const SCHEMES = {
   // ============ B3 hibernation_seek · 冬眠蛰伏（per-herd · 洞熊专属）============
   // 读：HIBERNATION_WINDOW · TEMP_ENV（负：越暖越不想蛰）· FATIGUE。
   // 门：HIBERNATION_WINDOW ≥ 50（非冬眠季 → 不蛰）。物种门（cave_bear）在注册层过滤——
-  //   map 当前无 cave_bear spawn ⇒ 本 kind 恒无实例/恒静息（P2 再 spawn）。
+  //   ensureHerdNeurons 仅对 species==='cave_bear' 的群挂本 kind（map 现 2 群洞熊，见 P2 spawn）。
   // 标定（driveScale = 正权和(0.7+0.2)×35 = 31.5）：
   //   冬眠窗+极寒(TEMP_ENV≈-30→归一化0)+累 → drive=70+0+20=90 → 90/31.5=2.86 → E_inf≈99 → 强档（蛰伏）
   //   仅冬眠窗(不冷不累)                 → drive=70 → 70/31.5=2.22 → E_inf≈97 → 中档

@@ -138,6 +138,7 @@ function tickDecay(now = Date.now()) {
         // 约束外壳需要：玩家集合（state）+ 坏食清理的两个函数（food_rot_guard 的托管自动处理动作）
         world: { state, storeAt, spoilOpts, countSpoiledFood, clearSpoiledFood },
         defense,         // 【v0.7 P2 新增】给 camp_defense handler 用
+        fauna,            // 【P2】给 ensureHerdNeurons 喂兽群清单（B1/B2/B3 冬眠神经元按物种注册）
         hostingPolicy: CONFIG.config.hosting.policy,
       };
 
@@ -240,6 +241,12 @@ function tickDecay(now = Date.now()) {
           // P1 A3 ecosystem_cascade 输入
           [neuron.DENDRITES.LARGE_PREY_SCARCITY]: deps.globalSignals.largePreyRatio,
           [neuron.DENDRITES.SMALL_PREY_AVAIL]:    deps.globalSignals.smallPreyAvail,
+          // P2 B3 hibernation_seek（洞熊专属，注册层已按 species=cave_bear 过滤）：
+          //   HIBERNATION_WINDOW = 当前月（11-2 月 → 门开）；TEMP_ENV = 中部纬度摄氏气温（越冷越想蛰，负权）；
+          //   FATIGUE = 熊入秋觅食的疲劳基准（常数，无玩家体感）。其余神经元不读这三个键，喂了也被忽略。
+          [neuron.DENDRITES.HIBERNATION_WINDOW]: new Date(nowMs).getMonth() + 1,
+          [neuron.DENDRITES.TEMP_ENV]:           life.ambientTempC(nowMs, 744),
+          [neuron.DENDRITES.FATIGUE]:            30,
         };
         // D1 ecology_consensus 的 GROUP_ECOLOGY_CONSENSUS：L3 群体生态知识查阅共识（0-100）。
         //   来源 = behavior-consensus.getConsensusSignals().consensusEcology（S3 埋点聚合：

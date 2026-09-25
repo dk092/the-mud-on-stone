@@ -34,6 +34,14 @@ const graph = new NeuronGraph();
 let initialized = false;
 let lastTick = null;
 
+// D1 CONSENSUS_BIAS：群体生态共识校正先验（0-100）。D1 ecology_consensus firing 时写入；
+//   axon 语义="只调 dendrite 归一化、不改权重"。stage1 生态类键（PREY_DENSITY 等）尚未在
+//   getGlobalSignals 喂线，故 bias 暂只落库、无数值作用对象。
+//   TODO（后续生态信号喂线时）：在给 PREY_DENSITY / HERD_FITNESS 等生态键归一化后叠加本 bias
+//   （同 dendrites.FIRST_SEED_TRY 的 consensusBotany 口径，满值最多 +10，不新增 dendrite 键）。
+let _consensusBias = 0;
+function getConsensusBias() { return _consensusBias; }
+
 // ======================================================================
 // 生命周期
 // ======================================================================
@@ -294,6 +302,8 @@ function tick(nowMs, deps, getFireSignals, getPlayerSignals, getCampSignals) {
     // 全局/兽群级"世界的念头"：不走约束外壳，直接按 kind+strength 选叙事文案。
     // （hunter_pressure 与生态库 A/B/C1/D1 族；它们没有物理 action，只发世界叙事。）
     if (GLOBAL_ECOSYSTEM_KINDS.has(e.neuronKind)) {
+      // D1 ecology_consensus：把群体共识强度落库成 CONSENSUS_BIAS 调制先验（见上方 _consensusBias 注释）。
+      if (e.neuronKind === 'ecology_consensus') _consensusBias = e.strength || 50;
       const noticeEntry = ecosystemGlobalNotice(e.neuronKind, e.strength || 50, e.axon);
       notices.push({
         axon: noticeEntry.axon,
@@ -392,6 +402,7 @@ module.exports = {
   DENDRITES, normalize,
   ensurePlayerCareNeurons, ensureFireGuard, ensureCampDefenseNeurons,
   ensureEcosystemGlobal, ensureHerdNeurons,
+  getConsensusBias,
   _internals: { NeuronGraph: graph, ensureFireGuard, ensurePlayerCareNeurons, ensureCampDefenseNeurons },
 };
 
@@ -465,7 +476,7 @@ function ecosystemGlobalNotice(kind, strength, axon) {
     case 'hibernation_seek':
       return {
         axon: axon || 'hibernate', level: 'info',
-        text: '林深处的大黑熊寻了个背风的洞，蜷进去再没了动静。',
+        text: '那头洞熊蜷进了背风的洞，胸口随呼吸沉沉起伏，鼾声低沉——它这一冬都不会挪窝了。',
       };
     case 'overhunt_warn': {
       const [, text] = pick([
