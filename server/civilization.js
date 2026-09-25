@@ -1,15 +1,24 @@
 'use strict';
 // ======================================================================
-// 文明阶段状态机（2026-09-22）
+// 文明单元状态容器（2026-09-22 初版全局阶段；2026-09-25 扩展为单元级容器 · B1）
 // ----------------------------------------------------------------------
 // 【为什么要有它】docs/02-时代规则/石器时代禁项与工艺白名单.md §四：
 //   "该分时代解锁"的东西此前**没有任何门禁**，于是石器时代角色会冒出"想去种地"的念头（V1），
 //   而《文明进化与时代更迭》要求的 civilization-level.json 也一直不存在（V2）。
 //
+// 【B1 扩展 · eraGate 降级到文明单元级】docs/19 §2.2【方案 X 已定案】：
+//   一个部落 / 城邦 = 一个独立纪元状态的容器。同服内可同时存在：
+//     · 旧石器部落（农耕 / 驯养 / 劫掠念头 dormant）
+//     · 新石器城邦（这些念头激活）
+//   神经元基座统一，范式包按文明单元加载。
+//   ⇒ 本模块从"服务器全局单一 stage"扩展为 **units 容器**：每个单元持有自己的
+//     stage / stageSince / pending / history。旧的全局调用（无单元 id）一律落在
+//     **默认单元 'default'** 上，行为与扩展前完全一致（向后兼容）。
+//
 // 【两条边界，别搞反】
 //   1. **后端的世界可以真实**——感染、败血症、土壤里的芽，全都照实算。
 //   2. **角色的认知受时代限制**——原始人脑子里没有"细菌""种植"这些范畴，
-//      所以任何"需要靠认知才成立"的行为，都要挂 eraGate，由本模块的阶段值决定它存不存在。
+//      所以任何"需要靠认知才成立"的行为，都要挂 eraGate，由所属文明单元的阶段值决定它存不存在。
 //
 // 【触发条件只有生态压力，没有"角色饿"】
 //   农耕不是被饥饿逼出来的，是被"人还在、兽没了"逼出来的。
@@ -17,7 +26,7 @@
 //
 // 【默认不推进、不打扰】
 //   config.civilization.autoAdvance = false ⇒ 每轮只**评估并记录**到 pending，
-//   不翻档、不推 notice、不分散玩家精力。等运营手动 advance() 才生效。
+//   不翻档、不推 notice、不分散玩家精力。等运营手动 setUnitStage() 才生效。
 // ======================================================================
 
 const fs = require('fs');
@@ -29,65 +38,201 @@ const CFG = require('./config');
 const WORLD_DIR = path.join(dataRoot(), 'world');
 const FILE = path.join(WORLD_DIR, 'civilization-level.json');
 
+/** 默认单元 id：旧的"服务器全局文明阶段"就是它。所有无 id 的旧调用都落在它身上。 */
+const DEFAULT_ID = 'default';
+
+// units: { [unitId]: { id, stage, stageSince, pending, history } }
+//   stage       1=狩猎 / 2=前农耕萌芽 / 3=农耕
+//   stageSince  进入本阶段的时刻
+//   pending     { toStage, since, days, ready } —— 达标评估（未翻档）
+//   history     [{ stage, at, reason }] —— 可追溯（截断 50 条）
 const state = {
-  stage: CFG.config.civilization.stage || 1,   // 当前阶段
-  stageSince: null,                            // 进入本阶段的时刻
-  pending: null,                               // { toStage, since, days, ready } —— 达标评估（未翻档）
-  history: []                                  // [{ stage, at, reason }] —— 可追溯
+  schemaVersion: 2,
+  units: Object.create(null)
 };
 
 // ======================================================================
-// 持久化
+// 单元内部工具
+// ======================================================================
+/** 归一化单元 id：空 / 非法 → 默认单元。 */
+function nid(id) {
+  const s = String(id == null ? DEFAULT_ID : id).trim();
+  return s || DEFAULT_ID;
+}
+
+/** 造一个空单元（阶段取 config 默认值）。 */
+function freshUnit(id) {
+  return {
+    id,
+    stage: CFG.config.civilization.stage || 1,
+    stageSince: null,
+    pending: null,
+    history: []
+  };
+}
+
+/** 取单元（不存在返回 null——读路径一律优雅降级到默认阶段，不抛）。 */
+function getUnitRaw(id) { return state.units[nid(id)] || null; }
+
+/** 取单元（不存在则建——写路径用）。 */
+function getOrCreate(id) {
+  const key = nid(id);
+  if (!state.units[key]) state.units[key] = freshUnit(key);
+  return state.units[key];
+}
+
+function num(v, dflt = 0) { const n = Number(v); return Number.isFinite(n) ? n : dflt; }
+
+/** 真正改阶段（不落盘）：写 history、切 stage、清 pending。返回是否真的变了。 */
+function applyStage(u, to, reason, nowMs) {
+  const n = Number(to) || 1;
+  if (n === u.stage) return false;
+  u.history.push({ stage: n, at: nowMs, reason });
+  if (u.history.length > 50) u.history.shift();
+  u.stage = n;
+  u.stageSince = nowMs;
+  u.pending = null;
+  return true;
+}
+
+// ======================================================================
+// 持久化（一律走 store.js / persist，见 docs/27 §3.4）
 // ======================================================================
 function save() {
   try {
     if (!fs.existsSync(WORLD_DIR)) fs.mkdirSync(WORLD_DIR, { recursive: true });
-    persist.writeJsonAtomic(FILE, state, '[civilization] 文明阶段');
+    const d = getUnitRaw(DEFAULT_ID) || freshUnit(DEFAULT_ID);
+    // 顶层 stage/stageSince/pending/history = **默认单元的投影**：
+    //   单份真相在 units.default；这里只是镜像，供旧读者（旧验证器 / 老运维脚本）继续读顶层字段。
+    //   每次 save 都重写，不会双源漂移。
+    const payload = {
+      schemaVersion: 2,
+      stage: d.stage,
+      stageSince: d.stageSince,
+      pending: d.pending,
+      history: d.history,
+      units: state.units
+    };
+    persist.writeJsonAtomic(FILE, payload, '[civilization] 文明阶段');
   } catch (e) {
     console.error('[civilization] 保存失败：', e.message);
   }
 }
 
+/** 把一个落盘单元对象装进内存。 */
+function loadUnitInto(id, rawU) {
+  const u = freshUnit(id);
+  if (Number.isFinite(Number(rawU.stage))) u.stage = Number(rawU.stage);
+  u.stageSince = rawU.stageSince ?? null;
+  u.pending = rawU.pending ?? null;
+  u.history = Array.isArray(rawU.history) ? rawU.history.slice(-50) : [];
+  state.units[id] = u;
+}
+
 function restore() {
   try {
-    if (!fs.existsSync(FILE)) { seed(); return; }
-    const raw = persist.readJson(FILE, '[civilization] 文明阶段') || {};
-    state.stage = Number(raw.stage) || 1;
-    state.stageSince = raw.stageSince ?? null;
-    state.pending = raw.pending ?? null;
-    state.history = Array.isArray(raw.history) ? raw.history : [];
+    if (!fs.existsSync(FILE)) { seed(); }
+    else {
+      const raw = persist.readJson(FILE, '[civilization] 文明阶段') || {};
+      if (raw && raw.units && typeof raw.units === 'object') {
+        // v2：单元容器
+        state.units = Object.create(null);
+        for (const [id, u] of Object.entries(raw.units)) loadUnitInto(id, u);
+        if (!state.units[DEFAULT_ID]) state.units[DEFAULT_ID] = freshUnit(DEFAULT_ID);
+      } else if (raw && typeof raw.stage !== 'undefined') {
+        // v1 老档：顶层全局 stage → 迁移为默认单元（一次性、幂等）
+        state.units = Object.create(null);
+        loadUnitInto(DEFAULT_ID, raw);
+        console.log('[civilization] 检测到 v1 全局文明阶段存档，已迁移为单元容器（default）');
+      } else {
+        seed();
+      }
+    }
   } catch (e) {
     console.error('[civilization] 读取失败，用 config 兜底：', e.message);
     seed();
   } finally {
     // 无论从哪来，都把"阶段真值"接回 config：eraUnlocked() 从此读本模块
-    CFG.setStageProvider(() => state.stage);
+    CFG.setStageProvider(() => unitStage(DEFAULT_ID));
+    CFG.setUnitEraProvider((id, eraGate) => unitUnlocked(id, eraGate));
   }
+  // 启动时刻兜底：默认单元还没 stageSince 的话补上（与旧版一致）
+  const d = state.units[DEFAULT_ID];
+  if (d && !d.stageSince) d.stageSince = Date.now();
 }
 
 function seed() {
-  state.stage = CFG.config.civilization.stage || 1;
-  state.stageSince = state.stageSince || null;
-  state.pending = state.pending || null;
-  state.history = state.history || [];
-  CFG.setStageProvider(() => state.stage);
+  state.units = Object.create(null);
+  state.units[DEFAULT_ID] = freshUnit(DEFAULT_ID);
 }
 
 // ======================================================================
-// 查询
+// 查询 —— 全局（无 id）= 默认单元；单元级 = 带 id
 // ======================================================================
-/** 当前阶段（1=狩猎 / 2=前农耕萌芽 / 3=农耕） */
-function stage() { return state.stage; }
-/** 该念头在这个时代是否存在（代理 config.eraUnlocked，语义一致） */
-function unlocked(eraGate) { return state.stage >= (eraGate || 1); }
-function since() { return state.stageSince; }
-function pending() { return state.pending; }
-function history() { return state.history.slice(); }
+/** 当前（默认单元）阶段：1=狩猎 / 2=前农耕萌芽 / 3=农耕 */
+function stage() { return unitStage(DEFAULT_ID); }
+/** 某文明单元的阶段；单元不存在时按 config 默认阶段（未归属实体按全局默认纪元算）。 */
+function unitStage(id) {
+  const u = getUnitRaw(id);
+  return u ? u.stage : (CFG.config.civilization.stage || 1);
+}
+
+/** 该念头在默认单元是否存在（代理 config.eraUnlocked，语义一致） */
+function unlocked(eraGate) { return unitUnlocked(DEFAULT_ID, eraGate); }
+/** 该念头在指定文明单元是否存在（B1 单元级门禁）。 */
+function unitUnlocked(id, eraGate) { return unitStage(id) >= (eraGate || 1); }
+
+function since() { return unitSince(DEFAULT_ID); }
+function unitSince(id) { const u = getUnitRaw(id); return u ? u.stageSince : null; }
+
+function pending() { return unitPending(DEFAULT_ID); }
+function unitPending(id) { const u = getUnitRaw(id); return u ? u.pending : null; }
+
+function history() { return unitHistory(DEFAULT_ID); }
+function unitHistory(id) { const u = getUnitRaw(id); return u ? u.history.slice() : []; }
 
 // ======================================================================
-// 评估：够不够格进阶（**只评估，默认不翻档**）
+// 单元容器管理（B1 新增）
+// ======================================================================
+/** 列出所有文明单元 id。 */
+function listUnits() { return Object.keys(state.units); }
+
+/** 读某单元的快照（pending / history 拷出；不存在返回 null）。 */
+function getUnit(id) {
+  const u = getUnitRaw(id);
+  if (!u) return null;
+  return {
+    id: u.id,
+    stage: u.stage,
+    stageSince: u.stageSince,
+    pending: u.pending ? { ...u.pending } : null,
+    history: u.history.slice()
+  };
+}
+
+/**
+ * 显式创建一个文明单元（一个部落 / 城邦 = 一个独立纪元状态）。
+ * @param {string} id 单元 id（部落 / 城邦名）
+ * @param {{stage?:number, stageSince?:number}} [opts]
+ * @returns {object} 新单元
+ */
+function createUnit(id, opts = {}) {
+  const key = nid(id);
+  if (state.units[key]) return state.units[key];
+  const u = freshUnit(key);
+  if (Number.isFinite(Number(opts.stage))) u.stage = Number(opts.stage);
+  if (opts.stageSince) u.stageSince = opts.stageSince;
+  state.units[key] = u;
+  save();
+  return u;
+}
+
+// ======================================================================
+// 评估：够不够格进阶（**只评估，默认不翻档**）—— 可按单元
 // ======================================================================
 /**
+ * 评估某单元是否够格进阶。
+ * @param {string} id 文明单元 id（空=默认单元）
  * @param {object} signals 世界侧生态信号
  *   populationPressure {number} [0,1] 当前狩猎压力（衰减量，停猎会回落）
  *   mammothDensity     {number} [0,1] 猛犸种群密度（1=满）
@@ -95,9 +240,10 @@ function history() { return state.history.slice(); }
  * @param {number} nowMs
  * @returns {{ ok:boolean, applied:boolean, toStage:number|null, reason:string }}
  */
-function evaluate(signals = {}, nowMs = Date.now()) {
+function evaluateUnit(id, signals = {}, nowMs = Date.now()) {
+  const u = getOrCreate(id);
   const th = (CFG.config.civilization.thresholds) || {};
-  const target = state.stage + 1;
+  const target = u.stage + 1;
   const rule = target === 2 ? th.toStage2 : target === 3 ? th.toStage3 : null;
   if (!rule) return { ok: false, applied: false, toStage: null, reason: '已经是最终阶段（或规则缺失）' };
 
@@ -110,18 +256,18 @@ function evaluate(signals = {}, nowMs = Date.now()) {
 
   let applied = false;
   if (met) {
-    if (!state.pending || state.pending.toStage !== target) {
-      state.pending = { toStage: target, since: nowMs, days: 0, ready: false };
+    if (!u.pending || u.pending.toStage !== target) {
+      u.pending = { toStage: target, since: nowMs, days: 0, ready: false };
     }
-    state.pending.days = (nowMs - state.pending.since) / 86400000;
-    state.pending.ready = state.pending.days >= (rule.sustainDays ?? 60);
-    if (state.pending.ready && CFG.config.civilization.autoAdvance) {
-      setStage(target, '生态压力达标，自动进阶', nowMs);
+    u.pending.days = (nowMs - u.pending.since) / 86400000;
+    u.pending.ready = u.pending.days >= (rule.sustainDays ?? 60);
+    if (u.pending.ready && CFG.config.civilization.autoAdvance) {
+      applyStage(u, target, '生态压力达标，自动进阶', nowMs);
       applied = true;
     }
-  } else if (state.pending && state.pending.toStage === target) {
+  } else if (u.pending && u.pending.toStage === target) {
     // 压力回落 ⇒ 计时清零（不是"欠着"：停猎就该恢复，与 D2 一致）
-    state.pending = null;
+    u.pending = null;
   }
   save();
   return {
@@ -129,41 +275,47 @@ function evaluate(signals = {}, nowMs = Date.now()) {
     applied,
     toStage: target,
     reason: met
-      ? (applied ? '已达标并翻档' : `已达标，持续 ${state.pending.days.toFixed(1)}/${rule.sustainDays} 天（autoAdvance=false，不翻档）`)
+      ? (applied ? '已达标并翻档' : `已达标，持续 ${u.pending.days.toFixed(1)}/${rule.sustainDays} 天（autoAdvance=false，不翻档）`)
       : `未达标（压力 ${pop.toFixed(2)}/${rule.populationPressure}，兽群密度 ${den.toFixed(2)}/${rule.mammothDensityMax}）`
   };
 }
 
+/** 全局评估（旧签名，作用于默认单元）。 */
+function evaluate(signals = {}, nowMs = Date.now()) { return evaluateUnit(DEFAULT_ID, signals, nowMs); }
+
 // ======================================================================
-// 翻档（手动 / 自动共用）
+// 翻档（手动 / 自动共用）—— 可按单元
 // ======================================================================
 /**
+ * 翻某单元的档。
+ * @param {string} id 文明单元 id（空=默认单元）
  * @param {number} to  目标阶段
  * @param {string} reason 为什么（写进 history，可追溯）
  * @param {number} nowMs
  */
-function setStage(to, reason = '手动翻档', nowMs = Date.now()) {
-  const n = Number(to) || 1;
-  if (n === state.stage) return false;
-  state.history.push({ stage: n, at: nowMs, reason });
-  if (state.history.length > 50) state.history.shift();
-  state.stage = n;
-  state.stageSince = nowMs;
-  state.pending = null;
+function setUnitStage(id, to, reason = '手动翻档', nowMs = Date.now()) {
+  const u = getOrCreate(id);
+  const changed = applyStage(u, to, reason, nowMs);
   save();
-  return true;
+  return changed;
 }
 
-function num(v, dflt = 0) { const n = Number(v); return Number.isFinite(n) ? n : dflt; }
+/** 全局翻档（旧签名，作用于默认单元）。 */
+function setStage(to, reason = '手动翻档', nowMs = Date.now()) {
+  return setUnitStage(DEFAULT_ID, to, reason, nowMs);
+}
 
 // 加载期即挂上 provider（各模块 require 本模块后就能拿到真阶段）
 restore();
-if (!state.stageSince) { state.stageSince = Date.now(); }
 
 module.exports = {
-  state,
   restore, save,
   stage, unlocked, since, pending, history,
   evaluate, setStage,
-  FILE
+  FILE,
+  // —— B1 单元级容器 ——
+  DEFAULT_ID,
+  listUnits, getUnit, createUnit,
+  unitStage, unitUnlocked, unitSince, unitPending, unitHistory,
+  setUnitStage, evaluateUnit
 };

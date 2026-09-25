@@ -30,6 +30,22 @@
 
 **接口文档**：`docs/32-统一知识层-C1知识项模型与C2接口-2026-09-25.md`（数据结构 + C2 三对象接入契约 + C3 神经元反哺入口 `have(ref)`）。
 
+### v0.8.2 · 2026-09-25 · B1：文明单元状态容器（eraGate 降级到单元级）
+
+> 子线索 B1（`docs/29`）交付：把 `server/civilization.js` 的"服务器全局单一文明阶段"扩展为**文明单元级容器**——一个部落/城邦 = 一个独立纪元状态。方案 X（同服区域分片，D4 已定案）的状态底座；神经元实例级按单元绑定 dormant、范式包按单元下发留给 B2/B3/D3。
+
+**`server/civilization.js` 重构为单元容器**（单文件，落盘仍走 `store.js`/`persist`，已在 `flushAllState`）：
+- **`units` 容器**：`{ [unitId]: { id, stage, stageSince, pending, history } }`。每个单元独立持有自己的阶段/达标评估/可追溯历史；翻档与评估只作用于目标单元，同服可并存 ≥2 个不同纪元的文明单元、互不干扰。
+- **新 API**：`listUnits()` / `getUnit(id)` / `createUnit(id,{stage})` / `unitStage(id)` / `unitUnlocked(id,gate)` / `unitSince(id)` / `unitPending(id)` / `unitHistory(id)` / `setUnitStage(id,to,reason,now)` / `evaluateUnit(id,signals,now)`。
+- **旧 API 全保留、行为不变**：`stage()`/`unlocked(gate)`/`since()`/`pending()`/`history()`/`evaluate()`/`setStage()` 一律作用于默认单元 `default`；`config.eraUnlocked(gate)` 不变。新增 `config.eraUnlockedIn(unitId, gate)`（经 `setUnitEraProvider` 注入，避免循环依赖）。
+- **读路径优雅降级**：未知/未归属单元按 `config.civilization.stage` 默认阶段算（未归属实体走全局默认纪元）。
+- **旧数据兼容迁移**：`civilization-level.json` 升到 `schemaVersion:2 = { stage, stageSince, pending, history（默认单元投影）, units:{...} }`。读到 v1 顶层 `stage` 时自动迁入 `units.default`；顶层字段每次 save 重写为默认单元投影，旧读者/旧验证器无感。
+- **基调不变**：`autoAdvance=false`（单元评估只记 pending、不翻档）；铁律 8 未解锁念头不 firing、不推 notice 不变。
+
+**验证 `server/_verify/_verify_civilization_unit.js`**（沙箱 `MUD_DATA_DIR`，全绿）：v1 老档自动迁移 → 同服三单元（旧石器部落 stage1 / 农耕城邦 stage3 / 默认 stage2）并存 → 门禁隔离（同个 `eraGate:2` 对部落关、对城邦开）→ 翻档/评估互不污染 → 未知单元读降级 → 落盘 `units` 容器 + 顶层投影双读兼容 → 旧全局 API 形状回归保护。
+
+**未动既有行为**：所有消费 `config.eraUnlocked`/`civilization.stage()` 的模块（smoke/learn/elder/world/neuron core/ecology/admin）仍读默认单元，零改动；`_verify_cognitive_boundary` / `_verify_domestication` / `_verify_elder` / `_verify_dried_meat` / `_verify_food_preserve` / `_verify_smoke` / `_verify_neuron_l1l2` / `_verify_shutdown` / `_verify_store` / `_verify_injection_guard` 等保持绿。
+
 ### v0.8.1 · 2026-09-25 · A1：通用战役运行时（五要素引擎骨架）
 
 > 子线索 A1（`docs/29`）交付：把现有"猛犸狩猎流程"的生命周期提炼为与题材无关的战役运行时。
