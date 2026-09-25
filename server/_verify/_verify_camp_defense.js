@@ -37,6 +37,9 @@ const rs = world.enterWorld(fakeSocket, { name: '察洞人', role: 'scout' });
 const mp = world.state.players.get(rm.player.id);
 const sp = world.state.players.get(rs.player.id);
 for (const p of [mp, sp]) { p.x = cx; p.y = cy; p.task = null; p.life.fatigue = 0; }
+// 【口径】分工后置（v0.7.17）后 enterWorld 一律落 member 且不解构 role 选项；
+// 本用例要的是"一个真正的 scout 看洞口"，故手搓后显式定岗（同 _verify_smoke.js 的惯例）。
+sp.role = 'scout'; sp.roleChosen = true;
 
 // —— 把一块石头和一丛枯木挪到洞口边（保证材料可达）——
 const rock = world.state.resources.find(r => r.subtype === 'rock' || r.type === 'rock');
