@@ -40,10 +40,11 @@ const FILE = path.join(WORLD_DIR, 'knowledge.json');
 // 知识项类别（docs/19 §4.4 四类；C2 可继续扩展，payload 是黑盒）
 // ---------------------------------------------------------------------------
 const KIND = Object.freeze({
-  TRAP_LOCATION: 'trap_location',   // 陷阱位置
-  THREAT_WARNING: 'threat_warning', // 威胁预警（人类/敌部）
+  TRAP_LOCATION: 'trap_location',   // 陷阱位置（象群 danger 记忆 / 人类猎点）
+  THREAT_WARNING: 'threat_warning', // 威胁预警（人类/敌部活动暴露）
   PREY_ROUTE: 'prey_route',         // 猎物迁徙路线
-  ENEMY_HABIT: 'enemy_habit'        // 敌人习性
+  ENEMY_HABIT: 'enemy_habit',       // 敌人/猎物习性（文明对抗情报条目；A3 战役结算自动产生）
+  LORE_SUBJECT: 'lore_subject'      // L4 显式学问条目（部落知识库十一门学科；C2 接入 workshop）
 });
 
 // 传播方式（范围，参数化；本模块记录并上报，具体"谁在邻域"由调用方给出候选名单）

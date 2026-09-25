@@ -31,6 +31,11 @@ const battleRuntime = require('./battleRuntime'); // A1 叶子模块，无环
 let chronicle = null;
 try { chronicle = require('./chronicle'); } catch (e) { /* 静默降级 */ }
 
+// C2 · 统一知识层：战役结算 → 自动产生情报知识项（enemy_habit）。
+//   knowledge.js 是纯模型层、不 require world，故无环；不可用时降级 null，不影响战报主流程。
+let knowledgeMod = null;
+try { knowledgeMod = require('./knowledge'); } catch (e) { /* 静默降级 */ }
+
 // —— 被困个体 → 战役 映射（一头困兽 = 一场围困战役；进程内存，不落盘）——
 //   进程重启后映射丢失，但被困巨兽仍在坑里（fauna.trapped.json 落盘），
 //   玩家继续「刺」时会再次触发 onSpearKill → 找不到战役就静默跳过，不报错。
@@ -304,6 +309,10 @@ function onAbort(battle, _result, _casualties) {
 }
 
 function writeChronicle(type, text, battle, result) {
+  // C2 · 战役结算自动产情报：这一仗打完，参战的人把"这猎物/这地方怎么对付"记成一条情报。
+  //   ⛔ 铁律 8：payload 只放结构标识（battleId/outcome/猎物标签），不弹现代词、不下发玩家；
+  //   载体 = 参战猎人（attacker），无人参战 ⇒ emit 返回 null（从未被发现=情报不存在）。
+  emitIntelligence(battle, result);
   if (!chronicle || typeof chronicle.recordWorldEvent !== 'function') return;
   try {
     chronicle.recordWorldEvent({
@@ -321,6 +330,45 @@ function writeChronicle(type, text, battle, result) {
     });
   } catch (e) {
     console.warn(`[huntBattle] 入史失败：${e.message}`);
+  }
+}
+
+/**
+ * C2 · 把一场狩猎战役的结算登记成一条情报知识项（enemy_habit）。
+ *   - topic：'hunt:' + 猎物实体id（同一片猎场反复打 ⇒ 幂并到同一条，载体累加）。
+ *   - carriers：参战猎人（attacker participants）；B1 部落单元落地后可升级为 {kind:'unit'}。
+ *   - 传播：cultural（狩猎经验在部落内代际/口耳相传），latencyMs=0（当场就懂）。
+ *   ⛔ 全程 try/catch：情报登记失败绝不影响战报入史与结算主流程。
+ */
+function emitIntelligence(battle, result) {
+  if (!knowledgeMod || !battle) return;
+  try {
+    const hunters = (battle.participants && battle.participants.attacker) || [];
+    const carriers = [];
+    const seen = new Set();
+    for (const p of hunters) {
+      if (!p || !p.id || seen.has(p.id)) continue;
+      seen.add(p.id);
+      carriers.push({ kind: 'player', id: String(p.id) });
+    }
+    // 无人参战（纯离线/沙箱空跑）⇒ 从未被发现，不创建知识项（C1 灭失条件②）
+    if (!carriers.length) return;
+    const topic = 'hunt:' + (battle.target.entityId || battle.id);
+    knowledgeMod.emit({
+      kind: knowledgeMod.KIND.ENEMY_HABIT,
+      topic,
+      payload: {
+        battleId: battle.id,
+        outcome: (result && result.outcome) || null,
+        targetLabel: battle.target.label,
+        herdId: (battle.participants && battle.participants.defender && battle.participants.defender[0] && battle.participants.defender[0].id) || null
+      },
+      carriers,
+      propagation: { scope: knowledgeMod.SCOPE.CULTURAL, latencyMs: 0, trigger: knowledgeMod.TRIGGER.TEACHING },
+      nowMs: Date.now()
+    });
+  } catch (e) {
+    console.warn(`[huntBattle] 情报登记失败：${e.message}`);
   }
 }
 

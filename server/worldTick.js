@@ -37,6 +37,7 @@ const tutorial = require('./tutorial');
 const skills = require('./skills');
 const seasonNarrative = require('./seasonNarrative');   // 换季/生态事件叙事文案（铁律 1 零裸数）
 const huntBattle = require('./huntBattle');           // A3：猛犸狩猎 ↔ A1 战役运行时 适配层（内部调 battleRuntime.tick）
+const knowledge = require('./knowledge');             // C1/C2：统一知识层（惰性 settle 传播到期；本模块不裸起定时器）
 
 // chronicle 依赖 ai.js，ai 不可用时静默降级（与 fauna.js 同一套惰性 require 写法）
 let chronicle = null;
@@ -483,6 +484,9 @@ function tickDecay(now = Date.now()) {
   //   huntBattle.tick 内部调 battleRuntime.tick，并把新战报转成 {kind:'battle_report'} 事件
   //   交给 index.js 广播；未来 raid（入侵）另起适配层，复用同一个事件类型。
   try { for (const ev of huntBattle.tick(nowMs)) events.push(ev); } catch (e) { console.warn('[huntBattle] tick 失败：', e.message); }
+  // C2 · 统一知识层传播到期惰性结算（象群内警告/代际教学若设了 latencyMs，到点转 carriers）。
+  //   ⛔ 不裸起定时器：挂在现有 60s tickDispatcher 上；无 pending 时近乎零开销。
+  try { knowledge.settle(nowMs); } catch (e) { console.warn('[knowledge] settle 失败：', e.message); }
   return events;
 }
   return { tickDecay };

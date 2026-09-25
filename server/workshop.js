@@ -33,6 +33,10 @@ const persist = require('./store');
 const { dataRoot } = require('./_dataRoot');
 const behaviorLog = require('./behavior-log'); // L0 行为采集（神经元管线：knowledge_view 埋点）
 const correction = require('./behavior-correction'); // L4 知识校正（C1 认知对齐埋点，只写日志不改权重）
+// C2 · 统一知识层：L4 学科条目 ⇄ lore_subject 知识项。knowledge.js 纯模型层不 require world，无环。
+//   玩家查阅一门学问 ⇒ 该玩家作为载体挂上这条显式知识（"谁知道"= carriers）；B1 部落单元落地后升级为 unit 载体。
+let knowledgeMod = null;
+try { knowledgeMod = require('./knowledge'); } catch (e) { /* 不可用则不登记，不影响查阅主流程 */ }
 const MAP_FILE = path.join(__dirname, 'map.json');
 
 let _landmarks = null;
@@ -629,6 +633,21 @@ function knowledgeView(player, subjectId, now) {
   // L4 C1 认知对齐：记一条"玩家查阅了这门学问"的对齐信号（只写校正日志，不改神经元权重；
   //   try/catch 兜底——校正模块任何异常都不许影响主流程）
   try { correction.markAligned(player.id, subjectId, 'knowledge_view', 'inferred'); } catch {}
+  // C2 · L4 显式条目 ⇄ 知识项：玩家查阅这门学问 ⇒ 作为载体挂上 lore_subject 知识项。
+  //   同 subject 幂等合并（emit 按 topic 'lore:<subjectId>' 合并 carriers）；传播 scope=cultural（代际教学）。
+  //   ⛔ try/catch 兜底：知识账本登记失败绝不影响查阅主流程与返回值。
+  try {
+    if (knowledgeMod) {
+      knowledgeMod.emit({
+        kind: knowledgeMod.KIND.LORE_SUBJECT,
+        topic: 'lore:' + subjectId,
+        payload: { subjectId, title: sub.title, num: sub.num },
+        carriers: [{ kind: 'player', id: String(player.id) }],
+        propagation: { scope: knowledgeMod.SCOPE.CULTURAL, latencyMs: 0, trigger: knowledgeMod.TRIGGER.TEACHING },
+        nowMs: now
+      });
+    }
+  } catch {}
   saveKnowledge();
   return { ok: true };
 }

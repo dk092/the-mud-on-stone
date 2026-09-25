@@ -22,6 +22,13 @@ const lut = require('./lut'); // H10 离散度查表（惊扰声学衰减预计�
 let chronicle = null;
 try { chronicle = require('./chronicle'); } catch (e) { /* chronicle 依赖 ai.js，ai 不可用时跳过 */ }
 
+// C2 · 统一知识层（knowledge.js 是纯模型层、不 require world，故无环；不可用时降级 null）
+//   象群 danger 记忆 ⇄ trap_location 知识项的双向镜像：
+//   recordDanger 落坑即 emit（全群目睹=整群为载体）；群全灭时 recordExtinction 调 onCarrierDead。
+//   ⛔ 行为侧仍读 h.memory.dangers（C3 再切读侧）；本模块只是把"世界里发生了这件事"登记进知识账本。
+let knowledgeMod = null;
+try { knowledgeMod = require('./knowledge'); } catch (e) { /* knowledge 不可用则不镜像，不影响记险主流程 */ }
+
 // ============ 常量 ============
 const WORLD_DIR = path.join(dataRoot(), 'world');
 const FAUNA_FILE = path.join(WORLD_DIR, 'fauna.json');
@@ -798,6 +805,22 @@ function recordDanger(h, x, y, now = Date.now()) {
       });
     }
   }
+  // C2 · 把这处落坑记险镜像进统一知识层（trap_location；载体=本群，全群目睹=整群一个载体）。
+  //   幂等：同坐标(15px 内已并入 dg)同群重复落坑，emit 按 topic 合并不新建。
+  //   ⛔ 铁律 4：载体是本群弱引用；群全灭时 recordExtinction 调 onCarrierDead 摘挂，不跨代继承。
+  //   ⛔ 失败/knowledge 不可用都 try/catch 吞掉，绝不影响记险主流程与返回值。
+  try {
+    if (knowledgeMod && h.id) {
+      knowledgeMod.emit({
+        kind: knowledgeMod.KIND.TRAP_LOCATION,
+        topic: 'trap:' + dg.x + ',' + dg.y,
+        payload: { x: dg.x, y: dg.y, weight: dg.weight || 1, permanent: !!dg.permanent },
+        carriers: [{ kind: 'herd', id: h.id }],
+        propagation: { scope: knowledgeMod.SCOPE.WITHIN_GROUP, latencyMs: 0, trigger: knowledgeMod.TRIGGER.EVENT_SEEN },
+        nowMs: now
+      });
+    }
+  } catch (e) { /* 知识账本登记失败不影响记险 */ }
   save();
 }
 
@@ -1042,6 +1065,9 @@ function addHuntingPressure(amount, asOf) {
 function recordExtinction(h, now) {
   const at = (typeof now === 'number') ? now : Date.now();
   console.log(`[fauna] 象群「${h.name}」已灭绝（最后见于 ${new Date(h.goneAt || at).toISOString()}）`);
+  // C2 · 象群全灭 ⇒ 摘挂它作为载体的所有知识（铁律 4：死亡即失，陷阱知识随群消失、不跨代继承）。
+  //   若它是某条 trap_location 的最后载体，知识项立 extinct；墓碑只留审计，不借尸还魂。
+  try { if (knowledgeMod && h.id) knowledgeMod.onCarrierDead({ kind: 'herd', id: h.id }); } catch (e) { /* 摘挂失败不影响灭绝流程 */ }
   // 社会后果：全服广播（把"象群被猎尽"变成公开的世界事件，不点名——无组队面板、靠社会约束）
   state.pendingNotices.push({
     type: 'herd_extinct',
