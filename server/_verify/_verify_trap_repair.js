@@ -27,6 +27,9 @@ const rm = world.enterWorld(fakeSocket, { name: '修坑人', role: 'member' });
 const rs = world.enterWorld(fakeSocket, { name: '察坑人', role: 'scout' });
 const mp = world.state.players.get(rm.player.id);
 const sp = world.state.players.get(rs.player.id);
+// 【口径】分工后置（v0.7.17）后 enterWorld 一律落 member、不解构 role 选项；
+// 第 3 例要的是"owner 本人是 scout、收原始观测（桩况/塌方先兆/剥落）"，故手搓后显式定岗。
+sp.role = 'scout'; sp.roleChosen = true;
 
 // —— 干净场地：把两人挪到同一片开阔地 ——
 const PX = 400, PY = 300;
