@@ -2777,7 +2777,7 @@
           "width": 16,
           "height": 16,
           "id": 1208,
-          "name": "南境洞熊",
+          "name": "燧石洞口洞熊",
           "type": "cave_bear",
           "x": 1724,
           "y": 1130,
@@ -2791,6 +2791,27 @@
               "name": "roam_radius",
               "type": "int",
               "value": 130
+            }
+          ]
+        },
+        {
+          "width": 16,
+          "height": 16,
+          "id": 1209,
+          "name": "北境猎营洞熊",
+          "type": "cave_bear",
+          "x": 430,
+          "y": 260,
+          "properties": [
+            {
+              "name": "size",
+              "type": "string",
+              "value": "独自一只"
+            },
+            {
+              "name": "roam_radius",
+              "type": "int",
+              "value": 110
             }
           ]
         }
