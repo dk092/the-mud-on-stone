@@ -42,7 +42,7 @@ const srcIndex = fs.readFileSync(path.join(SERVER_DIR, 'index.js'), 'utf8');
 const srcHosting = fs.readFileSync(path.join(SERVER_DIR, 'commands', 'hosting.js'), 'utf8');
 const srcApp = fs.readFileSync(path.join(CLIENT_DIR, 'app.js'), 'utf8');
 const srcHtml = fs.readFileSync(path.join(CLIENT_DIR, 'index.html'), 'utf8');
-const srcReadme = fs.readFileSync(path.join(SERVER_DIR, '..', 'README.md'), 'utf8');
+const srcReadme = fs.readFileSync(path.join(SERVER_DIR, '..', 'docs', '22-README-接口契约.md'), 'utf8');
 
 let fails = 0;
 function ok(cond, msg, extra) {

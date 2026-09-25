@@ -35,7 +35,7 @@ const SERVER_DIR = path.join(__dirname, '..');
 const CLIENT_DIR = path.join(SERVER_DIR, '..', 'client');
 const srcIndex = _vdFs.readFileSync(path.join(SERVER_DIR, 'index.js'), 'utf8');
 const srcApp = _vdFs.readFileSync(path.join(CLIENT_DIR, 'app.js'), 'utf8');
-const srcReadme = _vdFs.readFileSync(path.join(SERVER_DIR, '..', 'README.md'), 'utf8');
+const srcReadme = _vdFs.readFileSync(path.join(SERVER_DIR, '..', 'docs', '22-README-接口契约.md'), 'utf8');
 
 let pass = 0, fail = 0;
 function ok(name, cond, extra) {
