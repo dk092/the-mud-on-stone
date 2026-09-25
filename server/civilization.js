@@ -143,7 +143,7 @@ function restore() {
         // v1 老档：顶层全局 stage → 迁移为默认单元（一次性、幂等）
         state.units = Object.create(null);
         loadUnitInto(DEFAULT_ID, raw);
-        console.log('[civilization] 检测到 v1 全局文明阶段存档，已迁移为单元容器（default）');
+        console.log('[civilization] 检测到旧版全局文明阶段存档，已迁移为单元容器（default）');
       } else {
         seed();
       }
