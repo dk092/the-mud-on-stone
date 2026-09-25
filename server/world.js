@@ -6219,8 +6219,13 @@ const {
 // 它是**单个函数 277 行**——world.js 的胖有一部分是长函数，不是函数多。
 // 调用方是 index.js 的调度器（走 world.tickDecay），world.js 内部只有一个引用：导出表 ⇒ 搬走不牵动内部逻辑。
 // ⚠️ 热路径：每 60 秒一次。里面那些 try/catch 是故意的（任一支线炸了不能拖垮整个 tick），别合并掉。
+// ⚠️ `hostingPolicyFor` 是**托管策略的唯一权威判据**（铁律 6：含 steward 阶梯——
+//   有 steward⇒config / 老档⇒config / 引导中⇒protect / 引导完成却没学会⇒harsh）。
+//   神经元层必须**按人**问它，⛔ 不许拿 `config.hosting.policy` 这个全局标量代替
+//   （那样"引导完成却没学会托付族里"的人会被当成有人代劳，保护网静默落空）。
 const { tickDecay } = require('./worldTick')({ state, seasonalShiftAt, spoilOpts, foodRotRaw,
-                                            countSpoiledFood, clearSpoiledFood, storeAt });
+                                            countSpoiledFood, clearSpoiledFood, storeAt,
+                                            hostingPolicyFor });
 
 module.exports = {
   init,

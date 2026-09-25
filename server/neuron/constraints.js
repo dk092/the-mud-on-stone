@@ -10,11 +10,38 @@
 const { AXONS } = require('./axons');
 
 /**
+ * ★ 该角色的托管档位（protect / sustain / harsh）——**按人算**，不是全局标量。
+ *
+ * 判据的唯一来源 = `world.hostingPolicyFor(player)`（铁律 6，含 steward 阶梯）：
+ *   会「托付族里」⇒ 运营配的那一档 · 老档/测试角色 ⇒ 兼容放行 · 引导中 ⇒ protect ·
+ *   **引导完成却没学会 ⇒ harsh（没人替他张罗）**。
+ *
+ * ⛔ 历史 bug（2026-09-25 修）：这里曾直接读 `ctx.hostingPolicy`——那是
+ *   `config.hosting.policy` 的**全局标量**，与按人阶梯无关 ⇒ 最后那类角色本该
+ *   harsh（只提示、不代劳），神经元却照 sustain 替他自动清馊食/自动添柴，
+ *   保护网静默落空，且没有任何验证器会报警（验证器手搓 ctx 是硬编码 sustain）。
+ *
+ * 兼容：手搓 ctx 的验证器只给 `hostingPolicy` 标量 ⇒ 退化用它（行为与改动前一致）；
+ * 两者都缺 ⇒ 取 'harsh'（**fail-closed**：没有判据就不代劳）。
+ * 新代码一律走 `policyFor(ctx, player)`，⛔ 不要直接读 ctx.hostingPolicy。
+ */
+function policyFor(ctx, player) {
+  if (player && typeof ctx.hostingPolicyFor === 'function') {
+    const v = ctx.hostingPolicyFor(player);
+    if (v) return v;
+  }
+  return ctx.hostingPolicy || 'harsh';
+}
+
+/**
  * 核心处理器：把 axon 事件 + 上下文 → { ok, reason, action }。
  * ctx 由调用方（world.js）提供，包含完整依赖。
  * @param {string} axon  AXONS.xxx
  * @param {object} neuron  触发的神经元（含 kind / id / 触发的实体 fireId / playerId 等）
- * @param {object} ctx   { world, smoke, inventoryOf, dist, hostingPolicy, now }
+ * @param {object} ctx   { world, smoke, inventoryOf, dist,
+ *                         hostingPolicyFor(player)->'protect'|'sustain'|'harsh',   ★ 按人判据（首选）
+ *                         hostingPolicy,  // ⛔ 兼容用标量，新代码勿读（见 policyFor）
+ *                         now }
  */
 function handle(axon, neuron, ctx) {
   switch (axon) {
@@ -37,8 +64,8 @@ function handle(axon, neuron, ctx) {
         // 约束 1：托管玩家必须有枯木
         const wood = (hostedPlayer.inventory || []).find(i => i.kind === 'wood_dry' || i.kind === 'stick_dry');
         if (!wood) return { ok: false, reason: `托管玩家 ${hostedPlayer.name} 无枯木` };
-        // 约束 2：托管策略允许
-        if (ctx.hostingPolicy === 'harsh') {
+        // 约束 2：托管策略允许（★ 按这名托管角色本人判定，不是全局档位）
+        if (policyFor(ctx, hostedPlayer) === 'harsh') {
           // harsh 模式下，托管角色不会"自作主张"添柴——行为受限
           return { ok: false, reason: 'harsh 托管策略下不自动添柴' };
         }
@@ -166,7 +193,7 @@ const PLAYER_CARE_HANDLERS = {
     const player = getHostedPlayer(neuron, ctx);
     if (!player) return { ok: true, notice: '有族人渴得难受，但得先托管上才好安排。' };
     // 约束：托管策略允许自动行为
-    if (ctx.hostingPolicy === 'harsh') return { ok: true, notice: `${player.name} 舔了舔干裂的嘴唇，得自己想办法。` };
+    if (policyFor(ctx, player) === 'harsh') return { ok: true, notice: `${player.name} 舔了舔干裂的嘴唇，得自己想办法。` };
     return {
       ok: true, action: null,  // 找水是"移动指令"，由 caretaker 在后续 tick 里接管
       notice: `托管的 ${player.name} 闻着远处泉水味，脚步往西边挪了挪。`,
@@ -176,7 +203,7 @@ const PLAYER_CARE_HANDLERS = {
   [AXONS.FOOD_GATHER_GO]: (neuron, ctx) => {
     const player = getHostedPlayer(neuron, ctx);
     if (!player) return { ok: true, notice: '族人饿了，但得先托管上才好安排。' };
-    if (ctx.hostingPolicy === 'harsh') return { ok: true, notice: `${player.name} 肚子咕咕叫，得自己想办法。` };
+    if (policyFor(ctx, player) === 'harsh') return { ok: true, notice: `${player.name} 肚子咕咕叫，得自己想办法。` };
     return {
       ok: true, action: null,
       notice: `托管的 ${player.name} 看见不远处有野果红了，摸过去摘几颗。`,
@@ -186,7 +213,7 @@ const PLAYER_CARE_HANDLERS = {
   [AXONS.SLEEP_GO]: (neuron, ctx) => {
     const player = getHostedPlayer(neuron, ctx);
     if (!player) return { ok: true, notice: '族人困了，得先托管上才好安排。' };
-    if (ctx.hostingPolicy === 'harsh') return { ok: true, notice: `${player.name} 打起哈欠，得自己找地方躺。` };
+    if (policyFor(ctx, player) === 'harsh') return { ok: true, notice: `${player.name} 打起哈欠，得自己找地方躺。` };
     return {
       ok: true, action: null,
       notice: `托管的 ${player.name} 摸回洞内角落，蜷起身子，没一会儿就打起了鼾。`,
@@ -196,7 +223,7 @@ const PLAYER_CARE_HANDLERS = {
   [AXONS.WARMTH_SEEK_GO]: (neuron, ctx) => {
     const player = getHostedPlayer(neuron, ctx);
     if (!player) return { ok: true, notice: '族人冷了，得先托管上才好安排。' };
-    if (ctx.hostingPolicy === 'harsh') return { ok: true, notice: `${player.name} 缩了缩脖子，得自己找火烤。` };
+    if (policyFor(ctx, player) === 'harsh') return { ok: true, notice: `${player.name} 缩了缩脖子，得自己找火烤。` };
     return {
       ok: true, action: null,
       notice: `托管的 ${player.name} 往火塘挪了挪，把漏风的斗篷裹紧了些。`,
@@ -206,7 +233,7 @@ const PLAYER_CARE_HANDLERS = {
   [AXONS.HEALTH_SEEK_GO]: (neuron, ctx) => {
     const player = getHostedPlayer(neuron, ctx);
     if (!player) return { ok: true, notice: '族人状态不好，得先托管上才好安排。' };
-    if (ctx.hostingPolicy === 'harsh') return { ok: true, notice: `${player.name} 扶着额头喘了口气，得自己撑住。` };
+    if (policyFor(ctx, player) === 'harsh') return { ok: true, notice: `${player.name} 扶着额头喘了口气，得自己撑住。` };
     return {
       ok: true, action: null,
       notice: `托管的 ${player.name} 摸回洞内，靠着墙歇了半晌，才觉得呼吸平顺了些。`,
@@ -224,7 +251,8 @@ const PLAYER_CARE_HANDLERS = {
  * 进到这里时本念头已合法 ⇒ 只分"在线提醒 / 托管清理"两路。
  */
 function handleFoodRotGuard(neuron, ctx) {
-  if (ctx.hostingPolicy === 'harsh') {
+  const ownerForPolicy = ctx.world.state.players.get(neuron.playerId);
+  if (policyFor(ctx, ownerForPolicy) === 'harsh') {
     return { ok: true, level: 'notice',
       notice: '你腰间的吃食不耐放，得自己记得趁早吃掉或处理掉。' };
   }
@@ -262,8 +290,8 @@ function handleCampBarricate(neuron, ctx) {
   // 找洞内托管族人（ctx 里有 hostedShelterPlayers[shelterId]）
   const hostedPlayers = (ctx.hostedShelterPlayers && ctx.hostedShelterPlayers[shelterId]) || [];
 
-  // 约束：harsh 策略下不自动执行（玩家得自己守）
-  if (ctx.hostingPolicy === 'harsh') {
+  // 约束：harsh 策略下不自动执行（玩家得自己守）——★ 按"要去干活的那名族人"判定
+  if (policyFor(ctx, hostedPlayers[0]) === 'harsh') {
     return {
       ok: true, notice: `洞口空荡荡的，你得自己去搬枯枝堵一堵——夜里野兽会来。`,
       level: 'warn',
@@ -359,7 +387,7 @@ function handleNameReminder(neuron, ctx) {
 function handleCorpseHygiene(neuron, ctx) {
   const self = ctx.world.state.players.get(neuron.playerId);
   const name = self ? self.name : '族人';
-  if (ctx.hostingPolicy === 'harsh') {
+  if (policyFor(ctx, self) === 'harsh') {
     return { ok: true, level: 'notice',
       notice: `你脚边还摊着没埋的尸首——夜里招东西，得自己动手埋了。` };
   }

@@ -63,11 +63,11 @@ let lastSeason = null;   // 闭包内记忆：上一个记账时的季节；null
 
 /**
  * @param {object} deps  { state, seasonalShiftAt, spoilOpts, foodRotRaw,
- *                         countSpoiledFood, clearSpoiledFood, storeAt }
+ *                         countSpoiledFood, clearSpoiledFood, storeAt, hostingPolicyFor }
  */
 module.exports = function createWorldTick(deps) {
   const { state, seasonalShiftAt, spoilOpts, foodRotRaw,
-          countSpoiledFood, clearSpoiledFood, storeAt } = deps;
+          countSpoiledFood, clearSpoiledFood, storeAt, hostingPolicyFor } = deps;
 
 /** 主循环：自然死亡落尸 + 尸体与粮仓按真实时间 + 气温衰败；返回可广播的事件 */
 function tickDecay(now = Date.now()) {
@@ -141,6 +141,12 @@ function tickDecay(now = Date.now()) {
         world: { state, storeAt, spoilOpts, countSpoiledFood, clearSpoiledFood },
         defense,         // 【v0.7 P2 新增】给 camp_defense handler 用
         fauna,            // 【P2】给 ensureHerdNeurons 喂兽群清单（B1/B2/B3 冬眠神经元按物种注册）
+        // ★ 托管策略的**唯一权威判据**：按人算（含 steward 阶梯），由 world.js 注入。
+        //   ⛔ 别拿 CONFIG.config.hosting.policy 直接喂——那是全局标量，会绕过阶梯
+        //   （"引导完成却没学会托付族里"的人本该 harsh，却被当成有人代劳）。
+        hostingPolicyFor,
+        // 兼容旧 ctx（手搓 ctx 的验证器仍在用）：仅当 hostingPolicyFor 缺失时兜底。
+        // ⛔ 新代码一律走 hostingPolicyFor(player)，不要读这个标量。
         hostingPolicy: CONFIG.config.hosting.policy,
       };
 

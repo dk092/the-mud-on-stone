@@ -157,6 +157,77 @@ function simulate(p, days) {
   ok('缺省 policy = protect（旧调用行为不变）', !l.dead && l.hunger >= 50, 'hunger=' + l.hunger.toFixed(1));
 }
 
+// ─────────────────────────────────────────────────────────────
+// G) ★ 神经元层必须"按人"问托管档位（2026-09-25 修 · 门禁绕过回归）
+//    背景：worldTick 曾把 `config.hosting.policy`（**全局标量**）喂给神经元 ctx，
+//    于是"引导完成却没学会托付族里"的角色本该 harsh（无人代劳），神经元却照
+//    sustain 替他自动清馊食 / 自动添柴 ⇒ 铁律 6 的保护网**静默落空**。
+//    验证器之所以没报警：`_verify_neuron_integration` 手搓 ctx 是硬编码 sustain。
+// ─────────────────────────────────────────────────────────────
+{
+  const fs = require('fs');
+  const path = require('path');
+  const constraints = require('../neuron/constraints');
+  const { AXONS } = require('../neuron/axons');
+  const skills = require('../skills');
+
+  const read = f => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
+  const strip = s => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+
+  const cSrc = strip(read('neuron/constraints.js'));
+  ok('G1 约束外壳不再直读 ctx.hostingPolicy 标量（一律 policyFor 按人判）',
+    !/ctx\.hostingPolicy\s*===/.test(cSrc));
+
+  const tSrc = strip(read('worldTick.js'));
+  ok('G2 worldTick 从注入里取到 hostingPolicyFor',
+    /const \{[\s\S]*?hostingPolicyFor[\s\S]*?\} = deps/.test(tSrc));
+  ok('G3 worldTick 把 hostingPolicyFor 放进神经元 ctx', /hostingPolicyFor,/.test(tSrc));
+
+  const wSrc = strip(read('world.js'));
+  ok('G4 world.js 把权威判据 hostingPolicyFor 注入 worldTick',
+    /require\('\.\/worldTick'\)\(\{[\s\S]*?hostingPolicyFor/.test(wSrc));
+
+  // —— 行为：三种角色各自落到哪一档，且神经元按该档决定是否代劳 ——
+  const mkP = (id, tutorial, withSteward) => {
+    const p = makeOffline(id, 300, 300);
+    p.tutorial = tutorial;
+    if (withSteward) skills.grantSkill(p, 'steward');
+    return p;
+  };
+  const ctxReal = () => ({
+    world: { state: { players: world.state.players } },
+    hostingPolicyFor: world.hostingPolicyFor,
+    hostingPolicy: CONFIG.config.hosting.policy,
+  });
+  const call = p => constraints.handle(AXONS.FOOD_ROT_GUARD, { playerId: p.id }, ctxReal());
+  const HARSH_TXT = '得自己记得';   // harsh 分支文案："……得自己记得趁早吃掉或处理掉"
+
+  const pNoSteward = mkP('p_g_nosteward', { finished: true }, false);
+  ok('G5 引导完成却没学会托付族里 ⇒ 权威判据 = harsh（无人代劳）',
+    world.hostingPolicyFor(pNoSteward) === 'harsh', 'policy=' + world.hostingPolicyFor(pNoSteward));
+  const r1 = call(pNoSteward);
+  ok('G6 ★ 该角色的坏食念头**不代劳**（走 harsh 只提示分支、无 action）',
+    !!r1.notice && r1.notice.includes(HARSH_TXT) && !r1.action, JSON.stringify(r1));
+
+  const pSteward = mkP('p_g_steward', { finished: true }, true);
+  ok('G7 学会了托付族里 ⇒ 走运营档位（非 harsh）',
+    world.hostingPolicyFor(pSteward) !== 'harsh', 'policy=' + world.hostingPolicyFor(pSteward));
+  ok('G8 该角色不被判 harsh ⇒ 不走"自己想办法"分支',
+    !(call(pSteward).notice || '').includes(HARSH_TXT));
+
+  const pTut = mkP('p_g_tutorial', { finished: false }, false);
+  ok('G9 引导中 ⇒ protect（兜底，不 harsh）',
+    world.hostingPolicyFor(pTut) === 'protect', 'policy=' + world.hostingPolicyFor(pTut));
+
+  // —— 回归哨兵：手搓 ctx 只给标量时行为与改动前一致（验证器不因本次修复而失语）——
+  const pLegacy = mkP('p_g_legacy', { finished: true }, false);
+  const r2 = constraints.handle(AXONS.FOOD_ROT_GUARD, { playerId: pLegacy.id }, {
+    world: { state: { players: world.state.players } }, hostingPolicy: 'sustain',
+  });
+  ok('G10 旧式手搓 ctx（只有标量）⇒ 行为不变（向后兼容）',
+    !(r2.notice || '').includes(HARSH_TXT), JSON.stringify(r2));
+}
+
 H.policy = ORIGINAL_POLICY;   // 复原，避免影响同进程其他测试
 console.log(`\nRESULT: ${fail === 0 ? 'ALL OK' : 'FAIL'} (pass=${pass} fail=${fail})`);
 if (fail > 0) process.exitCode = 1;
