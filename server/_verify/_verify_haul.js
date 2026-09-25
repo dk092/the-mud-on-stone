@@ -36,6 +36,11 @@ const ps = world.state.players.get(rs.player.id);
 const PX = 500, PY = 400;
 const CARCASS_PX = PX + 50, CARCASS_PY = PY + 50;
 for (const p of [pm, ps]) { p.x = PX; p.y = PY; p.task = null; p.life.fatigue = 0; p.inventory = p.inventory || []; }
+// 【口径】分工后置（v0.7.17）后 enterWorld 一律落 member、不解构 role/name 选项；
+// 命名系统又把显示名挪进 naming.claimedName。本用例要的是"一个真 scout 看石球堆"+"叫阿禾的人托管分肉"，
+// 故手搓后显式定岗与定名（同 _verify_smoke.js 惯例）。分肉子系统按 player.name 查份额。
+ps.role = 'scout'; ps.roleChosen = true;
+pm.name = '阿禾'; ps.name = '察者';
 
 // —— 造几个石球 item（同 world.startCraft 产物结构）——
 function makeBalls(n) {
