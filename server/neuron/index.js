@@ -13,9 +13,19 @@ const fs = require('fs');
 const path = require('path');
 const persist = require('../store');
 const { dataRoot } = require('../_dataRoot');
-const { NeuronGraph, makeFireGuardNeuron, makeWaterSeekerNeuron, makeFoodGatherNeuron, makePlayerSleepNeuron, makePlayerWarmthNeuron, makePlayerHealthNeuron, makeCampDefenseNeuron, makeHunterPressureNeuron, makeTrapSetterNeuron, makeMeatProcessNeuron, makeShelterRepairNeuron, makeMedicalTreatNeuron, makeSeedCuriousNeuron, makeFoodRotGuardNeuron, makeNameObserverNeuron } = require('./core');
+const { NeuronGraph, makeFireGuardNeuron, makeWaterSeekerNeuron, makeFoodGatherNeuron, makePlayerSleepNeuron, makePlayerWarmthNeuron, makePlayerHealthNeuron, makeCampDefenseNeuron, makeHunterPressureNeuron, makeTrapSetterNeuron, makeMeatProcessNeuron, makeShelterRepairNeuron, makeMedicalTreatNeuron, makeSeedCuriousNeuron, makeFoodRotGuardNeuron, makeNameObserverNeuron, makePredatorFollowPreyNeuron, makeScavengerAttractedNeuron, makeEcosystemCascadeNeuron, makeHerdMigratePressureNeuron, makeWinterScarcityNeuron, makeSeasonalBreederNeuron, makePreyFlightStressNeuron, makeHibernationSeekNeuron, makeOverhuntWarnNeuron, makeCorpseHygieneNeuron, makeForageBroadenNeuron, makeSelectiveHuntHintNeuron, makeTendSproutNeuron, makeDomesticationDriftNeuron, makeEcologyConsensusNeuron, makeKnowledgeSeekEcologyNeuron } = require('./core');
 const { DENDRITES, normalize } = require('./dendrites');
 const constraints = require('./constraints');
+
+// 全局/兽群级"世界的念头"kind：不走约束外壳，在事件循环里直接发 notice（同 hunter_pressure）。
+// 这些是世界自己的行为倾向，不是玩家行为 ⇒ 没有 action、只有叙事。
+const GLOBAL_ECOSYSTEM_KINDS = new Set([
+  'hunter_pressure',
+  'predator_follow_prey', 'scavenger_attracted', 'ecosystem_cascade',
+  'herd_migrate_pressure', 'winter_scarcity',
+  'seasonal_breeder', 'prey_flight_stress', 'hibernation_seek',
+  'overhunt_warn', 'ecology_consensus',
+]);
 
 const NEURON_FILE = path.join(dataRoot(), 'neurons.json');
 
@@ -102,6 +112,31 @@ function ensurePlayerCareNeurons(playerId) {
   if (!graph.get(`name_obs_${playerId}`)) {
     graph.add(makeNameObserverNeuron(`name_obs_${playerId}`, playerId));
   }
+  // —— 生态库 · 玩家级（M0.4）——
+  // C2 弃尸掩埋念头：身边有没埋的尸体 → 提醒/托管自动埋
+  if (!graph.get(`corpse_hyg_${playerId}`)) {
+    graph.add(makeCorpseHygieneNeuron(`corpse_hyg_${playerId}`, playerId));
+  }
+  // C3 转广谱念头：大型兽不够 → 试试小动物/植物
+  if (!graph.get(`forage_br_${playerId}`)) {
+    graph.add(makeForageBroadenNeuron(`forage_br_${playerId}`, playerId));
+  }
+  // C4 带崽母兽克制念头（纯叙事，不强制）
+  if (!graph.get(`cull_hint_${playerId}`)) {
+    graph.add(makeSelectiveHuntHintNeuron(`cull_hint_${playerId}`, playerId));
+  }
+  // C5 照料芽（eraGate:2，stage1 恒 dormant）
+  if (!graph.get(`tend_spr_${playerId}`)) {
+    graph.add(makeTendSproutNeuron(`tend_spr_${playerId}`, playerId));
+  }
+  // C6 专采驯化惯性（eraGate:2，stage1 恒 dormant）
+  if (!graph.get(`domest_dr_${playerId}`)) {
+    graph.add(makeDomesticationDriftNeuron(`domest_dr_${playerId}`, playerId));
+  }
+  // D2 生态知识查阅念头：换季/异常 → 想去查生态学科
+  if (!graph.get(`know_eco_${playerId}`)) {
+    graph.add(makeKnowledgeSeekEcologyNeuron(`know_eco_${playerId}`, playerId));
+  }
 }
 
 /** 给一个完整洞注册防御 + N3/N4 神经元（半成品洞不需要） */
@@ -125,6 +160,36 @@ function ensureHunterPressureGlobal() {
   const id = 'hunter_pressure_global';
   if (!graph.get(id)) {
     graph.add(makeHunterPressureNeuron(id));
+  }
+}
+
+/** 确保全局生态神经元库单例存在（A 族 + C1 + D1，"世界的念头"）。
+ *  这些神经元绑服务器全局生态状态，firing → 直接发全服/叙事 notice，不走约束外壳。 */
+function ensureEcosystemGlobal() {
+  const singletons = [
+    makePredatorFollowPreyNeuron(),
+    makeScavengerAttractedNeuron(),
+    makeEcosystemCascadeNeuron(),
+    makeHerdMigratePressureNeuron(),
+    makeWinterScarcityNeuron(),
+    makeOverhuntWarnNeuron(),
+    makeEcologyConsensusNeuron(),
+  ];
+  for (const n of singletons) if (!graph.get(n.id)) graph.add(n);
+}
+
+/** 给一群兽注册 B 族行为神经元（繁殖/惊逃/冬眠）。
+ *  herdId：兽群 id；species：物种名（洞熊才挂冬眠——当前 map 无 cave_bear spawn，恒静息）。
+ *  M0 阶段：由 world tick 在 fauna herds 上调用；无 herds 时不注册（不报错）。 */
+function ensureHerdNeurons(herdId, species) {
+  if (!graph.get(`herd_br_${herdId}`)) {
+    graph.add(makeSeasonalBreederNeuron(`herd_br_${herdId}`, herdId));
+  }
+  if (!graph.get(`herd_alert_${herdId}`)) {
+    graph.add(makePreyFlightStressNeuron(`herd_alert_${herdId}`, herdId));
+  }
+  if (species === 'cave_bear' && !graph.get(`herd_hib_${herdId}`)) {
+    graph.add(makeHibernationSeekNeuron(`herd_hib_${herdId}`, herdId));
   }
 }
 
@@ -160,8 +225,16 @@ function tick(nowMs, deps, getFireSignals, getPlayerSignals, getCampSignals) {
       ensureCampDefenseNeurons(sh.id);
     }
   }
-  // 1d. 确保全局 hunter_pressure 神经元存在（仅一个，绑服务器全局状态）
+  // 1d. 确保全局 hunter_pressure + 生态库全局单例存在
   ensureHunterPressureGlobal();
+  ensureEcosystemGlobal();
+  // 1e. 遍历兽群注册 B 族行为神经元（繁殖/惊逃/冬眠）。fauna 未注入时跳过（M0 不报错）。
+  if (deps.fauna && typeof deps.fauna.allHerds === 'function') {
+    for (const herd of deps.fauna.allHerds()) {
+      if (!herd || !herd.id) continue;
+      ensureHerdNeurons(herd.id, herd.species);
+    }
+  }
 
   // 2. 填充信号：fire_guard + player 照料 + camp_defense + 全局
   for (const neuron of graph.neurons.values()) {
@@ -186,10 +259,11 @@ function tick(nowMs, deps, getFireSignals, getPlayerSignals, getCampSignals) {
       const signals = getCampSignals(neuron.shelterId) || {};
       for (const [k, v] of Object.entries(signals)) graph.setSignal(neuron.id, k, v);
 
-    } else if (neuron.kind === 'hunter_pressure' && deps.getGlobalSignals) {
-      const rawSignals = deps.getGlobalSignals();
+    } else if (GLOBAL_ECOSYSTEM_KINDS.has(neuron.kind) && deps.getGlobalSignals) {
+      // 全局/兽群级"世界的念头"（hunter_pressure + 生态库 A/B/C1/D1 族）：
+      // 走 deps.getGlobalSignals 取世界生态信号，统一过 normalize 归一化。
+      const rawSignals = deps.getGlobalSignals() || {};
       for (const [k, raw] of Object.entries(rawSignals)) {
-        // 全局 neuron 的信号也走 normalize（统一 [0,100]）
         graph.setSignal(neuron.id, k, normalize(k, raw));
       }
     }
@@ -217,23 +291,17 @@ function tick(nowMs, deps, getFireSignals, getPlayerSignals, getCampSignals) {
   }
 
   for (const e of events) {
-    // 全局神经元：不走约束外壳，直接根据膜电位强度选 notice 文案
-    if (e.neuronKind === 'hunter_pressure') {
-      const strength = e.strength || 50;
-      const globalNotices = [
-        { threshold: 30, text: '荒原上的猛犸好像没有以前多了。' },
-        { threshold: 60, text: '这一季猎到的猛犸更少，荒原上的蹄印也稀了。' },
-        { threshold: 80, text: '猛犸越来越难寻——最近几次出猎都是空手而归。' },
-        { threshold: 95, text: '荒原上最后一群猛犸在往南边迁徙，走得很慢，像是在等谁。' },
-      ];
-      const noticeEntry = [...globalNotices].reverse().find(n => strength >= n.threshold) || globalNotices[0];
+    // 全局/兽群级"世界的念头"：不走约束外壳，直接按 kind+strength 选叙事文案。
+    // （hunter_pressure 与生态库 A/B/C1/D1 族；它们没有物理 action，只发世界叙事。）
+    if (GLOBAL_ECOSYSTEM_KINDS.has(e.neuronKind)) {
+      const noticeEntry = ecosystemGlobalNotice(e.neuronKind, e.strength || 50, e.axon);
       notices.push({
-        axon: 'HUNTER_WARNING',
-        level: strength > 80 ? 'warning' : 'info',
+        axon: noticeEntry.axon,
+        level: noticeEntry.level,
         text: noticeEntry.text,
         ts: nowMs,
-        neuronKind: 'hunter_pressure',
-        global: true,  // 标记为全局 notice，world.js 要给全部在线玩家广播
+        neuronKind: e.neuronKind,
+        global: true,   // 标记为全局 notice，world.js 广播给全部在线玩家
       });
       continue;
     }
@@ -323,5 +391,96 @@ module.exports = {
   // world.js 用 neuron.DENDRITES.* 拼全局信号（曾漏导出 ⇒ 全局神经元每帧抛错、收不到任何信号）
   DENDRITES, normalize,
   ensurePlayerCareNeurons, ensureFireGuard, ensureCampDefenseNeurons,
+  ensureEcosystemGlobal, ensureHerdNeurons,
   _internals: { NeuronGraph: graph, ensureFireGuard, ensurePlayerCareNeurons, ensureCampDefenseNeurons },
 };
+
+// ======================================================================
+// 全局生态族叙事文案（M0.4）
+// ----------------------------------------------------------------------
+// 【铁律1】所有文案零裸数（不弹概率/密度/百分比）；按 strength 分档。
+//   全局 kind 没有物理 action（predator.reducePopulation=false ⇒ A1/A2 只发叙事，不减种群）。
+// ======================================================================
+function ecosystemGlobalNotice(kind, strength, axon) {
+  // 通用：按 strength 从高到低选第一档命中的文案
+  const pick = (tiers) => [...tiers].reverse().find(t => strength >= t[0]) || tiers[0];
+  switch (kind) {
+    case 'hunter_pressure': {
+      const [, text] = pick([
+        [30, '荒原上的猛犸好像没有以前多了。'],
+        [60, '这一季猎到的猛犸更少，荒原上的蹄印也稀了。'],
+        [80, '猛犸越来越难寻——最近几次出猎都是空手而归。'],
+        [95, '荒原上最后一群猛犸在往南边迁徙，走得很慢，像是在等谁。'],
+      ]);
+      return { axon: 'HUNTER_WARNING', level: strength > 80 ? 'warning' : 'info', text };
+    }
+    case 'predator_follow_prey': {
+      // reducePopulation=false：只发叙事，不真减种群（保住夜袭玩法）。
+      const strong = axon === 'predator_migrate';
+      return {
+        axon: axon || 'predator_wander', level: strong ? 'warning' : 'info',
+        text: strong
+          ? '远处的狼群鬣狗像是耐不住饿，成群往南边去了——这一带的野味，它们也找得少了。'
+          : '夜里听得见远处狼嚎，比前些日子多绕了几圈，像是在找吃的。',
+      };
+    }
+    case 'scavenger_attracted': {
+      const strong = axon === 'scavenger_feast';
+      return {
+        axon: axon || 'scavenger_circle', level: strong ? 'warning' : 'info',
+        text: strong
+          ? '营地外的腥气引来了不速之客——好几双眼睛在黑地里晃，像是在守着那具尸首。'
+          : '腥气飘得远——夜里有东西在营地外转悠，像是闻着了尸味。',
+      };
+    }
+    case 'ecosystem_cascade':
+      return {
+        axon: axon || 'cascade_shift', level: 'info',
+        text: '这几年草甸的模样在悄悄变，草深的地方小兽多了起来，大家伙却少见了。',
+      };
+    case 'herd_migrate_pressure':
+      return {
+        axon: axon || 'herd_migrate', level: 'info',
+        text: '草上的兽群蹄印连成了线，像是正往南边水草还厚的地方挪。',
+      };
+    case 'winter_scarcity':
+      return {
+        axon: axon || 'winter_hard', level: strength > 75 ? 'warning' : 'info',
+        text: '雪压得厚，林子里静得反常——连惯常的鸟兽声都稀了，这个冬怕是不好熬。',
+      };
+    case 'seasonal_breeder':
+      return {
+        axon: axon || 'herd_calve', level: 'info',
+        text: '向阳的坡地上，头一批幼兽跟着母兽颤巍巍站了起来。',
+      };
+    case 'prey_flight_stress': {
+      const strong = axon === 'herd_stampede';
+      return {
+        axon: axon || 'herd_alert', level: strong ? 'warning' : 'info',
+        text: strong
+          ? '远处的兽群忽然炸了窝，蹄声轰隆地往坡下奔去——是有东西撵上了它们。'
+          : '远处的兽群忽然齐齐抬头，耳尖朝着同一个方向转了过去。',
+      };
+    }
+    case 'hibernation_seek':
+      return {
+        axon: axon || 'hibernate', level: 'info',
+        text: '林深处的大黑熊寻了个背风的洞，蜷进去再没了动静。',
+      };
+    case 'overhunt_warn': {
+      const [, text] = pick([
+        [55, '荒原上能猎的大家伙一天比一天少，蹄印也浅了。'],
+        [80, '出猎的人回来时皮囊多半是空的——它们像是真的回不来了。'],
+        [95, '最后一群也散了。老人们望着南边，久久没说话。'],
+      ]);
+      return { axon: axon || 'overhunt_notice', level: strength > 80 ? 'warning' : 'info', text };
+    }
+    case 'ecology_consensus':
+      return {
+        axon: axon || 'consensus_bias', level: 'info',
+        text: '族里这些日子嘴上念叨的，多半还是那些鸟兽和果子——大伙心里都在掂量。',
+      };
+    default:
+      return { axon: axon || 'ecology_event', level: 'info', text: '荒原上有些不一样了。' };
+  }
+}

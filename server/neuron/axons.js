@@ -35,6 +35,33 @@ const AXONS = {
 
   // —— 命名系统（kind: name_observer）
   NAME_REMINDER:      'name_reminder',      // 附近有已命名的族人、场景与称呼语义吻合 → 想起他
+
+  // ============ 生态神经元库（2026-09-25 · M0.4）============
+  // —— A 族 · 生态系统级（global，世界的念头，多数只发叙事）——
+  PREDATOR_WANDER:    'predator_wander',    // A1 弱档：狼/鬣狗在远处徘徊（猎物少了但还能撑）
+  PREDATOR_MIGRATE:   'predator_migrate',   // A1 强档：掠食者动身南迁（叙事；reducePopulation=false 不减群）
+  SCAVENGER_CIRCLE:   'scavenger_circle',   // A2 弱档：夜里嗅到尸味、远远试探
+  SCAVENGER_FEAST:    'scavenger_feast',    // A2 强档：掠食者驻留分食弃尸
+  CASCADE_SHIFT:      'cascade_shift',      // A3：大型稀缺→植被/小动物占比在变（写 ecology 级联标记）
+  HERD_MIGRATE:       'herd_migrate',       // A4：兽群想动身迁徙
+  WINTER_HARD:        'winter_hard',        // A5：严冬全生态饿肚子张力（调夜袭权重，仍走 L1）
+  // —— B 族 · 动物行为级（herd，每群一个）——
+  HERD_CALVE:         'herd_calve',         // B1：到繁殖季了（走 fauna 既有繁殖路径）
+  HERD_ALERT:         'herd_alert',         // B2 弱档：兽群抬头警觉
+  HERD_STAMPEDE:      'herd_stampede',      // B2 强档：兽群惊逃
+  HIBERNATE:          'hibernate',          // B3：洞熊找洞蛰伏
+  // —— C 族 · 人类-生态接口 ——
+  OVERHUNT_NOTICE:    'overhunt_notice',    // C1：过度狩猎的世界叙事（全服）
+  BURY_SUGGEST:       'bury_suggest',       // C2 弱档：身边弃尸，该埋了（提醒）
+  HAUL_BACK:          'haul_back',          // C2 强档：托管自动把尸体拖走掩埋
+  FORAGE_SMALL:       'forage_small',       // C3 弱档：大型不够，试试小动物/植物
+  TRY_PLANT:          'try_plant',          // C3 强档：连小东西都紧，该琢磨别的吃食了（叙事）
+  CULL_WARNING:       'cull_warning',       // C4：带崽母兽的克制念头（纯叙事，不强制）
+  TEND_SPROUT:        'tend_sprout_axon',    // C5：去照看那株芽（eraGate:2）
+  RETURN_TO_PATCH:    'return_to_patch',    // C6：老去那几丛专采的植物（eraGate:2）
+  // —— D 族 · 知识校正 ——
+  CONSENSUS_BIAS:     'consensus_bias',     // D1：群体生态共识形成校正先验（只调归一化）
+  KNOWLEDGE_HINT:     'knowledge_hint',     // D2：换季/异常 → 想去查生态学科
 };
 
 const KIND_TO_AXONS = {
@@ -47,6 +74,23 @@ const KIND_TO_AXONS = {
   camp_defense:   [AXONS.CAMP_BARRICATE],
   food_rot_guard: [AXONS.FOOD_ROT_GUARD],
   name_observer:  [AXONS.NAME_REMINDER],
+  // —— 生态神经元库（M0.4）——
+  predator_follow_prey: [AXONS.PREDATOR_WANDER, AXONS.PREDATOR_MIGRATE],
+  scavenger_attracted:  [AXONS.SCAVENGER_CIRCLE, AXONS.SCAVENGER_FEAST],
+  ecosystem_cascade:    [AXONS.CASCADE_SHIFT],
+  herd_migrate_pressure:[AXONS.HERD_MIGRATE],
+  winter_scarcity:      [AXONS.WINTER_HARD],
+  seasonal_breeder:     [AXONS.HERD_CALVE],
+  prey_flight_stress:   [AXONS.HERD_ALERT, AXONS.HERD_STAMPEDE],
+  hibernation_seek:     [AXONS.HIBERNATE],
+  overhunt_warn:        [AXONS.OVERHUNT_NOTICE],
+  corpse_hygiene:       [AXONS.BURY_SUGGEST, AXONS.HAUL_BACK],
+  forage_broaden:       [AXONS.FORAGE_SMALL, AXONS.TRY_PLANT],
+  selective_hunt_hint:  [AXONS.CULL_WARNING],
+  tend_sprout:          [AXONS.TEND_SPROUT],
+  domestication_drift:  [AXONS.RETURN_TO_PATCH],
+  ecology_consensus:    [AXONS.CONSENSUS_BIAS],
+  knowledge_seek_ecology:[AXONS.KNOWLEDGE_HINT],
 };
 
 function pickFor(kind, strength) {
@@ -57,6 +101,17 @@ function pickFor(kind, strength) {
       if (strength >= 85) return AXONS.FIRE_CRITICAL;
       if (strength >= 60)  return AXONS.FIRE_OUT_WARNING;
       return AXONS.FIRE_NEED_WOOD;
+    // —— 生态库分档（strength≥75 走高档，否则弱档）——
+    case 'predator_follow_prey':
+      return strength >= 75 ? AXONS.PREDATOR_MIGRATE : AXONS.PREDATOR_WANDER;
+    case 'scavenger_attracted':
+      return strength >= 75 ? AXONS.SCAVENGER_FEAST : AXONS.SCAVENGER_CIRCLE;
+    case 'prey_flight_stress':
+      return strength >= 75 ? AXONS.HERD_STAMPEDE : AXONS.HERD_ALERT;
+    case 'corpse_hygiene':
+      return strength >= 75 ? AXONS.HAUL_BACK : AXONS.BURY_SUGGEST;
+    case 'forage_broaden':
+      return strength >= 75 ? AXONS.TRY_PLANT : AXONS.FORAGE_SMALL;
     default:
       return allowed[0];
   }

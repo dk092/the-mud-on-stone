@@ -475,6 +475,69 @@ function makeNameObserverNeuron(neuronId, playerId) {
 }
 
 // ======================================================================
+// 生态神经元库工厂（2026-09-25 · M0.4）
+// ----------------------------------------------------------------------
+// 全局/兽群级 = "世界的念头"，不绑玩家；玩家级绑 playerId。
+// herd 级每群一个实例，neuronId 含 herdId，context 带 herdId 供信号路由。
+// ======================================================================
+
+// —— A 族 · 生态系统级（global，单例）——
+function makePredatorFollowPreyNeuron(neuronId = 'predator_follow_prey_global') {
+  return makeNeuronFromScheme('predator_follow_prey', neuronId, { scope: 'global' });
+}
+function makeScavengerAttractedNeuron(neuronId = 'scavenger_attracted_global') {
+  return makeNeuronFromScheme('scavenger_attracted', neuronId, { scope: 'global' });
+}
+function makeEcosystemCascadeNeuron(neuronId = 'ecosystem_cascade_global') {
+  return makeNeuronFromScheme('ecosystem_cascade', neuronId, { scope: 'global' });
+}
+function makeHerdMigratePressureNeuron(neuronId = 'herd_migrate_pressure_global') {
+  return makeNeuronFromScheme('herd_migrate_pressure', neuronId, { scope: 'global' });
+}
+function makeWinterScarcityNeuron(neuronId = 'winter_scarcity_global') {
+  return makeNeuronFromScheme('winter_scarcity', neuronId, { scope: 'global' });
+}
+
+// —— B 族 · 动物行为级（herd，每群一个；当前 map 无 cave_bear ⇒ B3 无实例）——
+function makeSeasonalBreederNeuron(neuronId, herdId) {
+  return makeNeuronFromScheme('seasonal_breeder', neuronId, { herdId });
+}
+function makePreyFlightStressNeuron(neuronId, herdId) {
+  return makeNeuronFromScheme('prey_flight_stress', neuronId, { herdId });
+}
+function makeHibernationSeekNeuron(neuronId, herdId) {
+  return makeNeuronFromScheme('hibernation_seek', neuronId, { herdId });
+}
+
+// —— C 族 · 人类-生态接口 ——
+function makeOverhuntWarnNeuron(neuronId = 'overhunt_warn_global') {
+  return makeNeuronFromScheme('overhunt_warn', neuronId, { scope: 'global' });
+}
+function makeCorpseHygieneNeuron(neuronId, playerId) {
+  return makeNeuronFromScheme('corpse_hygiene', neuronId, { playerId });
+}
+function makeForageBroadenNeuron(neuronId, playerId) {
+  return makeNeuronFromScheme('forage_broaden', neuronId, { playerId });
+}
+function makeSelectiveHuntHintNeuron(neuronId, playerId) {
+  return makeNeuronFromScheme('selective_hunt_hint', neuronId, { playerId });
+}
+function makeTendSproutNeuron(neuronId, playerId) {
+  return makeNeuronFromScheme('tend_sprout', neuronId, { playerId });
+}
+function makeDomesticationDriftNeuron(neuronId, playerId) {
+  return makeNeuronFromScheme('domestication_drift', neuronId, { playerId });
+}
+
+// —— D 族 · 知识校正 ——
+function makeEcologyConsensusNeuron(neuronId = 'ecology_consensus_global') {
+  return makeNeuronFromScheme('ecology_consensus', neuronId, { scope: 'global' });
+}
+function makeKnowledgeSeekEcologyNeuron(neuronId, playerId) {
+  return makeNeuronFromScheme('knowledge_seek_ecology', neuronId, { playerId });
+}
+
+// ======================================================================
 // 导出
 // ======================================================================
 
@@ -500,5 +563,22 @@ module.exports = {
   makeFoodRotGuardNeuron,
   // —— 命名观察（name_observer）——
   makeNameObserverNeuron,
+  // —— 生态神经元库（M0.4）——
+  makePredatorFollowPreyNeuron,
+  makeScavengerAttractedNeuron,
+  makeEcosystemCascadeNeuron,
+  makeHerdMigratePressureNeuron,
+  makeWinterScarcityNeuron,
+  makeSeasonalBreederNeuron,
+  makePreyFlightStressNeuron,
+  makeHibernationSeekNeuron,
+  makeOverhuntWarnNeuron,
+  makeCorpseHygieneNeuron,
+  makeForageBroadenNeuron,
+  makeSelectiveHuntHintNeuron,
+  makeTendSproutNeuron,
+  makeDomesticationDriftNeuron,
+  makeEcologyConsensusNeuron,
+  makeKnowledgeSeekEcologyNeuron,
   makeNeuronFromScheme,
 };

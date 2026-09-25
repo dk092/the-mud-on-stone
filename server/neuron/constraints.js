@@ -101,6 +101,30 @@ function handle(axon, neuron, ctx) {
       return handleNameReminder(neuron, ctx);
     }
 
+    // ============ 生态神经元库 · 玩家级 handler（M0.4）============
+    // 全局/兽群级（A1-A5/B1-B3/C1/D1）是"世界的念头"，在 index.js 事件循环里直接发 notice，
+    //   不走本约束外壳（同 hunter_pressure 模式）。这里只接绑 playerId 的念头。
+    case AXONS.BURY_SUGGEST:
+    case AXONS.HAUL_BACK: {
+      return handleCorpseHygiene(neuron, ctx);
+    }
+    case AXONS.FORAGE_SMALL:
+    case AXONS.TRY_PLANT: {
+      return handleForageBroaden(neuron, ctx);
+    }
+    case AXONS.CULL_WARNING: {
+      return handleSelectiveHuntHint(neuron, ctx);
+    }
+    case AXONS.TEND_SPROUT: {
+      return handleTendSprout(neuron, ctx);
+    }
+    case AXONS.RETURN_TO_PATCH: {
+      return handleReturnToPatch(neuron, ctx);
+    }
+    case AXONS.KNOWLEDGE_HINT: {
+      return handleKnowledgeHint(neuron, ctx);
+    }
+
     default:
       return { ok: false, reason: `未知 axon: ${axon}` };
   }
@@ -323,5 +347,83 @@ function handleNameReminder(neuron, ctx) {
 // 把照料 handler 注入 handle() 的 switch——用 monkey patch 替换 default
 // （handle 是闭包内函数，这里直接改源码的 switch 更清晰）
 // → 改源码见下方 switch 补充
+
+// ============ 生态库 · 玩家级 handler（M0.4）============
+// 【统一口径】在线玩家只推叙事（不代劳——原始人得自己拿主意）；托管/离线玩家可自动做安全动作；
+//   harsh 策略不自动执行（与 fire_guard/food_rot_guard 同口径）。文案零裸数（铁律1）。
+
+/** C2 corpse_hygiene：身边有没埋的尸体 → 想掩埋/拖回。 */
+function handleCorpseHygiene(neuron, ctx) {
+  const self = ctx.world.state.players.get(neuron.playerId);
+  const name = self ? self.name : '族人';
+  if (ctx.hostingPolicy === 'harsh') {
+    return { ok: true, level: 'notice',
+      notice: `你脚边还摊着没埋的尸首——夜里招东西，得自己动手埋了。` };
+  }
+  const hosted = getHostedPlayer(neuron, ctx);   // 离线托管玩家；在线 ⇒ null
+  if (!hosted) {
+    return { ok: true, level: 'notice', action: null,
+      notice: `${name} 闻着风里的腥气，皱了皱眉——那具尸首该拖去埋了，不然夜里不太平。` };
+  }
+  // 托管：自动掩埋（接 defense/carcass 的掩埋接口，若 world 暴露了就调）
+  return {
+    ok: true, level: 'notice',
+    action: () => { if (ctx.world.buryNearbyCarcass) ctx.world.buryNearbyCarcass(hosted); },
+    notice: `托管的 ${hosted.name} 捏着鼻子，把脚边那具尸首拖到远处埋了，腥气这才散了些。`,
+  };
+}
+
+/** C3 forage_broaden：大型兽不够了 → 试试小动物/植物。纯叙事。 */
+function handleForageBroaden(neuron, ctx) {
+  const self = ctx.world.state.players.get(neuron.playerId);
+  const name = self ? self.name : '族人';
+  const strong = neuron.axon === AXONS.TRY_PLANT;
+  return {
+    ok: true, level: 'notice', action: null,
+    notice: strong
+      ? `${name} 这几日连大兽的影子都少见，只好把目光投向草丛里的小兽和挂着果的灌木。`
+      : `${name} 摸了摸空了一半的皮囊，寻思着明儿不如往草深的地方走走，碰碰小兽和野果。`,
+  };
+}
+
+/** C4 selective_hunt_hint：见带崽母兽 → 克制念头。纯叙事，不强制。 */
+function handleSelectiveHuntHint(neuron, ctx) {
+  const self = ctx.world.state.players.get(neuron.playerId);
+  const name = self ? self.name : '族人';
+  return {
+    ok: true, level: 'notice', action: null,
+    notice: `${name} 望着那头护着崽的母兽，弓弦松了松——杀了它，这季怕是再难见着成群的影子。`,
+  };
+}
+
+/** C5 tend_sprout：去照看那株芽（eraGate:2，stage1 恒 dormant，handler 仅在苏醒后用）。 */
+function handleTendSprout(neuron, ctx) {
+  const self = ctx.world.state.players.get(neuron.playerId);
+  const name = self ? self.name : '族人';
+  return {
+    ok: true, level: 'notice', action: null,
+    notice: `${name} 想起脚边那株冒头的嫩芽，顺手给它培了把土、浇了口泉水。`,
+  };
+}
+
+/** C6 domestication_drift：老去那几丛专采的植物（eraGate:2）。 */
+function handleReturnToPatch(neuron, ctx) {
+  const self = ctx.world.state.players.get(neuron.playerId);
+  const name = self ? self.name : '族人';
+  return {
+    ok: true, level: 'notice', action: null,
+    notice: `${name} 脚底下熟门熟路，又往那几丛年年结果的植物走去——像是认得它们似的。`,
+  };
+}
+
+/** D2 knowledge_seek_ecology：换季/异常 → 想去查生态学科。 */
+function handleKnowledgeHint(neuron, ctx) {
+  const self = ctx.world.state.players.get(neuron.playerId);
+  const name = self ? self.name : '族人';
+  return {
+    ok: true, level: 'notice', action: null,
+    notice: `${name} 觉得这阵子天时鸟兽都有些异样，想着回头去工作室翻翻那些记着鸟兽习性的皮子。`,
+  };
+}
 
 module.exports = { handle };

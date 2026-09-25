@@ -111,9 +111,13 @@ ok(!weightKeys.some(k => /consensus/i.test(k)), 'weights 不含任何 CONSENSUS 
 ok(sc.weights[DENDRITES.FIRST_SEED_TRY] === 1.0, 'FIRST_SEED_TRY 权重仍 +1.0（实际 ' + sc.weights[DENDRITES.FIRST_SEED_TRY] + '）');
 ok(sc.weights[DENDRITES.HUNGER] === -0.15, 'HUNGER 权重仍 -0.15（实际 ' + sc.weights[DENDRITES.HUNGER] + '）');
 ok(sc.weights[DENDRITES.FATIGUE] === -0.25, 'FATIGUE 权重仍 -0.25（实际 ' + sc.weights[DENDRITES.FATIGUE] + '）');
-// 不新增 DENDRITES 键：schemes 里出现的 dendrite 名不应包含 consensus
+// 不新增 DENDRITES 键：seed_curious 自身块里不得出现 consensus（保护其"唯一正主项"纪律）。
+// 【2026-09-25 收窄】生态库 D1 ecology_consensus 是**另一个**神经元，合法使用 GROUP_ECOLOGY_CONSENSUS；
+//   原"全文不含 consensus"断言过宽，会误伤新 kind。真正的保证已由上方 weightKeys 断言覆盖，
+//   这里只钉住 seed_curious 自己的块。
 const schemesSrc = _csFs.readFileSync(_csPath.join(__dirname, '..', 'neuron', 'schemes.js'), 'utf8');
-ok(!/consensus/i.test(schemesSrc), 'schemes.js 源码全文不含 consensus（未新增 dendrite/权重）');
+const scBlock = (schemesSrc.match(/seed_curious:\s*\{[\s\S]*?\n  \},/) || [''])[0];
+ok(!/consensus/i.test(scBlock), 'seed_curious 块内不含 consensus（未给它加共识权重）');
 
 // ===========================================================================
 console.log(fails === 0 ? '\nSEED_CURIOUS CONSENSUS OK' : `\n${fails} FAILED`);
