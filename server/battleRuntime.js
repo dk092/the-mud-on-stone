@@ -274,7 +274,7 @@ function settle(battleId, outcome, result = {}) {
   let casualties = null;
   if (battle.settlement.casualtyRule == null) {
     pushReport(battle, 'settle', '（伤亡如何处置——还没个定法，这一遭先不记账。）');
-    console.warn(`[battleRuntime] ${battle.id} D7 伤亡规则待作者拍板：casualtyRule=null，跳过伤亡应用`);
+    console.warn(`[battleRuntime] ${battle.id} 伤亡规则（开放决策点）待作者拍板：casualtyRule=null，跳过伤亡应用`);
   } else {
     try {
       casualties = battle.settlement.casualtyRule(battle, outcome, result);
