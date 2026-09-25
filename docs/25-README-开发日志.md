@@ -11,6 +11,26 @@
 
 ## 十三、开发日志（Changelog）
 
+### v0.8.11 · 2026-09-25 · C3：知识反哺行为神经元（知识项 → 念头 → 行为）
+
+> 子线索 C3（`docs/29`）交付：让 C1/C2 统一知识层反喂行为——**有陷阱知识的象群产生绕行念头**、**有威胁预警的部落产生戒备念头**。状态【待评审】。依据 `docs/19` §4.4、`docs/15` C 族。
+
+**① 新增两个 A 族 kind（registry 域=知识反哺）**：
+- `herd_trap_avoid`（per-herd，绑 herdId）：读本群 `knowledge.have(TRAP_LOCATION)` → 绕行险地的叙事念头；实际换道路径仍走 fauna 既有管道（`mem.abandonedWater`/`abandonWaterFor`），**不另起行为系统**（硬约束 6）。
+- `tribe_vigilant`（per-player，绑 playerId）：读本玩家 `knowledge.have(THREAT_WARNING)` → 夜里多留个心眼的叙事念头（production 暂无 threat_warning 发射点 ⇒ 恒静息；注册/持久化/接口全在，待 raid/情报网络扩展接入）。
+
+**② 施工纪律（`docs/27` §1.5，与 seed_curious 同款）**：
+- 新树突 `KNOWLEDGE_TRAP` / `KNOWLEDGE_THREAT`（dendrites.js）：raw=`knowledge.have()` 数组，**空数组→0**、有知识→60~100（多记一处 +10、吃过代价 weight≥2 再 +15）。
+- 两 kind 都把该知识树突**同时作 weights（+1.0 唯一正驱动）与 gates（≥1 前提）**：知识项不存在 ⇒ 树突=0 ⇒ gate 关 ⇒ 目标电位回静息、**永不 firing**（核心负例，铁律 8）。每 kind 除知识树突外**无其他正权重**，杜绝"没知识也被别的正项推过阈值"。
+
+**③ 信号喂线（`worldTick.js`）**：
+- 新增 `deps.getHerdSignals(herdId)` = 全局生态信号 + 本群 `have(TRAP_LOCATION)` 数组；`neuron/index.js` 信号循环在全局分支前加 `herdId` 路由分支——现有 B 族群神经元（繁殖/惊逃/冬眠）照拿全局信号，**不回归**。
+- `getPlayerSignals` 内新增 `KNOWLEDGE_THREAT`（本玩家 have(THREAT_WARNING) 归一化）。两路全 try/catch 降级空数组，不阻塞 tick。
+
+**④ 轴突 / 注册**：`axons.js` 新增 `HERD_DETOUR`/`TRIBE_VIGILANT` + KIND_TO_AXONS；`registry.js` 登记两 kind（audit 自动核 SCHEMES↔目录一致）；`constraints.js` 加 `handleTribeVigilant` 纯叙事 handler。
+
+**验证**：`_verify/_verify_knowledge_neuron.js`（30 断言）——归一化口径 / 落坑知识端到端→绕行念头 firing / **无知识长时间零 firing 负例** / 注册目录 gates 与单正权重纪律。全套 138 验证通过，仅 3 组既有 FAIL（contract/report/digit_leak，README 拆分遗留），无新增。
+
 ### v0.8.10 · 2026-09-25 · B3：纪元推进机制与老服生命周期（D1/D3 待拍板）
 
 > 子线索 B3（`docs/29`）交付：落地纪元推进的**参数化评估骨架**与老服到顶处理的**文档方案**。

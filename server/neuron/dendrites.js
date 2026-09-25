@@ -120,6 +120,15 @@ const DENDRITES = {
   BATTLE_NEARBY:     'battle_nearby',     // 近处正在交火 [0,100]（聚拢增援）
   // —— 共享调制 ——
   WAR_MORALE:        'war_morale',        // 我方临阵士气 [0,100]（越高越敢打/追）
+
+  // ============ C3 · 知识反哺行为族（2026-09-25 · docs/19 §4.4「神经元读写知识」）============
+  // 【设计口径】知识层在 knowledge.js（C1/C2）；本组 dendrite 只把"某载体是否持有某类知识"
+  //   翻成 [0,100] 的"念头许可度"。raw = knowledge.have(ref, {kind}) 返回的知识项数组：
+  //   空数组 = 从未被发现/本载体不知道 = 0（门不开、永不 firing —— 核心负例，同 seed_curious 无芽）。
+  // 【纪律（§1.5）】本组信号同时作 weights（驱动力）与 gates（前提条件）：
+  //   "知道有坑"才配"绕路念头"。空数组归 0 ⇒ gate(≥1) 关 ⇒ 目标电位回静息，不可能 firing。
+  KNOWLEDGE_TRAP:    'knowledge_trap',    // 本群是否持有陷阱位置知识 (raw=have(herd,TRAP_LOCATION)[])
+  KNOWLEDGE_THREAT:  'knowledge_threat',  // 本玩家是否持有威胁/敌情预警知识 (raw=have(player,THREAT_WARNING)[])
 };
 
 // ======================================================================
@@ -384,6 +393,25 @@ function normalize(key, raw, ctx = {}) {
       // 连续度信号：raw 已在 [0,1] 比例 ⇒ ×100；已在 [0,100] ⇒ 夹断。
       const v = raw == null ? 0 : raw;
       return clamp0100(v <= 1 ? v * 100 : v);
+    }
+
+    // ============ C3 · 知识反哺行为族归一化（2026-09-25）============
+    // raw = knowledge.have(ref, {kind}) 返回的知识项数组（publicShape 形状）。
+    //   空/非数组 = 本载体不知道这回事 ⇒ 0（gate 关、永不 firing —— 同 FIRST_SEED_TRY 无芽）。
+    //   知道 ⇒ 基数 60（够开门+起念头）；多记一处 +10（封顶 +30）；付出过代价（weight≥2）再 +15。
+    // 【为什么 raw 是数组】与 FOOD_ROT / FIRST_SEED_TRY 同纪律：归一化口径收敛在本函数，
+    //   调用方（worldTick）只报事实——"have() 查到了几条知识项"，"多少算够警惕"由这里定。
+    case DENDRITES.KNOWLEDGE_TRAP:
+    case DENDRITES.KNOWLEDGE_THREAT: {
+      if (!Array.isArray(raw) || raw.length === 0) return 0;
+      let maxW = 0;
+      for (const it of raw) {
+        const w = (it && it.payload && Number(it.payload.weight)) || 1;
+        if (w > maxW) maxW = w;
+      }
+      const more = Math.min(30, (raw.length - 1) * 10);
+      const heavy = maxW >= 2 ? 15 : 0;
+      return clamp0100(60 + more + heavy);
     }
 
     default:

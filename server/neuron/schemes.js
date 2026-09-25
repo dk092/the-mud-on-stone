@@ -839,6 +839,52 @@ const SCHEMES = {
     threshold: 60, decay: 0.008, cooldownMs: 600_000, minIntervalMs: 300_000,
     scope: 'camp',
   },
+
+  // ======================================================================
+  // C3 · 知识反哺行为族（2026-09-25 · docs/19 §4.4「神经元读写知识」）
+  // ----------------------------------------------------------------------
+  // 【这族干什么】知识层（knowledge.js，C1/C2）产生的知识项，反喂成神经元输入：
+  //   有陷阱知识的象群 → 绕行念头；有入侵预警的部落 → 戒备念头。
+  // 【纪律（§1.5，与 seed_curious 同款）】
+  //   · 唯一正驱动就是"知道这条知识"那个 dendrite；gates 也压在同一个 dendrite 上。
+  //   · 知识项不存在 ⇒ dendrite=0 ⇒ gate(≥1) 关 ⇒ 目标电位回静息、**永不 firing**（核心负例）。
+  //   · ⚠️ 除该 dendrite 外不得加任何正权重——否则"没知识"时也可能被别的正项推过阈值。
+  // 【行为管道（硬约束 6）】象群绕行的实际换道路径（abandonWaterFor / mem.abandonedWater）
+  //   仍在 fauna.js 既有行为管道里；本族只产出"念头"（叙事 notice），不另起行为系统。
+  // ======================================================================
+
+  // ============ herd_trap_avoid · 象群绕行险地（per-herd · eraGate:1）============
+  // 读：KNOWLEDGE_TRAP（本群 knowledge.have(TRAP_LOCATION)，空=不知道有坑）。
+  // 门：KNOWLEDGE_TRAP ≥ 1——没吃过陷阱亏的群，脑子里没有"绕路"这回事（铁律 8）。
+  // 标定（driveScale = 正权和 1.0 × 35 = 35）：
+  //   知道一处坑(60)            → drive=60 → 60/35=1.71 → E_inf≈94 → 绕行念头（绕开那处洼地）
+  //   知道多处/吃过代价(85)      → drive=85 → 85/35=2.43 → E_inf≈99 → 强烈绕行
+  //   没这知识(0)                → gates 关 → 静息，一次都不响（负例断言）
+  herd_trap_avoid: {
+    weights: {
+      [DENDRITES.KNOWLEDGE_TRAP]: +1.0,   // 唯一正驱动：本群知道那处险坑
+    },
+    gates: { [DENDRITES.KNOWLEDGE_TRAP]: 1 },   // 没吃过陷阱亏 ⇒ 不会有绕路念头
+    threshold: 55, decay: 0.003, cooldownMs: 1800_000, minIntervalMs: 900_000,
+    scope: 'herd',
+  },
+
+  // ============ tribe_vigilant · 部落戒备（per-player · eraGate:1）============
+  // 读：KNOWLEDGE_THREAT（本玩家 knowledge.have(THREAT_WARNING)，空=没听说有外敌逼近）。
+  // 门：KNOWLEDGE_THREAT ≥ 1——没见过威胁的人，不会无缘无故夜里多留个心眼。
+  // 标定（driveScale = 1.0 × 35 = 35）：
+  //   有威胁预警(60)      → drive=60 → E_inf≈94 → 戒备念头（夜里多双眼睛）
+  //   多条/紧急(85)       → drive=85 → E_inf≈99 → 高度戒备
+  //   没这知识(0)         → gates 关 → 静息（production 暂无 threat_warning 发射点 ⇒ 恒静息，
+  //                          待 raid/情报网络扩展时由 C2 后续接入；本神经元注册/持久化/接口全在）
+  tribe_vigilant: {
+    weights: {
+      [DENDRITES.KNOWLEDGE_THREAT]: +1.0,  // 唯一正驱动：手里攥着一条威胁预警
+    },
+    gates: { [DENDRITES.KNOWLEDGE_THREAT]: 1 },
+    threshold: 55, decay: 0.003, cooldownMs: 1800_000, minIntervalMs: 900_000,
+    scope: 'player',
+  },
 };
 
 module.exports = { SCHEMES };

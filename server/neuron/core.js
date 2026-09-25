@@ -576,6 +576,21 @@ function makeBattleRallyNeuron(unitId, neuronId = `btl_rally_${unitId}`) {
   return makeNeuronFromScheme('battle_rally', neuronId, { unitId, scope: 'camp' });
 }
 
+// ======================================================================
+// C3 · 知识反哺行为族工厂（2026-09-25 · docs/19 §4.4）
+// ----------------------------------------------------------------------
+// 象群绕行念头绑 herdId（每群一个）；部落戒备念头绑 playerId。
+// 二者都靠知识层（knowledge.js）喂信号：没知识项 ⇒ 对应 dendrite=0 ⇒ gates 关 ⇒ 永不 firing。
+// ======================================================================
+/** per-herd：本群持有陷阱位置知识 → 绕开险地的念头。 */
+function makeHerdTrapAvoidNeuron(neuronId, herdId) {
+  return makeNeuronFromScheme('herd_trap_avoid', neuronId, { herdId });
+}
+/** per-player：手里攥着威胁/敌情预警知识 → 夜里多留个心眼的念头。 */
+function makeTribeVigilantNeuron(neuronId, playerId) {
+  return makeNeuronFromScheme('tribe_vigilant', neuronId, { playerId });
+}
+
 /** 一次性给一个文明单元注册全套六个战斗神经元（已存在则跳过）。
  *  由 A3/B1 在文明单元落地时调用；stage1 下它们全 dormant，注册了也不 firing。 */
 function ensureBattleUnitNeurons(graph, unitId) {
@@ -642,5 +657,8 @@ module.exports = {
   makeBattleRetreatNeuron,
   makeBattleRallyNeuron,
   ensureBattleUnitNeurons,
+  // —— C3 · 知识反哺行为族 ——
+  makeHerdTrapAvoidNeuron,
+  makeTribeVigilantNeuron,
   makeNeuronFromScheme,
 };

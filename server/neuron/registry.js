@@ -90,6 +90,9 @@ const KIND_REGISTRY = {
   battle_pursue:     { family: 'A', domain: '战斗',     blurb: '敌已溃 → 追（eraGate:2）' },
   battle_retreat:    { family: 'A', domain: '战斗',     blurb: '战局明显不利 → 脱战（eraGate:2）' },
   battle_rally:      { family: 'A', domain: '战斗',     blurb: '听到集结号 → 散人聚拢（eraGate:2）' },
+  // —— C3 · 知识反哺行为（知识项作为神经元输入；无知识永不 firing）——
+  herd_trap_avoid:   { family: 'A', domain: '知识反哺', blurb: '本群知道那处陷阱 → 远远绕开（叙事，换道走 fauna 既有管道）' },
+  tribe_vigilant:    { family: 'A', domain: '知识反哺', blurb: '手里攥着威胁预警 → 夜里多留个心眼（叙事）' },
 };
 
 // ======================================================================

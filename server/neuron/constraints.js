@@ -124,6 +124,9 @@ function handle(axon, neuron, ctx) {
     case AXONS.KNOWLEDGE_HINT: {
       return handleKnowledgeHint(neuron, ctx);
     }
+    case AXONS.TRIBE_VIGILANT: {
+      return handleTribeVigilant(neuron, ctx);
+    }
 
     default:
       return { ok: false, reason: `未知 axon: ${axon}` };
@@ -429,6 +432,18 @@ function handleKnowledgeHint(neuron, ctx) {
   return {
     ok: true, level: 'notice', action: null,
     notice: '这阵子天时鸟兽都有些异样——回头去工作室翻翻那些记着鸟兽习性的皮子？',
+  };
+}
+
+/** C3 tribe_vigilant：手里攥着一条威胁/敌情预警知识 → 夜里多留个心眼。
+ *  纯叙事念头——不代劳、不改工事（工事加固是 camp_defense 的活）。
+ *  门控（KNOWLEDGE_THREAT≥1）已在神经元层把"没听说过威胁"挡在外面，进来时念头已合法。 */
+function handleTribeVigilant(neuron, ctx) {
+  const self = ctx.world.state.players.get(neuron.playerId);
+  const name = self ? self.name : '族人';
+  return {
+    ok: true, level: 'notice', action: null,
+    notice: `${name} 想起前阵子听来的动静，夜里把火拨亮了些，临睡前又往洞口多瞧了两眼。`,
   };
 }
 

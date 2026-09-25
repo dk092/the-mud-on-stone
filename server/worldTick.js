@@ -265,6 +265,19 @@ function tickDecay(now = Date.now()) {
         }
         return sig;
       };
+      // C3 · getHerdSignals：per-herd 信号 = 全局生态信号 + 本群知识（KNOWLEDGE_TRAP）。
+      //   现有 B 族群神经元（繁殖/惊逃/冬眠）照拿全局信号（不回归）；新增 herd_trap_avoid
+      //   读本群 knowledge.have(TRAP_LOCATION)——空数组 ⇒ normalize=0 ⇒ gate 关 ⇒ 永不 firing。
+      //   【热路径容错】知识层缺失/查炸一律降级空数组（=不知道有坑），绝不阻塞 tick。
+      deps.getHerdSignals = (herdId) => {
+        const sig = deps.getGlobalSignals();
+        try {
+          const known = knowledge.have({ kind: 'herd', id: String(herdId) },
+            { kind: knowledge.KIND.TRAP_LOCATION });
+          sig[neuron.DENDRITES.KNOWLEDGE_TRAP] = known || [];
+        } catch (e) { sig[neuron.DENDRITES.KNOWLEDGE_TRAP] = []; }
+        return sig;
+      };
       // getFireSignals：给每个火塘守卫神经元喂信号
       const getFireSignals = (fire) => {
         let hostedNear = null, minD = Infinity;
@@ -409,6 +422,14 @@ function tickDecay(now = Date.now()) {
           sig[D.NAME_RECOGNIZED] = ns.NAME_RECOGNIZED;
           sig[D.NAME_SEMANTIC_MATCH] = ns.NAME_SEMANTIC_MATCH;
         } catch (e) {}
+        // —— C3 部落戒备（tribe_vigilant）：本玩家手里是否攥着威胁/敌情预警知识 ——
+        //   空数组（没听说过威胁）⇒ normalize=0 ⇒ gate 关 ⇒ 永不 firing。
+        //   【热路径容错】知识层查炸降级空数组。production 暂无 threat_warning 发射点 ⇒ 恒静息。
+        try {
+          const threats = knowledge.have({ kind: 'player', id: String(p.id) },
+            { kind: knowledge.KIND.THREAT_WARNING });
+          sig[D.KNOWLEDGE_THREAT] = require('./neuron/dendrites').normalize(D.KNOWLEDGE_THREAT, threats || []);
+        } catch (e) { sig[D.KNOWLEDGE_THREAT] = 0; }
         return sig;
       };
       // getCampSignals：给每个完整洞防御神经元喂信号（OBSTACLE_GAP / FIRE_OUT / MEAT_ATTRACT / NIGHT / RECENT_RAID / HOSTED_COUNT）

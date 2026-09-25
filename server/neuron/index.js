@@ -13,7 +13,7 @@ const fs = require('fs');
 const path = require('path');
 const persist = require('../store');
 const { dataRoot } = require('../_dataRoot');
-const { NeuronGraph, makeFireGuardNeuron, makeWaterSeekerNeuron, makeFoodGatherNeuron, makePlayerSleepNeuron, makePlayerWarmthNeuron, makePlayerHealthNeuron, makeCampDefenseNeuron, makeHunterPressureNeuron, makeTrapSetterNeuron, makeMeatProcessNeuron, makeShelterRepairNeuron, makeMedicalTreatNeuron, makeSeedCuriousNeuron, makeFoodRotGuardNeuron, makeNameObserverNeuron, makePredatorFollowPreyNeuron, makeScavengerAttractedNeuron, makeEcosystemCascadeNeuron, makeHerdMigratePressureNeuron, makeWinterScarcityNeuron, makeSeasonalBreederNeuron, makePreyFlightStressNeuron, makeHibernationSeekNeuron, makeOverhuntWarnNeuron, makeCorpseHygieneNeuron, makeForageBroadenNeuron, makeSelectiveHuntHintNeuron, makeTendSproutNeuron, makeDomesticationDriftNeuron, makeEcologyConsensusNeuron, makeKnowledgeSeekEcologyNeuron } = require('./core');
+const { NeuronGraph, makeFireGuardNeuron, makeWaterSeekerNeuron, makeFoodGatherNeuron, makePlayerSleepNeuron, makePlayerWarmthNeuron, makePlayerHealthNeuron, makeCampDefenseNeuron, makeHunterPressureNeuron, makeTrapSetterNeuron, makeMeatProcessNeuron, makeShelterRepairNeuron, makeMedicalTreatNeuron, makeSeedCuriousNeuron, makeFoodRotGuardNeuron, makeNameObserverNeuron, makePredatorFollowPreyNeuron, makeScavengerAttractedNeuron, makeEcosystemCascadeNeuron, makeHerdMigratePressureNeuron, makeWinterScarcityNeuron, makeSeasonalBreederNeuron, makePreyFlightStressNeuron, makeHibernationSeekNeuron, makeOverhuntWarnNeuron, makeCorpseHygieneNeuron, makeForageBroadenNeuron, makeSelectiveHuntHintNeuron, makeTendSproutNeuron, makeDomesticationDriftNeuron, makeEcologyConsensusNeuron, makeKnowledgeSeekEcologyNeuron, makeHerdTrapAvoidNeuron, makeTribeVigilantNeuron } = require('./core');
 const { DENDRITES, normalize } = require('./dendrites');
 const constraints = require('./constraints');
 const registry = require('./registry');
@@ -29,6 +29,8 @@ const GLOBAL_ECOSYSTEM_KINDS = new Set([
   'herd_migrate_pressure', 'winter_scarcity',
   'seasonal_breeder', 'prey_flight_stress', 'hibernation_seek',
   'overhunt_warn', 'ecology_consensus',
+  // C3 · 象群绕行念头（per-herd，但只发世界叙事，同 prey_flight_stress）
+  'herd_trap_avoid',
 ]);
 
 const NEURON_FILE = path.join(dataRoot(), 'neurons.json');
@@ -149,6 +151,10 @@ function ensurePlayerCareNeurons(playerId) {
   if (!graph.get(`know_eco_${playerId}`)) {
     graph.add(makeKnowledgeSeekEcologyNeuron(`know_eco_${playerId}`, playerId));
   }
+  // C3 部落戒备念头：手里攥着威胁/敌情预警知识 → 夜里多留个心眼（无知识永不 firing）
+  if (!graph.get(`tribe_vig_${playerId}`)) {
+    graph.add(makeTribeVigilantNeuron(`tribe_vig_${playerId}`, playerId));
+  }
 }
 
 /** 给一个完整洞注册防御 + N3/N4 神经元（半成品洞不需要） */
@@ -202,6 +208,11 @@ function ensureHerdNeurons(herdId, species) {
   }
   if (species === 'cave_bear' && !graph.get(`herd_hib_${herdId}`)) {
     graph.add(makeHibernationSeekNeuron(`herd_hib_${herdId}`, herdId));
+  }
+  // C3：象群绕行念头——本群是否持有陷阱位置知识（knowledge.have 喂线；没知识永不 firing）。
+  //   任何有危险记忆的群都挂（mammoth 才有 trap 知识；其余群查 have() 恒空 ⇒ 恒静息）。
+  if (!graph.get(`herd_detour_${herdId}`)) {
+    graph.add(makeHerdTrapAvoidNeuron(`herd_detour_${herdId}`, herdId));
   }
 }
 
@@ -270,6 +281,13 @@ function tick(nowMs, deps, getFireSignals, getPlayerSignals, getCampSignals) {
       // camp 级神经元：所有带 shelterId 的都走 getCampSignals（camp_defense/shelter_repair/medical_treat …）
       const signals = getCampSignals(neuron.shelterId) || {};
       for (const [k, v] of Object.entries(signals)) graph.setSignal(neuron.id, k, v);
+
+    } else if (neuron.herdId && deps.getHerdSignals) {
+      // C3 · per-herd 信号：本群专属知识（KNOWLEDGE_TRAP）+ 复用全局生态信号。
+      //   放在全局分支之前：带 herdId 的群念头走这里；worldTick 注入的 getHerdSignals
+      //   = getGlobalSignals() + 本群 have() 知识数组（现有 B 族群神经元照拿全局信号，不回归）。
+      const rawSignals = deps.getHerdSignals(neuron.herdId) || {};
+      for (const [k, raw] of Object.entries(rawSignals)) graph.setSignal(neuron.id, k, normalize(k, raw));
 
     } else if (GLOBAL_ECOSYSTEM_KINDS.has(neuron.kind) && deps.getGlobalSignals) {
       // 全局/兽群级"世界的念头"（hunter_pressure + 生态库 A/B/C1/D1 族）：
@@ -514,6 +532,13 @@ function ecosystemGlobalNotice(kind, strength, axon) {
       return {
         axon: axon || 'hibernate', level: 'info',
         text: '那头洞熊蜷进了背风的洞，胸口随呼吸沉沉起伏，鼾声低沉——它这一冬都不会挪窝了。',
+      };
+    case 'herd_trap_avoid':
+      // C3：象群记得那处吞过同伴的洼地 → 远远绕开。实际换道路径仍在 fauna.js 既有管道
+      //   （mem.abandonedWater / abandonWaterFor）；这里只把"念头"叙事出来。
+      return {
+        axon: axon || 'herd_detour', level: 'info',
+        text: '象群在那片洼地前停了停，领头的母象长鼻一卷，领着群绕了个大弯，再不肯走近那处地方。',
       };
     case 'overhunt_warn': {
       const [, text] = pick([

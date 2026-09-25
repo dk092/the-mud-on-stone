@@ -62,6 +62,10 @@ const AXONS = {
   // —— D 族 · 知识校正 ——
   CONSENSUS_BIAS:     'consensus_bias',     // D1：群体生态共识形成校正先验（只调归一化）
   KNOWLEDGE_HINT:     'knowledge_hint',     // D2：换季/异常 → 想去查生态学科
+
+  // ============ C3 · 知识反哺行为族（2026-09-25）============
+  HERD_DETOUR:        'herd_detour',        // 象群知道那处坑 → 远远绕开（叙事；实际换道走 fauna 既有管道）
+  TRIBE_VIGILANT:     'tribe_vigilant',     // 部落手里有威胁预警 → 夜里多留个心眼（叙事）
 };
 
 const KIND_TO_AXONS = {
@@ -91,6 +95,9 @@ const KIND_TO_AXONS = {
   domestication_drift:  [AXONS.RETURN_TO_PATCH],
   ecology_consensus:    [AXONS.CONSENSUS_BIAS],
   knowledge_seek_ecology:[AXONS.KNOWLEDGE_HINT],
+  // —— C3 · 知识反哺行为族 ——
+  herd_trap_avoid:      [AXONS.HERD_DETOUR],
+  tribe_vigilant:       [AXONS.TRIBE_VIGILANT],
   // —— A2 · 战斗神经元族（eraGate:2，stage1 恒 dormant）——
   battle_scout:   [AXONS.BATTLE_SCOUT_GO],
   battle_alert:    [AXONS.BATTLE_ALERT_STAND, AXONS.BATTLE_ALERT_HIGH],

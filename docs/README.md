@@ -59,6 +59,7 @@
 | `35-L4校正闭环与C1知识项接口-D2-2026-09-25.md` | D2 交付：L4 校正从日志升级为闭环——按文明单元聚合对齐/偏离报告（`unitReport`/`unitReports`）· 偏离样本经 `behavior-correction-bridge.js` 显式登记为 C1 知识项（`kind:l4_correction`，载体=文明单元弱引用）· 运营后台 `/api/admin/correction` 面板 | **L4 闭环与 C1 接缝**（`server/behavior-correction.js` 扩展 + 新桥模块；★仍不在线改神经元权重） |
 | `36-统一知识层-C2三大对象接入映射-2026-09-25.md` | C2 交付：三对象接 C1 知识层——猛犸象群 `recordDanger` 镜像 `trap_location`（载体=herd，群全灭摘挂、不跨代）· 部落 L4 十一门学科 ⇄ `lore_subject`（查阅=挂载体、同学问幂并共享）· A3 战役结算自动产 `enemy_habit` 情报（载体=参战猎人、无人参战不创建）· 三对象映射表与边界 | **知识账本三投影**（`server/fauna.js`/`workshop.js`/`huntBattle.js` 镜像；行为读口暂未切，C3 再切） |
 | `37-纪元推进与老服生命周期-D1D3待拍板方案-2026-09-25.md` | B3 交付：纪元推进公式参数化（时间打底 timeBaselineDays × 活跃度加速 activityBoostMax）· ready 仍不翻档（autoAdvance=false 基调）· 范式包按文明单元下发 `getParadigmPack` · 老服到顶轮回计划（`planReincarnation` 只产计划、executable=false）含玩家积累保留清单 · D1/D3 待拍板清单 | **纪元推进与老服生命周期**（`server/eraAdvance.js`；默认 enabled=false 零副作用；D1/D3 待作者拍板） |
+| （C3 实现 · 无独立文档，依据 `docs/19` §4.4） | C3 交付：知识项反喂神经元——`herd_trap_avoid`（有陷阱知识的象群→绕行念头）/ `tribe_vigilant`（有威胁预警的部落→戒备念头）；知识树突空数组归 0、作 gates ⇒ 无知识永不 firing（核心负例）；象群换道仍走 fauna 既有管道 | **知识反哺行为**（`server/neuron/dendrites.js`/`schemes.js`/`axons.js`/`registry.js`/`core.js`/`index.js`/`constraints.js` + `worldTick.js` 喂线；验证 `_verify/_verify_knowledge_neuron.js`） |
 
 ## 二、本次整合解决的冲突与去重
 
