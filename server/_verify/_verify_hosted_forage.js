@@ -25,6 +25,14 @@ const constraints = require('../neuron/constraints');
 const { AXONS } = require('../neuron/axons');
 const CONFIG = require('../config');
 
+// —— ★ 消除假红（2026-09-26）：harvest 对浆果**每次都掷随机毒判定**
+//     （`Math.random() < life.BERRY_POISON_CHANCE`，毒率 0.12）。本验证器断言的是
+//     "管道通没通"，不是"毒不毒"（毒有专门断言 2.15，用显式 poisonous=true 驱动）。
+//     不冻结随机数，2.4/2.5 会以 ~12% 概率假红（毒判定撞上 noPoison 拒绝 ⇒ bag=0、
+//     stock 不减——动作执行了却像没执行）。定值 ≥ 毒率 ⇒ 永不判毒；
+//     本验证器其他断言不依赖随机数（dropSeed 默认关闭）。
+Math.random = () => 0.5;
+
 let pass = 0, fail = 0;
 function ok(name, cond, extra) {
   if (cond) { pass++; console.log('  PASS ' + name); }
