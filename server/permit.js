@@ -215,7 +215,19 @@ function suspendUnpermitted(player, log) {
   };
 
   tryIt(player.craft && craftKeyOf(player.craft.type), () => { player.craft = null; });
-  tryIt(player.building && constructionKeyOf(player.building.type), () => { player.building = null; });
+  // 【QQ-14】"歇手中"的工地不在这份名单里 —— 它是玩家**主动留着**的活，不是"没干完的活"。
+  //   从前它会被这一行连人一起抹平（坐标 / 工序下标 / 累计失败一次归零），
+  //   而 QQ-6 给的那条唯一的回去路（回头敲一道工序名续接）也就此断掉：
+  //   「停建陷阱」说了留、实际丢，正是 QQ-6 点出的死胡同。
+  //   ⛔ 不新增状态字段：`paused` 就是 QQ-6 立的那个标记 —— 施工主循环对它
+  //      （construction.js `tickConstruction` 开头）一拍都不推进，所以留着也不会自己挖完。
+  //      不这么做就得造新字段（存档格式会漂，老档还续不上），与 QQ-6 的续接实现打架。
+  //   想作废的出口照旧：回来再敲一次「停建陷阱」＝填平。
+  const heldSite = player.building;
+  const siteIsPaused = !!(heldSite && heldSite.paused === true);
+  if (!siteIsPaused) {
+    tryIt(heldSite && constructionKeyOf(heldSite.type), () => { player.building = null; });
+  }
   tryIt(player.fireTask ? FIRE : null, () => { player.fireTask = null; });
   tryIt((player.task && player.task.status === 'moving') ? TRAVEL : null, () => { player.task = null; });
   return out;
