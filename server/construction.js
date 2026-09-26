@@ -9,7 +9,10 @@
 // 【铁律】
 //   - 无数值化：给玩家的文案绝不出现攻击/耐久/概率/工时分钟数；时段只用太阳/影子/天色。
 //   - 知识私有：完工 mark 只 push 进该玩家 player.marks.confirmed，不跨玩家同步。
-//   - player.building 视为瞬态（同 player.tracking），不进存档白名单，不改 save/load。
+//   - player.building **是要落盘的**（world.js `savePlayer` 白名单里有 `building`，
+//     且 `freezeWorkDuringOffline` 会按离线时长顺延它的 stageStartedAt）。
+//     所以"歇手"（paused）也一样跨重启活着 —— QQ-6 的"中断可续"就落在这上面。
+//     ⛔ 别照着本行早先的旧说法去"修正"它（旧注释曾写"不进存档白名单"，与实际相反）。
 //   - 不 require world（避免循环依赖）；life/explore/construction_deadfall 都不 require world，可安全 require。
 //
 // 【player.building 结构】
@@ -22,6 +25,10 @@
 //     planned,         // { surveyed:true } 选址完成标记
 //     fails,           // 累计失败（塌/误触）次数，仅叙事，不数值化
 //     mileIdx          // 长工序内部里程碑已播放到第几条
+//     siteX, siteY,    // 工地坐标（阶段开始时按它清点搭手人数）
+//     paused, pausedAt // 【QQ-6】歇手中（停建一次＝歇手，可续；再发一次＝填平）。
+//                      //   歇手期间 tick 不走任何推进；续接就是把 paused 翻回 false，
+//                      //   工序下标/失败数/里程碑全部照旧。
 //   }
 // ============================================================================
 
@@ -1214,6 +1221,29 @@ function finishBuilding(player, T, lines) {
 // 指令处理器
 // ---------------------------------------------------------------------------
 
+// 【QQ-6】续接那处歇手的工地 —— 「中断可续」的入口。
+//   ★ 工地从来没丢过：`siteX/siteY / stageIndex / fails / mileIdx / actualDurationMs`
+//     整包就存在 `player.building` 里，从前只是被「停建」连人一起抹了。所以续接不需要新状态：
+//     把 `paused` 翻回 false 即可，一道工序都不少。
+//   ⛔ 别另开 `player.site` 之类的新字段 —— 存档格式会漂，而且老档（没有 paused 键）一步也续不上。
+//   ⛔ 别在这里 `player.building = null` 再重建：那样等于从头再来，跨日的挖掘进度白丢。
+function resumeSite(player, T) {
+  const b = player.building;
+  b.paused = false;
+  const stage = T.stages[b.stageIndex];
+  const nextName = stage ? stage.name : '接着干';
+  // ⚠️ `linesFor` 的 member/scout 两个实参**必须是数组**（它内部写的是 `scout.slice()`）——
+  //    递字符串会静默退化成字符串，`lines.push` 当场抛（这个坑刚踩过一次）。
+  //   ⛔ 双档照旧：scout 只给"还敞着、土堆在旁边"这种原始观测，不替玩家下"没被谁动过"的结论。
+  const lines = linesFor(
+    player,
+    ['你顺着来路折回那处工地：坑口还敞着，土堆搁在旁边，工具没被谁动过——歇的那阵子它就晾在那儿。'],
+    ['你折回上回撂下的那处：坑口还敞着，土堆搁在旁边。']
+  );
+  lines.push(`接着干：敲「${nextName}」。`);
+  return { ok: true, title: '【续接】', lines };
+}
+
 // 选址指令（big_pit / deadfall 各自的 surveyCmd）
 function makeSurveyHandler(type) {
   const T = TYPES[type];
@@ -1225,8 +1255,23 @@ function makeSurveyHandler(type) {
     if (player.craft) {
       return { ok: false, error: '你手里正打着石斧，等那把斧成了再动土。' };
     }
-    if (player.building) {
-      return { ok: false, error: '你手上已有一处没干完的活——先「停建陷阱」或把它做完。' };
+    const held = player.building;
+    if (held) {
+      // ★ QQ-6：歇手的活不是"没干完的活"——它是**留着等你的活**，这条指令就是回去的门。
+      //   ⛔ 但门只对**同一样设施**开：`看坡设阱`不许把歇着的大坑当成落石陷阱来续，
+      //      那会拿错工序表、报出下一道工序的名字都不是那一道的（这条断言在 _verify_qq_pit_chain §8）。
+      if (held.type !== type) {
+        return {
+          ok: false,
+          error: held.paused
+            ? `你手上那处${(TYPES[held.type] && TYPES[held.type].label) || '工程'}还歇在原地——先把它填平，或回去接着干。`
+            : '你手上已有一处没干完的活——先「停建陷阱」或把它做完。'
+        };
+      }
+      if (!held.paused) {
+        return { ok: false, error: '你手上已有一处没干完的活——先「停建陷阱」或把它做完。' };
+      }
+      return resumeSite(player, T);
     }
     if (player.life.fatigue > 85) {
       return { ok: false, error: '你累得站都站不稳，先歇够了再出来看地。' };
@@ -1289,11 +1334,35 @@ function hostHandler(player) {
 }
 
 // 停建
+// 【QQ-6 语义订正】从前这里直接 `player.building = null` —— 位置、进度、累计失败一次抹平，
+//   而坑址本来就存在这个对象里。文案却说"先晾着，也不接着干了"：说了留，实际丢了，
+//   而且**玩家没有任何一条路能回去**（重发选址＝在原址重开一道，进度归零）。
+//   现在：**第一次 = 歇手**（工地留在原处，`paused` 一翻，回头敲工序名就能续）；
+//         **再发一次 = 填平**（真作废，另择址重起）。两条出口都在，不再有死胡同。
 function stopHandler(player) {
-  if (!player.building) return { ok: false, error: '你这会儿没在建东西。' };
-  const what = (TYPES[player.building.type] && TYPES[player.building.type].label) || '工程';
-  player.building = null;
-  return { ok: true, title: '【停建】', lines: [`你停下手里的活，拍了拍手上的土。这处${what}先晾着，不挪它，也不接着干了。`] };
+  const b = player.building;
+  if (!b) return { ok: false, error: '你这会儿没在建东西。' };
+  const T = TYPES[b.type];
+  const what = (T && T.label) || '工程';
+  if (b.paused) { // 第二次：填平作废
+    player.building = null;
+    return {
+      ok: true, title: '【填平】', lines: [
+        `你弯下腰，把这处${what}重新填了、踩实，抹去脚印——它算废了，土还是那片土。`
+      ]
+    };
+  }
+  b.paused = true;      // ★ 不再删状态
+  b.pausedAt = Date.now();
+  b.auto = false;       // 歇手即退出托管：回来得自己发一道工序的指令
+  const stage = T && T.stages[b.stageIndex];
+  return {
+    ok: true, title: '【停建】', lines: [
+      `你停下手里的活，把工具往土边一放。这处${what}还留在原地——没挪，也没塌。`,
+      `回到那片坡地，敲「${stage ? stage.name : '接着干'}」就能接着干。`,
+      `（再敲一次「停建陷阱」＝把这处填平作废，另择址重起。）`
+    ]
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -1320,6 +1389,10 @@ function tickConstruction(players) {
   for (const p of players) {
     const b = p.building;
     if (!b) continue;
+    // 【QQ-6】歇手中的工地：一拍都不走 —— 不耗疲劳、不计时、不推进下标。
+    //   从前「停建」把 building 抹了所以这条不可能遇到；现在它留着，漏了这行就会
+    //   "人歇着、坑自己挖完了"，等于替玩家把跨日工时跑掉了。
+    if (b.paused) continue;
     // 【S4 §3.7】"线下托管需许可"：离线角色手上未解锁的工程不推进。
     //   正常路径在 leaveWorld 就中止了（`player.building = null`）；这里兜的是"没走 leaveWorld 就变离线"的边角路径。
     if (!p.online && !permit.hasPermit(p, permit.constructionKeyOf(b.type))) continue;

@@ -708,15 +708,15 @@
     "ok": true,
     "action": "scout",
     "title": "【停建】",
-    "first": "你停下手里的活，拍了拍手上的土。这处大型猎象陷坑先晾着，不挪它，也不接着干了。",
-    "last": "你停下手里的活，拍了拍手上的土。这处大型猎象陷坑先晾着，不挪它，也不接着干了。",
+    "first": "你停下手里的活，把工具往土边一放。这处大型猎象陷坑还留在原地——没挪，也没塌。",
+    "last": "（再敲一次「停建陷阱」＝把这处填平作废，另择址重起。）",
     "pos": "366.6666666666667,370.02",
     "lifeH": 70,
     "lifeT": 80,
     "lifeF": 62,
     "invN": 5,
     "craft": null,
-    "building": null,
+    "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
     "marksN": 11
@@ -735,7 +735,7 @@
     "lifeF": 62,
     "invN": 5,
     "craft": null,
-    "building": null,
+    "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
     "marksN": 11
@@ -754,7 +754,7 @@
     "lifeF": 62,
     "invN": 5,
     "craft": null,
-    "building": null,
+    "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
     "marksN": 11
@@ -773,7 +773,7 @@
     "lifeF": 62,
     "invN": 5,
     "craft": null,
-    "building": null,
+    "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
     "marksN": 11
@@ -792,7 +792,7 @@
     "lifeF": 62,
     "invN": 5,
     "craft": null,
-    "building": null,
+    "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
     "marksN": 11
@@ -811,7 +811,7 @@
     "lifeF": 62,
     "invN": 5,
     "craft": null,
-    "building": null,
+    "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
     "marksN": 11
@@ -830,7 +830,7 @@
     "lifeF": 62,
     "invN": 5,
     "craft": null,
-    "building": null,
+    "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
     "marksN": 11
@@ -849,7 +849,7 @@
     "lifeF": 62,
     "invN": 5,
     "craft": null,
-    "building": null,
+    "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
     "marksN": 11
@@ -868,7 +868,7 @@
     "lifeF": 62,
     "invN": 5,
     "craft": null,
-    "building": null,
+    "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
     "marksN": 11
@@ -887,7 +887,7 @@
     "lifeF": 62,
     "invN": 5,
     "craft": null,
-    "building": null,
+    "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
     "marksN": 11
@@ -906,7 +906,7 @@
     "lifeF": 62,
     "invN": 5,
     "craft": null,
-    "building": null,
+    "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
     "marksN": 11
@@ -925,7 +925,7 @@
     "lifeF": 62,
     "invN": 5,
     "craft": null,
-    "building": null,
+    "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
     "marksN": 11
@@ -944,7 +944,7 @@
     "lifeF": 62,
     "invN": 5,
     "craft": null,
-    "building": null,
+    "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
     "marksN": 11
@@ -963,7 +963,7 @@
     "lifeF": 66,
     "invN": 5,
     "craft": "water_skin s=0",
-    "building": null,
+    "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
     "marksN": 11
@@ -982,7 +982,7 @@
     "lifeF": 66,
     "invN": 5,
     "craft": "water_skin s=0",
-    "building": null,
+    "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
     "marksN": 11
@@ -1001,7 +1001,7 @@
     "lifeF": 66,
     "invN": 5,
     "craft": "water_skin s=0",
-    "building": null,
+    "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
     "marksN": 11
@@ -1020,7 +1020,7 @@
     "lifeF": 66,
     "invN": 5,
     "craft": "water_skin s=0",
-    "building": null,
+    "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
     "marksN": 11

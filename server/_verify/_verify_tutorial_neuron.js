@@ -16,15 +16,18 @@ function check(label, cond, detail) {
   else { fail++; console.log(`  ✗ ${label}  ${detail || ''}`); }
 }
 
-console.log('========== tutorial + 神经元集成验证 (v0.7.17 · 11 步) ==========\n');
+console.log('========== tutorial + 神经元集成验证 (v0.7.17 · 11 步 + QQ-6 第十二步 = 12 步) ==========\n');
 //   11 步 = 十步（v0.7.17 起） + 第十一步 `first_meat`（QQ-1，2026-09-26）。
 //   第十一步是"引导 → 狩猎"的桥：末步 carry_water 要求"打到猎物"，
 //   而前十步没一步指向狩猎。它刻意**不挂 neuronTrigger**，理由见 tutorial.js 该步注释
 //   与下方 [1b] 的映射断言。
+//   + 第十二步 `pit_survey`（QQ-6，2026-09-26）= "引导 → 陷阱施工"的桥：
+//     帮助里【陷阱施工】整条工序链写得齐整，但十一步里没一步指向它，
+//     新人得自己撞进帮助才看得见起点。这一步只指路、不送本事（grants = null）。
 
-console.log('[1] TUTORIAL_STEPS 已扩到 11 步（不可跳过，纯系统引导）');
-check('11 步', tut.TUTORIAL_STEPS.length === 11, `实际 ${tut.TUTORIAL_STEPS.length}`);
-const expectedIds = ['observe', 'survey', 'track', 'lookout', 'find_water', 'self_state', 'find_food', 'make_fire', 'hosting_intro', 'carry_water', 'first_meat'];
+console.log('[1] TUTORIAL_STEPS 已扩到 12 步（不可跳过，纯系统引导）');
+check('12 步', tut.TUTORIAL_STEPS.length === 12, `实际 ${tut.TUTORIAL_STEPS.length}`);
+const expectedIds = ['observe', 'survey', 'track', 'lookout', 'find_water', 'self_state', 'find_food', 'make_fire', 'hosting_intro', 'carry_water', 'first_meat', 'pit_survey'];
 check('步骤 id 正确', expectedIds.every((id, i) => tut.TUTORIAL_STEPS[i].id === id),
   `实际 [${tut.TUTORIAL_STEPS.map(s => s.id).join(', ')}]`);
 
@@ -38,6 +41,15 @@ check('hosting_intro → player_sleep', tut.TUTORIAL_STEPS[8].neuronTrigger === 
 check('carry_water 无 neuronTrigger', tut.TUTORIAL_STEPS[9].neuronTrigger === null);
 check('first_meat 无 neuronTrigger（挂了会顶掉 find_food 的 food_gather 映射）',
   tut.TUTORIAL_STEPS[10].neuronTrigger === null);
+// 【QQ-6 第十二步】只指路，不送本事：grants 必须为 null，且触发词恰是两道选址令。
+//   若哪天顺手给它一个 grants，等于"引导白送一门手艺"，与 §1.5 的施工纪律相抵。
+check('step12 pit_survey 无 neuronTrigger（同上：挂了会顶掉别人的映射）',
+  tut.TUTORIAL_STEPS[11].neuronTrigger === null);
+check('step12 pit_survey 无授予（只指路，手艺得自己动手做成）',
+  tut.grantForStep('pit_survey') === null);
+check('step12 触发词 = 两道选址令（踏勘挖坑地 / 看坡设阱）',
+  JSON.stringify(tut.TUTORIAL_STEPS[11].triggers) === JSON.stringify(['踏勘挖坑地', '看坡设阱']),
+  JSON.stringify(tut.TUTORIAL_STEPS[11].triggers));
 // ★ 这条是上面那条断言的**兑现**：映射必须仍指向 step7 的 find_food。
 //   若有人给 first_meat 挂了 food_gather，字典会被后写覆盖 ⇒ step7 的神经元提示静默失效，
 //   而且**没有任何验证器会因此报警**——所以钉在这里。
@@ -81,7 +93,7 @@ check('completedSteps=[]', t.completedSteps.length === 0);
 check('finished=false', t.finished === false);
 check('neuronHintsShown={}', Object.keys(t.neuronHintsShown).length === 0);
 
-console.log('\n[3] onCommand() 指令触发 — 线性推进 1→2→…→11（不可跳过）');
+console.log('\n[3] onCommand() 指令触发 — 线性推进 1→2→…→12（不可跳过）');
 const t2 = tut.initTutorial();
 let r;
 r = tut.onCommand(t2, '观察');       check('step1 "观察" → 推进', r.advanced === true && t2.currentStep === 1);
@@ -95,7 +107,8 @@ r = tut.onCommand(t2, '采集浆果');    check('step7 "采集浆果" → 推进
 r = tut.onCommand(t2, '点火');       check('step8 "点火" → 推进', r.advanced === true && t2.currentStep === 8);
 r = tut.onCommand(t2, '托管');       check('step9 "托管" → 推进', r.advanced === true && t2.currentStep === 9);
 r = tut.onCommand(t2, '明白了');     check('step10 "明白了" → 推进到末步', r.advanced === true && t2.currentStep === 10 && t2.finished === false);
-r = tut.onCommand(t2, '搜索 收着');   check('step11 "搜索 收着" → finished', r.advanced === true && t2.finished === true);
+r = tut.onCommand(t2, '搜索 收着');   check('step11 "搜索 收着" → 推进到末步', r.advanced === true && t2.currentStep === 11 && t2.finished === false);
+r = tut.onCommand(t2, '踏勘挖坑地');  check('step12 "踏勘挖坑地" → finished（引导末梢接到陷阱施工）', r.advanced === true && t2.finished === true);
 check('完成后 onCommand 返回 advanced=false', tut.onCommand(t2, '观察').advanced === false);
 
 console.log('\n[4] onNeuronFiring() 神经元辅助触发 — 第一次 firing 推 hint，第二次完成');
@@ -134,10 +147,13 @@ check('初始有 step', tut.getCurrentStep(t5) !== null);
 t5.finished = true;
 check('finished 后返回 null', tut.getCurrentStep(t5) === null);
 
-console.log('\n[7] getAllSteps() — 返回 11 步元数据');
+console.log('\n[7] getAllSteps() — 返回 12 步元数据');
 const all = tut.getAllSteps();
-check('11 步', all.length === 11);
-check('有 step 数字', all[0].step === 1 && all[10].step === 11);
+// 【QQ-6 订正】原按 11 步写（`all.length === 11` / `all[10].step === 11`），
+//   第十一步 `first_meat`（QQ-1）+ 第十二步 `pit_survey`（QQ-6）之后已失效。
+check('12 步', all.length === 12, `实际 ${all.length}`);
+check('有 step 数字', all[0].step === 1 && all[11].step === 12,
+  `首 ${all[0].step} / 末 ${all[all.length - 1].step}`);
 
 // ============ 收尾 ============
 console.log(`\n====== 结果: ${pass} 通过, ${fail} 失败 ${fail === 0 ? '🎉 ALL OK' : 'FAIL'} ======`);

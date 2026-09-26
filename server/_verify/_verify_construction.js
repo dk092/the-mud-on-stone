@@ -39,7 +39,7 @@ assert(surveyed, 'player.building 建立为 big_pit');
 assert(p.building && p.building.stageIndex === 1, '选址后 stageIndex=1（指向挖坑）');
 
 console.log('== 2. 未选址直接喊工序应被拒 ==');
-world.command(p.id, '停建陷阱'); // 清掉，模拟未选址
+world.command(p.id, '停建陷阱'); // 歇手（QQ-6：工地留在原处），模拟"手上还有活"的状态
 const before = world.command(p.id, '运土出坑');
 assert(before.ok === false, '未开工喊"运土出坑"被拒');
 
@@ -72,9 +72,16 @@ console.log('  看坡设阱 ok=', surv.ok, '| building=', q.building && q.buildi
 assert(surv.ok === true, 'deadfall 选址指令受理');
 assert(q.building && q.building.type === 'deadfall', 'deadfall building 建立');
 
-console.log('== 6. 停建陷阱清理 ==');
-world.command(q.id, '停建陷阱');
-assert(q.building === null, '停建后 building 清空');
+console.log('== 6. 停建陷阱：歇手留工地，再发一次才填平（QQ-6 · 中断可续）==');
+{
+  const r6a = world.command(q.id, '停建陷阱');
+  assert(q.building !== null && q.building.paused === true,
+    '第一次「停建陷阱」＝歇手：工地留在原处（paused），不删状态');
+  assert(r6a.ok === true && (r6a.lines || []).some(l => /接着干/.test(l)),
+    '歇手文案当场给出续接指令（下一道工序名）');
+  const r6b = world.command(q.id, '停建陷阱');
+  assert(r6b.ok === true && q.building === null, '第二次「停建陷阱」＝填平作废：building 清空');
+}
 
 console.log('== 7. deadfall 试机关：instant 阶段也要掷 fail ==');
 // 手动把 deadfall building 推到末道"试机关"(idx5)
