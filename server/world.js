@@ -496,7 +496,11 @@ const CRAFTS = {
     failChance: 0.08,
     startFatigue: 8,
     requireTaught: true,   // 知识私有：得先有人教（仿 辨食；_verify_food_preserve 钉住）
-    eraGate: 2,           // 由文明度门禁解锁（#28 · 用户定案"作为文明度解锁的因子"）
+    // eraGate 降到 1（=恒开）—— 作者定案 2026-09-26（QQ-9）：食物保存工艺先用起来。
+    //   阶段不会自动翻档 ⇒ 挂 2 等于这两条工艺永远开不了，过冬保存这条路在现网是断的。
+    //   原备注（#28"作为文明度解锁的因子"）保留在上面 config.civilization 段的备注里，
+    //   等做混合模式时照那里收口。见 _verify_food_preserve。
+    eraGate: 1,
     fromBag: { kind: 'meat', portions: 6 }, // 从皮囊取 6 份鲜肉（脱水约 3:1）
     toBag:   { kind: 'dried_meat', label: '肉干', portions: 2 },
     stages: [
@@ -515,7 +519,7 @@ const CRAFTS = {
     stageMember: { '挂架': '你把肉片切开，一条条挂在烟熏架上。', '翻晾': '你把每片肉翻了个面，保证都熏得匀。' }
   },
 
-  // ============ 食物保存（#28 · 晾干 / 烤干 由文明度门禁解锁） ============
+  // ============ 食物保存（#28 起；QQ-9 起 eraGate 降到 1 = 恒开，见上面 dried_meat 的备注） ============
   // 晾肉：背阴通风处（岩洞背阴角落）单人慢干，不靠火。与火制「做肉干」(dried_meat) 同源产出，
   //   但更慢、不需协作、且须岩洞背阴（shadedVentilated）。是"在背阴通风处放置食物"的落点。
   air_dry: {
@@ -527,7 +531,7 @@ const CRAFTS = {
     toBag:   { kind: 'dried_meat', label: '肉干', portions: 2 },
     shadedVentilated: true,   // 须岩洞背阴通风，不靠火（见 startCraft）
     requireTaught: true,      // 知识私有：得先有人教
-    eraGate: 2,              // 由文明度门禁解锁
+    eraGate: 1,               // 与火制同源产出但更慢、不需协作、不靠火（QQ-9 起恒开）
     stages: [
       { at: 0.30, name: '挂架' },
       { at: 0.80, name: '翻晾' }
@@ -2792,7 +2796,7 @@ const HELP_MENU = [
       { keys: ['分工 滚石组'], desc: '自报在围猎里干什么（滚石/警戒/刺击/休息）' },
       { keys: ['分工 退出'], desc: '从围猎活计里退出来' },
       { keys: ['队伍', '分工情况'], desc: '看看现场有谁、各自领了什么活' },
-      { keys: ['下一步', '现在该干什么'], desc: '按眼下这个场面，给你一句能立刻做的下一步（含自己领的活）' },
+      { keys: ['下一步', '现在该干什么'], desc: '按眼下这个场面，给你一句能立刻做的下一步——场上说坑和象，收了猎则说肉往哪儿存（含自己领的活）' },
       { keys: ['造拖架'], desc: '两根削直长杆 + 皮绳捆成 A 字框（需石斧）' },
       { keys: ['上架 [份数]'], desc: '从近旁尸体上割肉直接码上皮兜（不加数目就装满能装的部分）' },
       { keys: ['卸下', '下货'], desc: '把架上的货卸进近旁仓（窖）' },
@@ -5413,10 +5417,90 @@ function teamCmd(playerId) {
 // 【为什么不顺便调用 approachRisk】它有扣血副作用（faunaTrapped.js:201）——只读 victim.stage 就够。
 const NEXTSTEP_PIT_PX = 60;   // 找"手边的坑"：比驱赶半径宽一些，让还没走到坑边的人也能问到话
 const NEXTSTEP_HERD_PX = 60;  // 找"附近的象群"
+const NEXTSTEP_HARVEST_PX = 40; // 找"手边的活物"（尸体 / 冻窖 / 洞内堆放点）——QQ-9 起猎后加工链用
 
-function huntNextStepCmd(playerId) {
+// ============ 猎后加工链的「下一步」（QQ-9 · 第一次收获的落点）============
+// 验收口径原话：「一条链上新人知道下一步住哪走」。这条链是
+//   尸体 → 屠宰 → 分肉 → 存窖 / 晾干 → （拖架搬运），四条环在代码里**全是通的**
+//   （取证见 docs/42 §五之十），真正断的是"没人告诉他下一步往哪儿走"。
+// 【纪律】与上面围猎那一支完全一致：只读推导、**零新状态字段**、member/scout 双档。
+// 【接线位置】"下一步"是**一个**指令、一处推导：围猎现场还有可指的事（坑/象/困兽）时，
+//   照旧答围猎；只有当围猎没得可指（或人已经拿到肉、站在尸体和窖边上）时，这一支才接管。
+//   顺序在 nextStepCmd 里，排在 usablePit 之后、myPits 之前 —— 故意的：
+//   "象掉进你挖的坑"和"坑边倒着一头象"同时在场时，前者该说了结，不該说屠宰。
+
+/** 皮囊里还有几份鲜肉（只读；不含已被带走的批次） */
+function bagMeatPortions(player) {
+  return (player.inventory || [])
+    .filter(i => i.type === 'food' && i.kind === 'meat' && i.portions > 0)
+    .reduce((s, i) => s + i.portions, 0);
+}
+
+/**
+ * 猎后加工链的下一步。**没有可指的事时返回 null**（由 nextStepCmd 退回围猎那一支）。
+ * @returns {{ next: string, scout: string }|null}
+ */
+function harvestNextStep(player) {
+  // ① 手上还有活没干完（正在加工的肉 / 拖架）—— 这是最该先答的一句
+  if (player.craft && player.craft.type) {
+    const cfg = CRAFTS[player.craft.type];
+    return {
+      next: `手上${cfg.label}还没收尾——说：查看，看它到哪一步了。`,
+      scout: `你正做着${cfg.label}，手还没停。`
+    };
+  }
+
+  // ⚠️ carcass 两个查询的签名都是 (x, y, rangePx)：**半径是第三个参数**。
+  //    漏传 y 会把半径当成 y、半径退回默认 20 ⇒ 这一支永远进不来（QQ-7 已踩过一次）。
+  const freshCarve = carcass.nearbyWithMeat(player.x, player.y, NEXTSTEP_HARVEST_PX) || [];
+  const stores = larder.nearby(player.x, player.y, NEXTSTEP_HARVEST_PX) || [];
+  const cache = stores.find(s => s.kind === 'cache') || null;   // 冻窖：靠气温，才是过冬的去处
+  const pile = stores.find(s => s.kind === 'ground') || null;   // 洞内堆放点：恒温，存不住鲜肉
+  const travois = transport.byOwner(player.id);                 // 造过拖架（拖 150kg vs 背 50kg）
+  const meat = bagMeatPortions(player);
+
+  // ② 近旁还有一头没收拾干净的
+  if (freshCarve.length) {
+    return {
+      next: '边上还有一头没收拾干净——说：屠宰，把该取的取了。',
+      scout: '附近有具尸体，皮和肉都还在，骨头也还是新的。'
+    };
+  }
+
+  // ③ 皮囊里有鲜肉：这才是"下一步住哪走"的地方（存 / 晾 / 挖）
+  if (meat > 0) {
+    if (cache) {
+      return {
+        next: '鲜肉别摊在风口——搬进冻窖里存着，说：存窖。',
+        scout: '冻窖就在手边，洞口垂着一线冰，风从里头往外顶。'
+      };
+    }
+    if (pile) {
+      // ⚠️ 这一句是 QQ-9-C 的落点：洞内堆放点恒温、存不住鲜肉。
+      //    数值一个没动（改 CAVE_TEMP_C 会波及全局），只在呈现层把话说明白 ——
+      //    玩家踩过这个坑之后，才知道"过冬得靠冻窖或晾干"，而不是以为存了就万事大吉。
+      return {
+        next: '这个洞里的堆放点恒温，存不住鲜肉——要么在背阴处挂起来说：晾肉；要么挖一个冻窖。',
+        scout: '附近的堆放点只是个背风的角落，洞里不见光，空气闷着。'
+      };
+    }
+    return {
+      next: '这一带没有能藏东西的地方——找个背阴的岩角把肉挂起来，说：晾肉；或者在洞口挖一个冻窖。',
+      scout: '这一带没有能藏东西的窟窿，风把地上的碎叶卷着走。'
+    };
+  }
+
+  // ④ 手上没肉、边上也没尸体 ⇒ 这条链此刻没得可指，交回给围猎那一支
+  return null;
+}
+
+function nextStepCmd(playerId) {
   const player = state.players.get(playerId);
   const lines = [];
+  // QQ-8 起的双档选档：member 给"该干什么"，scout 给"你看见了什么"。
+  //   ⚠️ 猎后那一支（harvestNextStep）一次就产两句，这里必须**按 role 取一句**——
+  //   写成两句都推就等于没分档（QQ-8 立的那条：两者同源，但取用要按人）。
+  const isScout = player.role === 'scout';
 
   // —— 现场事实（只读） ——
   const myPits = traps.nearby(player.x, player.y, NEXTSTEP_PIT_PX).filter(t => t.type === 'big_pit');
@@ -5430,12 +5514,17 @@ function huntNextStepCmd(playerId) {
     explore.distancePx(player.x, player.y, h.x, h.y) <= NEXTSTEP_HERD_PX) || null;
 
   // —— 双档：先是"你看见了什么"，再是"你该干什么" ——
+  // QQ-9：猎后加工链（harvestNextStep）只在**围猎现场没得可指**时才接管。
+  //   位置很讲究：排在 usablePit 之后 ⇒ "象掉进你挖的坑"仍然说了结，"坑边倒着一头象"才说屠宰。
+  const harvest = harvestNextStep(player) || null;
+
   const scoutLine = (() => {
     if (trapped.length) return '坑底有东西在挣，石头上留着一道湿痕——它还没停。';
     if (herd && herd.mode === 'rescuing') return '象群掉头往这边跑，鼻子冲着那几个坑。';
     if (brokenPit) return '坑口的伪装草被拱开，边上塌下去一块。';
     if (usablePit) return '坑还张着口，边上压着新土，没塌。';
     if (herd) return '象群就在附近晃，脑袋朝着你们来的方向。';
+    if (harvest) return isScout ? harvest.scout : harvest.next;   // 交给猎后那一支
     return '风里只有草和土的味道，什么活物的动静都没有。';
   })();
 
@@ -5446,6 +5535,7 @@ function huntNextStepCmd(playerId) {
     if (usablePit) return '坑张着口，就差把它引过来——站到象和坑之间，说：呐喊。';
     if (myPits.length) return '手边的坑都不能用了，换个方向再找，或者自己动手挖一个。';
     if (herd) return '这附近有象，可没有下手的处所——说：查看陷坑，找找族人挖的坑。';
+    if (harvest) return isScout ? harvest.scout : harvest.next;   // 同上：交给猎后那一支
     return '眼下没看出该动手的地方——说：队伍，看看别人在干什么。';
   })();
 
@@ -6506,7 +6596,7 @@ module.exports = {
   // transport group handlers（供 commands/transport.js lazy require 委托）
   inspectTravoisCmd, loadTravoisFromCarcassCmd, loadTravoisFromBagCmd, unloadTravoisCmd, detachTravoisCmd, attachTravoisCmd,
   // hunt group handlers（供 commands/hunt.js lazy require 委托）
-  releaseBoulderCmd, huntRoleCmd, teamCmd, huntNextStepCmd, shoutCmd, confrontHerdCmd, checkPitCmd, spearKillCmd, throwSpearCmd,
+  releaseBoulderCmd, huntRoleCmd, teamCmd, nextStepCmd, shoutCmd, confrontHerdCmd, checkPitCmd, spearKillCmd, throwSpearCmd,
   huntBullCmd, huntModeFlavor,
   inspectCarcassCmd, butcherCmd, flayHideCmd, scrapeFatCmd, stripSinewCmd, scavengeCmd,
   // S5 狩猎侧（离合项）：搬运石球 / 战利品分配 + 托管 tick

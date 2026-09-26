@@ -23,10 +23,10 @@ const HANDLERS = [
   { test: (raw) =>
       raw === '队伍' || raw === '分工情况' || raw === '看队伍' || raw === '谁在干什么',
     run: (w, pid) => w.teamCmd(pid) },
-  // === 围猎「下一步」（QQ-7）：按现场事实给一句可执行的下一步 ===
+  // === 「下一步」（QQ-7 起：围猎现场 / QQ-9 起：猎后加工链）：按现场事实给一句可执行的下一步 ===
   { test: (raw) =>
       raw === '下一步' || raw === '接下来' || raw === '现在该干什么' || raw === '该做什么' || raw === '下一步干什么',
-    run: (w, pid) => w.huntNextStepCmd(pid) },
+    run: (w, pid) => w.nextStepCmd(pid) },
 
   // === 应对象群（退开/站住/快跑）—— 从 world.CHARGE_CHOICE 动态读取 ===
   { test: (raw, w) => {

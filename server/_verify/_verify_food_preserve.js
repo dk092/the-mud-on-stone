@@ -10,10 +10,12 @@ process.env.MUD_DATA_DIR = SANDBOX;
 process.on('exit', () => { try { fs.rmSync(SANDBOX, { recursive: true, force: true }); } catch {} });
 
 // _verify_food_preserve.js —— #28 食物保存（晾干 / 烤干）的契约验证
-//   ① 文明门禁：stage<2 时「晾肉」「做肉干」均不可开工（认知边界：这个年月还没想到存肉）
-//   ② 知识私有：stage≥2 但未被教过，仍被「先有人教」拦截（文本可传、能力不可传）
+//   ① ★文明门禁（QQ-9 改口径）：eraGate 降到 1（恒开），stage=1 也**不再**被"这个年代"拒掉；
+//        钉的是"没有任何一条路径还能拿'这个年代'当由头"，而非"必须被拒"。
+//        仍在拦它的另两道门：② 知识私有、③ 背阴通风。
+//   ② 知识私有：未被教过，仍被「先有人教」拦截（文本可传、能力不可传）
 //   ③ 背阴通风：晾肉须岩洞背阴，露天被「背阴通风处才能挂肉阴干」拦截
-//   ④ 完整链路：岩洞内 + 6 鲜肉 + 被教过 + stage≥2 → 开工 → 托管 12h → 产出 2 份肉干
+//   ④ 完整链路：岩洞内 + 6 鲜肉 + 被教过 → 开工 → 托管 12h → 产出 2 份肉干
 //   ⑤ 耐放对照：肉干常温远胜鲜肉
 //
 // 用假时钟 + 固定随机数，使「晾 12h」可确定性复现、且杜绝失败干扰完工判定。
@@ -52,19 +54,29 @@ const CAVE_X = 1010, CAVE_Y = 1010;
 
 function giveMeat(n) { p.inventory = [{ type: 'food', kind: 'meat', label: '兽肉', portions: n, storedAt: FAKE }]; }
 
-// ===== 1) 文明门禁：即便被教过，stage=1 仍不可开工（认知边界：这个年月还没想到存肉） =====
-//   注意：startCraft 先查 requireTaught 再查 eraGate，故「未被教」时返回的是「先有人教」文案；
-//   这里先教过，专门隔离出 eraGate 的拦截文案。
+// ===== 1) 文明门禁：保存工艺的 eraGate 已降到 1（恒开），stage=1 不再是拦路虎 =====
+//   本节原样钉的是"stage=1 被'这个年代'拒掉"。作者 2026-09-26（QQ-9）改了口径：
+//   "保存工艺可用，文明阶段属于分段解锁，暂时按照备注" ⇒ eraGate 2 → 1（见 world.js CRAFTS 的备注）。
+//   于是这里改成钉**反方向**：任何一条路径都不许再拿"这个年代"当由头拒掉保存工艺。
+//   仍在拦它的会是「背阴通风」（§3）或「先有人教」（§2）—— 那是另外两道门，各管各的。
 {
   civilization.setStage(1, 'verify-reset', FAKE);
   skills.setCraftTaught(p, 'air_dry');
   skills.setCraftTaught(p, 'dried_meat');
+  p.craft = null;
   giveMeat(6);
+  // 露天：会被「背阴通风」拦，但**不许**是"这个年代"
+  p.x = 0; p.y = 0;
   const air = world.command(id, '晾肉');
-  ok('stage=1（即便被教过）：「晾肉」被文明门禁拦截', air && air.ok === false && /这个年代/.test(air.error || ''), JSON.stringify(air && air.error));
+  ok('stage=1 被教过：「晾肉」不再被"这个年代"拒掉', !(air && air.ok === false && /这个年代/.test(air.error || '')), JSON.stringify(air && air.error));
+  ok('stage=1：拦它的是"背阴通风"，不是文明门禁', air && air.ok === false && /背阴通风/.test(air.error || ''), JSON.stringify(air && air.error));
+  // 火制那条没有 shadedVentilated，露天也能开工 ⇒ 直接看它开不开
   const fire = world.command(id, '做肉干');
-  ok('stage=1（即便被教过）：「做肉干」被文明门禁拦截', fire && fire.ok === false && /这个年代/.test(fire.error || ''), JSON.stringify(fire && fire.error));
-  ok('stage=1：被拦截时皮囊鲜肉未动', bagMeat() === 6, 'meat=' + bagMeat());
+  ok('stage=1 被教过：「做肉干」不再被"这个年代"拒掉', !(fire && fire.ok === false && /这个年代/.test(fire.error || '')), JSON.stringify(fire && fire.error));
+  ok('stage=1 被教过：「做肉干」在露天即可开工', fire && fire.ok === true, JSON.stringify(fire && fire.error));
+  // ⚠️ 上面 fire 真的开工了（p.craft 已落建）。不清掉会污染 §3：
+  //   startCraft 开头对"已有 craft"一律返回「打制中」状态行 ⇒ §3 的"开工成功"会变成假绿。
+  p.craft = null;
 }
 
 // ===== 2) 知识私有：stage=2 但未受教，仍被「先有人教」拦截 =====

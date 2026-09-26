@@ -240,6 +240,11 @@ function storeToLarderCmd(playerId, arg) {
                        : `你把${bits.join('、')}码进了${store.name}。`);
   }
   lines.push(full ? '这摊已经堆满了，剩下的只能自己背着。' : '搁下了。洞是阴凉的，搁得住些时日——不过也就这些日子。');
+  // QQ-9-C：洞内堆放点是恒温的，存鲜肉存不久（larder.js 的 CAVE_TEMP_C）。
+  //   ⛔ **数值一个没动** —— 改 CAVE_TEMP_C 会波及全局；只在呈现层把话说明白，
+  //   免得玩家以为"存了就万事大吉"，到冬天才发现肉没了。这正是作者要的"实在找不到就给兜底"。
+  const keep = larderKeepAdvice(store, player);
+  if (keep) lines.push(isScout ? keep.scout : keep.member);
   return { ok: true, action: 'scout', title: '【堆放】', lines, ...observe(playerId) };
 }
 
@@ -279,11 +284,27 @@ function takeFromLarderCmd(playerId, arg) {
 }
 
 /** 查看堆放点 / 盘点：脚下储藏点的双档描述 */
+/**
+ * QQ-9-C「这个点存不住鲜肉」的呈现（铁律 3 双档，同一处事实两个口径）。
+ * 【为什么只在呈现层说】洞内堆放点恒温（larder.js CAVE_TEMP_C = 2），鲜肉放不久是**设计**，
+ *   不是欠债；改温度会波及全局。玩家踩过这个坑之后，才知道过冬得靠冻窖或晾干。
+ *   冻窖（kind === 'cache'）跟着气温走，不在此列，返回 null。
+ */
+function larderKeepAdvice(store, player) {
+  if (!store || store.kind !== 'ground') return null;
+  return player.role === 'scout'
+    ? { scout: '洞里不见光，岩壁潮得挂水汽，肉搁这儿只会一天天发黏。' }
+    : { member: '这洞里恒温，鲜肉搁不了多少日子。要过冬——要么挖一个冻窖，要么在背阴处晾成肉干。' };
+}
+
 function inspectLarderCmd(playerId) {
   const player = state.players.get(playerId);
   const store = storeAt(player).store;      // ⛔ 读取**不**创建
   if (!store) return { ok: false, error: '这洞里还没堆东西——走到堆放点或窖口再看。' };
   const lines = larder.describe(store, player);
+  // QQ-9-C：查一眼也该知道这地方靠不靠得住（存的时候说过了，看的时候也得说）
+  const keep = larderKeepAdvice(store, player);
+  if (keep) lines.push(player.role === 'scout' ? keep.scout : keep.member);
   return { ok: true, action: 'scout', title: '【堆放点】', lines, ...observe(playerId) };
 }
   return {

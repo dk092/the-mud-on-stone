@@ -30,7 +30,8 @@ function section(t) { console.log('\n=== ' + t + ' ==='); }
 const P = world.enterWorld({ emit() {} }, { name: '试问', role: 'member' });
 const p = world.state.players.get(P.player.id);
 
-const run = () => world.huntNextStepCmd(p.id);
+// QQ-9 起 nextStepCmd 是**统一入口**（围猎 / 猎后加工链分流），huntNextStepCmd 这个旧名不再导出。
+const run = () => world.nextStepCmd(p.id);
 const allText = (r) => (r && r.lines ? r.lines.join('\n') : '') + (r && r.error ? r.error : '');
 // 取证用的探针半径：须与 world.js 的 NEXTSTEP_PIT_PX 同值，否则测的是"另一个指令"
 const NEXTSTEP_TEST_PX = 60;
@@ -153,10 +154,10 @@ section('5. 指令接线：dispatch 认得「下一步」');
     const r = hunt(raw, p.id);
     if (r && r.ok) hit = raw;
   }
-  ok('四个口子都能触发 huntNextStepCmd', !!hit, hit || '一个都没命中');
+  ok('四个口子都能触发 nextStepCmd', !!hit, hit || '一个都没命中');
 
   const src = _nFs.readFileSync(_nPath.resolve(__dirname, '../commands/hunt.js'), 'utf8');
-  ok('分派里确实挂着 huntNextStepCmd（不是只加了别名）', /huntNextStepCmd/.test(src));
+  ok('分派里确实挂着 nextStepCmd（不是只加了别名）', /nextStepCmd/.test(src));
   const wsrc = _nFs.readFileSync(_nPath.resolve(__dirname, '../world.js'), 'utf8');
   ok('HELP 里登记了这条指令（玩家查得到）', /'下一步'/.test(wsrc));
   // 取证半径的字面量漂移：本验证器用 60 造事实，生产代码若改成别的数，断言的就不是同一把尺子
@@ -165,8 +166,8 @@ section('5. 指令接线：dispatch 认得「下一步」');
     'test=' + NEXTSTEP_TEST_PX);
   // 老坑：只加到分派表、忘了导出 ⇒ lazy require 拿到 undefined，点指令就炸
   const exp = wsrc.match(/module\.exports\s*=\s*\{[\s\S]*\}/);
-  ok('★ world 的导出面里有 huntNextStepCmd（漏了 ⇒ 点了就 TypeError）',
-    !!exp && /huntNextStepCmd/.test(exp[0]));
+  ok('★ world 的导出面里有 nextStepCmd（漏了 ⇒ 点了就 TypeError）',
+    !!exp && /nextStepCmd/.test(exp[0]));
 }
 
 console.log(`\n====== QQ-7 围猎「下一步」验证: ${pass} 通过, ${fail} 失败 ${fail === 0 ? '🎉 ALL OK' : ''} ======\n`);
