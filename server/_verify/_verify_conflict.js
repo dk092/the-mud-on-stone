@@ -23,6 +23,9 @@ world.init();
 // 用 seed 角色测试（重新塞 pebble，因为磁盘存档会覆盖）
 const p = world.state.players.get(world.SEED_PLAYER_ID);
 ok(p, 'seed 角色存在');
+// ⚠️ v0.7.19 起 `world.command` 有**在线门禁**（主动歇下「托付族里」后角色离线不再受理指令）。
+//    种子角色是 `world.init()` 造的世界摆件，默认离线 ⇒ 要驱动指令得先让他"在场"。
+p.online = true;
 // 确保 materials 有卵石（磁盘存档可能没）
 p.materials = p.materials || {};
 p.materials.pebble = 10; p.materials.flint = 5; p.materials.wood = 5; p.materials.rope = 0;
@@ -35,6 +38,7 @@ const t = {
   life: Object.assign(JSON.parse(JSON.stringify(p.life))),
   materials: { pebble: 5, flint: 0, wood: 0, rope: 0 },
   inventory: [], task: null, manualCraft: null,
+  online: true,   // 手工造的最小玩家：补上 online（`world.command` 的在线门禁要看它）
 };
 world.state.players.set(tId, t);
 

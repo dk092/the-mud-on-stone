@@ -93,6 +93,10 @@ class Neuron {
     this.fireId = cfg.fireId;
     this.shelterId = cfg.shelterId;
     this.playerId = cfg.playerId;
+    // 文明单元 id（A2 · B1 eraGate 降级）：战斗神经元绑到一个文明单元/战团。
+    //   有 unitId 时，文明门禁读单元级 eraUnlockedIn(unitId, eraGate)（B1 注入）；
+    //   无 unitId（旧神经元 / 裸验证器）退回全局 eraUnlocked(eraGate)，完全向后兼容。
+    this.unitId = cfg.unitId;
     // 文明门禁：本念头需要文明阶段 ≥ eraGate 才可能存在（1 = 任何时代都有）。
     // 未解锁 ⇒ isDormant() = true ⇒ 不积分、不 firing、不推 notice（接口留着，门关着）。
     this.eraGate = cfg.eraGate ?? 1;
@@ -102,8 +106,15 @@ class Neuron {
    * 文明门禁：这个念头在当前文明阶段**是否已经存在于这个世界**。
    * 【判据】不是"技术上能不能做"，而是"这个时代的人会想到去做吗"。
    * 未解锁的神经元照样注册、照样持久化（接口完整），但永远不 firing。
+   * 【A2 · 单元级】绑了 unitId 的念头（战斗神经元）改读单元级门禁：
+   *   同服内旧石器部落（dormant）与新石器城邦（激活）可并存（B1 方案 X）。
    */
-  isDormant() { return !CFG.eraUnlocked(this.eraGate); }
+  isDormant() {
+    if (this.unitId && typeof CFG.eraUnlockedIn === 'function') {
+      return !CFG.eraUnlockedIn(this.unitId, this.eraGate);
+    }
+    return !CFG.eraUnlocked(this.eraGate);
+  }
 
   /**
    * 检查是否应该跳过本次 step（B2 频率机制）
@@ -231,6 +242,7 @@ class Neuron {
       lastHibernateAt: this.lastHibernateAt,
       totalFired: this.totalFired,
       eraGate: this.eraGate,
+      unitId: this.unitId,
     };
   }
 
@@ -461,6 +473,138 @@ function makeMedicalTreatNeuron(neuronId, shelterId) {
 function makeSeedCuriousNeuron(neuronId, playerId) {
   return makeNeuronFromScheme('seed_curious', neuronId, { playerId });
 }
+/** N5 玩家级：坏食管理（v0.7.21）。
+ *  身边（腰间皮囊 + 脚下堆放点/冻窖）吃食快坏了：在线提醒处置、托管自动清掉已坏的。
+ *  唯一的触发前提是"会辨食"（FOOD_SAFETY 门控，铁律 8 第一类），不会辨食的人脑子里没这个念头。 */
+function makeFoodRotGuardNeuron(neuronId, playerId) {
+  return makeNeuronFromScheme('food_rot_guard', neuronId, { playerId });
+}
+
+/** 玩家级：命名观察（name_observer）。
+ *  附近有已被族群认领称呼的族人、且当前场景与称呼语义吻合 → 想起他（轻量叙事提醒）。 */
+function makeNameObserverNeuron(neuronId, playerId) {
+  return makeNeuronFromScheme('name_observer', neuronId, { playerId });
+}
+
+// ======================================================================
+// 生态神经元库工厂（2026-09-25 · M0.4）
+// ----------------------------------------------------------------------
+// 全局/兽群级 = "世界的念头"，不绑玩家；玩家级绑 playerId。
+// herd 级每群一个实例，neuronId 含 herdId，context 带 herdId 供信号路由。
+// ======================================================================
+
+// —— A 族 · 生态系统级（global，单例）——
+function makePredatorFollowPreyNeuron(neuronId = 'predator_follow_prey_global') {
+  return makeNeuronFromScheme('predator_follow_prey', neuronId, { scope: 'global' });
+}
+function makeScavengerAttractedNeuron(neuronId = 'scavenger_attracted_global') {
+  return makeNeuronFromScheme('scavenger_attracted', neuronId, { scope: 'global' });
+}
+function makeEcosystemCascadeNeuron(neuronId = 'ecosystem_cascade_global') {
+  return makeNeuronFromScheme('ecosystem_cascade', neuronId, { scope: 'global' });
+}
+function makeHerdMigratePressureNeuron(neuronId = 'herd_migrate_pressure_global') {
+  return makeNeuronFromScheme('herd_migrate_pressure', neuronId, { scope: 'global' });
+}
+function makeWinterScarcityNeuron(neuronId = 'winter_scarcity_global') {
+  return makeNeuronFromScheme('winter_scarcity', neuronId, { scope: 'global' });
+}
+
+// —— B 族 · 动物行为级（herd，每群一个；当前 map 无 cave_bear ⇒ B3 无实例）——
+function makeSeasonalBreederNeuron(neuronId, herdId) {
+  return makeNeuronFromScheme('seasonal_breeder', neuronId, { herdId });
+}
+function makePreyFlightStressNeuron(neuronId, herdId) {
+  return makeNeuronFromScheme('prey_flight_stress', neuronId, { herdId });
+}
+function makeHibernationSeekNeuron(neuronId, herdId) {
+  return makeNeuronFromScheme('hibernation_seek', neuronId, { herdId });
+}
+
+// —— C 族 · 人类-生态接口 ——
+function makeOverhuntWarnNeuron(neuronId = 'overhunt_warn_global') {
+  return makeNeuronFromScheme('overhunt_warn', neuronId, { scope: 'global' });
+}
+function makeCorpseHygieneNeuron(neuronId, playerId) {
+  return makeNeuronFromScheme('corpse_hygiene', neuronId, { playerId });
+}
+function makeForageBroadenNeuron(neuronId, playerId) {
+  return makeNeuronFromScheme('forage_broaden', neuronId, { playerId });
+}
+function makeSelectiveHuntHintNeuron(neuronId, playerId) {
+  return makeNeuronFromScheme('selective_hunt_hint', neuronId, { playerId });
+}
+function makeTendSproutNeuron(neuronId, playerId) {
+  return makeNeuronFromScheme('tend_sprout', neuronId, { playerId });
+}
+function makeDomesticationDriftNeuron(neuronId, playerId) {
+  return makeNeuronFromScheme('domestication_drift', neuronId, { playerId });
+}
+
+// —— D 族 · 知识校正 ——
+function makeEcologyConsensusNeuron(neuronId = 'ecology_consensus_global') {
+  return makeNeuronFromScheme('ecology_consensus', neuronId, { scope: 'global' });
+}
+function makeKnowledgeSeekEcologyNeuron(neuronId, playerId) {
+  return makeNeuronFromScheme('knowledge_seek_ecology', neuronId, { playerId });
+}
+
+// ======================================================================
+// A2 · 战斗神经元族工厂（2026-09-25 · docs/19 §3.3）· 绑文明单元 unitId
+// ----------------------------------------------------------------------
+// 整族 eraGate:2：stage1 恒 dormant（isDormant 读单元级 eraUnlockedIn）。
+// unitId = 所属文明单元/战团 id；B1 落地后由 civilization.js 注入单元级门禁。
+//   没传 unitId 时退回全局门禁（向后兼容，便于验证器直测）。
+// neuronId 约定：`btl_<kind>_<unitId>`。
+// ======================================================================
+function makeBattleScoutNeuron(unitId, neuronId = `btl_scout_${unitId}`) {
+  return makeNeuronFromScheme('battle_scout', neuronId, { unitId, scope: 'camp' });
+}
+function makeBattleAlertNeuron(unitId, neuronId = `btl_alert_${unitId}`) {
+  return makeNeuronFromScheme('battle_alert', neuronId, { unitId, scope: 'camp' });
+}
+function makeBattleAttackNeuron(unitId, neuronId = `btl_attack_${unitId}`) {
+  return makeNeuronFromScheme('battle_attack', neuronId, { unitId, scope: 'camp' });
+}
+function makeBattlePursueNeuron(unitId, neuronId = `btl_pursue_${unitId}`) {
+  return makeNeuronFromScheme('battle_pursue', neuronId, { unitId, scope: 'camp' });
+}
+function makeBattleRetreatNeuron(unitId, neuronId = `btl_retreat_${unitId}`) {
+  return makeNeuronFromScheme('battle_retreat', neuronId, { unitId, scope: 'camp' });
+}
+function makeBattleRallyNeuron(unitId, neuronId = `btl_rally_${unitId}`) {
+  return makeNeuronFromScheme('battle_rally', neuronId, { unitId, scope: 'camp' });
+}
+
+// ======================================================================
+// C3 · 知识反哺行为族工厂（2026-09-25 · docs/19 §4.4）
+// ----------------------------------------------------------------------
+// 象群绕行念头绑 herdId（每群一个）；部落戒备念头绑 playerId。
+// 二者都靠知识层（knowledge.js）喂信号：没知识项 ⇒ 对应 dendrite=0 ⇒ gates 关 ⇒ 永不 firing。
+// ======================================================================
+/** per-herd：本群持有陷阱位置知识 → 绕开险地的念头。 */
+function makeHerdTrapAvoidNeuron(neuronId, herdId) {
+  return makeNeuronFromScheme('herd_trap_avoid', neuronId, { herdId });
+}
+/** per-player：手里攥着威胁/敌情预警知识 → 夜里多留个心眼的念头。 */
+function makeTribeVigilantNeuron(neuronId, playerId) {
+  return makeNeuronFromScheme('tribe_vigilant', neuronId, { playerId });
+}
+
+/** 一次性给一个文明单元注册全套六个战斗神经元（已存在则跳过）。
+ *  由 A3/B1 在文明单元落地时调用；stage1 下它们全 dormant，注册了也不 firing。 */
+function ensureBattleUnitNeurons(graph, unitId) {
+  const factories = [
+    makeBattleScoutNeuron, makeBattleAlertNeuron, makeBattleAttackNeuron,
+    makeBattlePursueNeuron, makeBattleRetreatNeuron, makeBattleRallyNeuron,
+  ];
+  const made = [];
+  for (const f of factories) {
+    const n = f(unitId);
+    if (!graph.get(n.id)) { graph.add(n); made.push(n); }
+  }
+  return made;
+}
 
 // ======================================================================
 // 导出
@@ -484,5 +628,37 @@ module.exports = {
   makeMedicalTreatNeuron,
   // —— L1/L2 完备化 ——
   makeSeedCuriousNeuron,
+  // —— N5 坏食管理（v0.7.21）——
+  makeFoodRotGuardNeuron,
+  // —— 命名观察（name_observer）——
+  makeNameObserverNeuron,
+  // —— 生态神经元库（M0.4）——
+  makePredatorFollowPreyNeuron,
+  makeScavengerAttractedNeuron,
+  makeEcosystemCascadeNeuron,
+  makeHerdMigratePressureNeuron,
+  makeWinterScarcityNeuron,
+  makeSeasonalBreederNeuron,
+  makePreyFlightStressNeuron,
+  makeHibernationSeekNeuron,
+  makeOverhuntWarnNeuron,
+  makeCorpseHygieneNeuron,
+  makeForageBroadenNeuron,
+  makeSelectiveHuntHintNeuron,
+  makeTendSproutNeuron,
+  makeDomesticationDriftNeuron,
+  makeEcologyConsensusNeuron,
+  makeKnowledgeSeekEcologyNeuron,
+  // —— A2 · 战斗神经元族（eraGate:2，绑文明单元 unitId）——
+  makeBattleScoutNeuron,
+  makeBattleAlertNeuron,
+  makeBattleAttackNeuron,
+  makeBattlePursueNeuron,
+  makeBattleRetreatNeuron,
+  makeBattleRallyNeuron,
+  ensureBattleUnitNeurons,
+  // —— C3 · 知识反哺行为族 ——
+  makeHerdTrapAvoidNeuron,
+  makeTribeVigilantNeuron,
   makeNeuronFromScheme,
 };

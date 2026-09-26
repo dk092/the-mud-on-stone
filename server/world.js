@@ -6,9 +6,11 @@
 
 const fs = require('fs');
 const path = require('path');
-const persist = require('./store');   // 持久化原语（原子写 + 读取不静默）；别名避开本文件既有的 `store` 局部量
+const persist = require('./store');
+const chronicle = require('./chronicle'); // F5 编年史视频化：导出 10 秒豆包视频提示词（docs/11 F5）   // 持久化原语（原子写 + 读取不静默）；别名避开本文件既有的 `store` 局部量
 const life = require('./life');
 const explore = require('./explore');
+const layers = require('./layers');   // 军事级真值层（docs/09：海拔/坡度/河道/植被/栖息地；无环）
 const fauna = require('./fauna');
 const caretaker = require('./caretaker');
 const tracking = require('./tracking');
@@ -21,9 +23,10 @@ const identities = require('./identities'); // 一人一活角色身份层（无
 const death = require('./death'); // 非即时死亡：受创入口 + 叙事碑文
 const ecology = require('./ecology');
 const carcass = require('./carcass');   // 尸体实体（杀完之后：分割/变质/拾荒/冻透）
-const larder = require('./larder');     // 公共粮仓 / 冻窖（冬储）
+const larder = require('./larder');     // 储藏点：洞内堆放点 / 冻窖（冬储；**系统不发仓**）
 const smoke = require('./smoke');       // 火塘 / 熏沟 / 熏房（大型狩猎的后半场：保温 + 量产）
 const transport = require('./transport'); // 拖架 / 印第安雪橇（搬运工具：背 50kg → 拖 200kg）
+const huntBattle = require('./huntBattle'); // A3：猛犸狩猎 ↔ A1 战役运行时 适配层（观察/呈现层，不改结算）
 const neuron = require('./neuron');       // 神经中间件 v0.7（神经元引擎：状态机生物化的行为决策层）
 const CONFIG = require('./config');     // 运营调控单一入口（托管策略 / 围猎曲线 / 携带上限 / 分割速率 / 拖架）
 const quant = require('./quant');       // 存量/量感措辞唯一出处（铁律 1 + 审计 A3：不给裸数）
@@ -33,6 +36,18 @@ const haul = require('./haul');         // 搬运石球（S5：石球堆缓存 +
 const bearing = require('./bearing');     // 相对方位系统（P2：身位/自然/地标参照，内部坐标不变只翻译出口）
 const tutorial = require('./tutorial');
 const skills = require('./skills');   // 观察类技能 + 工艺"被教"知识（独立于 learn.js 的 madeCount 红线）
+const elder = require('./elder');     // 族中长者（**布景**，不是角色：有位置、不可杀、不动、不落盘）
+const detailCards = require('./detailCards'); // F1 状态机详情卡注册表（docs/06：key → 文本块，不弹数字）
+const physics = require('./physics'); // H8 落石/石矛物理对应（纯函数无环：抛体积分 + 滚石能量积分 + 初速/动能/伤害）
+const naming = require('./naming');     // 命名系统：观察—称呼—认领（创建角色不输入名字，由族人称呼）
+const nameSemantics = require('./nameSemantics'); // 称呼结构化拆词 + 训练样本（方案 A，不做向量化）
+const lut = require('./lut');           // H10 离散度查表系统（预计算网格：命中查表免实时计算，表外实时补表）
+const lutTables = require('./lutTables'); // H10 表注册表（require 即注册：boulder_roll/spear_throw/scare_atten/terrain_slope）
+// ⚠️ 别名 `sessionReport` 而不是 `report`：本文件 `observe()` 里有一个**同名的局部量**
+//    （`const report = explore.generateVisibleReport(...)`，1490 行附近）。
+//    模块与局部量同名 = 本项目栽过的隐形 P0（`store` 那次全仓改名 `persist`，见 store.js 头注释）：
+//    遮蔽之后读到的永远是局部量，不报错、不告警，验证器也测不出来。别再改回 `report`。
+const sessionReport = require('./report');   // 「这一趟 · 交代」（主动下线卡片 + 「报告」回看）；纯函数，无环
 const { SEED_PLAYER } = require('./seed');
 const { dataRoot } = require('./_dataRoot');
 
@@ -95,14 +110,129 @@ function appendLog(playerId, channel, text) {
     const file = path.join(LOGS_ROOT, `${playerId}_${todayStamp()}_${channel}.txt`);
     fs.appendFileSync(file, `[${stamp}] ${text}\n`, 'utf8');
   } catch (e) { /* 日志落盘失败不影响游戏 */ }
+  // 【这一趟 · 交代】亲手做的事同步记进**会话缓冲**（不落盘，只活到角色歇下为止）。
+  //   ⚠️ 刻意放在 `appendLog` 内部，而不是在 index.js 的 5 处调用点各加一行：
+  //      "登记一处 ≠ 改一处"是本项目的老病（AGENTS.md §1.6）——调用点迟早会漏一个，
+  //      而漏掉的那个就是往后"交代里少了一件事"却没人发现的地方。
+  if (channel === 'online') noteSessionEvent(playerId, text);
 }
-function readLogFile(playerId, channel) {
+
+/** 读原始日志正文（无表头）；文件不存在/读失败都返回空串 */
+function readLogBody(playerId, channel) {
   try {
     const file = path.join(LOGS_ROOT, `${playerId}_${todayStamp()}_${channel}.txt`);
-    if (!fs.existsSync(file)) return '（今日暂无记录）';
-    const body = fs.readFileSync(file, 'utf8');
-    return `The Mud on Stone · ${channel === 'online' ? '亲手记录' : '托管记录'} · ${todayStamp()}\n${'='.repeat(40)}\n${body}`;
-  } catch (e) { return '（读取日志失败）'; }
+    if (!fs.existsSync(file)) return '';
+    return fs.readFileSync(file, 'utf8');
+  } catch (e) { return ''; }
+}
+function readLogFile(playerId, channel) {
+  const body = readLogBody(playerId, channel);
+  if (!body) return '（今日暂无记录）';
+  return `The Mud on Stone · ${channel === 'online' ? '亲手记录' : '托管记录'} · ${todayStamp()}\n${'='.repeat(40)}\n${body}`;
+}
+
+// ============ 这一趟 · 交代（主动下线的行动报告）============
+// 会话缓冲：**只在内存里活着**，角色一歇下就取走、不落盘。
+//   ⚠️ 有意进 `savePlayer` 的白名单之外（那个白名单是逐字段列的）——
+//      "这一趟"是**一次在线会话**的概念，跨重启没有意义；重登即新的一趟。
+const SESSION_EVENTS_MAX = 40;
+function noteSessionEvent(playerId, text) {
+  const p = state.players.get(playerId);
+  if (!p) return;
+  const first = String(text == null ? '' : text).split(' / ')[0].replace(/\s+/g, ' ').trim();
+  if (!first) return;
+  const buf = p._sessionEvents || (p._sessionEvents = []);
+  const last = buf[buf.length - 1];
+  // 连着敲同一条（连着两次「观察」）就并成一条，免得交代里全是重复
+  if (last && last.text === first && Date.now() - last.at < 60000) return;
+  buf.push({ at: Date.now(), text: first.length > 80 ? first.slice(0, 80) + '…' : first });
+  if (buf.length > SESSION_EVENTS_MAX) buf.splice(0, buf.length - SESSION_EVENTS_MAX);
+}
+
+/** 这一趟记下的动静（副本；给 report.build 用） */
+function sessionEventsOf(player) {
+  return (player && player._sessionEvents) ? player._sessionEvents.slice() : [];
+}
+
+/**
+ * 手上正跑着的活计 → `{ carried: [...], dropped: [...] }`（都是**措辞**，不是内部 key）。
+ * 分档判据只有一条：**这份活计离线能不能接着做**（`permit.hasPermit`，S4 §3.7）。
+ *   - 能 ⇒ 族里接着替你推（`carried`）；
+ *   - 不能 ⇒ 人一走就撂下（`dropped`）。
+ * ⚠️ 必须在 `leaveWorld` **之前**算：`suspendUnpermitted` 会把不能做的那几样就地清掉，
+ *    清完之后再问"你留下了什么"就问不出来了。
+ */
+function describeRunningWork(player) {
+  const carried = [], dropped = [];
+  const put = (key, label) => {
+    if (!key || !label) return;
+    if (permit.hasPermit(player, key)) carried.push(label);
+    else dropped.push(label);
+  };
+  if (player.task && player.task.status === 'moving') put(permit.TRAVEL, '这一趟远路');
+  if (player.fireTask) put(permit.FIRE, '守着的那堆火');
+  if (player.craft) {
+    const c = CRAFTS[player.craft.type];
+    put(permit.craftKeyOf(player.craft.type), c ? `托管打制${c.label}` : '手头那件石器');
+  }
+  if (player.manualCraft) {
+    const c = CRAFTS[player.manualCraft.craftType];
+    const k = permit.craftKeyOf(player.manualCraft.craftType);
+    put(k, c ? `分步打制${c.label}` : '手头那件石器');
+  }
+  if (player.building) {
+    const k = permit.constructionKeyOf(player.building.type);
+    put(k, '没干完的那处施工');
+  }
+  // S5 狩猎侧三件是**离合项**（在线专属、再挣也不给离线做）⇒ 一律落 dropped
+  if (player.repairTask) dropped.push('修坑的活计');
+  if (player.ballHaulTask) dropped.push('搬石球的活计');
+  if (player.allocTask) dropped.push('分肉的活计');
+  return { carried, dropped };
+}
+
+/** 拼"这一趟"的交代卡片（纯拼装；取数都在这里，文案都在 report.js） */
+function buildSessionReport(player, startedAt, work) {
+  const d = life.describeLife(player.life);
+  return sessionReport.build({
+    durText: life.formatDuration(Math.max(0, Date.now() - (startedAt || Date.now()))),
+    events: sessionEventsOf(player),
+    survival: d.overall,
+    shelterText: d.shelterText,
+    keptWork: (work && work.carried) || [],
+    droppedWork: (work && work.dropped) || [],
+    policy: hostingPolicyFor(player)
+  });
+}
+
+/**
+ * 主动下线（叙事名「托付族里」）。
+ * 顺序要紧：**先算活计归属 → 再离场 → 最后把交代刻在角色身上**。
+ *   · 活计归属必须在 `leaveWorld` 之前（`suspendUnpermitted` 会清掉中止的那几样）；
+ *   · `leaveWorld` 之后再拼卡片，卡片里才会是"离场后"的真实光景（托管已起、活计已定格）。
+ * @returns {{ok:boolean, error?:string, action?:string, card?:object}}
+ */
+function stewardLeave(playerId) {
+  const player = state.players.get(playerId);
+  if (!player) return { ok: false, error: 'not_in_world' };
+  if (!player.online) return { ok: false, error: '他已经歇下了——要接着走，敲「回到荒原」。' };
+  const startedAt = player.onlineSince || player.lastSeen || Date.now();
+  const work = describeRunningWork(player);
+  const left = leaveWorld(playerId);
+  if (!left) return { ok: false, error: 'not_in_world' };
+  const card = buildSessionReport(left, startedAt, work);
+  left.lastSessionReport = { at: card.at, title: card.title, lines: card.lines };
+  savePlayer(left);
+  return { ok: true, action: 'left_world', card };
+}
+
+/** 「报告」：把上一次的交代翻出来（没有则给一句说明，**不是**错误） */
+function sessionReportFor(playerId) {
+  const player = state.players.get(playerId);
+  if (!player) return { ok: false, error: 'not_in_world' };
+  const r = sessionReport.review(player.lastSessionReport);
+  if (!r.ok) return { ok: true, action: 'session_report', note: r.error };
+  return { ok: true, action: 'session_report', at: r.at, title: r.title, lines: r.lines };
 }
 
 // 食物生命周期（1:1 真实时间；可用 WORLD_TIME_SCALE 加速用于测试）
@@ -289,7 +419,9 @@ const CRAFTS = {
     label: '石矛',
     flintNeed: 2,      // 燧石片：一片打矛尖，一片备崩
     woodNeed: 1,       // 直木柄一根（需先有石斧才削得动）
-    ropeNeed: 1,       // 皮绳一条（绑石片用）
+    // 捆绑料任选其一：树皮纤维（灌木林现剥，bark_fiber）或皮绳（搓绳得，rope）。
+    // 手边有哪种算哪种 —— 不再强制"必须先猎一只小兽换皮绳"。
+    needEither: { bark: 1, rope: 1 },
     requiresAxe: true,
     craftMs: 4.5 * 3600 * 1000,
     failChance: 0.30,
@@ -298,13 +430,14 @@ const CRAFTS = {
     stages: [
       { at: 0.25, name: '剥燧石片', redo: { flint: 1 } },
       { at: 0.50, name: '削直木柄',  redo: { wood: 1 } },
-      { at: 0.75, name: '皮绳绑固',  redo: { rope: 1 } },
+      // 捆绑料在开工时已扣过一份，这里不再设 redo：崩了就是白损失，不重复要料
+      { at: 0.75, name: '捆扎固定' },
       { at: 0.92, name: '火烤硬化', redo: { flint: 1 } }
     ],
     fail: {
       '剥燧石片': { title: '【崩了】', member: '咔——一锤落点重了，石片顺着纹裂整片崩脱。另剥一片重来。', scout: '【废品记录】剥片：锤角走陡，一石片整片崩脱。另剥一片。' },
       '削直木柄': { title: '【削歪了】', member: '你削得太急，一斧子走偏，把直木劈出一道斜岔——换一根直木。', scout: '【废品记录】削柄：斧刃沿木纹走偏，木理打弯。另取一根。' },
-      '皮绳绑固': { title: '【绑松了】', member: '绑松了——一抬手石片就滑了出来。你解开重缠，这回勒得更死。', scout: '【废品记录】绑固：皮绳打滑，重绑。' },
+      '捆扎固定': { title: '【绑松了】', member: '绑松了——一抬手石片就滑了出来。你解开重缠，这回勒得更死。', scout: '【废品记录】绑固：缠绑层打滑，重缠。' },
       '火烤硬化': { title: '【烤焦了】', member: '烤焦了——尖端烤得发乌发脆。拢新火，换片石尖再烤。', scout: '【废品记录】火烤：受热过久碳化发脆。重烤。' }
     },
     edge: {
@@ -331,27 +464,27 @@ const CRAFTS = {
     ],
     startScout: [
       '【打制工艺记录·石矛】',
-      '用料：燧石片两枚，直木柄一根（以石斧削成），皮绳一条。',
+      '用料：燧石片两枚，直木柄一根（以石斧削成），捆绑料一条——树皮纤维或皮绳，手边有哪种算哪种。',
       '工序：剥片 → 削柄 → 缠绑 → 火烤硬化。——开工。'
     ],
     stageScout: {
       '剥燧石片': '【工序】剥燧石片。沿脊线交替下打，剥下两片薄而平直的石片。',
       '削直木柄': '【工序】削柄。以石斧削去侧枝，修直木纹——顺直、趁手。',
-      '皮绳绑固': '【工序】缠绑。皮绳交叉咬住柄槽，缠绑松紧适当，受力不滑。',
+      '捆扎固定': '【工序】缠绑。捆绑料交叉咬住柄槽，缠绑松紧适当，受力不滑。',
       '火烤硬化': '【工序】火烤硬化。拢小火，矛尖尖端慢慢烤透——火急则焦。'
     },
     stageMember: {
       '剥燧石片': '几下重锤，剥下两片薄而平直的石片毛坯——一片打矛尖，一片备崩。',
       '削直木柄': '你拎起石斧，把枯木削去侧枝、修直木纹——握在手里趁手。',
-      '皮绳绑固': '你把石片插在柄头，皮绳交叉缠绑，勒得死死的——扯两下，不动。',
+      '捆扎固定': '你把石片插在柄头，捆绑料交叉缠绑，勒得死死的——扯两下，不动。',
       '火烤硬化': '你拢起一小堆火，把矛尖慢慢凑近——火急了就焦，慢烤半天会乌亮。'
     },
     manualSteps: [
       { cmd: '挑选砾石，制作矛尖毛坯', prereq: null, hint: '剥下两片薄燧石片，一片打矛尖一片备崩', done: '几下重锤，剥下两片薄燧石片毛坯——一片留着当矛尖。', redo: { flint: 1 } },
       { cmd: '修形，修整矛尖两侧刃缘', prereq: '挑选砾石，制作矛尖毛坯', hint: '修整刃缘角度三四十度', done: '你沿两侧刃缘轻敲细琢，角度正好三四十度——刃口锋利。' },
       { cmd: '削木杆头部，开出嵌槽', prereq: '修形，修整矛尖两侧刃缘', hint: '需要石斧削根直木', done: '你拎起石斧，把直木柄削去侧枝、头部开出一个嵌槽。', redo: { wood: 1 } },
-      { cmd: '嵌入石矛尖，使用树皮纤维捆扎固定', prereq: '削木杆头部，开出嵌槽', hint: '皮绳交叉咬槽，勒得死死的', done: '你把石矛尖嵌进槽，纤维交叉缠绑勒得死死的——扯两下不动。', redo: { rope: 1 } },
-      { cmd: '拢火慢烤矛尖硬化', prereq: '嵌入石矛尖，使用树皮纤维捆扎固定', hint: '火要慢，急了就焦', done: '你拢起一小堆火，把矛尖慢慢凑近烤透——烤了好一会儿，矛尖乌黑发亮。', redo: { flint: 1 }, finalStage: true }
+      { cmd: '嵌入石矛尖，用捆绑料捆扎固定', prereq: '削木杆头部，开出嵌槽', hint: '树皮纤维或皮绳交叉咬槽，勒得死死的', done: '你把石矛尖嵌进槽，捆绑料交叉缠绑勒得死死的——扯两下不动。' },
+      { cmd: '拢火慢烤矛尖硬化', prereq: '嵌入石矛尖，用捆绑料捆扎固定', hint: '火要慢，急了就焦', done: '你拢起一小堆火，把矛尖慢慢凑近烤透——烤了好一会儿，矛尖乌黑发亮。', redo: { flint: 1 }, finalStage: true }
     ]
   },
 
@@ -362,6 +495,12 @@ const CRAFTS = {
     craftMs: 6 * 3600 * 1000,
     failChance: 0.08,
     startFatigue: 8,
+    requireTaught: true,   // 知识私有：得先有人教（仿 辨食；_verify_food_preserve 钉住）
+    // eraGate 降到 1（=恒开）—— 作者定案 2026-09-26（QQ-9）：食物保存工艺先用起来。
+    //   阶段不会自动翻档 ⇒ 挂 2 等于这两条工艺永远开不了，过冬保存这条路在现网是断的。
+    //   原备注（#28"作为文明度解锁的因子"）保留在上面 config.civilization 段的备注里，
+    //   等做混合模式时照那里收口。见 _verify_food_preserve。
+    eraGate: 1,
     fromBag: { kind: 'meat', portions: 6 }, // 从皮囊取 6 份鲜肉（脱水约 3:1）
     toBag:   { kind: 'dried_meat', label: '肉干', portions: 2 },
     stages: [
@@ -378,6 +517,34 @@ const CRAFTS = {
     startScout:  [ '【熏肉记录】原料：鲜肉六份。工序：切条→挂熏架→翻晾→干透。' ],
     stageScout:  { '挂架': '【工序】切条挂熏架。肉片薄厚均匀，间距一指。', '翻晾': '【工序】翻晾。每片翻面，保证均匀熏透。' },
     stageMember: { '挂架': '你把肉片切开，一条条挂在烟熏架上。', '翻晾': '你把每片肉翻了个面，保证都熏得匀。' }
+  },
+
+  // ============ 食物保存（#28 起；QQ-9 起 eraGate 降到 1 = 恒开，见上面 dried_meat 的备注） ============
+  // 晾肉：背阴通风处（岩洞背阴角落）单人慢干，不靠火。与火制「做肉干」(dried_meat) 同源产出，
+  //   但更慢、不需协作、且须岩洞背阴（shadedVentilated）。是"在背阴通风处放置食物"的落点。
+  air_dry: {
+    label: '晾肉',
+    craftMs: 12 * 3600 * 1000,   // 风干比火制慢一倍（无明火加速）
+    failChance: 0.05,
+    startFatigue: 6,
+    fromBag: { kind: 'meat', portions: 6 },   // 同火制：六份鲜肉
+    toBag:   { kind: 'dried_meat', label: '肉干', portions: 2 },
+    shadedVentilated: true,   // 须岩洞背阴通风，不靠火（见 startCraft）
+    requireTaught: true,      // 知识私有：得先有人教
+    eraGate: 1,               // 与火制同源产出但更慢、不需协作、不靠火（QQ-9 起恒开）
+    stages: [
+      { at: 0.30, name: '挂架' },
+      { at: 0.80, name: '翻晾' }
+    ],
+    edge: {
+      fine:  '肉条挂得匀、风穿过缝隙，干得透',
+      fair:  '肉条大体干了，芯里还润一点',
+      rough: '挂得太密，外层干了里头还潮——得先紧着吃'
+    },
+    startMember: [ '你在岩洞背阴的角落寻了处通风的岩架，把鲜肉一片片挂上去，等风把水汽带走。' ],
+    startScout:  [ '【晾肉记录】原料：鲜肉六份。工序：挂架→翻晾→风干。' ],
+    stageScout:  { '挂架': '【工序】挂架。肉片薄厚均匀，片间留缝。', '翻晾': '【工序】翻晾。每片翻面，受风匀。' },
+    stageMember: { '挂架': '你把肉片挂上岩架，片间留出风道。', '翻晾': '你把每片肉翻了个面，让两面都吹得到风。' }
   },
 
   travois: {
@@ -480,7 +647,7 @@ CRAFTS.stone_whistle = null; // 预留：骨哨/石哨（以后做声学信号�
 const RESOURCE_NAMES = {
   spring: '泉眼', berry: '浆果丛', flint: '燧石矿脉',
   wood: '枯木堆', bush: '灌木丛', rock: '岩石', pit: '凹地', cave: '岩洞', fish: '鱼汛',
-  pebble: '卵石滩', clay_slope: '缓坡黏土地'
+  pebble: '卵石滩', clay_slope: '缓坡黏土地', shell_bank: '河滩贝滩'
 };
 
 // ============ 世界状态 ============
@@ -529,7 +696,9 @@ function loadMap() {
     state.regions = (regionLayer?.objects || []).map(o => {
       const p = propsOf(o);
       return { id: o.id, name: o.name, type: o.type, x: o.x, y: o.y, width: o.width, height: o.height, color: p.color, tag: p.tag,
-        elevation: p.elevation, water: p.water, landmarkDensity: p.landmark_density };
+        elevation: p.elevation, water: p.water, landmarkDensity: p.landmark_density,
+        // —— F8 军事级地形：数值海拔（docs/09 §一 建设海拔，map.json regions 层）——
+        elevMmin: p.elev_m_min ?? null, elevMmax: p.elev_m_max ?? null };
     });
     // 命名地标（白骨河谷、双乳丘…）：无交互功能，承担"先听说、后点亮"的探索成就层
     state.landmarks = (landmarkLayer?.objects || []).map(o => {
@@ -587,7 +756,7 @@ function loadMap() {
     }
     // 把"已开凿完成"的半成品洞翻成完整洞（持久化在 shelters_done.json）
     for (const sh of state.shelters) {
-      if (completedShelters.has(sh.id)) { sh.halfBuilt = false; registerShelterStore(sh); }
+      if (completedShelters.has(sh.id)) sh.halfBuilt = false;
     }
     // 选主洞：优先 isPrimary=true；否则 has_hearth=true；否则第一个
     const primary = state.shelters.find(s => s.isPrimary)
@@ -615,28 +784,34 @@ function loadMap() {
 
 // 半成品洞施工完成：把该洞 halfBuilt 翻 false 并并入庇护所体系
 const pendingShelterNotices = [];
-function registerShelterStore(sh) {
-  if (!sh || !sh.width) return;
-  // 每处完整洞各有一座公共仓（与主洞 larder_cave 互不冲突），可就近存粮
-  larder.ensureStore({
-    id: 'larder_cave_' + sh.id, kind: 'cave', name: sh.name + '·公共仓',
-    x: sh.x + sh.width / 2, y: sh.y + sh.height / 2
-  });
-}
+// 【v0.7.21 已删 · registerShelterStore】洞开凿完成**不再自动发一座公共仓**。
+//   用户定案"游戏初期不设置公共粮仓"：系统不替玩家把仓建好，洞里只有**玩家自己堆出来的**
+//   那摊东西（`larder.ensurePile` 懒创建，容量小、无归属、人人可取）。
+//   ⛔ 别加回来 —— 缺粮的正面解法是冻窖（`construction.js` CACHE_PIT）与肉干（熏制 / 晾干）。
 function completeHalfBuiltShelter(shelterId) {
   const sh = state.shelters.find(s => s.id === shelterId);
   if (!sh || !sh.halfBuilt) return false;
   sh.halfBuilt = false;
   completedShelters.add(sh.id);
   saveCompletedShelters();
-  registerShelterStore(sh);
   // 重新同步各依赖"完整洞"的子系统（它们按 halfBuilt 过滤）
   caretaker.setShelters(state.shelters);
   defense.setShelters(state.shelters);
   pendingShelterNotices.push({
     type: 'shelter_open',
-    text: `【新据点】${sh.name}被族人开凿成了真正的庇护所——从此可在此归洞、存粮、抵御夜里的野兽。`
+    text: `【新据点】${sh.name}被族人开凿成了真正的庇护所——从此可在此归洞、避风、抵御夜里的野兽。`
   });
+  // —— Level D-1: 新庇护所落成入史（type:'world'）——
+  // 这是一次性的世界大事（半成洞→真庇护所），不是每个 tick 的琐碎；completeHalfBuiltShelter
+  // 内部已判 halfBuilt 防重入，天然节流。
+  try {
+    chronicle.recordWorldEvent({
+      type: 'world',
+      text: `${sh.name}被族人凿成了一处真能安身的洞——往后族里又多了个归处。`,
+      ts: Date.now(),
+      meta: { event: 'shelter_open', shelterId: sh.id, shelterName: sh.name },
+    });
+  } catch (err) { console.warn(`[world] 新庇护所入史失败：${err.message}`); }
   console.log(`[world] 半成品洞「${sh.name}」施工完成，并入庇护所体系。`);
   return true;
 }
@@ -720,8 +895,21 @@ function ensureEcology() {
   const woodAdd = [{ x: 500, y: 350 }, { x: 1600, y: 1000 }, { x: 2100, y: 650 }, { x: 300, y: 1100 }];
   woodAdd.forEach((b, i) => pushOnce({ id: `res_eco_wood_${i}`, mapId: `eco_wood_${i}`, subtype: 'wood',
     type: 'material', name: i === 1 ? '直木林' : '枯木丛', fragment: '坡上一片顺直的枯枝干', x: b.x, y: b.y, stock: 99999, maxStock: 99999, infinite: true }));
+  // (5) 河滩贝滩（F6 拾贝，docs/08 §一）：贝类栖于近水的河床卵石间，沿主河布置；取之不尽（冲积/再生长）。
+  //     坐标世界共享、无归属——谁都能来摸，地点全服可见（docs/07 方案 A）。
+  const shellXs = [280, 560, 880, 1160, 1460, 1740, 2020, 2280];
+  shellXs.forEach((x, i) => {
+    pushOnce({ id: `res_eco_shell_${i}`, mapId: `eco_shell_${i}`, subtype: 'shell_bank', type: 'material',
+      name: '河滩贝滩', fragment: '河水缓处的卵石滩，贝类栖在石缝里', x, y: Math.round(riverY(x)) + 8, stock: 99999, maxStock: 99999, infinite: true });
+  });
+  // (6) 河滩草甸（F6 割草筋，docs/08 §二）：禾秆类纤维生于近水湿土，沿河补草甸（bush 子类，草年年生）。
+  const meadowXs = [150, 420, 720, 1010, 1320, 1620, 1930, 2240];
+  meadowXs.forEach((x, i) => {
+    pushOnce({ id: `res_eco_meadow_${i}`, mapId: `eco_meadow_${i}`, subtype: 'bush', type: 'material',
+      name: '河滩草甸', fragment: '河边一片齐腰的禾秆草甸子', x, y: Math.round(riverY(x)) + 26, stock: 99999, maxStock: 99999, infinite: true });
+  });
 
-  console.log(`[world] 生态程序化补点：河 ${riverSegs} 段水面、卵石 ${pebbleXs.length}、鱼汛 ${fishXs.length}、缓坡黏地 ${clayXs.length}、象群水洼+草甸、散灌 ${bushAdd.length}、野果 ${berryAdd.length}、直木/枯木 ${woodAdd.length}`);
+  console.log(`[world] 生态程序化补点：河 ${riverSegs} 段水面、卵石 ${pebbleXs.length}、鱼汛 ${fishXs.length}、缓坡黏地 ${clayXs.length}、贝滩 ${shellXs.length}、河滩草甸 ${meadowXs.length}、象群水洼+草甸、散灌 ${bushAdd.length}、野果 ${berryAdd.length}、直木/枯木 ${woodAdd.length}`);
 }
 
 // ============ 持久化 ============
@@ -769,15 +957,27 @@ function savePlayer(player) {
   ensureDirs();
   const data = {
     id: player.id, name: player.name, role: player.role,
+    // 命名系统：avatar/gender/naming 必须落盘（重启后称呼与长相不能丢）
+    avatar: player.avatar || 'walker',
+    gender: player.gender || 'male',
+    naming: player.naming || null,
     x: player.x, y: player.y,
-    life: player.life, marks: player.marks, materials: player.materials || { pebble: 0, flint: 0, wood: 0, rope: 0 },
+    life: player.life, marks: player.marks, materials: player.materials || { pebble: 0, flint: 0, wood: 0, rope: 0, shell: 0, lime: 0, fiber: 0, clay: 0, mortar: 0 },
     inventory: player.inventory || [],
+    // 已踏足过的区域名列表（首次抵达入史用；只增不减，幂等）
+    visitedRegions: player.visitedRegions || [],
     task: player.task || null,
     building: player.building || null,
     craft: player.craft || null,
     manualCraft: player.manualCraft || null,
     // 学习状态机（S1 §4.1）：谁在哪道工序上做成过几次——**只增不减、不遗忘**
     craftState: player.craftState || {},
+    // ⚠️⚠️ 必须落盘（v0.7.18 补）：`skills`（观察类 + steward）与 `learnedCrafts`（被教过的工艺）。
+    //   漏了它们的后果是一条 P0：`skills.requireSkill` 的判据是"引导已完成且未授予 ⇒ 拦"，
+    //   于是**发版重启一次，全体已完成引导的玩家失明**（观察/踏勘/兽迹/瞭望/找水全被拦），
+    //   而且永远学不回来（引导已走完）。见 skills.backfillTutorialGrants 的注释。
+    skills: player.skills || {},
+    learnedCrafts: player.learnedCrafts || {},
     // 离线许可（S4 §3.7）：哪些可托管项被授权"一个人离线接着干"——**只增不减、不回收**
     offlinePermit: player.offlinePermit || {},
     // ⚠️ S5 狩猎侧**离合**托管（repairTask / ballHaulTask / allocTask）**有意不落盘**：
@@ -785,7 +985,32 @@ function savePlayer(player) {
     //    "人在跟前才走得动"的活计变成"离线还在跑"，与离合语义相抵。
     // 割肉时刻（v0.5.1）：分割按真实时间限速，故须跨重启保留
     carveAt: player.carveAt || 0,
+    // ⚠️ C4 判据（方案 A）：上一次猎杀"群里还有幼崽的育龄母兽"的时刻（0 = 从没犯过）。
+    //   神经元 selective_hunt_hint 靠它起克制念头——**不落盘 = 每次发版重启就忘干净**，
+    //   而这件事恰恰要跨若干天才有意义（窗口见 config.ecosystem.selectiveHuntWindowDays）。
+    selectiveKillAt: player.selectiveKillAt || 0,
+    // ⚠️⚠️ QQ-3 两个「首次保底」的记账（QQ-11 取证查出，2026-09-26）：
+    //   头一根石矛 / 第一次扎中 / 第一次放倒 三个时刻（0 = 还没有）。
+    //   `!player.firstSpearAt` 判的就是"还没打过 ⇒ 给保底"，所以**这三个必须落盘**——
+    //   不落盘的后果是：「首矛免崩裂」与「第一次扎中之前每矛必中」两个保底
+    //   **每重登一次就重新生效**（发版重启一次就白送一次），而且没有任何日志会告诉你。
+    //   取证实测：内存里赋了值、`savePlayer` 也调了，三个键从来没上过磁盘。
+    //   ⛔ 再加"首次/上次"类记账字段，先来过一遍这张白名单 —— 漏了不报编译错、不报错，只静默丢。
+    firstSpearAt: player.firstSpearAt || 0,
+    firstSpearHitAt: player.firstSpearHitAt || 0,
+    firstKillAt: player.firstKillAt || 0,
+    // Q2 洞熊（原型 · 待作者确认）：上一次「驱熊」的时刻——协作窗按它数人头。
+    //   漏了 = 发版重启人头清零，正在进行的协作散伙（写法沿 selectiveKillAt 的教训）
+    lastDriveBearAt: player.lastDriveBearAt || 0,
     tutorial: player.tutorial || null,
+    // 【这一趟 · 交代】上一次主动歇下时留下的那张卡片（「报告」靠它回看）。
+    //   它是**角色**的记录（来源就是本文件的日志），不是玩家层的薄子——别混。
+    //   ⚠️ 这里连"玩家层那个模块"的名字都不要写出来：有一条防线断言本文件**一个字都不提它**
+    //      （层间不渗透）。写注释也不行——那条断言扫的是整份源码，它不认识注释。
+    lastSessionReport: player.lastSessionReport || null,
+    // 【登录门禁（v0.7.20）】上一趟交代的“已读时刻”——重连/重启后凭它与
+    //   lastSessionReport.at 比较，判断这一份交代是否还要读（没读完 = 不能上线）。
+    reportSessionReadAt: player.reportSessionReadAt || null,
     online: !!player.online,
     offlineSince: player.offlineSince || null,
     offlineSnapshot: player.offlineSnapshot || null,
@@ -809,6 +1034,16 @@ function freezeWorkDuringOffline(saved, offlineMs) {
   }
   if (saved.craft && typeof saved.craft.startedAt === 'number') {
     saved.craft.startedAt += offlineMs;
+  }
+  // 分步工序（task，赶路/施工）与生火工序（fireTask）同样是绝对墙钟：
+  // `elapsed = now - startedAt`，漏掉这两处就等于把停机时长算成工期——
+  // 离线五天的角色一登录就"顺路走完"了一段远路、柴堆自己烧起来了。
+  // （allocTask 不在此列：剥兽皮的活计**有意不落盘**，见 savePlayer 的字段过滤。）
+  if (saved.task && typeof saved.task.startedAt === 'number') {
+    saved.task.startedAt += offlineMs;
+  }
+  if (saved.fireTask && typeof saved.fireTask.startedAt === 'number') {
+    saved.fireTask.startedAt += offlineMs;
   }
 }
 
@@ -960,10 +1195,17 @@ function globalDedupeName(name) {
  * 玩家进入世界（建立角色 / 重连顶替 / 离线托管回归）
  * @returns {{ok:boolean, isNew:boolean, player:object, report:object, notices:Array, briefing:object}}
  */
-function enterWorld(socket, { playerId, name, role, token } = {}) {
+//   【命名系统】线上玩家不输入名字（player:enter 只给 avatar/gender）；新角色 name=null，由族人称呼。
+//   但 enterWorld 仍可选接 `name`——给种子/老档/验证器手搓角色用：显式给名即视为"已有称呼"，
+//   跳过社会命名流程。线上真实玩家不传 name，行为与命名系统定案一致（name=null）。
+function enterWorld(socket, { playerId, avatar, gender, token, name } = {}) {
   // 1) 世界中已有该角色：在线重连（顶替旧连接）或离线托管中（回归）
   if (playerId && state.players.has(playerId)) {
     const exist = state.players.get(playerId);
+    // 老角色兜底：补 avatar/gender/naming（命名系统上线前的存档没有这些字段）
+    if (!exist.avatar) exist.avatar = 'walker';
+    if (!exist.gender) exist.gender = 'male';
+    naming.initNaming(exist);
     if (exist.online) {
       // 重连/多标签页顶替：旧连接解除角色绑定，避免旧连接断开时误触离场
       if (exist.socket?.data) exist.socket.data.playerId = null;
@@ -975,7 +1217,6 @@ function enterWorld(socket, { playerId, name, role, token } = {}) {
     exist.caretaker = null;
     exist.task = null;
     exist.pendingConfirm = null;
-    exist.online = true;
     exist.socket = socket;
     // 对比已记录食物资源的状态变化，生成变迁提醒；回写 foodState 防止重复提醒
     const notices = [];
@@ -989,12 +1230,53 @@ function enterWorld(socket, { playerId, name, role, token } = {}) {
         foodStateChanged = true;
       }
     }
-    // 肉食储备 → 解锁"高级托管"（远足侦查/陷阱翻新/战利品整理）
+    // 肉食储备 → 解锁"高级托管"
     const MEAT_KINDS = ['meat', 'rabbit', 'badger', 'fish', 'dried_meat', 'half_dried'];
     const meatStocked = (exist.inventory || []).some(i => i.type === 'food' && MEAT_KINDS.includes(i.kind) && (i.portions || 0) > 0);
     const briefing = life.generateBriefing(exist.life, {
-      offlineMs, name: exist.name, before: exist.offlineSnapshot || null, advanced: meatStocked
+      offlineMs, name: exist.name || '族人', before: exist.offlineSnapshot || null, advanced: meatStocked
     });
+    // 【这一趟 · 交代】回归简报上捎半句提示：走之前交代过的事，敲「报告」能翻回来。
+    //    （与玩家层那条 `Hint` 同一个位置、同一个用意：把入口教给玩家，不靠他自己发现。）
+    if (exist.lastSessionReport) briefing.reportHint = sessionReport.T.reviewHint;
+
+    // ===== 登录门禁（v0.7.20 · 用户定案）=====
+    //   谁读完了谁才可以游戏；没读完报告的人不能上线。
+    //   顺序：上一趟的交代（lastSessionReport）→ 生存日志（离线简报）；读完最后一份
+    //   的那一刻才是真正睁眼（online=true）——在那之前角色**不算上线**（指令被 world.command 拒绝）。
+    //   已读判定：`reportSessionReadAt` 刻在存档里（"这一份交代我看过了"）；
+    //   简报每次离线重新生成，读完即过（offlineSince 清空后重连不再触发）。
+    const sessionUnread = exist.lastSessionReport && (!exist.reportSessionReadAt || exist.lastSessionReport.at > exist.reportSessionReadAt);
+    const gateSession = sessionUnread ? {
+      at: exist.lastSessionReport.at,
+      title: exist.lastSessionReport.title,
+      lines: exist.lastSessionReport.lines || []
+    } : null;
+    const gateBriefing = offlineMs > 0 ? briefing : null;
+    const pendingRead = (gateSession || gateBriefing) ? {
+      step: gateSession ? 'session' : 'briefing',
+      total: (gateSession ? 1 : 0) + (gateBriefing ? 1 : 0),
+      session: gateSession,
+      briefing: gateBriefing
+    } : null;
+    if (pendingRead) {
+      // 未读完：角色挂起（不算上线），等玩家逐份读完
+      exist.pendingRead = pendingRead;
+      exist.online = false;
+      exist._gateNotices = notices;   // 荒原变迁等真正睁眼时再送达
+      exist.offlineSince = null;
+      exist.offlineSnapshot = null;
+      if (foodStateChanged) savePlayer(exist);
+      console.log(`[enter] ${exist.name} 从荒原回归（托管 ${life.formatDuration(offlineMs)}），带未读报告，进入登录门禁`);
+      return { ok: true, isNew: false, player: publicPlayer(exist), pendingRead };
+    }
+
+    // 无未读报告：照常睁眼
+    exist.online = true;
+    // 【这一趟 · 交代】回归 = 新的一趟开始：会话起点与动静缓冲一起重开。
+    //   上一趟的交代已经刻在 `lastSessionReport` 里（由 stewardLeave 落定），不受影响。
+    exist.onlineSince = Date.now();
+    exist._sessionEvents = [];
     exist.offlineSince = null;
     exist.offlineSnapshot = null;
     if (foodStateChanged) savePlayer(exist);
@@ -1015,13 +1297,20 @@ function enterWorld(socket, { playerId, name, role, token } = {}) {
   if (saved) {
     // 兜底回归：按存档重建并补算离线代谢（策略感知，与 loadAllPlayers 同一条路径）
     const offlineMs = Date.now() - (saved.lastSeen || Date.now());
+    // ⚠️ 与 loadAllPlayers 同序：技能/教程缺省 + 补齐必须**早于** settleOfflineLife ——
+    //   托管策略要读 `skills.steward`，顺序反了就会按错的策略补算离线代谢。
+    saved.skills = saved.skills || {};
+    saved.learnedCrafts = saved.learnedCrafts || {};
+    saved.craftState = saved.craftState || {};
+    saved.offlinePermit = saved.offlinePermit || {};
+    skills.backfillTutorialGrants(saved);
     settleOfflineLife(saved, offlineMs);
     freezeWorkDuringOffline(saved, offlineMs); // 施工/打制进度冻结停机时长
     player = {
       ...saved,
       online: true,
       socket,
-      marks: saved.marks || { confirmed: [], suspected: [], path: [] },
+      marks: { seenSpecies: [], confirmed: [], suspected: [], path: [], ...(saved.marks || {}) },
       beastTrail: saved.beastTrail || { samples: [], confirmed: false, bends: [], trail: [], herdId: null },
       pendingConfirm: null,
       task: null,
@@ -1030,15 +1319,25 @@ function enterWorld(socket, { playerId, name, role, token } = {}) {
       craft: saved.craft || null,
       manualCraft: saved.manualCraft || null,
       craftState: saved.craftState || {},   // 学习状态机（老存档缺省空）
+      skills: saved.skills || {},           // 观察类技能 + steward（老存档缺省空，已在上方补齐）
+      learnedCrafts: saved.learnedCrafts || {},  // 被教过的工艺（老存档缺省空）
       offlinePermit: saved.offlinePermit || {},   // 离线许可（S4；老存档缺省空 = 全未解锁）
+      visitedRegions: Array.isArray(saved.visitedRegions) ? saved.visitedRegions : [],  // 区域足迹（老存档缺省空）
       carveAt: saved.carveAt || 0,   // 割肉限速的起点（1:1 真实时间；离线期间照样在攒额度）
       tutorial: saved.tutorial || null,
       caretaker: null,
       offlineSince: null,
       offlineSnapshot: null,
-      pendingNotices: []
+      pendingNotices: [],
+      // 【这一趟 · 交代】兜底回归同样是"新的一趟"（老存档没有这两个字段，缺省即可）
+      onlineSince: Date.now(),
+      _sessionEvents: []
     };
     state.players.set(player.id, player);
+    // 老角色兜底：命名系统上线前的存档没有 avatar/gender/naming 字段
+    if (!player.avatar) player.avatar = 'walker';
+    if (!player.gender) player.gender = 'male';
+    naming.initNaming(player);
     // 【S4 §3.7 第 5 条】兜底回归：存档里带来的"未解锁活计"一律中止——与 leaveWorld 同一条口径。
     //   （正常路径下 leaveWorld 已清过；这里兜的是"停机期间被人为改过存档 / 老存档"这类边角。）
     permit.suspendUnpermitted(player, (text) => life.recordLifeEvent(player.life, 'event', text));
@@ -1053,10 +1352,18 @@ function enterWorld(socket, { playerId, name, role, token } = {}) {
         }
         identities.clearCharacter(token, null); // 指针已失效（角色已死却没清干净），复位
       }
-      // 死因约束：恶意死亡 → 约束窗口内不许诞生新角色（自然死无冷却，直接放行）
+      // 【死因约束 / v0.7.21】恶意死亡 → 约束窗口内不许诞生新角色（自然死无冷却，直接放行）。
+      // ⚠️ `death.enforce === false`（当前定案）时 **一律放行**，并**就地解禁**残留限制：
+      //   否则"营运期打开过、后来关掉"会把当时的受限身份锁在门外，直到原窗口自然到期
+      //   （受限身份建不了号 ⇒ 死不了 ⇒ `clearCharacter` 那条归零路径永远走不到）。
+      // 真值唯一来源永远是 `config.death.enforce`；接口与调用**刻意保留**，
+      //   将来接运营策略（点卡）时这一段不必重写。
       const rs = identities.rebirthStatus(token);
       if (rs.restricted) {
-        return { ok: false, error: rebirthRestrictionText(rs.reason) };
+        if (CONFIG.config.death.enforce) {
+          return { ok: false, error: rebirthRestrictionText(rs.reason) };
+        }
+        identities.clearRestriction(token);
       }
     }
     // 新角色：在半成品洞（离群者的初始锚点）附近随机出生
@@ -1072,7 +1379,9 @@ function enterWorld(socket, { playerId, name, role, token } = {}) {
       ? { anchors: halfBuiltCenters, radius: 250, excludeRects }
       : { excludeRects };
     const spawn = explore.randomSpawnPosition(WORLD_W, WORLD_H, null, spawnOpts);
-    const finalName = globalDedupeName((name || '无名族人').trim().slice(0, 20));
+    // 【命名系统】创建角色不输入名字：name=null，由别的族人观察后给称呼（avatar/gender 决定长相）
+    const newAvatar = ['spear', 'gather', 'grind', 'fire', 'scout', 'walker'].includes(avatar) ? avatar : 'walker';
+    const newGender = (gender === 'female') ? 'female' : 'male';
 
     // 预点亮 marks：就近完整洞 + 起点 200px 内的资源 + 300px 内的地标
     const initialConfirmed = [];
@@ -1117,15 +1426,18 @@ function enterWorld(socket, { playerId, name, role, token } = {}) {
 
     player = {
       id: generatePlayerId(),
-      name: finalName,
-      role: ['scout', 'crafter', 'spearer', 'leader', 'member'].includes(role) ? role : 'member',
+      name: null,          // 【命名系统】新角色没有名字，由族人观察后给称呼
+      avatar: newAvatar,   // 头像标识（持矛/采果/磨石/守火/望风/负重）
+      gender: newGender,   // 'male' | 'female'
+      role: 'member',     // 分工后置：开局一律 member，引导收尾或「转职」再选
       facing: '北',   // 朝向：相对方位系统的基准（DIRECTIONS 键）；北=洞内朝外默认值
       x: spawn.x, y: spawn.y,
       life: life.createLifeState({ startAgeMs: randomSpawnAgeMs() }),
       marks: {
         confirmed: initialConfirmed,
         suspected: [],
-        path: [{ x: spawn.x, y: spawn.y }]
+        path: [{ x: spawn.x, y: spawn.y }],
+        seenSpecies: []
       },
       pendingConfirm: null,
       task: null,
@@ -1133,9 +1445,12 @@ function enterWorld(socket, { playerId, name, role, token } = {}) {
       building: null,
       craft: null,
       craftState: {},   // 学习状态机（§4.1）：{ [工序]: { madeCount, lastMadeAt, lastTaughtAt, taughtBy } }
+      privateSkills: {}, // F7 私有技能（docs/07）：{ [skillKey]: { skill, ownerId, name, desc, materials, stages, boost, madeCount, taughtTo } }——知识不跨角色
+      privateResearch: { trials: 0, gathered: {} }, // F7 试错门槛：亲手采集/加工成功次数（真实投入，不弹数字）
       learnedCrafts: {}, // 工艺"被教"知识（skills.js）：{ [工序]: { learnedAt, taughtBy } }，与 madeCount 并存
       skills: {},       // 观察类技能（skills.js）：{ [技能key]: { learnedAt, taughtBy } }
       offlinePermit: {}, // 离线许可（S4 §3.7）：{ [可托管项]: true }，默认全未解锁
+      visitedRegions: [], // 已踏足区域名列表（首次抵达入史；只增不减）
       roleChosen: false, // 是否已在引导后选定分工（选定后仍可 转职）
       tutorial: null, // 由 enterWorld 返回后再初始化（确保角色已存入 state）
       caretaker: null,
@@ -1143,17 +1458,38 @@ function enterWorld(socket, { playerId, name, role, token } = {}) {
       offlineSnapshot: null,
       pendingNotices: [],
       online: true,
+      // 【这一趟 · 交代】会话起点 + 动静缓冲（不落盘；见 noteSessionEvent 注释）
+      onlineSince: Date.now(),
+      _sessionEvents: [],
+      lastSessionReport: null,
       createdAt: Date.now(),
       lastSeen: Date.now(),
       socket
     };
     player.life.inShelter = false;
     state.players.set(player.id, player);
+    naming.initNaming(player);   // 命名系统：初始化称呼状态（pending/history/consensus）
+    // 显式给名（种子/老档/验证器）：视为"已有称呼"，直接落 player.name（不再走社会命名）。
+    //   线上真实玩家不传 name ⇒ player.name 保持 null，由族人观察后给称呼（命名系统定案）。
+    if (name) player.name = globalDedupeName(String(name).trim());
     if (token) {
       identities.bindCharacter(token, player.id);
       player.identityToken = token;
     }
     savePlayer(player);
+    // —— Level D-1: 新族人降临入史（type:'world'）——
+    // 只记"首次创建角色"这一遭；老角色回归不记账。
+    // 显式给名者（种子/老档/测试）入史提名；线上无名新角色还没有称呼，故用泛称。
+    try {
+      chronicle.recordWorldEvent({
+        type: 'world',
+        text: player.name
+          ? `「${player.name}」带着一捧火种，到荒原上来了。`
+          : `远方来了新的族人，带着一捧火种。`,
+        ts: Date.now(),
+        meta: { event: 'new_player', playerId: player.id },
+      });
+    } catch (err) { console.warn(`[world] 新族人入史失败：${err.message}`); }
   }
 
   const obs = observe(player.id);
@@ -1164,7 +1500,7 @@ function enterWorld(socket, { playerId, name, role, token } = {}) {
   const briefing = life.generateBriefing(player.life, {
     offlineMs: isNew ? 0 : Date.now() - (saved?.lastSeen || Date.now()),
     isNewMember: isNew,
-    name: player.name,
+    name: player.name || '族人',   // 新角色还没名字，单人系统简报里用泛称（不显示称呼）
     advanced: meatStocked && !isNew
   });
   return {
@@ -1175,11 +1511,69 @@ function enterWorld(socket, { playerId, name, role, token } = {}) {
 }
 
 /**
+ * 登录门禁 · 报告阅读推进（v0.7.20 · 用户定案）
+ * 按顺序读：上一趟的交代 → 生存日志；读完最后一份的那一刻才真正睁眼（online=true）。
+ * @returns {ok:false,error} | {ok:true,next:{step,index,total,session?,briefing?}}
+ *          | {ok:true,done,report,notices,briefing}
+ */
+function advanceReportGate(playerId, which) {
+  const p = state.players.get(playerId);
+  if (!p || !p.pendingRead) return { ok: false, error: '眼下没有待读的报告。' };
+  const pr = p.pendingRead;
+  if (pr.step === 'session' && which === 'session') {
+    p.reportSessionReadAt = Date.now();
+    pr.step = pr.briefing ? 'briefing' : null;
+  } else if (pr.step === 'briefing' && which === 'briefing') {
+    pr.step = null;
+  } else {
+    return { ok: false, error: '得按先后把报告读完——上一趟的交代在前，生存日志在后。' };
+  }
+  if (pr.step) {
+    return {
+      ok: true,
+      next: {
+        step: pr.step,
+        index: pr.step === 'briefing' ? 2 : 1,
+        total: pr.total,
+        session: pr.step === 'session' ? pr.session : null,
+        briefing: pr.step === 'briefing' ? pr.briefing : null
+      }
+    };
+  }
+  // 全部读完 → 真正睁眼（用户定案：读完报告的那一刻才是登录时刻）
+  const briefing = pr.briefing;
+  const notices = p._gateNotices || [];
+  p._gateNotices = null;
+  p.pendingRead = null;
+  p.online = true;
+  p.onlineSince = Date.now();
+  p._sessionEvents = [];
+  savePlayer(p);
+  console.log('[enter] ' + p.name + ' 读完报告，真正睁眼，在线 ' + onlineCount());
+  return { ok: true, done: true, player: publicPlayer(p), report: observe(p.id).report, notices, briefing };
+}
+
+/**
  * 玩家下线（角色不下线）：留在世界由托管接管（归洞/补给/休息）
  */
 function leaveWorld(playerId) {
   const player = state.players.get(playerId);
-  if (!player || !player.online) return null;
+  if (!player || !player.online) {
+    // 【登录门禁】报告没读完就断线：视同离场（角色回到托管 / 原地冻结），
+    //   下次回归接着读未读的部分（已读标记 reportSessionReadAt 已在推进时落盘）。
+    if (player && player.pendingRead) {
+      player.pendingRead = null;
+      player._gateNotices = null;
+      player.socket = null;
+      player.offlineSince = Date.now();
+      player.offlineSnapshot = life.snapshot(player.life);
+      permit.suspendUnpermitted(player, (text) => life.recordLifeEvent(player.life, 'event', text));
+      startCaretakerIfAllowed(player);
+      savePlayer(player);
+      return player;
+    }
+    return null;
+  }
   player.online = false;
   player.socket = null;
   player.pendingConfirm = null;
@@ -1190,10 +1584,10 @@ function leaveWorld(playerId) {
   player.offlineSnapshot = life.snapshot(player.life);
   // 【学习系统 S4 §3.7 第 5 条】离线许可：**未解锁的玩家指派活计，人一走即中止**（未完成作废）。
   //   已解锁的不动 —— 留给下面的 caretaker 接着推进，那才是"线下托管"本身。
-  //   ⚠️ 顺序要紧：必须在 caretaker.start 之前 —— 它的 `finish_task` 分支判的是 `player.task` 在不在，
+  //   ⚠️ 顺序要紧：必须在启动托管之前 —— 它的 `finish_task` 分支判的是 `player.task` 在不在，
   //      先中止再启动，它才会正确地转成"归洞 / 休息"，而不是接着跑一趟本该撂下的路。
   permit.suspendUnpermitted(player, (text) => life.recordLifeEvent(player.life, 'event', text));
-  caretaker.start(player);
+  startCaretakerIfAllowed(player);   // 【基础托管】没托付给族里 ⇒ 不启动（见 hostingPolicyFor）
   savePlayer(player);
   return player;
 }
@@ -1210,6 +1604,10 @@ function publicPlayer(p) {
     id: p.id, name: p.name, role: p.role,
     // v0.7.17 P4：分工后置 —— 前端据此判断"是否已选活计"（未选时开局不谎报分工）
     roleChosen: !!p.roleChosen,
+    // 命名系统：avatar/gender 决定长相；claimedName 是族人给的称呼（未认领时为 null）
+    avatar: p.avatar || 'walker',
+    gender: p.gender || 'male',
+    claimedName: (p.naming && p.naming.claimedName) || null,
     x: Math.round(p.x), y: Math.round(p.y),
     life: life.describeLife(p.life),
     marks: p.marks
@@ -1327,9 +1725,41 @@ function observe(playerId) {
       const recognized = confirmSuspected(player, lm.id);
       report.tactical.push(`${bearing.relativeBearingText(player.facing, player.x, player.y, lm.x + 8, lm.y + 8, { now: Date.now() })}：你来到了「${lm.name}」。${lm.desc || ''}`);
       if (recognized) report.survival.push(recognized);
+      // —— 探索里程碑入史（T1）：首次亲到命名地标 ——
+      try {
+        chronicle.recordWorldEvent({
+          type: 'exploration_landmark',
+          text: `族里的人亲眼走到了「${lm.name}」跟前——传说里的地方，原来真在这儿。`,
+          ts: Date.now(),
+          meta: { landmarkId: lm.id, landmarkName: lm.name, playerId: player.id }
+        });
+      } catch (err) { console.warn(`[world] 地标入史失败：${err.message}`); }
       savePlayer(player);
     }
   }
+
+  // —— 区域探索入史：首次踏进新三带之一（与地标点亮相邻但独立，不碰 marks.confirmed）——
+  // 幂等：visitedRegions 只增不减，已记过的区域不重复入账。
+  try {
+    const region = regionName(player.y);
+    player.visitedRegions = Array.isArray(player.visitedRegions) ? player.visitedRegions : [];
+    if (!player.visitedRegions.includes(region)) {
+      player.visitedRegions.push(region);
+      const REGION_ARRIVAL_TEXT = {
+        '北境冻土高原': '族里的足迹第一次踏进北境冻土高原——风里有兽粪的腥气，岩石上有新刻的记号。',
+        '中部荒原过渡带': '族里的足迹第一次踏进中部荒原过渡带——草尖稀疏地戳在碎石之间，风从北边刮过来，带着一丝凉意。',
+        '南境河谷林地': '族里的足迹第一次踏进南境河谷林地——溪水声从低处传来，阔叶树遮出一片阴凉，空气里有湿泥和野果的味道。'
+      };
+      const text = REGION_ARRIVAL_TEXT[region] || `族里的足迹第一次踏进了${region}。`;
+      chronicle.recordWorldEvent({
+        type: 'exploration_region',
+        text,
+        ts: Date.now(),
+        meta: { region, playerId: player.id }
+      });
+      savePlayer(player);
+    }
+  } catch (err) { console.warn(`[world] 区域入史失败：${err.message}`); }
 
   // 追加：食物生命周期状态（已记录过的资源荣枯回写，驱动经验地图褪色/复亮）
   for (const res of state.resources) {
@@ -1353,11 +1783,27 @@ function observe(playerId) {
   }
 
   // 追加：其他玩家踪迹（共享世界）
+  //   【命名系统】d<=10：看得见人 → tactical 只留一行短句（不提名），详细描述走 report.others 数组；
+  //   d<=40：只看见脚印。被观察的人若无名字，描述基于 avatar/gender/role/状态/场景生成。
+  report.others = [];
   for (const other of state.players.values()) {
     if (other.id === player.id) continue;
+    if (other.life && other.life.dead) continue;
     const d = explore.distancePx(player.x, player.y, other.x, other.y);
     if (d <= 10) {
-      report.tactical.push(`不远处有族人 ${other.name}（${roleName(other.role)}）。`);
+      const desc = describeOtherPlayer(player, other);
+      report.tactical.push('不远处有族人。');
+      const pendingForMe = !!(other.naming && other.naming.pending.some(p => p.fromId === player.id));
+      report.others.push({
+        playerId: other.id,
+        avatar: other.avatar || 'walker',
+        gender: other.gender || 'male',
+        role: other.role,
+        distance: Math.round(d),
+        description: desc,
+        claimedName: (other.naming && other.naming.claimedName) || null,
+        pendingForMe,
+      });
     } else if (d <= 40) {
       const footBearing = Math.atan2(other.y - player.y, other.x - player.x) * 180 / Math.PI;
       report.tactical.push(`地上有新鲜的人类足迹，通向${bearing.sideWord(player.facing, footBearing)}。`);
@@ -1368,6 +1814,9 @@ function observe(playerId) {
   const f = fauna.describeNearby(player.x, player.y);
   report.tactical.push(...f.tactical);
   report.survival.push(...f.survival);
+  // 探索里程碑入史（T1）：首次目视新物种
+  try { fauna.discoverFirstSights(player, player.x, player.y); }
+  catch (err) { console.warn(`[world] 物种目击入史失败：${err.message}`); }
 
   // 追加：洞穴庇护区场景描述（靠近即见，进洞更详）
   if (state.shelter) {
@@ -1384,6 +1833,32 @@ function observe(playerId) {
     report.tactical.push('洞壁上画着历代族人的记号——手掌、奔鹿、曲折的河流。');
   }
 
+  // G1 plaster 增强处境：全服可见、无归属（方案 A）——谁 scout 都看得到这墙抹过浆
+  for (const sh of state.shelters) {
+    if (sh.enhanced && shelterDist(player.x, player.y, sh) <= rangePx) {
+      report.tactical.push(`「${sh.name}」的洞壁抹着${plasterGradeLabel(sh.enhanced.grade)}的浆——比单用土泥结实得多。`);
+    }
+  }
+
+  // 追加：洞熊占洞处境（Q2 · 原型待评审）——身处熊洞时的那份"同住"体感。
+  //   lazy require + try：洞熊模块缺席/报错都不得挡住观察主流程（与 chronicle 同待遇）。
+  try {
+    const bearCave = require('./bearCave');
+    report.tactical.push(...bearCave.observeExtraLines(player));
+  } catch (err) { console.warn(`[world] 洞熊处境追加失败：${err.message}`); }
+
+  // 追加：族中长者（v0.7.19 · 用户定案 b 案：**有位置、不可杀**）
+  //   ⚠️ 他是**布景**，不是角色 ⇒ 在这里"补一句"就够了，⛔ 别把他塞进 state.players。
+  //      塞进去会同时引发四件事、且一件都不报错：名册多一个人 / tickLife 把他饿死并走 finalizeDeath /
+  //      trapTrigger 与冲突指令把他当目标（"不可杀"当场作废）/ 给他写一份角色存档。
+  //      完整判据见 `server/elder.js` 头注释。
+  //   ⚠️ 传的是 `shelter`（"人在不在洞里"这个**布尔**，与上面壁画同源），**不是** `rangePx`：
+  //      拿荒原的可视距离去量洞内的火塘边，入夜就会把"同在一洞里的人"判成看不见。
+  {
+    const elderLine = elder.describeNear(player.x, player.y, state.shelter, shelter);
+    if (elderLine) report.tactical.push(elderLine);
+  }
+
   // 濒死预兆：member 直白警告 / scout 原始伤口观测（不暴露数值）
   if (player.life.wounded && !player.life.dead) {
     const prem = life.woundPremonition(player.life, isVeteranScout(player));
@@ -1397,400 +1872,516 @@ function roleName(r) {
   return { scout: '追踪者', crafter: '工匠', spearer: '矛手', leader: '首领', member: '族人' }[r] || '族人';
 }
 
-// 逝者名录：列出本身份已故角色名与碑文（member 直白 / scout 附死因）
-function listDeceasedCmd(playerId) {
-  const player = state.players.get(playerId);
-  const token = player.identityToken;
-  if (!token) {
-    return { ok: true, action: 'message', message: '你还没有把哪个名字攥在手里——这一世族的名录是空的。' };
-  }
-  const deadList = identities.listDeceased(token);
-  if (!deadList.length) {
-    return { ok: true, action: 'message', message: '这一世族还没有人倒下去。石头上只刻着你一个人的记号。' };
-  }
-  const isScout = isVeteranScout(player);
-  const lines = deadList.map((d, i) => {
-    const base = (i + 1) + '. ' + d.name + '（' + roleName(d.role) + '）——' + d.epitaph;
-    return isScout ? base + ' 死因：' + (d.cause || '不详') + '。' : base;
-  });
-  return { ok: true, action: 'scout', title: '【逝者名录】', lines, ...observe(playerId) };
+/**
+ * 生成对一个看得见的族人的观察描述（命名系统：没名字时基于 avatar/gender/role/状态/场景成文）。
+ * 已被认领称呼的人，额外用 nameSemantics.enrichObservation 补一句"名副其实"的细节。
+ */
+function describeOtherPlayer(self, other) {
+  const avatar = naming.AVATAR_NAME[other.avatar] || '族人';
+  const gender = naming.GENDER_NAME[other.gender] || '族人';
+  const parts = [`一个${gender}的${avatar}`];
+  // 分工
+  if (other.role && other.role !== 'member') parts.push(`像是个${roleName(other.role)}`);
+  // 当前活计
+  if (other.task && other.task.purpose) parts.push(`正${other.task.purpose}`);
+  // 生命状态
+  const L = other.life || {};
+  if (L.wounded) parts.push("像是受了伤，动作发沉");
+  else if ((L.fatigue || 0) > 60) parts.push("一脸疲惫");
+  else if ((L.hunger ?? 100) < 30) parts.push("肚子瘪着，像饿了一阵");
+  let base = parts.join('，') + '。';
+  // 已被认领称呼：用语义样本反哺更贴合的描述
+  try { base = nameSemantics.enrichObservation(other, base); } catch (e) {}
+  return base;
 }
 
-// 近身冲突（PvP 伤口最小占位）：两人相距极近时发起，叙事化地判一方重伤
-function conflictCmd(playerId) {
-  const player = state.players.get(playerId);
-  const CLOSE_PX = 25; // 一步之遥
-  let target = null, best = Infinity;
-  for (const other of state.players.values()) {
-    if (other.id === player.id) continue;
-    if (other.life.dead || other.life.wounded) continue; // 不欺负已倒下的
-    const d = explore.distancePx(player.x, player.y, other.x, other.y);
-    if (d <= CLOSE_PX && d < best) { best = d; target = other; }
-  }
-  if (!target) {
-    return { ok: true, action: 'message', message: '你攥紧了拳头四下看——身边连个人影都没有。动手得有人才行。' };
-  }
-  // 叙事化判输赢：不写任何攻击/护甲/概率数字，只靠夜色与语气
-  const lit = explore.isNight();
-  const narrative = lit
-    ? '夜色里你认不出对面是谁，只当是来抢火堆的。你低吼一声扑上去，手里那块石头照着他要紧处就去了。'
-    : '你心里那股火压不住了，低吼一声朝他撞过去，照着他要紧的地方就下了手。';
-  const res = death.inflictWound(target.life, { cause: 'wound', severity: 'grave', sourceName: player.name });
-  if (target.socket) {
-    target.socket.emit('world:notice', { type: 'wound', text: life.woundPremonition(target.life, isVeteranScout(target)) || res.text });
-  }
-  savePlayer(target);
-  const worldNotice = {
-    type: 'combat',
-    text: '【近身冲突】' + player.name + '朝' + target.name + '动了手！' + res.text + ' ' + target.name + '倒了下去，血顺着草叶往下淌。'
-  };
-  return { ok: true, action: 'scout', title: '【动手】', lines: [narrative, res.text], worldNotice, ...observe(playerId) };
-}
+// 逝者名录：列出本身份已故角色"往哪边去了、再没回来"
+// 【死了白死 · 报告 §11.4】⛔ 这里**不再有"死因"那一行**。
+//   原来 scout 档会附「死因：starvation」——那等于把名录变成一份公开的死因表，
+//   而用户第四轮明确否掉了（`_verify_death_sight.js` 钉住这条）。
+//   两档现在给的是同一件事：**名字 + 分工 + 失去踪迹的方向**（部落常识，人人可知）。
+// ===== L1/L2 完备化：冲突 / 投石 / 威吓 / 破坏陷阱 / 死者名录 =====
+// 实现已搬到 server/worldConflict.js（world.js 切分 · 第 9 刀，2026-09-24；纪律见 AGENTS.md §2.1）。
+// 这 5 个函数在 world.js 内零内部调用者，命令路由仍走 w.conflictCmd / w.sabotageTrapCmd 这些，
+// 所以**对外导出面一个字段都没变**，_verify 不受影响。
+// ⚠️ 本段前两个 seasonalShiftAt / roleName 有真实调用者（前者被 worldTick 的换季信号用），留在上面；
+//   其中 roleName 反向注入给本模块。
+const { listDeceasedCmd, conflictCmd, throwStoneCmd, intimidateCmd, sabotageTrapCmd }
+  = require('./worldConflict')({ state, savePlayer, observe, roleName, isVeteranScout });
 
-/** 投掷石块：远距离干扰/轻伤，消耗 1 块卵石 */
-function throwStoneCmd(playerId, targetName) {
-  const player = state.players.get(playerId);
-  player.materials = player.materials || { pebble: 0, flint: 0, wood: 0, rope: 0 };
-  if ((player.materials.pebble || 0) < 1) {
-    return { ok: false, error: '你手里连块石头都没有——先去河滩「捡鹅卵石」。' };
-  }
-  // 找目标：指定名字 or 最近的活人
-  const RANGE_PX = 60; // 投掷距离 ≈ 12 米
-  let target = null, best = Infinity;
-  for (const other of state.players.values()) {
-    if (other.id === player.id) continue;
-    if (other.life.dead || other.life.wounded) continue;
-    if (targetName && !other.name.includes(targetName)) continue;
-    const d = explore.distancePx(player.x, player.y, other.x, other.y);
-    if (d <= RANGE_PX && d < best) { best = d; target = other; }
-  }
-  if (!target) {
-    return { ok: true, action: 'message', title: '【投掷】',
-      lines: targetName ? [`你朝${targetName}的方向扔了块石头——没打中，也没人接茬。`]
-                        : ['你四下看了看，附近没什么活物值得一砸。'], ...observe(playerId) };
-  }
-  player.materials.pebble -= 1;
-  // 轻伤：severity=light → woundProgress 起步 0.15（≈45 分钟无人管才恶化到 1.0）
-  const res = death.inflictWound(target.life, { cause: 'wound', severity: 'light', sourceName: player.name });
-  life.addFatigue(player.life, 2);
-  savePlayer(player);
-  if (target.socket) {
-    target.socket.emit('world:notice', { type: 'combat',
-      text: `${player.name}朝你扔了块石头！${res.text}` });
-  }
-  savePlayer(target);
-  const worldNotice = {
-    type: 'combat',
-    text: `【投石】${player.name}朝${target.name}扔了块石头——${res.text}`
-  };
-  return { ok: true, action: 'scout', title: '【投掷】',
-    lines: [`你攥起一块卵石，朝着${target.name}的方向抡圆胳膊扔了过去。`, res.text],
-    worldNotice, ...observe(playerId) };
-}
-
-/** 威慑：吼叫示威，不伤人但打断对方当前动作 */
-function intimidateCmd(playerId, targetName) {
-  const player = state.players.get(playerId);
-  const RANGE_PX = 50;
-  let target = null, best = Infinity;
-  for (const other of state.players.values()) {
-    if (other.id === player.id) continue;
-    if (targetName && !other.name.includes(targetName)) continue;
-    const d = explore.distancePx(player.x, player.y, other.x, other.y);
-    if (d <= RANGE_PX && d < best) { best = d; target = other; }
-  }
-  if (!target) {
-    return { ok: true, action: 'message', title: '【威慑】',
-      lines: targetName ? [`你朝${targetName}的方向吼了一嗓子——四下安静，没人应。`]
-                        : ['你扯着嗓子吼了一声——远处有鸟扑棱起来，但没人搭腔。'], ...observe(playerId) };
-  }
-  // 打断对方：清 task + 清 manualCraft（正在分步打制的石片）
-  const interrupted = [];
-  if (target.task && target.task.status !== 'idle') {
-    target.task = null;
-    interrupted.push('正在赶路/劳作的活计');
-  }
-  if (target.manualCraft) {
-    target.manualCraft = null;
-    interrupted.push('手里那半块石片');
-  }
-  life.addFatigue(player.life, 2);
-  savePlayer(player);
-  savePlayer(target);
-  if (target.socket) {
-    target.socket.emit('world:notice', { type: 'combat',
-      text: `${player.name}朝你吼了一嗓子！${interrupted.length ? '你手里的活计一下停住了。' : ''}` });
-  }
-  const worldNotice = {
-    type: 'combat',
-    text: `【威慑】${player.name}朝${target.name}吼了一嗓子！${interrupted.length ? `${target.name}的${interrupted.join('和')}一下停住了。` : `${target.name}愣了一下。`}`
-  };
-  return { ok: true, action: 'scout', title: '【威慑】',
-    lines: [`你弓起身子，朝着${target.name}的方向发出一声原始的吼叫——`,
-            interrupted.length ? `${target.name}手上的${interrupted.join('和')}一下停住了。`
-                               : `${target.name}被你这一吼镇住，愣了片刻。`],
-    worldNotice, ...observe(playerId) };
-}
-
-/** 破坏陷阱：拆除 / 刨开伪装 / 推倒石台 */
-function sabotageTrapCmd(playerId, type) {
-  const player = state.players.get(playerId);
-  player.materials = player.materials || { pebble: 0, flint: 0, wood: 0, rope: 0 };
-  if (player.task && player.task.status === 'moving') {
-    return { ok: false, error: '你还在赶路，先停下来再动手。' };
-  }
-  const nearby = traps.nearby(player.x, player.y, 20);
-  if (!nearby.length) {
-    return { ok: false, error: '你脚边没什么能拆的。' };
-  }
-  // 按类型预过滤（overturn 只找 deadfall，其他不限制）
-  const candidates = type === 'overturn' ? nearby.filter(t => t.type === 'deadfall') : nearby;
-  if (!candidates.length) {
-    return { ok: false, error: type === 'overturn' ? '附近没有落石机关——没石台可推。' : '你脚边没什么能拆的。' };
-  }
-  // 找最近的（不随机）
-  let target = candidates[0], bestD = Infinity;
-  for (const t of candidates) {
-    const d = explore.distancePx(player.x, player.y, t.x, t.y);
-    if (d < bestD) { bestD = d; target = t; }
-  }
-  // 自己的陷阱优先
-  const mine = candidates.find(t => t.ownerId === player.id);
-  if (mine) target = mine;
-
-  const lines = [];
-  if (type === 'destroy' || type === 'overturn') {
-    // overturn 只能对 deadfall——上面 candidates 已经过滤过了
-    const name = type === 'overturn' ? '配重石台' : '整座陷阱';
-    traps.removeTrap(target.id);
-    life.addFatigue(player.life, 8);
-    lines.push(type === 'overturn'
-      ? '你扑上去用肩膀顶住滚石的配重，一口气把石台掀了下去——石体砸进土里，机关再也合不上了。'
-      : '你手脚并用地扒开覆土，折断绊线，砸烂标记——这座陷阱算废了。');
-    lines.push(`【${target.ownerName || '没人'}的${target.name}】彻底没了。`);
-  } else { // reveal
-    if (target.trapState === 'misfired') {
-      return { ok: false, error: '这陷阱早就是废的——覆土已经被揭开过了。' };
-    }
-    traps.updateTrapState(target.id, 'misfired');
-    life.addFatigue(player.life, 5);
-    lines.push('你蹲下来，用手指一点点扒开覆土——里面的结构露了出来：绊线、触发石、还有堆在旁边的滚石。');
-    lines.push(`现在谁走到这儿都能看出来——这是${target.ownerName || '谁'}的${target.name}。`);
-  }
-  savePlayer(player);
-
-  // 噪音：附近有其他角色，有概率被察觉（不做数值，只叙事）
-  const witnesses = [];
-  for (const other of state.players.values()) {
-    if (other.id === player.id) continue;
-    if (other.life.dead || other.life.wounded) continue;
-    const d = explore.distancePx(player.x, player.y, other.x, other.y);
-    if (d <= 80) witnesses.push(other);
-  }
-  if (witnesses.length) {
-    const notice = `【动静】${player.name}在附近搞破坏——${type === 'destroy' ? '拆了座陷阱' : type === 'overturn' ? '推倒了石台' : '扒开了个陷阱的覆土'}！`;
-    for (const w of witnesses) {
-      if (w.socket) w.socket.emit('world:notice', { type: 'combat', text: notice });
-    }
-    lines.push(`动静不小——附近有人大概听见了。`);
-  }
-  return { ok: true, action: 'scout', title: '【破坏】', lines, ...observe(playerId) };
-}
-
-// ============ 医疗指令（mud-commands v0.2 §七）============
-
-/** 检视伤口：查看自身/附近角色伤势 */
-function examineWoundCmd(playerId) {
-  const player = state.players.get(playerId);
-  // 优先看自己的，其次看附近最近的 wounded 角色
-  let target = player;
-  if (!player.life.wounded) {
-    let best = Infinity;
-    for (const other of state.players.values()) {
-      if (other.id === player.id) continue;
-      if (!other.life.wounded || other.life.dead) continue;
-      const d = explore.distancePx(player.x, player.y, other.x, other.y);
-      if (d <= 80 && d < best) { best = d; target = other; }
-    }
-  }
-  const isScout = isVeteranScout(player);
-  const text = life.describeWound(target.life, isScout);
-  const lines = [];
-  if (target.id === player.id) {
-    lines.push(text);
-  } else {
-    lines.push(`你蹲下来查看${target.name}的伤口——` + text);
-  }
-  // 高阶玩家额外给包扎建议（【认知边界】只讲观感与经验，不点"感染/抗菌"这类现代范畴）
-  if (isScout && target.life.septic) {
-    lines.push('那股烫已经走到全身，敷什么也只是拖一拖。');
-  } else if (isScout && target.life.infected) {
-    lines.push('伤口摸着烫手、渗着浑水，光敷兽脂压不住——得找桦树焦油（那东西最压得住）。');
-  } else if (isScout && !target.life.woundDressings) {
-    lines.push('伤口还没处理，用树皮纤维先包上（降低恶化速度），再考虑敷兽脂。');
-  }
-  return { ok: true, action: 'scout', title: '【检视伤口】', lines, ...observe(playerId) };
-}
-
-/** 包扎：用树皮纤维（materials.bark or inventory 里的树皮纤维） */
-function bandageWoundCmd(playerId) {
-  const player = state.players.get(playerId);
-  if (!player.life.wounded) {
-    return { ok: false, error: '你没伤口要包扎。先「检视伤口」看看情况。' };
-  }
-  // 找树皮纤维：materials 或 inventory
-  player.materials = player.materials || { pebble: 0, flint: 0, wood: 0, rope: 0, bark: 0 };
-  let hasBark = (player.materials.bark || 0) > 0;
-  if (!hasBark && player.inventory) {
-    for (const it of player.inventory) {
-      if (it.type === 'material' && it.kind === 'bark' && it.portions > 0) {
-        hasBark = true;
-        // 从 inventory 扣
-        it.portions -= 1;
-        if (it.portions <= 0) {
-          const idx = player.inventory.indexOf(it);
-          player.inventory.splice(idx, 1);
-        }
-        break;
-      }
-    }
-  }
-  if (!hasBark && (player.materials.bark || 0) <= 0) {
-    return { ok: false, error: '你没有树皮纤维——先「剥离树皮纤维」。' };
-  }
-  if (player.materials.bark > 0) player.materials.bark -= 1;
-  const r = life.healWound(player.life, 'bandage');
-  life.addFatigue(player.life, 1.5);
-  savePlayer(player);
-  return { ok: true, action: 'scout', title: '【包扎】',
-    lines: [`你撕下一条树皮纤维，缠在伤口上勒紧——${r.text}`], ...observe(playerId) };
-}
-
-/** 敷兽脂：用 inventory 里的兽脂（skin 类里的 fat） */
-function applyFatCmd(playerId) {
-  const player = state.players.get(playerId);
-  if (!player.life.wounded) {
-    return { ok: false, error: '你没伤口要敷。先「检视伤口」看看情况。' };
-  }
-  // 找兽脂：inventory 里的 fat
-  let fatItem = null;
-  if (player.inventory) {
-    for (const it of player.inventory) {
-      if (it.kind === 'fat' && it.portions > 0) { fatItem = it; break; }
-    }
-  }
-  if (!fatItem) {
-    return { ok: false, error: '你没有兽脂——先从兽皮上「刮取兽脂」。' };
-  }
-  fatItem.portions -= 1;
-  if (fatItem.portions <= 0) {
-    const idx = player.inventory.indexOf(fatItem);
-    player.inventory.splice(idx, 1);
-  }
-  const r = life.healWound(player.life, 'fat');
-  life.addFatigue(player.life, 1.0);
-  savePlayer(player);
-  return { ok: true, action: 'scout', title: '【敷兽脂】',
-    lines: [`你挖出一点兽脂，抹在伤口上——${r.text}`], ...observe(playerId) };
-}
-
-// ============ 工具维修指令（mud-commands v0.2 §八）============
-
-// wear 分档叙事（绝不出现数字）
-const WEAR_TIERS = [
-  { max: 25, desc: '完好', detail: { stone_axe: '斧头捆得紧实，柄身光滑顺手。', stone_spear: '矛头扎得深稳，皮条绷得紧紧的。', stone_flake: '薄刃齐整，握在手里正称手。' } },
-  { max: 50, desc: '略有磨损', detail: { stone_axe: '斧刃缺了几个小口，还能用。', stone_spear: '矛尖磨圆了些，捆扎的皮条有点松。', stone_flake: '刃口钝了些，割皮费劲。' } },
-  { max: 75, desc: '明显磨损', detail: { stone_axe: '斧刃崩了大口，一抡就晃——得修了。', stone_spear: '矛头松动，皮条磨得起毛——再刺几下怕是要飞出去。', stone_flake: '刃口全是崩缺，快不成形了。' } },
-  { max: 101, desc: '濒临崩裂', detail: { stone_axe: '斧头在柄上晃荡，随时要飞——再用怕是要出事。', stone_spear: '矛头歪斜，捆扎一碰就散——这矛不能再用。', stone_flake: '石片裂了纹，一使劲就要碎。' } },
-];
-
-/** 找背包里的石器类工具（含 wear 字段） */
-function findTools(player) {
-  const TOOL_TYPES = ['stone_axe', 'stone_spear', 'stone_flake'];
-  return (player.inventory || []).filter(i => i && TOOL_TYPES.includes(i.type));
-}
-
-/** 检视工具：背包里所有石器的磨损状态；高阶玩家识别崩裂风险 */
-function inspectToolCmd(playerId) {
-  const player = state.players.get(playerId);
-  const tools = findTools(player);
-  if (!tools.length) {
-    return { ok: true, action: 'scout', title: '【检视工具】',
-      lines: ['你翻遍了行囊——没有一件像样的石器。斧、矛、石片，一样都没有。'], ...observe(playerId) };
-  }
-  const isScout = isVeteranScout(player);
-  const NAME = { stone_axe: '石斧', stone_spear: '石矛', stone_flake: '石片' };
-  const lines = [];
-  for (const t of tools) {
-    const tier = WEAR_TIERS.find(w => (t.wear || 0) < w.max) || WEAR_TIERS[WEAR_TIERS.length - 1];
-    lines.push(`【${NAME[t.type]}·${tier.desc}】${tier.detail[t.type] || ''}`);
-    // 高阶玩家额外提示崩裂风险 + 维修指引
-    if (isScout && (t.wear || 0) >= 50) {
-      lines.push(NAME[t.type] === '石矛'
-        ? '老猎人的眼力看得出来：这矛头的捆扎撑不了几下——找条兽筋重新捆过（「修补石矛」）。'
-        : '老猎人的眼力看得出来：这刃口再磨下去要崩——找块砾石重新磨过（「重磨刃口」）。');
-    }
-  }
-  return { ok: true, action: 'scout', title: '【检视工具】', lines, ...observe(playerId) };
-}
-
-/** 修补石矛：用兽筋重新捆扎矛头（消耗 1 兽筋） */
-function repairSpearCmd(playerId) {
-  const player = state.players.get(playerId);
-  player.materials = player.materials || { pebble: 0, flint: 0, wood: 0, rope: 0, bark: 0, fat: 0, sinew: 0 };
-  const spear = (player.inventory || []).find(i => i && i.type === 'stone_spear');
-  if (!spear) return { ok: false, error: '你背包里没有石矛要修。' };
-  if ((spear.wear || 0) < 20) {
-    return { ok: false, error: '这矛还结实着呢——捆扎紧实，不用修。（磨损轻微时修补是浪费兽筋）' };
-  }
-  if ((player.materials.sinew || 0) < 1) {
-    return { ok: false, error: '你手里没有兽筋——先从猎物尸体上「剥离兽筋」。' };
-  }
-  player.materials.sinew -= 1;
-  const before = spear.wear || 0;
-  spear.wear = Math.max(5, before - 55);   // 重新捆扎，大幅恢复
-  life.addFatigue(player.life, 2);
-  savePlayer(player);
-  return { ok: true, action: 'scout', title: '【修补石矛】',
-    lines: [`你把兽筋浸软，拆开矛头上起毛的旧皮条——石尖重新对正木杆，兽筋一圈圈缠紧，末梢掖进缝里勒死。`,
-            `掂在手里再试试——矛头纹丝不动，又跟新捆的一样使了。`], ...observe(playerId) };
-}
-
-/** 重磨刃口：用砾石修复石斧/石片刃口（消耗 1 砾石当磨石） */
-function regrindEdgeCmd(playerId) {
-  const player = state.players.get(playerId);
-  player.materials = player.materials || { pebble: 0, flint: 0, wood: 0, rope: 0, bark: 0, fat: 0, sinew: 0 };
-  // 找磨损最重的带刃工具（石斧/石片）
-  const edged = (player.inventory || []).filter(i => i && (i.type === 'stone_axe' || i.type === 'stone_flake'));
-  if (!edged.length) return { ok: false, error: '你背包里没有要磨的带刃石器（石斧/石片）。' };
-  const tool = edged.sort((a, b) => (b.wear || 0) - (a.wear || 0))[0];
-  if ((tool.wear || 0) < 20) {
-    return { ok: false, error: tool.type === 'stone_axe' ? '这斧刃还齐整，不用磨。' : '这石片刃口还行，不用磨。' };
-  }
-  if ((player.materials.pebble || 0) < 1) {
-    return { ok: false, error: '你手里没有砾石当磨石——先去河滩「捡鹅卵石」。' };
-  }
-  player.materials.pebble -= 1;
-  const before = tool.wear || 0;
-  tool.wear = Math.max(5, before - 50);   // 重磨刃口，明显恢复
-  life.addFatigue(player.life, 2);
-  savePlayer(player);
-  const label = tool.type === 'stone_axe' ? '石斧' : '石片';
-  return { ok: true, action: 'scout', title: '【重磨刃口】',
-    lines: [`你蹲在洞口，拣了块粗砺的砂岩砾石当磨石——${label}斜按在石面上，蘸着水一下一下推磨。`,
-            `崩缺的刃口一点点磨齐，石粉混着水浆淌下来。磨完对着光看——刃线又直又亮，趁手多了。（磨石用废，已丢弃）`],
-    ...observe(playerId) };
-}
+// ============ 医疗 / 工具维修指令（mud-commands v0.2 §七 / §八）============
+// 实现已搬到 server/worldMedical.js（world.js 切分 · 第 1 刀，2026-09-24；纪律见 AGENTS.md §2.1）。
+// 命令路由仍在 commands/medical.js / commands/repair.js——它们调 w.xxxCmd(pid)，
+// 所以**对外导出面一个字段都没变**，_verify 不受影响。
+// 注入时机安全：observe / isVeteranScout / savePlayer 是函数声明（已提升），state 在第 638 行定义。
+const {
+  examineWoundCmd, bandageWoundCmd, applyFatCmd,
+  findTools, inspectToolCmd, repairSpearCmd, regrindEdgeCmd
+} = require('./worldMedical')({ state, observe, isVeteranScout, savePlayer });
 
 // ============ 文字指令 ============
+// ============ 族中长者 · 教学入口（v0.7.19）============
+// 用户定案：**b 案**（有位置、不可杀）＋ **永久可以学新手引导任务** ＋ **NPC 不代工**。
+// 实体与位置在 `elder.js`（纯函数，不 require 本文件）；这里只做"给知识"这件事。
+//
+// 教什么？**数据源只有一处**：引导声明的授予（`TUTORIAL_STEPS[].grants`），
+//   外加"挂了 `eraGate` 且这个年月已解锁"的工序。
+//   后一条就是"**未来时代解锁也走同一入口**"的落点：将来新东西只要在 `CRAFTS` 里挂上 eraGate，
+//   时代一到，玩家照旧敲「请教 <名目>」即可 —— 不必新挖一条入口，也不必再写一份清单。
+//   ⛔ **别在这里另写一份"可教清单"**：两处清单迟早漂开（"菜单写了、代码没接"的同一个病）。
+//
+// ⛔ 本函数**不产物、不推进任何工序、不动背包与材料** —— 他只给"被教过"这份知识，
+//    做不做得出、做成什么样，是玩家自己动手的事（`learn.js` 的 madeCount 红线：唯一写入点
+//    是 `markMade`，且只由 CRAFTS 完工调用）。`_verify_elder.js` 钉住了这两条。
+const ELDER_GUIDE = '引导';
+
+/** 长者教的名目表：`[{ type:'skill'|'craft', key, name }]`（**表驱动**，见上） */
+function elderTeachables() {
+  const out = [];
+  const seen = new Set();
+  const add = (type, key, name) => {
+    if (!key || !name) return;
+    const id = type + ':' + key;
+    if (seen.has(id)) return;
+    seen.add(id);
+    out.push({ type, key, name });
+  };
+  for (const s of tutorial.TUTORIAL_STEPS) {
+    const g = s.grants;
+    if (!g) continue;
+    if (g.type === 'skill' && skills.SKILLS[g.key]) add('skill', g.key, skills.SKILLS[g.key].label);
+    else if (g.type === 'craft' && CRAFTS[g.key]) add('craft', g.key, CRAFTS[g.key].label);
+  }
+  // 「未来时代解锁也走同一入口」：挂了 eraGate 的工序，年月一到自动进清单
+  for (const key of Object.keys(CRAFTS)) {
+    const c = CRAFTS[key];
+    if (!c || !c.eraGate) continue;   // ⚠️ CRAFTS 里有 nil 占位项（如 stone_whistle），必须挡住
+    if (!CONFIG.eraUnlocked(c.eraGate)) continue;
+    add('craft', key, c.label);
+  }
+  return out;
+}
+
+/** 这个人会了吗（技能看 skills；工艺看"被教过 / 亲手做成过"——skills.hasCraftKnowledge） */
+function elderKnows(player, t) {
+  return t.type === 'skill' ? skills.hasSkill(player, t.key) : skills.hasCraftKnowledge(player, t.key);
+}
+
+/** 名目去括号后缀：`皮囊（水袋）` → `皮囊` */
+function bareName(s) { return String(s == null ? '' : s).replace(/[（(][^）)]*[）)]/g, '').trim(); }
+
+/** 在世界工序表里按名字找一门手艺（放宽到"存在但不在长者手上"，好把拒绝的话说准） */
+function findCraftByName(ask) {
+  const a = bareName(ask);
+  for (const key of Object.keys(CRAFTS)) {
+    const c = CRAFTS[key];
+    if (!c) continue;   // nil 占位项（未开工的工序）跳过，别在 `.label` 上崩
+    if (key === ask || bareName(c.label) === a || c.label === ask) return { key, craft: c };
+  }
+  return null;
+}
+
+/**
+ * 「请教 <名目>」/「请教 引导」。
+ * @returns result（与其它指令同形状；受理时是 `action:'scout'`，进日志 ⇒ 也进"这一趟"的交代）
+ */
+function askElder(playerId, what) {
+  const player = state.players.get(playerId);
+  if (!player) return { ok: false, error: 'not_in_world' };
+  // 前置：人得在他跟前（他不是一块能随身带走的面板）
+  const gate = elder.askGate(player.x, player.y, state.shelter);
+  if (!gate.ok) return { ok: false, error: gate.error };
+
+  const ask = String(what == null ? '' : what).trim();
+
+  // —— 不带宾语：列出"他眼下还能教你什么" ——
+  if (!ask) {
+    const todo = elderTeachables().filter(t => !elderKnows(player, t));
+    const lines = [`${elder.NAME}抬眼看你，把手里的石片往膝上一搁。`];
+    if (todo.length) {
+      lines.push(`他眼下还能教你的：${todo.map(t => t.name).join('、')}。`);
+      lines.push('开口就是——敲「请教 <名目>」。学会一样，这儿就少一样。');
+    } else {
+      lines.push('他摇了摇头：该会的你都学去了。剩下的，荒原上摔打几回自然就懂。');
+    }
+    lines.push(`想从头再走一遍新手引导，就说「请教 ${ELDER_GUIDE}」——这一步什么时候都作数。`);
+    return { ok: true, action: 'scout', title: '【请教 · 他还能教你的】', lines, ...observe(playerId) };
+  }
+
+  // —— 「请教 引导」：新手引导**永久可重走**（用户定案：族长在，这一步一直作数）——
+  if (ask === ELDER_GUIDE) {
+    const t = player.tutorial;
+    if (!t || t.finished) {
+      // 已完成 / 老档无引导 ⇒ **整段重走**。已授予的技能不会被重复授予（grantSkill 幂等），
+      //   所以"重走"不会变成"重发一遍奖励"，也不会动 madeCount。
+      player.tutorial = tutorial.initTutorial();
+      savePlayer(player);
+      return {
+        ok: true, action: 'tutorial_restart', tutorial: player.tutorial,
+        message: `${elder.NAME}把手里的石片搁下，往火塘边挪了挪：也好，从头再走一遍——这回你听着。`
+      };
+    }
+    // 正在走 ⇒ **不重置**（进度不能丢），接着往下走就是
+    return {
+      ok: true, action: 'tutorial_restart', tutorial: t,
+      message: `${elder.NAME}说：接着往下走便是——你上回停在哪，我还记着。`
+    };
+  }
+
+  // —— 名目解析 ——
+  const hit = elderTeachables().find(t =>
+    t.key === ask || t.name === ask || bareName(t.name) === bareName(ask));
+  if (!hit) {
+    const c = findCraftByName(ask);
+    if (c) {
+      const era = elder.canTeach(CONFIG, c.craft);
+      if (!era.ok) return { ok: false, error: era.error };
+      return {
+        ok: false,
+        error: '这门手艺不在长者手上——他会看，不会教。得跟族里做得成的族人当面学：他做给你看（教），'
+          + '你看过门道（观摩），再自己动手做一遍（试做）。'
+      };
+    }
+    return { ok: false, error: '长者没听过这门手艺——你说的是什么？' };
+  }
+  if (elderKnows(player, hit)) {
+    return {
+      ok: true, action: 'scout', title: `【请教 · ${hit.name}】`,
+      lines: [`${elder.NAME}看了看你：这个你已经会了——去用它，别在这儿杵着。`],
+      ...observe(playerId)
+    };
+  }
+
+  if (hit.type === 'skill') {
+    skills.grantSkill(player, hit.key, elder.NAME);
+    savePlayer(player);
+    return {
+      ok: true, action: 'scout', title: `【请教 · ${hit.name}】`,
+      lines: [
+        `${elder.NAME}没多说什么，就着地上的浮土，一笔一笔给你比划了一遍。`,
+        `「${hit.name}」——看会了不算，得自己动几回手才算你的。去罢。`
+      ],
+      ...observe(playerId)
+    };
+  }
+
+  const era = elder.canTeach(CONFIG, CRAFTS[hit.key]);
+  if (!era.ok) return { ok: false, error: era.error };
+  // ⛔ 只给"被教过"这份知识（learnedCrafts），**不写 madeCount**：
+  //    做不做得成是玩家自己动手的事（learn.js 的唯一写入点红线）。`_verify_elder.js` 钉住这条。
+  skills.setCraftTaught(player, hit.key, elder.NAME);
+  savePlayer(player);
+  return {
+    ok: true, action: 'scout', title: `【请教 · ${hit.name}】`,
+    lines: [
+      `${elder.NAME}取过一张生皮摊在膝上，一边比划一边说：这么裁，这么缝，口子留活。`,
+      '记住了？记在脑子里不算数——等你得了生皮，自己动手做一只出来。做成了才算你会。'
+    ],
+    ...observe(playerId)
+  };
+}
+
 /**
  * 处理文字指令
  * 观察 / 向东走1小时 托管 目的找水 / 采集 / 饮水 / 记录 / 帮助
  */
+// F10 地标坐标（docs/10/04）：查看六大命名地标——方位词 + 距离词 + 残片，不弹坐标数字（铁律 1）
+function landmarkListCmd(playerId) {
+  const player = state.players.get(playerId);
+  if (!player) return { ok: false, error: '没有这个角色。' };
+  if (!state.landmarks || !state.landmarks.length) {
+    return { ok: false, error: '这片荒原上还没有传得开名的地标。' };
+  }
+  const lines = [];
+  for (const lm of state.landmarks) {
+    const ang = Math.atan2(lm.y - player.y, lm.x - player.x) * 180 / Math.PI;
+    const dir = explore.angleToDirection(ang) + '方';
+    const dist = travelDistanceWord(Math.round(explore.distancePx(player.x, player.y, lm.x, lm.y) * explore.PX_PER_METER));
+    const frag = lm.fragment || '';
+    lines.push('「' + lm.name + '」——' + dir + '，' + dist + (frag ? '。' + frag : ''));
+  }
+  return { ok: true, action: 'scout', title: '【地标】', lines, ...observe(playerId) };
+}
+
+// ============ F7 私有技能（docs/07：自然语言→私有配方 + 试错门槛 + 超纲否决 + 当面教学）============
+// 现代知识只增强不出现代物：模板白名单匹配 + 材料可获取校验 + 试错门槛；知识不跨角色（铁律 4）。
+const PRIVATE_SUPER_AGE = ['水泥', '金属', '铁', '钢', '玻璃', '火药', '塑料', '砖', '钢筋', '窑', '烧制', '钉子', '模具', '铜', '青铜'];
+const PRIVATE_TEMPLATES = [
+  {
+    key: 'raw_concrete',
+    name: '掺草筋的钙粉泥（原始混凝土）',
+    desc: '草根拉结、钙粉凝结，比单用土泥结实得多，也防水耐烧。',
+    materials: ['草筋', '黏土泥', '钙粉', '水'],
+    stages: ['和泥', '抹墙', '验面'],
+    boost: { durability: '更牢', fireproof: '更耐烧', waterproof: '更防水' },
+    need: [/草|禾|秆|筋/, /贝|壳|钙|石灰/, /泥|土/]
+  }
+];
+
+function researchCmd(playerId, desc) {
+  const player = state.players.get(playerId);
+  if (!player) return { ok: false, error: '没有这个角色。' };
+  const text = String(desc || '').trim();
+  if (!text) return { ok: false, error: '你把做法说给荒原听——细说用了什么料、怎么个做法。' };
+  // 1) 超纲否决：现代产品/工艺词一律拦（水泥/金属/玻璃/窑/烧制…）
+  for (const w of PRIVATE_SUPER_AGE) {
+    if (text.includes(w)) {
+      return { ok: false, error: `这个年月还没有人想到做「${w}」——荒原上凑不出这套东西，换一种石器里可行的做法吧。` };
+    }
+  }
+  // 2) 模板白名单匹配：草筋 + 钙粉/贝 + 泥/土 → 原始混凝土
+  let hit = null;
+  for (const tpl of PRIVATE_TEMPLATES) {
+    if (tpl.need.every(re => re.test(text))) { hit = tpl; break; }
+  }
+  if (!hit) return { ok: false, error: '你这做法荒原上还凑不出材料——先看看手边摸过、采过、磨过的东西再说。' };
+  // 3) 已持有：提示已会（研究不叠加 madeCount；熟练靠亲手多做）
+  player.privateSkills = player.privateSkills || {};
+  if (player.privateSkills[hit.key]) {
+    return { ok: false, error: `你已经会了「${player.privateSkills[hit.key].name}」——多亲手做几回，还能更熟。` };
+  }
+  // 4) 试错门槛：亲手摸过四种料（贝/草筋/黏土/钙粉）且累计试错够数
+  const rr = player.privateResearch || { trials: 0, gathered: {} };
+  const g = rr.gathered || {};
+  const haveAll = (g.shell || 0) >= 1 && (g.fiber || 0) >= 1 && (g.clay || 0) >= 1 && (g.lime || 0) >= 1;
+  if ((rr.trials || 0) < 5 || !haveAll) {
+    return { ok: false, error: '还差些火候——多亲手和几团泥、磨几把粉、摸几回料，这做法才算数（没人能一句话白拿手艺）。' };
+  }
+  // 5) 生成私有技能
+  player.privateSkills[hit.key] = {
+    skill: hit.key,
+    ownerId: playerId,
+    name: hit.name,
+    desc: hit.desc,
+    materials: hit.materials,
+    stages: hit.stages,
+    boost: hit.boost,
+    madeCount: 1,
+    taughtTo: []
+  };
+  return {
+    ok: true, action: 'scout', title: '【研究成了】',
+    lines: [
+      `你把「${hit.name}」的做法在心里过了一遍，又对着手边的料试了几回——成了。`,
+      `做法：${hit.materials.join('、')}；${hit.stages.join(' → ')}。`,
+      `好处：${hit.desc}（比单用土泥${hit.boost.durability}，${hit.boost.fireproof}，还${hit.boost.waterproof}）。`,
+      '这是你自己的手艺——别人要用，只能当面教你；教出去的也只是做法，不是你的本事。'
+    ]
+  };
+}
+
+function teachSkillCmd(playerId, skillName) {
+  const player = state.players.get(playerId);
+  if (!player) return { ok: false, error: '没有这个角色。' };
+  const want = String(skillName || '').trim();
+  if (!want) return { ok: false, error: '教哪门手艺？——把你会的私有手艺名说给我。' };
+  const ps = player.privateSkills || {};
+  const key = Object.keys(ps).find(k => want.includes(ps[k].name) || ps[k].name.includes(want) || k === want);
+  if (!key) return { ok: false, error: '你没有这门手艺——先自己研究出来，才谈得上教人。' };
+  const skill = ps[key];
+  // 当面教学：教者近旁 60px（≈300m）内的在线玩家都听到
+  const learners = [...state.players.values()]
+    .filter(t => t.id !== playerId && t.online)
+    .filter(t => Math.hypot(t.x - player.x, t.y - player.y) <= 60);
+  if (!learners.length) return { ok: false, error: '近旁没有族人可教——面对面讲，手艺才传得过去。' };
+  const taught = [];
+  for (const t of learners) {
+    t.privateSkills = t.privateSkills || {};
+    if (t.privateSkills[key]) { taught.push(t.name + '（早就会了）'); continue; }
+    t.privateSkills[key] = {
+      skill: key, ownerId: playerId, name: skill.name, desc: skill.desc,
+      materials: skill.materials, stages: skill.stages, boost: skill.boost,
+      madeCount: 1, taughtBy: playerId, taughtAt: Date.now(), taughtTo: []
+    };
+    taught.push(t.name);
+  }
+  if (!skill.taughtTo) skill.taughtTo = [];
+  for (const t of learners) if (!skill.taughtTo.includes(t.id)) skill.taughtTo.push(t.id);
+  return {
+    ok: true, action: 'scout', title: '【教手艺】',
+    lines: [
+      `你把「${skill.name}」的做法一句句讲给${taught.join('、')}听，又上手示范了一遍。`,
+      '他们各自照着试了一回——做法传过去了，可那点手感，还得他们自己亲手磨出来。'
+    ]
+  };
+}
+
+// ============ F5 编年史视频化（docs/11 F5）：导出 <编号> → 10 秒豆包视频提示词 ============
+function chronicleVideoPromptCmd(playerId, noText) {
+  const player = state.players.get(playerId);
+  if (!player) return { ok: false, error: '没有这个角色。' };
+  const entries = chronicle.listEntries();
+  if (!entries.length) return { ok: false, error: '史册上还没有记下可导出的一笔——先完成一场成功狩猎，荒原会把它刻进磐石。' };
+  let entry;
+  const want = String(noText || '').trim();
+  if (want) {
+    const no = Number(want.replace(/[^\d]/g, ''));
+    if (!no) return { ok: false, error: '要导出哪一笔？——说「导出视频 编号」，或空手导出最近一笔。' };
+    entry = entries.find(e => e.expeditionNo === no);
+    if (!entry) return { ok: false, error: '史册上没有这一笔——看看「查看史册」有哪些编号。' };
+  } else {
+    entry = entries[0]; // listEntries 时序倒序，[0] 即最近一笔
+  }
+  const prompt = chronicle.buildVideoPrompt(entry);
+  const label = entry.expeditionNo ? `第 ${entry.expeditionNo} 笔远征` : '最近一笔远征';
+  const head = String(entry.zh || entry.text || '').slice(0, 24);
+  return {
+    ok: true,
+    action: 'message',
+    message: `【导出·豆包视频提示词】${label}（${head}…）：
+${prompt}
+——粘贴到豆包，选十秒视频即可生成。`
+  };
+}
+
+// ============ G1 plaster 增强施工（docs/08/02 §一 / docs/12 G1）============
+// 抹墙/砌面/筑火塘壁：持私有技能 raw_concrete + 有砂浆 → 对近旁世界坐标工事
+// 走 applying→smoothing→curing→hardened；增强全服可见、无归属（方案 A）。
+const PLASTER_APPLY_MS = 25 * 1000 * TIME_SCALE;
+const PLASTER_SMOOTH_MS = 20 * 1000 * TIME_SCALE;
+const PLASTER_CURE_MS = 60 * 1000 * TIME_SCALE;
+
+function plasterGradeLabel(g) { return g === 'lime' ? '钙粉泥' : g === 'straw' ? '草筋泥' : '土泥'; }
+
+function plasterTarget(playerId, text) {
+  const player = state.players.get(playerId);
+  if (!player) return null;
+  const t = String(text || '').trim();
+  const R = 30;
+  if (/火塘|灶/.test(t)) {
+    const sh = state.shelters.filter(x => x.env.hasHearth)
+      .map(x => ({ x, d: shelterDist(player.x, player.y, x) }))
+      .filter(o => o.d <= R).sort((a, b) => a.d - b.d)[0];
+    if (sh) return { kind: 'shelter', entity: sh.x, label: sh.x.name + '的火塘壁' };
+  }
+  if (/坑|陷阱/.test(t)) {
+    const tr = traps.nearby(player.x, player.y, R)
+      .filter(x => x.type === 'big_pit' || x.type === 'deadfall')
+      .sort((a, b) => explore.distancePx(player.x, player.y, a.x, a.y) - explore.distancePx(player.x, player.y, b.x, b.y))[0];
+    if (tr) return { kind: 'trap', entity: tr, label: (tr.name || '陷坑') + '的坑壁' };
+  }
+  const sh = state.shelters
+    .map(x => ({ x, d: shelterDist(player.x, player.y, x) }))
+    .filter(o => o.d <= R).sort((a, b) => a.d - b.d)[0];
+  if (sh) return { kind: 'shelter', entity: sh.x, label: sh.x.name + '的洞壁' };
+  return null;
+}
+
+function plasterCmd(playerId, text) {
+  const player = state.players.get(playerId);
+  if (!player) return { ok: false, error: '没有这个角色。' };
+  if (player.plaster && player.plaster.stage !== 'hardened') {
+    return { ok: false, error: '上一处的浆还没晾干——先去看着它，等它干透再说。' };
+  }
+  const ps = player.privateSkills || {};
+  if (!ps.raw_concrete) {
+    return { ok: false, error: '你还没琢磨出能抹的浆——先「研究」或当面找人教「掺草筋的钙粉泥」。' };
+  }
+  if ((player.materials.mortar || 0) < 1) {
+    return { ok: false, error: '手头没有和好的浆——先和一团泥。' };
+  }
+  const target = plasterTarget(playerId, text);
+  if (!target) {
+    return { ok: false, error: '近旁没有可以抹的工事——洞壁、火塘壁、坑壁，挑一处世界里的实墙。' };
+  }
+  // F6 mixMortar 把档位存成中文标签（土泥/草筋泥/钙粉泥），这里反查键值
+  const GRADE_KEY = { '土泥': 'mud', '草筋泥': 'straw', '钙粉泥': 'lime' };
+  const grade = GRADE_KEY[player.materials && player.materials.mortarGrade] || 'mud';
+  player.materials.mortar -= 1;
+  player.plaster = { kind: target.kind, entityId: target.entity.id, grade, stage: 'applying', stageStartedAt: Date.now(), label: target.label };
+  return {
+    ok: true, action: 'scout', title: '【抹墙】',
+    lines: [
+      `你把和好的${plasterGradeLabel(grade)}浆一捧捧抹上${target.label}——手压实，缝里也塞满。`,
+      '刚抹完的浆还湿着，得压平、再晾干才结实；没干透遇上雪水会被冲开，挨着明火会烤裂。',
+      '这墙是大家的墙——抹完谁看都认得这浆，可会不会做这浆，只有你自己知道。'
+    ]
+  };
+}
+
+function plasterCureFail(player, pl) {
+  if (pl.kind === 'trap' && fauna.seasonOf(Date.now()) === 'winter') {
+    return '坑壁的浆还没干透，落雪就被雪水冲开了——白抹一场，得再和一团浆重抹。';
+  }
+  if (player.fireTask) {
+    return '浆没干透，挨着明火烤裂了——白抹一场，得再和一团浆重抹。';
+  }
+  return null;
+}
+
+function tickPlaster(players) {
+  const events = [];
+  for (const player of players) {
+    const pl = player.plaster;
+    if (!pl || pl.stage === 'hardened') continue;
+    const now = Date.now();
+    const DUR = pl.stage === 'applying' ? PLASTER_APPLY_MS : pl.stage === 'smoothing' ? PLASTER_SMOOTH_MS : PLASTER_CURE_MS;
+    if (now - pl.stageStartedAt < DUR) continue;
+    if (pl.stage === 'applying') {
+      pl.stage = 'smoothing'; pl.stageStartedAt = now;
+      events.push({ player, title: '【抹墙】', lines: ['浆抹匀了，你拿手把它压平压实。'] });
+      continue;
+    }
+    if (pl.stage === 'smoothing') {
+      pl.stage = 'curing'; pl.stageStartedAt = now;
+      events.push({ player, title: '【抹墙】', lines: ['墙面压平了，剩下的交给风——晾干这一阵才算数。'] });
+      continue;
+    }
+    const fail = plasterCureFail(player, pl);
+    if (fail) {
+      player.plaster = null;
+      events.push({ player, title: '【抹墙】', lines: [fail] });
+      continue;
+    }
+    const entity = pl.kind === 'shelter'
+      ? state.shelters.find(x => x.id === pl.entityId)
+      : traps.getTrap(pl.entityId);
+    if (entity) entity.enhanced = { grade: pl.grade, hardenedAt: now };
+    // 洞壁抹浆干透 → 洞内堆放点容量提档（G1 增强工事提储藏档；无堆过则等懒创建）
+    if (pl.kind === 'shelter' && entity) {
+      try { larder.upgradePileCapacity(pl.entityId, pl.grade); } catch (e) {}
+    }
+    player.plaster = null;
+    events.push({ player, title: '【抹墙】', lines: [`${pl.label}上的浆晾干了——${plasterGradeLabel(pl.grade)}的墙，比单用土泥结实得多。`] });
+  }
+  return events;
+}
+
+// F1 状态机详情卡（docs/06）：按别名查注册表，返回 { action:'detail', card }；查不到给名字清单
+function detailCardCmd(name) {
+  const card = detailCards.detailCard(String(name || '').trim());
+  if (!card) {
+    return { ok: false, error: '没有这个详情。可看的：' + detailCards.cardNames() + '。敲「查看详情 火堆」试试。' };
+  }
+  return { ok: true, action: 'detail', card };
+}
+
 function command(playerId, text) {
   const player = state.players.get(playerId);
   if (!player) return { ok: false, error: 'not_in_world' };
   const raw = text.trim();
+
+  // ===== 【这一趟 · 交代】「报告」必须**早于**下面的在线门禁 =====
+  // 为什么：这张卡片就是"歇下之后"才要看的东西 —— 挡在门禁后面等于永远看不到。
+  //   它是**只读**的（翻自己上一趟的交代，不改任何世界状态），所以放在门禁前是安全的。
+  if (sessionReport.isReportCmd(raw)) return sessionReportFor(playerId);
+
+  // ===== 登录门禁（v0.7.20 · 用户定案）=====
+  //   谁读完了谁才可以游戏 —— 报告没读完的这条连接**不算上线**（角色 online=false，
+  //   本来会撞上面那道"托付族里"门禁，但那条文案不对，这里单独挡在前面）。
+  //   「报告」指令在上面已放行（只读回看），其余指令一律不接。
+  if (player.pendingRead) {
+    return { ok: false, error: '你还没读完上一趟的交代和这份生存日志——先把它们读完，才睁得开眼。' };
+  }
+
+  // ===== 在线门禁（v0.7.19）=====
+  // 主动歇下（「托付族里」）之后，这个角色的这条连接**还在**（socket.data.playerId 没清），
+  //   于是不加这道门，玩家敲什么都会被照常执行 —— 等于"歇下"根本没生效。
+  //   （在此之前 `command()` 从没查过 `player.online`：因为离场只发生在断线时，
+  //     断线了自然没人再发指令，这个洞就一直是隐形的。）
+  if (!player.online) {
+    return { ok: false, error: '他已经歇下了，把这一摊托给了族里——要接着走，敲「回到荒原」。（想看这一趟的交代，敲「报告」）' };
+  }
 
   // 技能门禁（v0.7.17）：观察类技能须先被教（引导授予）；教程进行中 / 无教程态 / 老档一律放行
   const skillGate = skills.requireSkill(player, raw);
@@ -1802,7 +2393,22 @@ function command(playerId, text) {
     smoke, life, explore, transport, carcass, larder,
     traps, trapTrigger, construction, tracking, fauna, ecology,
     CONFIG, quant, FOOD_LABEL,
-    startFire: startFireCmd, igniteFireCmd: startFireCmd
+    startFire: startFireCmd, igniteFireCmd: startFireCmd,
+    // —— F1 状态机详情卡（docs/06）——
+    detailCardCmd,
+    // —— F10 地标坐标（docs/10/04）——
+    landmarkListCmd,
+    // —— F7 私有技能（docs/07）——
+    researchCmd, teachSkillCmd,
+    // —— F5 编年史视频化（docs/11）——
+    chronicleVideoPromptCmd,
+    // —— G1 plaster 增强施工（docs/12）——
+    plasterCmd, tickPlaster, plasterGradeLabel,
+    // —— F6 增强材料（docs/08）：拾贝/割草/取土/磨粉/和泥 ——
+    pickShell, cutFiber, pickClay, grindLime, mixMortar,
+  detailCardCmd, landmarkListCmd,
+  researchCmd, teachSkillCmd,
+  chronicleVideoPromptCmd,
   };
 
   // commands/ 目录下的 dispatch 模块（先尝试，不匹配返回 null 则继续硬编码分支）
@@ -1947,7 +2553,9 @@ function command(playerId, text) {
     };
     // 动作即刷新：开始托管赶路也算一次"操作"，把生命状态对齐到"现在"
     life.refresh(player.life, { night: explore.isNight() });
-    return { ok: true, action: 'task_started', task: taskView(player.task) };
+    // 超陡限行：给一句叙事（铁律1：不弹数字）
+    const terrainNotice = (end.terrain && end.terrain.restricted) ? '这坡太陡，攀不上去，只能贴着坡根慢慢挪。' : null;
+    return { ok: true, action: 'task_started', task: taskView(player.task), ...(terrainNotice ? { notice: terrainNotice } : {}) };
   }
 
   // 即时移动（走 5 分钟）
@@ -1965,7 +2573,9 @@ function command(playerId, text) {
   player.life.inShelter = false;
   appendPathMark(player);
   savePlayer(player);
-  return { ok: true, action: 'move', ...observe(playerId) };
+  // 超陡限行叙事（铁律1：不弹数字）；缓坡上/下坡只悄悄改里程，不打扰观察输出
+  const terrainNoticeNow = (end.terrain && end.terrain.restricted) ? '这坡太陡，攀不上去，只能贴着坡根慢慢挪。' : null;
+  return { ok: true, action: 'move', ...observe(playerId), ...(terrainNoticeNow ? { notice: terrainNoticeNow } : {}) };
 }
 
 // 结构化命令菜单：前端可以渲染成分组折叠面板；也保留纯文本 fallback
@@ -2000,7 +2610,7 @@ const HELP_TEXT = [
   '说 xxx —— 对所有在线族人说话；你提到的地名，别人只当道听途说',
   '停止 —— 取消正在进行的托管行动',
   '【陷阱施工】',
-  '踏勘挖坑地 —— 在平缓荒地选猎象陷坑的坑址（单人挖极慢，跨日）',
+  '踏勘挖坑地 —— 在平缓荒地选猎象陷坑的坑址（单人挖极慢，跨日）；歇手后重发此令＝回到那处工地',
   '开始挖坑 → 运土出坑 → 插尖桩（需石斧）→ 伪装坑面 → 验收 —— 大型猎象陷坑工序链',
   '看坡设阱 —— 在顺直缓坡选小型落石陷阱（deadfall）的位置',
   '搭石台 → 削肘节 → 绑绊线 → 压发条 → 试机关 —— 小型落石陷阱工序链',
@@ -2008,6 +2618,7 @@ const HELP_TEXT = [
   '搬石上坡 → 搭支台（需石斧）→ 设触发绳 → 验收 —— 猎象滚石工序链',
   '投放滚石 —— 拉绳放石，轰隆隆巨响惊赶兽群（全族都听得见）',
   '呐喊 —— 大声吼叫惊赶兽群（单人弱，多人齐喊效果强，全族都听得见是哪边在喊）',
+  '驱熊 —— 结伴把占着岩洞的洞熊赶出洞（单人吼不走一头护窝的熊；冬眠季的熊叫不醒，那洞反能借住）',
   '分工 滚石组 / 警戒组 / 刺击组 / 休息 —— 自报在围猎里干什么：滚石出坡更急 / 更早察觉象群 / 补矛手上更稳 / 退下攒力气',
   '分工 退出 —— 从围猎活计里退出来',
   '队伍 / 分工情况 —— 看看现场有谁、各自领了什么活',
@@ -2021,13 +2632,13 @@ const HELP_TEXT = [
   '检查陷阱 —— 回到落石机关边看有没有压着小兽（空/有货/误响/带血跑了）',
   '收陷阱 —— 有货取下猎物，误响或跑空就把木料收回另择坡重设',
   '托管 建陷阱 —— 选好址、起了头后，自动把剩余工序一道接一道做完',
-  '停建陷阱 —— 放下手头没干完的施工',
+  '停建陷阱 —— 放下手头没干完的施工（工地留在原处，重发一道工序的指令就能续；再发一次＝填平作废）',
   '【猎获之后 · 现代人的冬储】',
   '查看尸体 / 看尸骸 —— 看近旁那具倒毙的野兽（追踪者给切口/血/霜的原始观察）',
   '屠宰 / 割肉 [份数] —— 从近旁尸体上割肉收进皮囊（一头巨兽成百上千份，一次装不下，得多跑几趟）',
   '拾荒 / 找尸体 —— 四处找找有没有自然死、陷困或被别的猎食者放倒的野兽（机会主义吃食）',
   '熏肉 / 风干 —— 把皮囊里的鲜肉熏成肉干：脱水耐放、能随身带，是扛过开春解冻期的主粮（约六个时辰，可托管）',
-  '存窖 / 存入粮仓 —— 把身上的吃食存进近旁的储藏点（岩洞公共仓 / 冻窖）',
+  '存窖 / 存入粮仓 —— 把身上的吃食就地码在地上（洞里阴凉，搁得住些时日；冻窖更久）',
   '取窖 / 取粮 [种类] —— 从近旁储藏点取吃食（先取最早存下的，免得老粮烂在底下）',
   '查看粮仓 / 盘点 —— 看近旁储藏点存着什么、窖口是否结霜（冬天冻得梆硬，放一冬不碍事）',
   '吃肉干 / 嚼肉干 —— 取一份肉干充饥（越嚼越渴，记得带水）',
@@ -2054,7 +2665,15 @@ const HELP_TEXT = [
   '试做 <工序> —— 学习者自己动手做一遍；做成了才算真会（托管跑成的也算）',
   '练 <工序> —— 自己一个人练手（得先前做过一次；没人纠错，手底下更容易走样）',
   '停止教学 —— 收手；学习者敲则退出这一场',
-  '提示：手艺只能当面学——隔着荒原，本事传不过去。',
+  '【请教 · 族中长者（就在岩洞火塘边，得走到跟前）】',
+  '请教 —— 开口问长者；他会把你还没学会的入门技能与手艺数给你听（也会告诉你哪样已学会）',
+  '请教 <名目> —— 跟他学一样入门技能或手艺：他把门道演示一遍，动手做仍是你自己的事',
+  '请教 引导 —— 新手引导从头再走一遍（族中长者一直在，这一步什么时候都作数）',
+  '提示：长者只教，不代工——他从不替你做哪怕一锤子；手艺只能当面学，隔着荒原本事传不过去。',
+  '【歇下 · 交代】',
+  '托付族里 —— 主动歇下：把这一摊（活计 / 火 / 仓里的粮）交代给族里，随后离线由族人照看；想回荒原随时回来',
+  '报告 —— 翻看上一次歇下时留下的交代：这一趟做了什么、留了哪些活计、往后谁替你张罗',
+  '当日日志 / 查看日志 —— 把今天的亲手记录与托管记录并成一份，按时辰排好',
   '帮助 —— 显示本指南',
   '提示：食物有荣枯周期，兽群会迁徙，入夜后有洞狼；你不记录，世界不会替你记住。'
 ].join('\n');
@@ -2129,6 +2748,25 @@ const HELP_MENU = [
     ]
   },
   {
+    group: '📖 详情 · 懂原理',
+    commands: [
+      { keys: ['查看详情 火堆'], desc: '火怎么点着、用什么柴、去哪找（不弹数字）' },
+      { keys: ['查看详情 施工'], desc: '工事怎么盖：陷坑/滚石/冻窖/熏沟/熏房/岩洞修缮/落石陷阱' },
+      { keys: ['查看详情 象群'], desc: '象群此刻什么状态：世界情绪/对你的姿态/在做什么/种群兴衰' },
+      { keys: ['查看详情 陷阱'], desc: '陷阱布好后的状态：压住/砸空/破损/修复' },
+      { keys: ['查看详情 死亡'], desc: '受伤濒死的关口与救治条件' },
+      { keys: ['查看详情 托管'], desc: '歇下后族人怎么替你活（看族里规矩）' },
+      { keys: ['查看详情 追踪'], desc: '长追象群一整天的路数' },
+      { keys: ['查看详情 文明'], desc: '这年月走到哪一步' },
+      { keys: ['查看详情 工艺'], desc: '手艺会不会、熟不熟，怎么教人' },
+      { keys: ['查看详情 材料'], desc: '贝/草筋/黏土/钙粉——自家琢磨的土方料怎么来' },
+      { keys: ['查看地标'], desc: '六大命名地标在哪个方向、离得多远（白骨河谷/双乳丘/西风岩画/东坡松林/古战场/长白余脉）' },
+      { keys: ['研究 <做法>'], desc: '把自家琢磨的做法说给荒原听——试错够数、料都摸过才算数，成了就是你的私有手艺；可当面教人' },
+      { keys: ['导出视频'], desc: '把最近一场成功远征做成约十秒的豆包视频提示词，一键复制拿去生成' },
+      { keys: ['抹墙'], desc: '持私有技能+砂浆，给近旁的洞壁/火塘壁/坑壁抹浆增强——全服可见、无归属' }
+    ]
+  },
+  {
     group: '🔥 火 · 熏制 · 冬储',
     commands: [
       { keys: ['生火', '点火'], desc: '拢柴刮木生火（耗一根枯木；磨上一阵才点着，守着别走远）' },
@@ -2136,7 +2774,7 @@ const HELP_MENU = [
       { keys: ['挖熏沟'], desc: '熏沟工序链：定沟址→掘沟→砌石膛→架横杆→验沟（需紧邻火塘）' },
       { keys: ['建熏房'], desc: '熏房工序链：定房址→立柱→编墙→抹泥封顶→架熏杆→验房（需近岩洞背风）' },
       { keys: ['熏肉', '风干'], desc: '把鲜肉熏成肉干（约六个时辰，可托管）' },
-      { keys: ['存窖', '存入粮仓'], desc: '把吃食存进近旁储藏点（岩洞公共仓/冻窖）' },
+      { keys: ['存窖', '存入粮仓'], desc: '把吃食就地码在洞里 / 存进冻窖' },
       { keys: ['取粮', '取窖'], desc: '从近旁储藏点取吃食（先取最早存下的）' },
       { keys: ['盘点', '查看粮仓'], desc: '看近旁储藏点存着什么、窖口是否结霜' }
     ]
@@ -2168,6 +2806,7 @@ const HELP_MENU = [
       { keys: ['分工 滚石组'], desc: '自报在围猎里干什么（滚石/警戒/刺击/休息）' },
       { keys: ['分工 退出'], desc: '从围猎活计里退出来' },
       { keys: ['队伍', '分工情况'], desc: '看看现场有谁、各自领了什么活' },
+      { keys: ['下一步', '现在该干什么'], desc: '按眼下这个场面，给你一句能立刻做的下一步——场上说坑和象，收了猎则说肉往哪儿存（含自己领的活）' },
       { keys: ['造拖架'], desc: '两根削直长杆 + 皮绳捆成 A 字框（需石斧）' },
       { keys: ['上架 [份数]'], desc: '从近旁尸体上割肉直接码上皮兜（不加数目就装满能装的部分）' },
       { keys: ['卸下', '下货'], desc: '把架上的货卸进近旁仓（窖）' },
@@ -2183,6 +2822,24 @@ const HELP_MENU = [
       { keys: ['试做 石斧'], desc: '学习者自己动手做一遍，做成了才算真会（托管跑成的也算）' },
       { keys: ['练 石斧'], desc: '自己一个人练手（得先前做过一次；没人纠错，手底下更容易走样）' },
       { keys: ['停止教学'], desc: '收手；学习者敲则退出这一场' }
+    ]
+  },
+  {
+    // 族中长者（v0.7.19）：**布景**，不是角色（见 elder.js 头注）；他**只教不代工**。
+    // 单列一组而不是并进上面那组：上面是"族人之间面对面学"，这里是"向长者学"——
+    //   对象不同（长者不可杀、不落盘），失败的话也不一样（他会说"这门手艺不在我手上"）。
+    group: '🧑🏫 请教 · 族中长者',
+    commands: [
+      { keys: ['请教'], desc: '走到族中长者跟前开口——他会把你还没学会的入门技能与手艺，一样一样数给你听' },
+      { keys: ['请教 皮囊'], desc: '跟他学一样手艺（他把门道演示一遍，做还得你自己动手；他从不代做）' },
+      { keys: ['请教 引导'], desc: '新手引导从头再走一遍——长者一直在洞里，这一步什么时候都作数' }
+    ]
+  },
+  {
+    group: '🌙 歇下 · 交代',
+    commands: [
+      { keys: ['托付族里'], desc: '把这一摊交代给族里，主动歇下——角色留在世上由族人照看；想回来随时「回到荒原」' },
+      { keys: ['报告', '查看报告'], desc: '翻看上一次歇下时留下的那份交代（这一趟做了什么、留了哪些活计、往后谁替你张罗）' }
     ]
   },
   {
@@ -2209,10 +2866,9 @@ function appendPathMark(player) {
 
 /** 采集附近成熟食物（交互半径 75m ≈ 15px，已扣除图标中心偏移）
  *  opts.carry=true：采下先收进背包，不当场吃（毒果仍当场吃下，不带进包）。 */
-function harvest(playerId, opts = {}) {
-  const player = state.players.get(playerId);
-  const carry = !!opts.carry;
-  const rangePx = 15;
+/** 近旁最近的一处**成熟可采**食物（查询，**无副作用**）——指令「采集」与托管转采共用同一查找口径，
+ *  ⛔ 别在别处另写一份"找熟果子"的循环（两处各写一套迟早漂开）。 */
+function ripeFoodNear(player, rangePx = 15) {
   let target = null;
   for (const res of state.resources) {
     if (!FOOD_TYPES.has(res.subtype)) continue;
@@ -2221,12 +2877,30 @@ function harvest(playerId, opts = {}) {
       if (!target || d < explore.distancePx(player.x, player.y, target.x + 8, target.y + 8)) target = res;
     }
   }
+  return target;
+}
+
+function harvest(playerId, opts = {}) {
+  const player = state.players.get(playerId);
+  const carry = !!opts.carry;
+  const target = ripeFoodNear(player);
   if (!target) return { ok: false, error: '附近没有可采摘的成熟食物。' };
   // 携带前先看皮囊：塞满了就不收，也不白采（资源不扣）
   if (carry && bagFoodPortions(player) >= BAG_FOOD_CAP) {
     return { ok: false, error: '腰间皮囊已经塞得鼓鼓囊囊，再塞野果就要挤烂了——先吃掉一些再装。' };
   }
+  // 先定"这颗有没有毒"——必须在扣存量**之前**，托管转采（noPoison）反悔时不白扣。
+  const poisonous = target.subtype === 'berry'
+    && (target.poisonous === true || Math.random() < life.BERRY_POISON_CHANCE);
+  if (poisonous && opts.noPoison) {
+    return { ok: false, error: '那一丛的果子看着不对劲，先不动它。' };
+  }
   target.stock--;
+  // —— P1：记录一次采集植物的行为（驯化进度 L1 用；不弹给玩家）——
+  //   专采同一种植物 → C6 domestication_drift 的长期行为信号。
+  if (ecology && typeof ecology.noteGather === 'function') {
+    ecology.noteGather(target.subtype, opts.now || Date.now());
+  }
   // —— L1：嚼剩 / 落下的籽（农耕起源的触发点）——
   // 只做"世界里有籽"这个事实，**不提示玩家**、不弹任何数字。
   // 过些天它自己决定发不发芽（ecology.tickSprouts）。能不能种出来是玩家社群的事（L4）。
@@ -2243,7 +2917,6 @@ function harvest(playerId, opts = {}) {
   // 按食物表进食：applyFood 会先做一次动作即时刷新，再落效果。
   // 浆果当前默认可食，偶发有毒（未来可把 poisonous 直接挂到地图资源上）。
   let foodId = target.subtype === 'fish' ? 'fish' : 'berry';
-  const poisonous = target.subtype === 'berry' && (target.poisonous === true || Math.random() < life.BERRY_POISON_CHANCE);
   if (poisonous) foodId = 'berry_poison';
   let stored = false;
   let eaten;
@@ -2306,6 +2979,15 @@ function recordNearby(playerId) {
       recordedAt: Date.now()
     });
     newly.push(res.name);
+    // —— 探索里程碑入史（T1）：首次亲手确认新资源点 ——
+    try {
+      chronicle.recordWorldEvent({
+        type: 'exploration_resource',
+        text: `在「${res.name}」记下了一处可用的所在，往后再不用瞎摸了。`,
+        ts: Date.now(),
+        meta: { resourceId: res.id, resourceName: res.name, subtype: res.subtype, playerId: player.id }
+      });
+    } catch (err) { console.warn(`[world] 资源入史失败：${err.message}`); }
   }
   savePlayer(player);
   return {
@@ -2432,7 +3114,20 @@ function hasHerdKnowledge(player) {
 // scout 无象群知识：给更细的原始观测但不下结论；
 // scout 有象群知识：可推断用途（仍不知 owner 是谁）。
 function surveyTrapLines(player, t) {
+  // G1 plaster 增强处境：坑壁抹过浆，谁 scout 都看得到（全服可见、无归属，方案 A）
+  const lines = surveyTrapLinesBase(player, t);
+  if (t && t.enhanced) {
+    lines.push(`> 坑壁抹着${plasterGradeLabel(t.enhanced.grade)}的浆——比单用土泥结实得多。`);
+  }
+  return lines;
+}
+
+function surveyTrapLinesBase(player, t) {
+  // P1-2（docs/07）：普通玩家不再一律"地面异常黑盒"——能看出是人工工事、看不出用途/归属。
   if (!isVeteranScout(player)) {
+    if (t.type === 'boulder') {
+      return ['坡顶有石体支台的痕迹，像被人备过什么机关——看得出是人工的，却猜不透是给什么兽设的、又是谁的。'];
+    }
     return ['地面异常：这一带浮土是新翻的，脚下微微发空，像是底下被人掏过又草草盖了回去。'];
   }
   const head = '【地面异常观测】此处浮土新翻，脚下似有空腔，土层被动过。';
@@ -2442,6 +3137,14 @@ function surveyTrapLines(player, t) {
         head,
         '坑体轮廓规整，边缘留着人工踩踏痕，覆土方向正对着象道来向——这像是为大型兽类设的陷坑。',
         '> 用途靠你自己判；看不出是谁布的。'
+      ];
+    }
+    // P1-1：boulder 专属分支——高阶+象群知识者能识别滚石，不再误读成小兽落石。
+    if (t.type === 'boulder') {
+      return [
+        head,
+        '坡顶石体重压痕齐整，支台木屑与触发绳拖痕清晰——这是坡顶备的滚石，专等象群到坡下再放。',
+        '> 无归属：这坡是大家的，谁都能拉这根绳。'
       ];
     }
     return [
@@ -2513,6 +3216,132 @@ function spoilOpts(target, now = Date.now()) {
   return { tempC: ambientHere(target, now) };
 }
 
+// ============ 坏食管理（v0.7.21 · 神经元 food_rot_guard 的喂线与清理）============
+/**
+ * 喂给 food_rot_guard 神经元的原始事实：身边吃食的腐坏紧迫度。
+ * 口径只落在此一处（dendrites.FOOD_ROT 的归一化在这里被调用方消费）：
+ *   raw = { soonest: 0..1, spoiled: 份数 }
+ *   - soonest = 最紧急那批还剩多少保质期（1=刚到手, 0=马上坏）；没有非坏批次时回落到 1（没事可担心）。
+ *   - spoiled  = 已经发馊的份数（>0 时 dendrite 直接判 100，一票到底）。
+ * 【范围】腰间皮囊（player.inventory 里的 food）+ 脚下堆放点/冻窖（storeAt(player).store）。
+ *   不含别人的行囊、不含远处的仓——"身边"才是这玩家的责任。
+ * @param {object} player
+ * @param {number} [now]
+ */
+function foodRotRaw(player, now = Date.now()) {
+  const opts = spoilOpts(player, now);
+  let minSoonest = 1;   // 最小"剩余保质期比例"
+  let spoiled = 0;
+  const consider = (kind, storedAt, portions) => {
+    if (!kind || typeof storedAt !== 'number') return;
+    const dur = life.spoilDurationMs(kind, opts.tempC);   // 未知类别 → Infinity，跳过
+    if (!isFinite(dur) || dur <= 0) return;
+    if (life.isFoodSpoiled(kind, storedAt, now, opts)) { spoiled += (portions || 0); return; }
+    const fracRemaining = Math.max(0, Math.min(1, (dur - (now - storedAt)) / dur));
+    if (fracRemaining < minSoonest) minSoonest = fracRemaining;
+  };
+  // 行囊
+  for (const it of (player.inventory || [])) {
+    if (it && it.type === 'food') consider(it.kind, it.storedAt, it.portions);
+  }
+  // 脚下堆放点 / 冻窖
+  const store = storeAt(player).store;
+  if (store && Array.isArray(store.items)) {
+    for (const it of store.items) consider(it.kind, it.storedAt, it.portions);
+  }
+  return { soonest: minSoonest, spoiled };
+}
+
+/**
+ * 统计身边已发馊的吃食份数（不修改任何状态，纯盘账）。供约束外壳在"动手前"决定文案。
+ */
+function countSpoiledFood(player, now = Date.now()) {
+  const opts = spoilOpts(player, now);
+  let spoiled = 0;
+  const bag = (player.inventory || []).filter(i => i && i.type === 'food');
+  for (const it of bag) if (life.isFoodSpoiled(it.kind, it.storedAt, now, opts)) spoiled += (it.portions || 0);
+  const store = storeAt(player).store;
+  if (store && Array.isArray(store.items)) {
+    for (const it of store.items) if (life.isFoodSpoiled(it.kind, it.storedAt, now, opts)) spoiled += (it.portions || 0);
+  }
+  return spoiled;
+}
+
+/**
+ * 清掉身边已经发馊的吃食（行囊 + 脚下仓）。这是托管自动处理的具体动作——
+ * "托管再久也不会误食馊肉"靠的就是这一下：坏的被丢掉，不等他咽下去。
+ * ⚠️ 资源无归属（铁律 7）：脚下的仓里别人的馊肉同样清掉——馊肉对谁都是馊肉，清了没坏处。
+ * @returns {number} 清掉的份数
+ */
+function clearSpoiledFood(player, now = Date.now()) {
+  const opts = spoilOpts(player, now);
+  let removed = 0;
+  // 1) 行囊
+  if (player.inventory && Array.isArray(player.inventory)) {
+    const kept = [];
+    for (const it of player.inventory) {
+      if (it && it.type === 'food' && life.isFoodSpoiled(it.kind, it.storedAt, now, opts)) {
+        removed += (it.portions || 0);
+      } else kept.push(it);
+    }
+    player.inventory = kept;
+  }
+  // 2) 脚下堆放点 / 冻窖
+  const store = storeAt(player).store;
+  if (store && Array.isArray(store.items)) {
+    const kept = [];
+    for (const it of store.items) {
+      if (life.isFoodSpoiled(it.kind, it.storedAt, now, opts)) removed += (it.portions || 0);
+      else kept.push(it);
+    }
+    store.items = kept;
+    larder.save();
+  }
+  if (removed > 0) savePlayer(player);
+  return removed;
+}
+
+// ============ 托管自动掩埋（C2 corpse_hygiene 的强档动作 · Q1）============
+/**
+ * 托管角色处理脚边的弃尸。守卫与指令「掩埋尸体」**同一套**（走 defense.buryCarcassCore），
+ * ⛔ 不在这里另写一份判定——两处各写一套迟早漂开。
+ * 三道守卫：① 附近得有残骸 ② 已埋过不重复 ③ **还有肉的不埋**（埋了可惜，先分割）。
+ * @param {object} player
+ * @param {boolean} dryRun  true = 只看"能不能埋"，返回状态串且**无副作用**
+ *                          （神经元要先据此挑文案，不能先动手再改口）
+ * @returns {string|boolean} dryRun: 'ok' | 'none' | 'buried' | 'has_meat'；否则 = 是否真埋了
+ */
+function tryBuryNearbyCarcass(player, dryRun = false) {
+  if (!player || (player.life && player.life.dead)) return dryRun ? 'none' : false;
+  const list = carcass.nearbyAny(player.x, player.y, 10);
+  const c = (list || [])[0];
+  if (!c) return dryRun ? 'none' : false;
+  if (c.buried) return dryRun ? 'buried' : false;
+  if (c.remaining > 0) return dryRun ? 'has_meat' : false;   // 还有肉 ⇒ 不埋（同指令口径）
+  if (dryRun) return 'ok';
+  if (!defense.buryCarcassCore(player).ok) return false;
+  savePlayer(player);
+  return true;
+}
+
+// ============ 托管自动转采（C3 forage_broaden 的强档动作 · Q1）============
+/**
+ * 大型猎物稀缺时，托管角色改从近旁的成熟植物/野果上取一份（§1.6：采集属可托管的机械活）。
+ * 查找口径与结算**都走 harvest 那条管道**（ripeFoodNear + harvest），⛔ 不另写一套。
+ * 与指令「采集」的差别：① 不强吃可疑的果子（noPoison——托管不该替玩家赌运气）
+ *                     ② 采到即收进皮囊（carry），不产生玩家报告（叙事由神经元那条 notice 负责）。
+ * @param {boolean} dryRun true = 只看能不能采，返回状态串且**无副作用**
+ * @returns {string|boolean} dryRun: 'ok' | 'none' | 'bag_full'；否则 = 是否真采到了
+ */
+function tryForageNearby(player, dryRun = false) {
+  if (!player || (player.life && player.life.dead)) return dryRun ? 'none' : false;
+  if (!ripeFoodNear(player)) return dryRun ? 'none' : false;
+  if (bagFoodPortions(player) >= BAG_FOOD_CAP) return dryRun ? 'bag_full' : false;
+  if (dryRun) return 'ok';
+  const r = harvest(player.id, { carry: true, noPoison: true });
+  return !!(r && r.ok);
+}
+
 // ============ 拖架联动（v0.5.2）============
 /**
  * 当前"拖运状态"：拖着什么、装了多少、走多快。
@@ -2521,7 +3350,7 @@ function spoilOpts(target, now = Date.now()) {
  */
 function haulerState(player) {
   const t = transport.attachedOf(player.id);
-  if (!t) return { t: null, loaded: false, speedMul: 1, fatigueMul: 1 };
+  if (!t) return { t: null, loaded: false, speedMul: 1, fatigueMul: 1 }; // physics-ok: 无拖架=原速；拖曳速度倍率(0.6)物理锚点(极地人力拖曳 2-3km/h)在 config
   const loaded = !!(t.load && t.load.length);
   return {
     t, loaded,
@@ -2634,14 +3463,17 @@ function viewInventory(playerId) {
   // 石矛（单独列，背后斜插）
   const spears = inv.filter(i => i.type === 'stone_spear');
   for (const w of spears) lines.push(isScout ? spearObs(w) : spearPlain(w));
-  // 食物（肉/野果按份数列示；收储久了会发馊）
+  // 食物（肉/野果按份数列示；收储久了会发馊 —— **但要认得出**，见 knowsFoodSafety）
   const foods = inv.filter(i => i.type === 'food');
   if (foods.length) {
     const nowFood = Date.now();
+    // 【铁律 8 · 一类：真实但不被认知】腐坏照实算；**标不标"发馊"看角色会不会辨食**。
+    //   没学过的人看这堆肉跟好肉没两样 —— 他要到咽下去才晓得（见 eatFromBag 的腐坏分支）。
+    const knows = skills.knowsFoodSafety(player);
     if (isScout) {
       const foodDesc = foods.map(f => {
         const sp = life.isFoodSpoiled(f.kind, f.storedAt, nowFood, spoilOpts(player));
-        return `${f.label}×${f.portions}${sp ? '（发馊）' : ''}`;
+        return `${f.label}×${f.portions}${(sp && knows) ? '（发馊）' : ''}`;
       }).join('，');
       lines.push('食储：' + foodDesc + '。肉一份顶饿耐放，果一份止渴易烂，放久了都要坏。');
     } else {
@@ -2657,7 +3489,9 @@ function viewInventory(playerId) {
       if (berryP) parts.push('野果');
       if (otherP) parts.push('其余吃食');
       const bagFeel = quant.bagWord(meatP + dryP + berryP + otherP);
-      const spoiled = foods.filter(f => life.isFoodSpoiled(f.kind, f.storedAt, nowFood, spoilOpts(player)));
+      const spoiled = knows
+        ? foods.filter(f => life.isFoodSpoiled(f.kind, f.storedAt, nowFood, spoilOpts(player)))
+        : [];
       const spoilNote = spoiled.length
         ? `（其中${spoiled.map(f => `${f.label}×${f.portions}`).join('、')}已经发馊变味，别吃）`
         : '';
@@ -2723,15 +3557,21 @@ function eatFromBag(playerId, want) {
     return { ok: false, error: hint };
   }
   // —— 腐败食物：吃了要生病（扣健康 + 染病），且不补饥 ——
+  // 【v0.7.21 · 铁律 8 第一类】"吃下去才知坏，会致病"（用户定案）。
+  //   认得辨食的人**下口之前**就看出来了；没学过的人**要到这一口之后**才晓得——
+  //   所以文案分两档：不是"系统不说"，是**这个人当时确实不知道**。
   if (life.isFoodSpoiled(item.kind, item.storedAt, now, spoilOpts(player))) {
     item.portions -= 1;
     if (item.portions <= 0) player.inventory.splice(player.inventory.indexOf(item), 1);
     player.life.illness = true;
     player.life.health = Math.max(0, player.life.health - 12);
+    const knewIt = skills.knowsFoodSafety(player);
     life.recordLifeEvent(player.life, 'warning', `族人误食了发馊的${item.label}，腹中绞痛，身子发起热来。`);
     savePlayer(player);
     return { ok: true, action: 'message',
-      message: `你摸出一份${item.label}——一股馊味直冲鼻子，分明是发馊变坏了。你还是咽了下去，转眼肚子绞起来，身上也发起热。（${life.describeHealth(player.life.health)}）`,
+      message: knewIt
+        ? `你摸出一份${item.label}——一股馊味直冲鼻子，分明是发馊变坏了。你还是咽了下去，转眼肚子绞起来，身上也发起热。（${life.describeHealth(player.life.health)}）`
+        : `你摸出一份${item.label}，三两口咽了下去。没过多久，肚子翻搅起来，身上也发起热来——这才尝出那味道不对，是坏了。（${life.describeHealth(player.life.health)}）`,
       ...observe(playerId) };
   }
   const eaten = life.applyFood(player.life, item.kind, { night: explore.isNight() });
@@ -2777,468 +3617,30 @@ function igniteOrFeed(playerId, n = 1) {
 }
 
 /** 过滤储备清水：在河道/水源附近可取水 → push inventory kind='spring' */
-function filterWater(playerId) {
-  const player = state.players.get(playerId);
-  if (player.life.fatigue > 85) return { ok: false, error: '你太累了，连蹲下来舀水都费劲，先歇歇。' };
-  // 附近必须有水源（river/spring 资源点）
-  const near = state.resources.find(r =>
-    (r.subtype === 'river' || r.subtype === 'spring') &&
-    Math.hypot(player.x - r.x, player.y - r.y) < 120);
-  if (!near) return { ok: false, error: '附近没有浅水可滤——走到河道/泉眼边上再滤。' };
-  addFoodToBag(player, 'spring', '洁净储备清水', 2);
-  life.addFatigue(player.life, 1);
-  savePlayer(player);
-  return { ok: true, action: 'scout', title: '【净水过滤】',
-    lines: [ '你在浅水处用石片滤掉泥沙，沉淀一刻钟，取得两份洁净的储备清水入皮囊。' ], ...observe(playerId) };
-}
+// ===== 火堆 / 运维 / 托管剧本（找水 · 喝水 · 看状态 · 记资源 · 托管清单 · 今日日志 · 停手 · 起托管）=====
+// 实现已搬到 server/worldOps.js（world.js 切分 · 第 6 刀，2026-09-24；纪律见 AGENTS.md §2.1）。
+// 这 8 个函数在 world.js 内零内部调用者，命令路由仍走 w.filterWater / w.startCraftFromHosting 这些，
+// 所以**对外导出面一个字段都没变**，_verify 不受影响。
+// ⚠️ 段首的 igniteOrFeed 有真实内部调用者（生火/添柴两处指令表引用它），留在上面没动。
+// ⚠️ startCraftFromHosting 里压着**狩猎不可托管**那道闸——_verify_hunt_not_hostable 会钉（含正向对照）。
+// 注入安全：hostAllocate / stopAllocate / startCraft 定义在注入点**之后**，是函数声明（已提升）；
+//          readLogBody / savePlayer / observe / addFoodToBag 同理；CRAFTS 与 state 在注入点之前。
+const {
+  filterWater, drinkWater, viewLifeStatus, markResource,
+  listHostingTasks, todayLog, stopCurrentWork, startCraftFromHosting
+} = require('./worldOps')({ readLogBody, CRAFTS, state, savePlayer, observe, addFoodToBag,
+                           startCraft, hostAllocate, stopAllocate });
 
-/** 饮水：从 inventory 取 spring 喝 → 补 thirst */
-function drinkWater(playerId) {
-  const player = state.players.get(playerId);
-  const item = (player.inventory || []).find(i => i.type === 'food' && i.kind === 'spring');
-  if (!item) return { ok: false, error: '皮囊里没净水了——去「过滤储备清水」取两份。' };
-  const eaten = life.applyFood(player.life, 'spring');
-  item.portions -= 1;
-  if (item.portions <= 0) player.inventory.splice(player.inventory.indexOf(item), 1);
-  savePlayer(player);
-  return { ok: true, action: 'message', message: `你拿起皮囊咕嘟灌了一口——清凉。${eaten.text}`, ...observe(playerId) };
-}
-
-/** 查询体力/饥饿/体温/伤势状态（荒原一日剧本里的"查询当前体力饥饿状态"） */
-function viewLifeStatus(playerId) {
-  const player = state.players.get(playerId);
-  const l = player.life;
-  // 【N6】分段描述的唯一出处是 `life.describeLife`（life.js「像带婴儿一样，只给感受描述，让玩家自己判断」）。
-  //   本面板曾自己另写一套档位，既绕开了那套词、又把**饥饿档位写反了**——
-  //   `life.hunger` 是**饱腹度**（越大越饱），旧代码 `hunger < 30 ? '饱腹'` ⇒ 饱汉被报成"饿了，该吃"。
-  //   ⇒ 一律改走 describeLife，别再在 world 里自建档位。
-  const d = life.describeLife(l);
-  const temp = l.hypothermic ? '手脚冰凉，体温偏低' : (l.fever ? '身上发烫' : '体温如常');
-  const lines = [
-    `💪 疲劳：${d.fatigue}`,
-    `🍖 饱腹：${d.hunger}`,
-    `🥤 口干：${d.thirst}`,
-    `❤️ 生命体征：${d.health}`,
-    `🌡️ 体温：${temp}`,
-  ];
-  if (l.illness) lines.push('⚠️ 有病在身');
-  if (l.sleepDrops && l.sleepDrops > 0) lines.push('💤 困意一层层压上来——再熬下去就该栽倒了');
-  return { ok: true, action: 'scout', title: '【当前状态】', lines, ...observe(playerId) };
-}
-
-/** 标记果林/水源点位 → 写入 player.marks.confirmed 私人地图。 */
-function markResource(playerId, raw) {
-  const player = state.players.get(playerId);
-  player.marks = player.marks || { confirmed: [], suspected: [], path: [] };
-  const type = raw.includes('水源') ? 'water' : (raw.includes('果林') || raw.includes('野果') ? 'berry' : 'resource');
-  const name = type === 'water' ? '一处浅水' : type === 'berry' ? '一片果林' : '一处资源点';
-  player.marks.confirmed.push({ id: `m_${Date.now()}_${Math.random().toString(36).slice(2,6)}`, type, x: player.x, y: player.y, at: Date.now() });
-  savePlayer(player);
-  return { ok: true, action: 'scout', title: '【标记完成】',
-    lines: [ `你把脚下${name}默默记在心里。坐标已入私人地图，以后查「我的标记」就能回来。` ], ...observe(playerId) };
-}
-
-/** 查看托管任务列表：player.craft / player.manualCraft / 半成品工序 */
-function listHostingTasks(playerId) {
-  const player = state.players.get(playerId);
-  const lines = [];
-  if (player.craft) {
-    const cfg = CRAFTS[player.craft.type];
-    // 【N6】不报「已走 37%」（进度不是"世界里的量"，它替玩家判断还要等多久）；改给处境词
-    const r = Math.min(1, (Date.now() - player.craft.startedAt) / player.craft.durationMs);
-    lines.push(`🔨 托管中：${cfg.label}（${quant.progressWord(r)}）`);
-  }
-  if (player.manualCraft) {
-    const cfg = CRAFTS[player.manualCraft.craftType];
-    const done = player.manualCraft.doneSteps;
-    // 【N6】不报「已完成 2/4 步」；改说"做到哪一步了"——信息量更大，也更像人话
-    const last = done[done.length - 1];
-    lines.push(last ? `✋ 分步中：${cfg.label}（做到「${last}」了）` : `✋ 分步中：${cfg.label}（还没下第一步）`);
-  }
-  // S5 狩猎侧离合托管（在线专属；走开即停）
-  if (player.repairTask) lines.push('🧱 托管中：维护陷阱（人在跟前，一道接一道）');
-  if (player.ballHaulTask) lines.push('🪨 托管中：搬运石球（人在堆边，顺手卸进去）');
-  if (player.allocTask) {
-    const _c = carcass.get(player.allocTask.carcassId);
-    lines.push(`🥩 托管中：分肉（按说好的成数割自己那份${_c ? '' : '——那具尸首已不在了'}）`);
-  }
-  const inv = (player.inventory || []).filter(i => i.type && i.edge);
-  if (inv.length) {
-    lines.push(`📦 行囊半成品：${inv.map(i => `${i.quality === 'rough' ? '粗' : i.quality === 'fair' ? '尚' : '精'}·${i.type}`).join('、')}`);
-  }
-  if (!lines.length) lines.push('你手头没活在跑，干干净净。');
-  lines.push('（托管按真实时辰推进；狩猎侧的活计得人在跟前，走开即停。）');
-  return { ok: true, action: 'scout', title: '【托管任务列表】', lines, ...observe(playerId) };
-}
-
-/** 当日劳作日志：查 chronicle 里最近 N 条 */
-function todayLog(playerId) {
-  const player = state.players.get(playerId);
-  const events = chronicle.recent(player.id, { limit: 12 });
-  if (!events || !events.length) {
-    return { ok: true, action: 'scout', title: '【当日日志】',
-      lines: [ '今天没记下什么，可能是太闲，也可能是还没怎么动。' ], ...observe(playerId) };
-  }
-  const lines = events.map(ev => `· ${new Date(ev.at).toLocaleTimeString()}  ${ev.text || ev.event}`);
-  return { ok: true, action: 'scout', title: '【当日劳作日志】', lines, ...observe(playerId) };
-}
-
-/** 停止当前劳作：清 craft / manualCraft / moving task / 狩猎侧离合托管 */
-function stopCurrentWork(playerId) {
-  const player = state.players.get(playerId);
-  const stopped = [];
-  if (player.craft) { stopped.push(`托管打制${CRAFTS[player.craft.type].label}`); player.craft = null; }
-  if (player.manualCraft) { stopped.push(`分步${CRAFTS[player.manualCraft.craftType].label}（进度丢弃）`); player.manualCraft = null; }
-  if (player.task && player.task.status === 'moving') { stopped.push('正在赶路'); player.task = null; }
-  // S5 狩猎侧离合托管（在线专属）：一并可停
-  if (trapRepair.stopRepairHosting(player)) stopped.push('托管维护陷阱');
-  if (haul.stopHaul(player)) stopped.push('托管搬运石球');
-  if (stopAllocate(player)) stopped.push('托管分肉');
-  savePlayer(player);
-  if (!stopped.length) return { ok: true, action: 'scout', title: '【无事可停】',
-    lines: [ '你手头正闲着，没有活在跑。' ], ...observe(playerId) };
-  return { ok: true, action: 'scout', title: '【已停止】',
-    lines: [ `停下了：${stopped.join('、')}。（已消耗的体力不返还，已完成的工序进度保留。）` ], ...observe(playerId) };
-}
-
-/** "托管 xxx" 语法：先过**狩猎闸**，再认狩猎侧三件（离合项），再落施工 / 打制 */
-function startCraftFromHosting(playerId, raw) {
-  const hint = raw.replace(/^托管\s*/, '').trim();
-  const player = state.players.get(playerId);
-
-  // —— ⛔ 狩猎闸（S5 · §3.8 第 2 条）：**狩猎本身永不托管** ——
-  //   托管服务狩猎的**准备与善后**，唯独替不了"这一仗"。所以这里一律拒，且把话说明白。
-  //   （注意：`滚石` 不在此列——那是 construction 的"察坡备滚石"，属可托管施工。）
-  if (/狩猎|围猎|驱赶|赶象|呐喊|吼叫|吓兽|刺杀|刺|扎|捅|投放|放滚石|猎雄|猎公象|正面捕猎|拦象|围困|落坑|堵截/.test(hint)) {
-    return { ok: false, error: '狩猎没法托管——那是要你亲自到场、自己下手的活。' +
-      '托管能替你打料、修坑、搬石球、分肉，唯独替不了这一仗。' };
-  }
-
-  // —— 狩猎侧三件（**离合项**：在线专属，见 permit.CLUTCH）——
-  if (/维护陷阱|修坑|修整坑壁|复坑/.test(hint)) {
-    const r = trapRepair.hostRepair(player);
-    if (!r.ok) return { ok: false, error: r.error };
-    savePlayer(player);
-    return { ok: true, action: 'scout', title: r.title || '【托管】', lines: r.lines, ...observe(playerId) };
-  }
-  if (/搬运石球|搬石球|搬石就位/.test(hint)) {
-    const r = haul.hostHaul(player);
-    if (!r.ok) return { ok: false, error: r.error };
-    savePlayer(player);
-    return { ok: true, action: 'scout', title: '【托管 · 搬运石球】', lines: r.lines, ...observe(playerId) };
-  }
-  if (/分肉|战利品|按分配/.test(hint)) {
-    const r = hostAllocate(player);
-    if (!r.ok) return { ok: false, error: r.error };
-    savePlayer(player);
-    return { ok: true, action: 'scout', title: '【托管 · 分肉】', lines: r.lines, ...observe(playerId) };
-  }
-
-  // —— 施工：`托管 建陷阱`（★ S5 修复：此前被本函数抢先吞掉 ⇒ 只会回"我不懂"，construction 的 hostHandler 永远到不了）——
-  if (/建陷阱|陷阱施工|施工/.test(hint)) {
-    if (!player.building) return { ok: false, error: '你还没定下要建什么——先选好址、起了头再说。' };
-    const r = construction.hostBuilding(player);
-    if (!r.ok) return { ok: false, error: r.error };
-    savePlayer(player);
-    return { ok: true, action: 'scout', title: r.title || '【托管】', lines: r.lines, ...observe(playerId) };
-  }
-
-  // —— 打制（原有）——
-  // 关键字映射
-  const MAP = {
-    '石器': 'stone_flake', '石片': 'stone_flake', '石斧': 'stone_axe', '石矛': 'stone_spear',
-    '石球': 'stone_ball', '长木杆': 'wood_handle', '树皮纤维': 'bark_fiber', '皮绳': null,
-    '肉干': 'dried_meat', '拖架': 'travois', '雪橇': 'travois'
-  };
-  let type = null;
-  for (const [k, v] of Object.entries(MAP)) {
-    if (hint.includes(k)) { type = v; break; }
-  }
-  if (!type) {
-    return { ok: false, error: `「托管 ${hint}」我不懂——想托管什么？敲「查询可用指令」看完整列表。` };
-  }
-  // 特殊："晾晒兽皮" → 鞣制（轻量提示，暂不对应具体 CRAFT）
-  if (hint.includes('兽皮') || hint.includes('晾晒')) {
-    return { ok: true, action: 'scout', title: '【兽皮晾晒托管】',
-      lines: [ '你把生皮挂在岩洞通风处，让它慢慢晾干。真实时辰里，鞣制得花上大半天工夫。',
-        '（兽皮鞣制分步指令将在下一版本上线；当前阶段可托管"半成品工序"续跑。）' ], ...observe(playerId) };
-  }
-  return startCraft(playerId, type);
-}
-
-// ============ 高阶勘探：从观测里提取"哪片缓坡黏地能挖阱、旁边有什么料"（双档） ============
-function scoutEcology(playerId) {
-  const player = state.players.get(playerId);
-  if (player.life.fatigue > 85) return { ok: false, error: '你累得直不起腰，蹲下来捏土都眼花，先歇着。' };
-  life.addFatigue(player.life, 3);
-  const pxPerM = explore.PX_PER_METER;
-  const RANGE_M = 500;
-  const near = (x, y) => explore.distancePx(player.x, player.y, x, y);
-  const dirOf = (x, y) => explore.angleToDirection(Math.atan2(y - player.y, x - player.x) * 180 / Math.PI);
-
-  // 附近缓坡黏地（按距离排序，取最近 3 处）
-  const clays = state.resources
-    .filter(r => r.subtype === 'clay_slope')
-    .map(r => ({ r, d: near(r.x, r.y) }))
-    .filter(o => o.d * pxPerM <= RANGE_M)
-    .sort((a, b) => a.d - b.d).slice(0, 3);
-  const nearestOf = (subs, rangeM, pxM) => {
-    let best = null, bd = Infinity;
-    for (const r of state.resources) {
-      if (!subs.includes(r.subtype)) continue;
-      const d = near(r.x, r.y);
-      if (d * pxM > rangeM) continue;
-      if (d < bd) { bd = d; best = r; }
-    }
-    return best ? { r: best, d: bd } : null;
-  };
-  const nearFlint = nearestOf(['flint'], RANGE_M, pxPerM);
-  const nearWood = nearestOf(['wood'], RANGE_M, pxPerM);
-  const nearWater = nearestOf(['spring'], RANGE_M, pxPerM);
-  let herd = null;
-  for (const h of fauna.state.herds) {
-    const d = near(h.x, h.y);
-    if (!herd || d < herd.d) herd = { h, d };
-  }
-  const fmt = (r, d) => ({ m: Math.round(d * pxPerM), dir: dirOf(r.x, r.y), x: Math.round(r.x), y: Math.round(r.y) });
-
-  // 普通族人：直白结论
-  if (!isVeteranScout(player)) {
-    const lines = [];
-    if (clays.length) {
-      const c = fmt(clays[0].r, clays[0].d);
-      lines.push(`你四下刨了刨，辨出一处适合挖坑的缓坡黏地——在${c.dir}，约 ${c.m} 步外，土软、离水近。`);
-    } else {
-      lines.push('你四下刨了刨：近处的地不是太硬就是离水远，没见着顺手的黏土缓坡。');
-    }
-    const tips = [];
-    for (const [label, o] of [['燧石', nearFlint], ['水', nearWater], ['枯木', nearWood]]) {
-      if (o) { const q = fmt(o.r, o.d); tips.push(`${label}在${q.dir}约${q.m}步`); }
-    }
-    if (tips.length) lines.push('就近：' + tips.join('，') + '。');
-    if (herd) { const q = fmt(herd.h, herd.d); lines.push(`${herd.h.name}在${q.dir}约${q.m}步外活动，挖阱的事可以再掂量。`); }
-    return { ok: true, action: 'scout', title: '【勘探】', lines, ...observe(playerId) };
-  }
-
-  // 追踪者：原始测绘——坐标/距离/方向，自己判断
-  const lines = ['【地势料点测绘】', `观测点 X${Math.round(player.x)} Y${Math.round(player.y)}｜半径 ${RANGE_M}m`];
-  lines.push(clays.length
-    ? `— 缓坡黏地（可挖陷坑）${clays.length} 处 —`
-    : '半径内未见缓坡黏土地。');
-  for (const c of clays) {
-    const q = fmt(c.r, c.d);
-    lines.push(`  · X${q.x} Y${q.y}｜${q.dir}｜约 ${q.m}m｜土色发暗、胶脚，离河一步之遥`);
-  }
-  lines.push('— 就近料点 —');
-  for (const [label, o] of [['燧石', nearFlint], ['枯木', nearWood], ['水源', nearWater]]) {
-    if (!o) { lines.push(`  · ${label}：${RANGE_M}m 内未见`); continue; }
-    const q = fmt(o.r, o.d);
-    lines.push(`  · ${label}：X${q.x} Y${q.y}｜${q.dir}｜约 ${q.m}m`);
-  }
-  if (herd) { const q = fmt(herd.h, herd.d); lines.push(`  · 兽群「${herd.h.name}」：X${q.x} Y${q.y}｜${q.dir}｜约 ${q.m}m`); }
-  lines.push('— 原始测绘，是否在此挖阱、往哪取材自行综合判断 —');
-  return { ok: true, action: 'scout', title: '【地势料点测绘】', lines, ...observe(playerId) };
-}
-
-function scoutSurvey(playerId) {
-  const player = state.players.get(playerId);
-  if (player.life.fatigue > 85) {
-    return { ok: false, error: '你已经疲惫不堪，无法继续踏勘，需要先休息。' };
-  }
-  life.addFatigue(player.life, 2);
-
-  // 真实地形数据：区域 + 海拔(y) + 土层(按区域) + 附近水源距离
-  const h = new Date().getHours();
-  const region = regionName(player.y);
-  const pxPerM = explore.PX_PER_METER;
-  // 土层由真实区域决定
-  const soil = player.y < 165 ? '冻硬黏重，开挖偏难'
-    : player.y < 330 ? '黄土夹碎石，开挖难度中等'
-    : '河谷松软沃土，易开挖';
-  const softScore = player.y >= 330 ? 2 : player.y >= 165 ? 1 : 0; // 0硬 1中 2软
-  // 附近有没有 spring（判断是否低洼近水，真实资源）
-  let nearSpringM = 9999;
-  for (const res of state.resources) {
-    if (res.subtype !== 'spring') continue;
-    const d = explore.distancePx(player.x, player.y, res.x + 8, res.y + 8) * pxPerM;
-    if (d < nearSpringM) nearSpringM = Math.round(d);
-  }
-  const nearWater = nearSpringM < 250;
-  const slope = Math.round(6 + detRand(player.x * 0.23 + player.y * 0.61 + h) * 16);
-  const valley = nearWater && slope < 16; // 近水且坡缓 = 低洼谷地
-
-  // 普通玩家：系统直接给结论
-  if (!isVeteranScout(player)) {
-    const ok = softScore >= 1 && valley;
-    const lines = [ok
-      ? `你四下查看：这里低洼背风、土层松软，像是个适合挖陷阱的地方。`
-      : `你四下查看：这里${softScore >= 1 ? '地势偏陡或离水远' : '地太硬'}，挖陷阱不太合适。`];
-    // 共享物理层：60m 内只报"地面异常"，用途/归属私有
-    const visPx = 60 / pxPerM;
-    for (const t of traps.nearby(player.x, player.y, visPx)) {
-      lines.push(...surveyTrapLines(player, t));
-    }
-    return { ok: true, action: 'scout', title: '【踏勘】', lines, ...observe(playerId) };
-  }
-
-  // 高阶：原始地形观测，不直接说"适合挖陷阱"
-  const lines = [
-    `坐标：X${Math.round(player.x)} Y${Math.round(player.y)}`,
-    `所在：${region}（海拔按地势约 ${Math.round(420 - player.y * 0.5)}m）`,
-    `坡度：${slope}°`,
-    `土层：${soil}`,
-    `最近水源：${nearWater ? `约 ${nearSpringM}m` : '300m 内未见水源'}`, // digit-ok: scout 双档原始观测（铁律 3：给读数、结论自拼）
-    `地势：${valley ? '低洼谷地，易汇水' : '坡上或高台，不易存水'}`,
-    `背风：北侧地势较高，冬季北风可挡`,
-    '— 原始地形数据，是否设阱需结合土层、坡度、水源、兽道自行判断 —'
-  ];
-  // 共享物理层：60m 内报地面异常；有象群知识者可推断用途（仍不知 owner）
-  const visPx = 60 / pxPerM;
-  for (const t of traps.nearby(player.x, player.y, visPx)) {
-    lines.push(...surveyTrapLines(player, t));
-  }
-  return { ok: true, action: 'scout', title: '【地形踏勘观测报告】', lines, ...observe(playerId) };
-}
-
-function scoutTrack(playerId) {
-  const player = state.players.get(playerId);
-  const h = new Date().getHours();
-  // 找最近的兽群（真实位置）：100m 内蹄印/兽道可辨
-  const pxPerM = explore.PX_PER_METER || 0.2;
-  let nearest = null, nearestD = Infinity;
-  for (const herd of fauna.state.herds) {
-    const d = explore.distancePx(player.x, player.y, herd.x, herd.y);
-    if (d < nearestD) { nearestD = d; nearest = herd; }
-  }
-  const nearestM = nearestD / pxPerM;
-  const signRangeM = 100;
-  if (!nearest || nearestM > signRangeM) {
-    return { ok: true, action: 'scout', title: '【兽迹】', lines: ['这一带没有新鲜兽迹，冻土上只有风刮过的痕迹。'], ...observe(playerId) };
-  }
-  const dx = nearest.x - player.x, dy = nearest.y - player.y;
-  const dirName = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? '向东' : '向西') : (dy > 0 ? '向南' : '向北');
-  const isMammoth = nearest.kind === 'mammoth';
-  const hoursAgo = Math.round(2 + detRand(nearest.x * 0.13 + nearest.y * 0.31 + h) * 14);
-  const lines = isVeteranScout(player) ? [
-    `蹄印宽度：${isMammoth ? '约 36cm' : '约 8cm'}`, // digit-ok: scout 双档原始观测（铁律 3：蹄印实测尺寸）
-    isMammoth ? '蹄印宽大深陷，步幅宽，伴数头大小不一的蹄印' : '蹄印窄小，成群浅痕',
-    `痕迹时间：约 ${hoursAgo} 小时前`,
-    `方向：${dirName}，直线约 ${Math.round(nearestM)}m；地面保存良好`
-  ] : [isMammoth
-    ? `冻土上是宽大的蹄印——猛犸象群，大约 ${hoursAgo} 小时前经过，正${dirName}，约 ${Math.round(nearestM)}m 外。`
-    : `地上有鹿的蹄印，大约 ${hoursAgo} 小时前经过，正${dirName}。`];
-  return { ok: true, action: 'scout', title: isVeteranScout(player) ? '【兽迹观测报告】' : '【兽迹】', lines, ...observe(playerId) };
-}
-
-function scoutTrail(playerId) {
-  const player = state.players.get(playerId);
-  if (player.life.fatigue > 85) return { ok: false, error: '你已经疲惫不堪，看不清兽道，先歇够了再来。' };
-  life.addFatigue(player.life, 2);
-
-  // 须在最近的猛犸兽道痕迹 300m 内才看得清
-  const pxPerM = explore.PX_PER_METER;
-  let nearest = null, bestD = Infinity;
-  for (const h of fauna.state.herds) {
-    if (h.kind !== 'mammoth') continue;
-    const d = explore.distancePx(player.x, player.y, h.x, h.y);
-    if (d < bestD) { bestD = d; nearest = h; }
-  }
-  if (!nearest || bestD / pxPerM > 300) {
-    return { ok: true, action: 'scout', title: '【兽道】', lines: ['这一带没有新鲜的兽道痕迹，冻土上只有风刮过的旧印。'], ...observe(playerId) };
-  }
-
-  // 记一次观测样本（同天同点不重复刷，避免刷次数）
-  const bt = player.beastTrail || (player.beastTrail = { samples: [], confirmed: false, bends: [], trail: [], herdId: null });
-  const dayKey = new Date().toISOString().slice(0, 10);
-  const last = bt.samples[bt.samples.length - 1];
-  if (!last || last.day !== dayKey || explore.distancePx(player.x, player.y, last.x, last.y) > 60) {
-    bt.samples.push({ day: dayKey, x: Math.round(player.x), y: Math.round(player.y), ts: Date.now() });
-    if (bt.samples.length > 40) bt.samples.shift();
-  }
-
-  // 确认门控：跨至少两个昼夜、累计足够多次 → 把真实拐点点写进私有经验地图
-  const days = new Set(bt.samples.map(s => s.day));
-  if (days.size >= 2 && bt.samples.length >= 6 && !bt.confirmed) {
-    const c = fauna.circuitInfo(nearest.id);
-    if (c) {
-      bt.bends = c.bends.map(p => ({ x: p.x, y: p.y }));
-      bt.trail = c.trail.map(p => ({ x: p.x, y: p.y }));
-      bt.herdId = nearest.id;
-      bt.confirmed = true;
-      savePlayer(player);
-    }
-  }
-
-  const isScout = isVeteranScout(player);
-  let lines;
-  if (bt.confirmed) {
-    const c = fauna.circuitInfo(nearest.id) || { roost: { x: 0, y: 0 }, water: { x: 0, y: 0 }, bends: [] };
-    const b0 = bt.bends[0] || c.bends[0] || { x: 0, y: 0 };
-    if (isScout) {
-      lines = [
-        '兽道走向已确认：',
-        `夜宿地（${c.roost.x}, ${c.roost.y}）→ 水源（${c.water.x}, ${c.water.y}）`,
-        `转折处（${b0.x}, ${b0.y}）最急，巨兽到此须减速拐弯`,
-        '—— 把猎象陷坑卡在转折处，它们转弯时最易失足 ——'
-      ];
-    } else {
-      lines = [
-        '你总算认全了这条兽道：象群每天黎明顺着它去水边，中途有一处绕不开的拐弯。',
-        '把坑卡在拐弯处，它们转弯时最容易失足落坑。'
-      ];
-    }
-  } else {
-    const dx = nearest.x - player.x, dy = nearest.y - player.y;
-    const dirName = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? '向东' : '向西') : (dy > 0 ? '向南' : '向北');
-    if (isScout) {
-      lines = [
-        `兽道观测 #${bt.samples.length}（累计 ${bt.samples.length} 次，跨 ${days.size} 天）`,
-        `此段蹄印宽深一致，朝${dirName}去，方向稳定`,
-        '尚须连续察看多个昼夜，才能定下转折究竟在哪儿'
-      ];
-    } else {
-      lines = [
-        `你又记下一段兽道（已看 ${bt.samples.length} 次，跨 ${days.size} 天），可还看不全它的全貌。`,
-        '得多跟几个昼夜，才能定下拐弯在哪儿——陷阱不能拍脑袋选。'
-      ];
-    }
-  }
-  return { ok: true, action: 'scout', title: '【兽道】', lines, ...observe(playerId) };
-}
-
-function scoutWind(playerId) {
-  const player = state.players.get(playerId);
-  if (player.life.fatigue > 85) return { ok: false, error: '你已经疲惫不堪，辨不清风向，需要先休息。' };
-  life.addFatigue(player.life, 1);
-  const dirs = ['北风', '西北风', '西风', '南风'];
-  const h = new Date().getHours();
-  const n = detRand(player.x * 0.53 + player.y * 0.47 + h);
-  const wind = dirs[Math.floor(n * dirs.length)];
-  const smellTo = wind === '北风' ? '向南' : wind === '西北风' ? '向东南' : wind === '西风' ? '向东' : '向北';
-  const lines = isVeteranScout(player) ? [
-    `风向：${wind}，弱风`,
-    `你的气息${smellTo}飘散，最大传播约 300 米`, // digit-ok: scout 双档原始观测（铁律 3：气味传播半径）
-    `若目标在${smellTo}方向，350m 内会嗅到你；逆风靠近则安全` // digit-ok: scout 双档原始观测（铁律 3）
-  ] : [`现在刮${wind}。如果你朝${smellTo}方向靠近猎物，气味容易被察觉。`];
-  return { ok: true, action: 'scout', title: isVeteranScout(player) ? '【风向环境面板】' : '【风向】', lines, ...observe(playerId) };
-}
-
-function scoutStealth(playerId, arg) {
-  const player = state.players.get(playerId);
-  if (player.life.fatigue > 85) return { ok: false, error: '你已经疲惫不堪，连弯腰放轻脚步都做不到，需要先休息。' };
-  life.addFatigue(player.life, 3);
-  player.stealthed = true;
-  const lines = isVeteranScout(player) ? [
-    '状态：已压低身形，缓慢移动',
-    `地形遮蔽：${detRand(player.x) > 0.5 ? '有灌丛，遮蔽中等' : '开阔地，遮蔽弱'}`,
-    '自身暴露半径约 28 米；奔跑会骤升至 110 米', // digit-ok: scout 双档原始观测（铁律 3：暴露半径）
-    '体力持续消耗，不宜久行'
-  ] : ['你压低身体，放轻脚步，小心地移动。'];
-  // 顺带观测附近象群如何评估你（姿态层是双档的，这里只补一段）
-  lines.push(...postureLines(player, isVeteranScout(player)));
-  return { ok: true, action: 'scout', title: '【潜行】', lines, ...observe(playerId) };
-}
-
+// ============ 高阶勘探：从观测里提取哪片缓坡黏地能挖阱、旁边有什么料（双档）============
+// 实现已搬到 server/worldScout.js（world.js 切分 · 第 2 刀，2026-09-24；纪律见 AGENTS.md §2.1）。
+// 命令路由仍在 commands/scout.js——它调 w.scoutXxx(pid)，所以**对外导出面一个字段都没变**。
+// ⚠️ 同区的 scoutLook / scoutWater / taskView 被 chat / cancelTask / tickTasks 夹住（有内部调用者），本刀未动。
+// 注入安全：除 state(638) 外全是函数声明（已提升），含定义在 3593 行的 postureLines。
+const {
+  scoutEcology, scoutSurvey, scoutTrack,
+  scoutTrail, scoutWind, scoutStealth
+} = require('./worldScout')({ state, observe, savePlayer, isVeteranScout,
+                               surveyTrapLines, detRand, regionName, postureLines });
 // —— 象群姿态观测：把「它怎么看你」接进侦察指令 ——
 // 只观测，不改姿态（姿态由 fauna.tick 按在场者与红线推进）。
 // 返回 []：附近没有象群时不留噪声。
@@ -3272,6 +3674,14 @@ function postureLines(player, isScout) {
   if (nearest.posture === 'charging' && nearest.chargeWhy && nearest.chargeWhy.length) {
     lines.push(`> 它冲你来的由头：${nearest.chargeWhy[0]}。`);
   }
+  // QQ-4「被侵入」四场景：你闯进了它的哪一样东西里（姿态说的是它对你什么态度，这是另一件事）。
+  //   只在真命中时给一行——没命中就一句都不说，免得每次看象群都灌一通正确的废话。
+  try {
+    const inv = fauna.invasionScene(nearest, player, Date.now());
+    if (inv && inv.keys && inv.keys.length) {
+      lines.push(...fauna.describeInvasion(inv.keys, isScout ? 'scout' : 'member').lines);
+    }
+  } catch (e) { /* 呈现层不许把一次异常喂给玩家：看不到就算了，别打断观察 */ }
   return lines;
 }
 
@@ -3334,7 +3744,7 @@ function scoutWater(playerId, arg) {
   // 原始观测字段：由真实是否有水驱动，但高阶面板不直接说破
   const seed = player.x * 0.17 + player.y * 0.43 + (dv ? 1 : 0);
   const moisture = hasWater ? 0.62 + detRand(seed) * 0.25 : 0.12 + detRand(seed) * 0.22;
-  const slope = Math.round(6 + detRand(seed + 99) * 18);
+  const slope = layers.slopeOf(player.x, player.y); // 军事级坡度：实地真值（docs/09，可复测），取代 detRand 伪随机
   const block = detRand(seed + 7) < 0.2;
   const veg = hasWater ? '苔藓与喜湿草本连片，偶见蕨类痕迹' : '耐旱矮灌为主，苔藓稀疏发白';
   const trace = hasWater ? '地表有持续细流冲刷的湿痕，泥土发暗' : '只见季节性雨沟，泥土发白干结';
@@ -3363,7 +3773,9 @@ function scoutWater(playerId, arg) {
 function chat(playerId, text) {
   const player = state.players.get(playerId);
   if (!text) return { ok: false, error: '想说什么？（用法：说 东边三里有泉眼）' };
-  const payload = { from: player.name, text, ts: Date.now() };
+  // 【命名系统】玩家间交互显示称呼（认领后的称呼，未认领则"一个族人"）；单人系统消息不显示名
+  const fromName = naming.getDisplayName(player);
+  const payload = { from: player.name, fromName, text, ts: Date.now() };
   // 传说播撒：文本中出现正式地名 → 其他在线者获得 suspected 残片
   for (const other of state.players.values()) {
     if (other.id === player.id) continue;
@@ -3375,13 +3787,13 @@ function chat(playerId, text) {
       other.marks.suspected.push({
         id: lm.id, type: 'landmark', x: lm.x, y: lm.y,
         name: lm.name, fragment: lm.fragment || lm.name,
-        from: player.name, heardAt: Date.now()
+        from: fromName, heardAt: Date.now()
       });
       // suspected 上限 50：超出淘汰最久未验证的一条
       while (other.marks.suspected.length > SUSPECTED_CAP) other.marks.suspected.shift();
       other.socket?.emit('world:notice', {
         type: 'rumor', ts: Date.now(),
-        text: `【道听途说】${player.name} 提到了「${lm.fragment || lm.name}」。亲眼看过后它才会留在你的地图上。`
+        text: `【道听途说】${fromName} 提到了「${lm.fragment || lm.name}」。亲眼看过后它才会留在你的地图上。`
       });
       savePlayer(other);
     }
@@ -3391,6 +3803,12 @@ function chat(playerId, text) {
 
 function cancelTask(playerId) {
   const player = state.players.get(playerId);
+  // 【主动歇下】离线（托付族里）后不再受理"停下脚步"：活计已按离线许可定格
+  //   （未许可的当场中止、许可的留给 caretaker 接着推）。
+  //   ⚠️ 这里不是重复门禁：`player:confirm` 那条**天然安全**（`leaveWorld` 把
+  //   `pendingConfirm` 清了 ⇒ 走到 "没有待决断的发现"），而这一条不然 —— 许可内
+  //   的赶路是**活着的**，不管的话离线也能被一条 `player:cancel` 叫停。
+  if (player && !player.online) return { ok: false, error: '他已经歇下了——族里正替他推着这一摊。' };
   if (player.task || player.fireTask) {
     player.task = null;
     player.pendingConfirm = null;
@@ -3540,230 +3958,16 @@ function tickTasks() {
 }
 
 // ============ 离线托管推进（5 秒 tick） ============
-/** 托管饮水回调：到达泉眼后补满润泽（写入育婴日志） */
-function caretakerDrink(playerId, resId) {
-  const player = state.players.get(playerId);
-  const res = state.resources.find(r => r.id === resId);
-  if (!player || !res || res.subtype !== 'spring') return;
-  // 托管补给走食物表；hosted 状态下不是保命兜底，仅按需补水（泉水一次 +50，足够）
-  life.applyFood(player.life, 'spring');
-}
-
-/** 托管采食回调：到达浆果丛后吃到七成饱或采空为止（规则与玩家采集一致） */
-function caretakerEat(playerId, resId) {
-  const player = state.players.get(playerId);
-  const res = state.resources.find(r => r.id === resId);
-  if (!player || !res || res.subtype !== 'berry') return;
-  let guard = 0;
-  while (player.life.hunger < 70 && res.stock > 0 && guard++ < 10) {
-    res.stock--;
-    // 托管只吃无毒浆果（保命，不冒险误食毒果）
-    life.applyFood(player.life, 'berry');
-    if (res.stock <= 0) {
-      res.lifeCycle.state = 'depleted';
-      res.lifeCycle.since = Date.now();
-      res.lifeCycle.nextAt = Date.now() + BERRY_RECOVER_MS * TIME_SCALE;
-      saveResources();
-    }
-  }
-}
-
-/** 每 5 秒推进所有离线托管角色 */
-function tickCaretaker(dtMs = 5000) {
-  const ctx = {
-    get resources() { return state.resources; },
-    drinkAt: caretakerDrink,
-    eatAt: caretakerEat
-  };
-  for (const p of state.players.values()) {
-    if (p.online) continue;
-    caretaker.step(p, dtMs, ctx);
-    // ===== 托管专属：火堆自动补燃（每 ~30s 才检查一次，节流）=====
-    tickAutoRefuel(p, dtMs);
-  }
-}
-
-/** 托管专属火堆自动补燃。节流：累计到 30s 才检查一次。
- *  条件：洞中/近火 + 玩家 wood>0 + 附近有火且燃烧余量 < 3min → 自动添 1 根。
- *  在线玩家不自动补（防躺赢）。 */
-function tickAutoRefuel(player, dtMs) {
-  player._refuelAccum = (player._refuelAccum || 0) + dtMs;
-  if (player._refuelAccum < 30000) return;
-  player._refuelAccum = 0;
-  // 只补离玩家最近的那堆火
-  const fires = smoke.fires();
-  if (!fires.length) return;
-  let near = null, nearD = Infinity;
-  for (const f of fires) {
-    const d = Math.hypot(player.x - f.x, player.y - f.y);
-    if (d < nearD) { nearD = d; near = f; }
-  }
-  if (!near || nearD > 400) return; // 太远，不管
-  const secLeft = (near.burnLeftSec || 0) + (near.wood || 0) * smoke.fireSecPerWood;
-  if (secLeft > 180) return; // 还够烧 3 分钟以上，先不添
-  const materials = player.materials || (player.materials = { pebble: 0, flint: 0, wood: 0, rope: 0, bark: 0, fat: 0, sinew: 0 });
-  if ((materials.wood || 0) < 1) return; // 没柴了
-  materials.wood -= 1;
-  smoke.feed(near, 1);
-  savePlayer(player);
-}
-
-/**
- * 生兽皮腐败倒计时检查。
- * 每 tickTasks 推进：扫 inventory 里 type=hide, kind=raw_hide 且 spoilAt<=now 的条目 → 移除并叙事告知。
- * 鞣好的皮（tanned_hide）不走这里——鞣制后油脂吃进去了，能放很久（暂不设腐败）。
- * 注：flayHideCmd 设定的 spoilAt 是"剥取时刻的环境基线"（岩洞 72h / 露天 24h），
- *     目前不做动态速率调整（比如剥在洞里拿到露天腐败加速），简化处理。
- */
-function tickHideSpoilage(player, now, events) {
-  const inv = player.inventory || [];
-  let changed = false;
-  const spoiledHides = [];
-  for (let i = inv.length - 1; i >= 0; i--) {
-    const it = inv[i];
-    if (it.type !== 'hide' || it.kind !== 'raw_hide') continue;
-    if (it.spoilAt && it.spoilAt <= now) {
-      spoiledHides.push(it);
-      inv.splice(i, 1);
-      changed = true;
-    }
-  }
-  if (!changed) return;
-  // 清掉空条目
-  player.inventory = inv.filter(i => (i.portions || 1) > 0);
-  savePlayer(player);
-  if (spoiledHides.length > 0) {
-    const labels = spoiledHides.map(h => h.label || '生兽皮');
-    const text = player.role === 'scout'
-      ? `【腐败观测】你身上 ${labels.join('、')} 已过保鲜期——生皮发馊发黑，油脂渗出来糊满手指，不能再鞣了。弃置。`
-      : `你翻了翻身上——${spoiledHides.length === 1 ? '那张生兽皮' : '几张生兽皮'}已经发馊发黑，油脂糊满手指，不能再鞣了。你叹气把它丢在地上。`;
-    events.push({ player, type: 'system', title: '【生皮坏了】', lines: [text], ...observe(player.id) });
-    life.recordLifeEvent(player.life, 'event', `生皮腐败，弃置。${spoiledHides.length} 张。`);
-  }
-}
-
-/**（每分钟由 index.js 调用）：
- * 夜间在洞外的在线角色有概率触发警戒事件（文字事件，需玩家决断，无战斗数值）
- * @returns {Array<{playerId:string, event:object}>}
- */
-function nightPatrol(now = Date.now()) {
-  if (!explore.isNight(now)) return [];
-  const events = [];
-  for (const p of state.players.values()) {
-    if (!p.online || p.pendingConfirm) continue;
-    if (p.life.inShelter || inCave(p.x, p.y)) continue;  // 火塘旁安全
-    if (Math.random() >= WOLF_EVENT_RATE) continue;
-    p.pendingConfirm = { type: 'wolf' };
-    events.push({
-      playerId: p.id,
-      event: {
-        name: '黑暗中的低吠',
-        subtype: 'wolf',
-        hint: '低沉的吠声从黑暗中传来，几点绿光在视野边缘游移——洞狼群盯上了你。你的火把还剩半截。',
-        choices: ['挥动火把驱离', '悄声退向岩洞']
-      }
-    });
-  }
-  return events;
-}
-
-/**
- * 途中发现的决断（继续 / 记录 / 采集 / 饮水 / 停止 / 洞狼应对）
- */
-function confirmEvent(playerId, choice, opts = {}) {
-  // `opts.now` 可注入：夜袭决断会把 lastRaidAt 落进防御层，须与 tickNight 同一时钟口径
-  const now = opts.now || Date.now();
-  const player = state.players.get(playerId);
-  if (!player?.pendingConfirm) return { ok: false, error: '没有待决断的发现。' };
-
-  // 洞狼夜间警戒：文字事件，无战斗数值（轻度 debuff，不致死）
-  if (player.pendingConfirm.type === 'wolf') {
-    player.pendingConfirm = null;
-    let message;
-    if (choice === '挥动火把驱离') {
-      if (Math.random() < 0.8) {
-        life.addFatigue(player.life, 2);
-        message = '你把火把抡得呼呼作响，亮圈猛地扩大——黑暗中的绿眼睛迟疑了一下，低吠着退回了夜色深处。';
-      } else {
-        life.addFatigue(player.life, 5);
-        life.recordLifeEvent(player.life, 'warning', '夜遇洞狼，贴身擦过，险些受伤。');
-        message = '火光撕开的缺口太小，一头洞狼贴着你擦了过去，爪尖勾破了皮袄。它没有回头——但你的心还在狂跳。';
-      }
-    } else {
-      life.addFatigue(player.life, 1);
-      message = '你压低身子，悄声退出狼群的视线。身后传来爪子刨雪的声音——它们守住了那片林子。';
-    }
-    savePlayer(player);
-    return { ok: true, message, ...observe(playerId) };
-  }
-
-  // 洞口夜袭：营地防御决断（威慑 / 添加枯枝 / 躲避；无战斗数值、非致死）
-  if (player.pendingConfirm.type === 'raid') {
-    const r = defense.resolveRaid(player, choice, { shelters: state.shelters, savePlayer: (pp) => savePlayer(pp), now });
-    player.pendingConfirm = null;
-    savePlayer(player);
-    return { ok: true, message: r.message, ...observe(playerId) };
-  }
-
-  // 兽群遭遇：单人可继续/停止/试探逼近（围猎下一轮接回；minParty=4 铁律，单人不围猎）
-  if (player.pendingConfirm.herdId) {
-    const h = fauna.state.herds.find(x => x.id === player.pendingConfirm.herdId);
-    let message;
-    if (choice === '停止') {
-      player.task = null;
-      message = '你伏低身体停在原地，不再逼近兽群。';
-    } else if (choice === '试探逼近') {
-      // 单人试探：仅推高象群警觉（姿态前推一档），不围猎、不削减数量、不触发落坑
-      if (h) fauna.probeHerd(h.id, { now });
-      const react = h ? fauna.describePosture(h).lines.join('') : '';
-      message = '你压低身形，试探着往前凑了凑。' + react;
-    } else {
-      message = `你记下${h ? h.name : '兽群'}的方位与风向，放轻脚步继续前行。`;
-    }
-    player.pendingConfirm = null;
-    if (player.task && choice !== '停止') player.task.status = 'moving';
-    savePlayer(player);
-    return { ok: true, message, ...observe(playerId) };
-  }
-
-  const res = state.resources.find(r => r.id === player.pendingConfirm.resourceId);
-  let message = '';
-  switch (choice) {
-    case '采集': {
-      const r = harvest(playerId);
-      if (r.ok) message = r.message;
-      break;
-    }
-    case '饮水': {
-      const r = drink(playerId);
-      if (r.ok) message = r.message;
-      break;
-    }
-    case '记录': {
-      const r = recordNearby(playerId);
-      if (r.ok) message = r.message;
-      break;
-    }
-    case '停止':
-      player.task = null;
-      message = '你停下脚步，原地观察。';
-      break;
-    case '继续':
-    default:
-      message = '你记下方位，继续前行。';
-      break;
-  }
-  player.pendingConfirm = null;
-  if (player.task && choice !== '停止') player.task.status = 'moving';
-  savePlayer(player);
-  return { ok: true, message, ...observe(playerId) };
-}
-
-// 每分钟保存所有在线玩家
-function flushOnlinePlayers() {
-  for (const p of state.players.values()) savePlayer(p);
-}
-
+// 实现已搬到 server/worldHostingTick.js（world.js 切分 · 第 3 刀，2026-09-24；纪律见 AGENTS.md §2.1）。
+// 调用方是 index.js 的 5s / 60s tick 与 commands/hosting.js —— 它们走 world.xxx，
+// 所以**对外导出面一个字段都没变**，_verify 不受影响。
+// 注入安全：3 个常量在 230–249 行、其余是函数声明（已提升），含定义在 3906 行的 stewardAllowed。
+const {
+  caretakerDrink, caretakerEat, tickCaretaker, tickAutoRefuel,
+  tickHideSpoilage, nightPatrol, confirmEvent, flushOnlinePlayers
+} = require('./worldHostingTick')({ state, BERRY_RECOVER_MS, TIME_SCALE, WOLF_EVENT_RATE,
+                                     drink, harvest, inCave, observe, recordNearby,
+                                     savePlayer, saveResources, stewardAllowed });
 // ============ 随机起始年龄（新角色从其他部落出来探索） ============
 // 分布：青年 12-17 岁 15% / 壮年 18-45 岁 70% / 老年 50-69 岁 15%
 // 1:1 真实时间，不生小孩，新角色出生即为可独立行动的族人
@@ -3776,6 +3980,49 @@ function randomSpawnAgeMs() {
   } else {
     return (50 + Math.random() * 19) * life.YEAR_MS;  // 老年 50-69
   }
+}
+
+// ============================================================================
+// 【基础托管】"把家里的事托付给族里" —— 托管技能化（报告 §5.4 / §11.1）
+// ----------------------------------------------------------------------------
+// 【要解决的那处内部矛盾】用户的两句诉求放在一起是互相拆台的：
+//   ① "托管做成一个技能，让族长教授给玩家"
+//   ② "目的是在玩家突然断网后，托管可以负责角色不死在资源消耗殆尽前"
+//   "意外"之所以叫意外，就是它发生在玩家还没学到的时候 ⇒ 若托管要学过才生效，
+//   一个刚建号就断网的人会站桩等死 —— 而那**正是托管要防的那件事**。
+// 【解法】把两件事分开：**基础托管（活着）走引导必授；进阶托管（干活）走 S4 许可**。
+//   · 有 `steward` ⇒ 走 `config.hosting.policy`（sustain：仓里有粮就不死）
+//   · 引导还没走完 ⇒ **服务器侧一律 protect 兜底**（正常玩家此时确实还没被教到）
+//   · 老档 / 测试造的角色（没有 tutorial 字段）⇒ **兼容放行**，走 config（零回归）
+//   · 引导走完了却没有 steward（异常态）⇒ `harsh`：原地不动，按真实时间消耗
+// ⛔ 这条安全的**全部依据是"引导必授"**（`tutorial.js` 第 9 步的 grants）。
+//    删掉那一步 ⇒ 保护会**静默落空、且没有任何验证器会因此报警** ——
+//    所以 `_verify_steward.js` 专门钉住"引导完成 ⇒ 必有 steward"。
+// ⛔ 判据是「**原始人做不到**」：一个人没学会"可以把活托付给族里"这份社会知识，
+//    黑夜里就没人替他张罗。**不是**"防现代人挂机"（§1.6：防挂机是白费力气）。
+// ============================================================================
+function hostingPolicyFor(p) {
+  const base = CONFIG.config.hosting.policy;
+  if (skills.hasSkill(p, 'steward')) return base;        // 会了 ⇒ 按运营配的那一档
+  if (!p || !p.tutorial) return base;                    // 老档 / 测试角色 ⇒ 兼容放行
+  if (p.tutorial.finished !== true) return 'protect';    // 引导中 ⇒ 兜底
+  return 'harsh';                                        // 没学会 ⇒ 没人替他张罗
+}
+
+/**
+ * 基础托管（归洞 / 就近取粮 / 替他添柴）对他生效吗？
+ * ⚠️ 与 `hostingPolicyFor` 共用**同一把尺子**——别各写一套，否则两处迟早漂开。
+ */
+function stewardAllowed(p) { return hostingPolicyFor(p) !== 'harsh'; }
+
+/**
+ * 启动托管 —— **只在"托付族里"这件事成立时**。
+ * 不成立 ⇒ 留在原地、按真实时间消耗。**这是有意的，不是 bug**（报告 §5.4 末段），
+ * 三个月后不要有 AI 把它当 bug"修"掉 ⇒ 判据见上面的 hostingPolicyFor。
+ */
+function startCaretakerIfAllowed(player) {
+  if (!stewardAllowed(player)) { player.caretaker = null; return null; }
+  return caretaker.start(player);
 }
 
 // ============ 生命 tick（每 60 秒由 index.js 调用） ============
@@ -3791,11 +4038,12 @@ function randomSpawnAgeMs() {
 function tickLife() {
   const night = explore.isNight();
   const now = Date.now();
-  const policy = CONFIG.config.hosting.policy;
   const newlyDead = [];
   for (const p of state.players.values()) {
     if (p.life.dead) continue;
     const offline = !p.online;
+    // 【基础托管】逐人取策略，不再是全服一个常量：没把家里的事托给族里 ⇒ harsh（见 hostingPolicyFor）
+    const policy = hostingPolicyFor(p);
     const inShelter = !!p.life.inShelter || inCave(p.x, p.y)
       || (offline && CONFIG.config.hosting.shelterWhileOffline);   // 下线≈回洞歇着
     // 先把状态推进到"现在"，再决定要不要代食——否则拿的是上一次 tick 的陈旧饥饿值，会误判
@@ -3860,7 +4108,7 @@ function autoDrinkOffline(p, now = Date.now()) {
  */
 function settleOfflineLife(p, offlineMs) {
   const h = CONFIG.config.hosting;
-  const policy = h.policy;
+  const policy = hostingPolicyFor(p);
   const CHUNK = 30 * 60 * 1000;
   const inShelter = policy === 'protect'
     ? true
@@ -3883,18 +4131,31 @@ function settleOfflineLife(p, offlineMs) {
  *   替代"锁"的是社会机制（失去合作 → 撑不过夏天 → 第二个冬天必死）。所以本函数**只看死法**，
  *   绝不因为"谁拿了谁的东西"去惩罚任何人。
  *
- * 三种结论：
- *   - 自然死（饥荒 / 寿终 / 病痛 / 被兽或人所杀）→ 不受罚，可即刻重生。
- *   - **自绝**（neglect）：人在庇护区、近旁就有存粮，却因饥/渴而死 —— 有粮不吃、躺着等死。
- *   - **惯犯**（repeat）：同一身份在一个窗口内死了 N 次 —— 靠"死了重开"反复来去。
+ * 【2026-09-23（v0.7.21）用户定案：**本判定整体关闭**】
+ *   "先不做死因管理的系统，也不统计……因为以后要考虑收点卡，频繁死，也浪费玩家的钱。
+ *    所以用未来的营运策略来管理。"
+ *   ⇒ `config.death.enforce === false` 时**直接返回非恶意，连判据都不跑**（也就不产生任何统计）。
+ *     重生限制因此永不生效：没人被挡在门外。
+ *   ⛔ **墓志铭（别删这两段）**——下面两条判据不是错的，只是**现在不用**：
+ *     · 判定一 · 自绝（neglect）：人在庇护区、近旁就有存粮，却因饥/渴而死 —— 有粮不吃、躺着等死。
+ *     · 判定二 · 惯犯（repeat）：同一身份在一个窗口内死了 N 次 —— 靠"死了重开"反复来去。
+ *   ⚠️ 复活它们之前先读 `.workbuddy/memory/2026-09-23.md` 里记的两处冲突：
+ *     ① **repeat 没有死因过滤** ⇒ 72h 内三次**自然死**也会被判恶意，与铁律 7"自然死不受罚"直接冲突；
+ *     ② **harsh 托管档下"离线死在洞里 + 仓里有粮"是设计**（没人替你取粮），
+ *        而 neglect 恰好把这同一个情形判成"守着粮堆自绝"。
+ *     ⇒ 将来若要恢复，先修这两处，再打开开关。
  *
  * @param {object} p 已死角色（p.life.dead === true）
  * @param {string|null} token 身份 token
  * @param {number} [now]
- * @returns {{malicious:boolean, reason:string|null}}
+ * @returns {{malicious:boolean, reason:string|null, disabled?:boolean}}
  */
 function judgeDeath(p, token, now = Date.now()) {
   const D = CONFIG.config.death || {};
+
+  // ★ 总开关（默认关闭）：不判、不统计、不限制。见上方定案。
+  if (!D.enforce) return { malicious: false, reason: null, disabled: true };
+
   const cause = p.life.deathCause;
 
   // 被他人所伤致死 → 是受害者，绝不受罚
@@ -3919,7 +4180,12 @@ function judgeDeath(p, token, now = Date.now()) {
   return { malicious: false, reason: null };
 }
 
-/** 恶意死亡的重生限制的叙事（不出现任何数字） */
+/**
+ * 恶意死亡的重生限制的叙事（不出现任何数字）。
+ * ⚠️ **当前不可达**（`config.death.enforce === false` ⇒ `rebirthStatus.restricted` 恒 false）。
+ *    保留它是因为 `identity:cleared` 的载荷形状与 `rebirthStatus` 接口都还在
+ *    —— 将来接运营策略（点卡）时，这一句直接可用，不必重写文案。
+ */
 function rebirthRestrictionText(reason) {
   if (reason === 'neglect') {
     return '守着满仓的吃食把自己饿死，荒原不接纳这样的脚步——先让风冷一冷，再来。';
@@ -3933,23 +4199,43 @@ function rebirthRestrictionText(reason) {
 /**
  * 角色真死后的收尾：写碑文 → 判死因 → 身份清空并通知该 socket → 从世界摘除。
  * marks/物品随角色文件留在盘上（标 dead），不再加载进 state.players，也不带到新角色。
+ *
+ * 【死了白死 · 报告 §11.3 / §11.4】
+ *   碑文与名录只回答"**谁不在了、往哪个方向去了**"：
+ *     · `lostAt`   —— 依尸身相对**主洞（家）**的方向，说成"日出那边 / 日落那边"这类自然参照
+ *                     （⛔ 绝不出现"东/南/西/北"：那是 `bearing.js` 头注释明令禁止的玩家可见词）；
+ *     · `deathSite` —— 内部像素坐标，**只落档、永不回传**（留给将来判定"是不是又死在同一个地方"）；
+ *     · **死因与凶手都不进碑文**：玩家要弄清只能走到现场去看（L2 勘察）。
  */
 function finalizeDeath(p) {
   if (!p || !p.life || !p.life.dead) return false;
   const sock = p.socket || null;
-  const epitaph = death.woundEpitaph(p.name, p.life);
+  // 失去踪迹的方向：以主洞为原点。人是从家里出发的 ⇒ "往哪边去了"本来就该这么量。
+  const home = state.shelter
+    ? { x: state.shelter.x + (state.shelter.width || 0) / 2, y: state.shelter.y + (state.shelter.height || 0) / 2 }
+    : { x: WORLD_W / 2, y: WORLD_H / 2 };
+  const lostAt = bearing.naturalQuarter(Math.atan2(p.y - home.y, p.x - home.x) * 180 / Math.PI);
+  const epitaph = death.woundEpitaph(p.name, p.life, { lostAt });
   const token = identities.findTokenByCharacter(p.id);
   const verdict = judgeDeath(p, token);
+  // 【不统计（v0.7.21 定案）】关闭态下**一个判定字段都不写**：
+  //   不是"写成 false/null"，而是**根本不写这两个键** —— 于是 `identities.json` 里
+  //   连"某次死被看过一眼"的痕迹都没有。老档里已有的旧字段不受影响（读点一律 `|| 默认值`）。
+  const deathRecord = {
+    characterId: p.id, name: p.name, role: p.role,
+    epitaph, lostAt, deathSite: { x: p.x, y: p.y },
+    diedAt: Date.now(), cause: p.life.deathCause
+  };
+  if (!verdict.disabled) {
+    deathRecord.malicious = verdict.malicious;
+    deathRecord.judgedAs = verdict.reason;
+    deathRecord.restoreAt = verdict.malicious ? Date.now() + CONFIG.rebirthCooldownMs(true) : 0;
+  }
   let deceased = [];
   if (token) {
-    identities.clearCharacter(token, {
-      characterId: p.id, name: p.name, role: p.role,
-      epitaph, diedAt: Date.now(), cause: p.life.deathCause,
-      malicious: verdict.malicious,
-      judgedAs: verdict.reason,
-      restoreAt: verdict.malicious ? Date.now() + CONFIG.rebirthCooldownMs(true) : 0
-    });
-    deceased = identities.listDeceased(token);
+    identities.clearCharacter(token, deathRecord);
+    // ⚠️ 下发给 socket 的一律走白名单（不带 cause / deathSite）；碑文本身也已不含死因与凶手
+    deceased = identities.publicDeceased(token);
     const status = identities.rebirthStatus(token);
     if (sock) sock.emit('identity:cleared', {
       epitaph, deceased,
@@ -3978,24 +4264,62 @@ function init() {
   ensureSeedPlayer();
   traps.load(); // 恢复世界共享的陷阱物理层（离线造坑者的坑仍在）
   identities.load(); // 恢复一人一活身份索引
+  try { lut.init(); } catch (e) {} // H10：恢复离散度查表（补表缓存/统计 + 重建全部网格）
   carcass.restore(); // 恢复尸体层（离线期间按其位置气温补算变质）
   haul.restore();    // 恢复石球堆（S5：谁在哪儿码了几堆，跨重启认地）
   transport.restore(); // 恢复拖架层（谁拖着、架上还剩什么货，都要跨重启认人）
   smoke.restore();   // 恢复火与熏制层（火塘按真实时长补烧；离线无人守火自然烧尽）
   neuron.restore();  // 恢复神经中间件（神经元膜电位 + 守卫映射，重启无缝续上）
-  larder.init();     // 恢复公共粮仓 / 冻窖
+  larder.init();     // 恢复洞内堆放点 / 冻窖
   defense.load();    // 恢复营地防御层（洞口工事/夜袭记录）
   defense.setShelters(state.shelters);
-  initCaveLarder();  // 岩洞公共仓（按岩洞坐标登记一次）
+  migrateLegacyLarders();  // 老档迁移：系统发的「岩洞公共仓」降格（**不新建任何仓**）
 }
 
-/** 岩洞公共仓：全族共享的洞内储粮点（无面板，靠"说"约定，物理共享） */
-function initCaveLarder() {
-  const cave = (state.resources || []).find(r => r.subtype === 'cave');
-  if (!cave) return;
-  const cx = cave.x + (cave.width || 16) / 2;
-  const cy = cave.y + (cave.height || 16) / 2;
-  larder.ensureCaveStore(cx, cy);
+/**
+ * 老档迁移（v0.7.21）：把系统发过的「岩洞公共仓」降格成各洞的「洞内堆放点」。
+ * ---------------------------------------------------------------------------
+ * 【为什么要有它】用户定案"游戏初期不设置公共粮仓"，旧版由 `initCaveLarder()` 在世界启动时
+ *   自动登记、并由 `registerShelterStore()` 在洞开凿完成时自动登记。这两个入口都已删除；
+ *   但**老档里那几条记录还在**，不管它就会留下"系统发的仓"这个幽灵。
+ * 【做法】按坐标反查它落在哪个洞里，就地改格（`larder.rekindStore`）：
+ *   `kind: 'cave'` → `'ground'`、容量降到堆放点的量级、改名成该洞的堆放点、id 换成 `pile_<洞id>`
+ *   （换成同一套 id，避免"老仓 + 新堆"在同一洞里裂成两摊）。
+ *   **里面的吃食一份不动**（见 `rekindStore` 注释）。
+ * ⛔ 本函数**只改格、不创建** —— 迁移完 `larder.list()` 该是什么还是什么。
+ *   `_verify_larder.js` 钉住"启动后一处仓都没有"。
+ */
+function migrateLegacyLarders() {
+  let n = 0;
+  for (const s of larder.list().slice()) {
+    if (s.kind !== 'cave') continue;
+    const inCaveShelter = whichCave(s.x, s.y) || state.shelter || null;
+    larder.rekindStore(s.id, {
+      id: inCaveShelter ? ('pile_' + inCaveShelter.id) : ('pile_legacy_' + s.id),
+      kind: 'ground',
+      name: (inCaveShelter ? inCaveShelter.name : '洞内') + '·堆放点',
+      capacity: larder.CAPACITY.ground
+    });
+    n++;
+  }
+  if (n) console.log(`[world] 储藏点迁移：${n} 处「岩洞公共仓」降格为洞内堆放点（系统不再发仓）`);
+}
+
+/**
+ * 找"脚下这个储藏点"——面向玩家的存取指令共用入口。
+ * ---------------------------------------------------------------------------
+ * 【为什么要它，而不是 `larder.nearby(20)`】洞内堆放点登记在**洞心**，而洞是 130×150px 的矩形：
+ *   人站在洞口，离洞心 60–70px ⇒ 用 20px 半径**永远够不着自己洞里的那摊东西**。
+ *   旧版能用 20px，是因为旧版压根没有洞心堆放点这套设计。
+ * 【顺序】先"脚下 20px 内"（冻窖 / 任何贴身的点优先）；再"我在哪个洞里"⇒ 该洞的堆放点。
+ *   ⛔ 别只留一条：冻窖是靠走过去才摸得到的实体，不能因为"人在洞里"就被洞心那摊盖住。
+ * @returns {{store:object|null, cave:object|null}}
+ */
+function storeAt(player) {
+  const near = larder.nearby(player.x, player.y, 20)[0] || null;
+  const cave = whichCave(player.x, player.y);
+  const pile = cave ? larder.get('pile_' + cave.id) : null;
+  return { store: near || pile, cave, nearly: !!near };
 }
 
 /** 种子角色：.data 无存档时从 seed.js 创建，保证测试到正式版 ID 不变 */
@@ -4017,6 +4341,7 @@ function ensureSeedPlayer() {
     craft: null,
     learnedCrafts: {},
     skills: {},
+    visitedRegions: [],
     roleChosen: false,
     tutorial: null,               // 新种子角色无教程进度（此处不引用任何存档变量）
     caretaker: null,
@@ -4029,7 +4354,7 @@ function ensureSeedPlayer() {
   };
   state.players.set(player.id, player);
   savePlayer(player);
-  caretaker.start(player);
+  startCaretakerIfAllowed(player);   // 种子角色无 tutorial ⇒ 兼容放行（与老档同一条口径）
   console.log(`[world] 种子角色已创建：${player.id}（${player.name}）`);
 }
 
@@ -4050,6 +4375,16 @@ function loadAllPlayers() {
     const online = !!saved.online;
     // 离线时长（自上次存档算）：用于补算代谢 + 冻结施工/打制进度
     const offlineMs = Date.now() - (saved.lastSeen || Date.now());
+    // ⚠️ 这几行**必须在 settleOfflineLife / caretaker.start 之前**：
+    //   托管策略（hostingPolicyFor）要读 `skills`（steward）与 `tutorial`，
+    //   而这两样在 v0.7.18 之前**没有落盘** —— 顺序反了就会按错误的策略补算离线代谢。
+    saved.craftState = saved.craftState || {};   // 学习状态机：老存档缺省空（在线/离线都要补）
+    saved.offlinePermit = saved.offlinePermit || {};   // 离线许可（S4）：老存档缺省空 = 全未解锁
+    saved.visitedRegions = Array.isArray(saved.visitedRegions) ? saved.visitedRegions : []; // 区域足迹：老存档缺省空数组
+    // 技能 / 被教过的工艺：老档缺省空，并按"引导不可跳过 ⇒ 完成即必授"补齐
+    saved.skills = saved.skills || {};
+    saved.learnedCrafts = saved.learnedCrafts || {};
+    skills.backfillTutorialGrants(saved);
     if (!online) {
       // 离线补算代谢（策略感知：protect 免疫 / sustain 粮尽真死 / harsh 同在线）
       settleOfflineLife(saved, offlineMs);
@@ -4060,17 +4395,17 @@ function loadAllPlayers() {
       saved.building = saved.building || null;
       saved.craft = saved.craft || null;
       saved.inventory = saved.inventory || [];   // 老存档无背包字段，缺省空
-      saved.materials = saved.materials || { pebble: 0, flint: 0, wood: 0, rope: 0 };
+      saved.materials = saved.materials || { pebble: 0, flint: 0, wood: 0, rope: 0, shell: 0, lime: 0, fiber: 0, clay: 0, mortar: 0 };
       saved.materials.wood = saved.materials.wood || 0;
       saved.materials.rope = saved.materials.rope || 0;
+      saved.privateSkills = saved.privateSkills || {};
+      saved.privateResearch = saved.privateResearch || { trials: 0, gathered: {} };
       // 【S4 §3.7 第 5 条】重启后仍是离线的角色：未解锁的玩家指派活计一律中止。
       //   ⚠️ 与 leaveWorld 同序：必须先中止、再 caretaker.start（它按 player.task 在不在决定去留）。
       //   兜的是"老存档 / 停机前没走 leaveWorld"的边角；正常路径下 leaveWorld 早已清过。
       permit.suspendUnpermitted(saved, (text) => life.recordLifeEvent(saved.life, 'event', text));
-      caretaker.start(saved);
+      startCaretakerIfAllowed(saved);
     }
-    saved.craftState = saved.craftState || {};   // 学习状态机：老存档缺省空（在线/离线都要补）
-    saved.offlinePermit = saved.offlinePermit || {};   // 离线许可（S4）：老存档缺省空 = 全未解锁
     freezeWorkDuringOffline(saved, offlineMs); // 不论上线/离线，停机期间进度冻结
     state.players.set(saved.id, saved);
     loaded++;
@@ -4089,14 +4424,14 @@ function twistRope(playerId) {
   if (!meatItem) return { ok: false, error: '腰间没有肉。得先猎一份小兽，取它的皮筋，才搓得出皮绳。' };
   meatItem.portions -= 1;
   if (meatItem.portions <= 0) player.inventory.splice(player.inventory.indexOf(meatItem), 1);
-  player.materials = player.materials || { pebble: 0, flint: 0, wood: 0, rope: 0 };
+  player.materials = player.materials || { pebble: 0, flint: 0, wood: 0, rope: 0, shell: 0, lime: 0, fiber: 0, clay: 0, mortar: 0 };
   player.materials.rope = (player.materials.rope || 0) + 1;
   life.addFatigue(player.life, 3);
   savePlayer(player);
   const isScout = player.role === 'scout';
   const text = isScout
-    ? `【制绳观测】\n你撕下小兽皮筋，浸软后两股反向拧搓，越搓越紧成一条细皮绳。\n材质：兽皮筋，韧性够缠扎石片。\n（你带了 ${player.materials.rope} 条皮绳）`
-    : `你把猎获小兽的皮筋撕下来，浸软了两股反向拧，搓成一条细皮绳。（现在 ${player.materials.rope} 条）`;
+    ? `【制绳观测】\n你撕下小兽皮筋，浸软后两股反向拧搓，越搓越紧成一条细皮绳。\n材质：兽皮筋，韧性够缠扎石片。\n（你带了 ${quant.cnNum(player.materials.rope)} 条皮绳）`
+    : `你把猎获小兽的皮筋撕下来，浸软了两股反向拧，搓成一条细皮绳。（现在 ${quant.cnNum(player.materials.rope)} 条）`;
   return { ok: true, action: 'scout', title: '【搓皮绳】', lines: [text], ...observe(playerId) };
 }
 
@@ -4119,7 +4454,7 @@ function gatherMaterial(playerId, kind) {
   const res = near.r;
   const d = near.d * explore.PX_PER_METER;
   if (d > 30) return { ok: false, error: `离「${res.name}」还有约 ${Math.round(d)}m，走过去再采。` };
-  player.materials = player.materials || { pebble: 0, flint: 0, wood: 0, rope: 0, bark: 0 };
+  player.materials = player.materials || { pebble: 0, flint: 0, wood: 0, rope: 0, bark: 0, shell: 0, lime: 0, fiber: 0, clay: 0, mortar: 0 };
   if (kind === 'flint' && res.stock <= 0) {
     return { ok: false, error: '这处燧石已被敲得七零八落，露在外面的差不多了，过些日子风化出新的再来。' };
   }
@@ -4130,26 +4465,175 @@ function gatherMaterial(playerId, kind) {
   const text =
     kind === 'wood'
       ? (isScout
-        ? `【直木取材观测】\n你从枯木丛折下一根顺直的枝干，剥去侧枝毛刺。\n木理：直顺，年轮细密，可削成趁手的矛柄。\n（你带了 ${player.materials.wood} 根）`
-        : `你从枯木丛里折下一根顺直的枝干，剥掉侧枝——正好做根矛柄。（现在 ${player.materials.wood} 根）`)
+        ? `【直木取材观测】\n你从枯木丛折下一根顺直的枝干，剥去侧枝毛刺。\n木理：直顺，年轮细密，可削成趁手的矛柄。\n（你带了 ${quant.cnNum(player.materials.wood)} 根）`
+        : `你从枯木丛里折下一根顺直的枝干，剥掉侧枝——正好做根矛柄。（现在 ${quant.cnNum(player.materials.wood)} 根）`)
     : kind === 'pebble'
       ? (isScout
-        ? `【河滩采石观测】\n你从浅滩捞起一块磨圆的卵石。\n石质：致密，分量趁手，可作锤石/手斧坯。\n河床：卵石层层叠叠、冲积不断——整族上百人来取也够。\n（你带了 ${player.materials.pebble} 块）`
-        : `你在河边捡到一块趁手的圆卵石。河滩上这样的石头有的是，够全族打造工具。（现在 ${player.materials.pebble} 块）`)
+        ? `【河滩采石观测】\n你从浅滩捞起一块磨圆的卵石。\n石质：致密，分量趁手，可作锤石/手斧坯。\n河床：卵石层层叠叠、冲积不断——整族上百人来取也够。\n（你带了 ${quant.cnNum(player.materials.pebble)} 块）`
+        : `你在河边捡到一块趁手的圆卵石。河滩上这样的石头有的是，够全族打造工具。（现在 ${quant.cnNum(player.materials.pebble)} 块）`)
     : kind === 'bark'
       ? (isScout
-        ? `【树皮采集观测】\n你从灌木上剥下一片柔韧的树皮，手撕搓成纤维。\n纤维：长而密，可做捆绑材料。\n（你带了 ${player.materials.bark} 捆）`
-        : `你从灌木上剥下一片树皮，撕成纤维——捆得动东西。（现在 ${player.materials.bark} 捆）`)
+        ? `【树皮采集观测】\n你从灌木上剥下一片柔韧的树皮，手撕搓成纤维。\n纤维：长而密，可做捆绑材料。\n（你带了 ${quant.cnNum(player.materials.bark)} 捆）`
+        : `你从灌木上剥下一片树皮，撕成纤维——捆得动东西。（现在 ${quant.cnNum(player.materials.bark)} 捆）`)
       : (isScout
-        ? `【燧石开采观测】\n你在岩壁上敲下一块燧石。\n石质：贝壳状断口，可打出锋利石刃。\n露头：本处有限，采一点少一点，靠风化缓慢补充。\n（你带了 ${player.materials.flint} 块）`
-        : `你从岩壁上敲下一块燧石，能打出锋利的石刃。（现在 ${player.materials.flint} 块）`);
+        ? `【燧石开采观测】\n你在岩壁上敲下一块燧石。\n石质：贝壳状断口，可打出锋利石刃。\n露头：本处有限，采一点少一点，靠风化缓慢补充。\n（你带了 ${quant.cnNum(player.materials.flint)} 块）`
+        : `你从岩壁上敲下一块燧石，能打出锋利的石刃。（现在 ${quant.cnNum(player.materials.flint)} 块）`);
   const title = kind === 'pebble' ? '【采石】' : kind === 'wood' ? '【取木柄】' : kind === 'bark' ? '【剥树皮】' : '【取燧石】';
   return { ok: true, action: 'scout', title, lines: [text], ...observe(playerId) };
 }
 
+// ============ F6 增强材料（docs/08：拾贝/割草/取土/磨粉/和泥）============
+// 现代知识增强子技能：只增强、不出现代物、不弹数字（docs/08 README 立场）。
+// 采集判定走世界坐标资源点（fish/spring/pebble 近水、bush 草甸、clay_slope 缓坡黏地）；
+// 这些子技能不在新手引导内，属玩家自己琢磨；产物档位：土泥 < 草筋泥 < 钙粉泥(原始混凝土)。
+function _nearestBySubtype(playerId, subtypes) {
+  const player = state.players.get(playerId);
+  if (!player) return null;
+  const center = r => ({ x: (r.x || 0) + ((r.width || 16) / 2), y: (r.y || 0) + ((r.height || 16) / 2) });
+  const near = state.resources
+    .filter(r => subtypes.includes(r.subtype))
+    .map(r => { const c = center(r); return { r, d: Math.hypot(player.x - c.x, player.y - c.y) }; })
+    .sort((a, b) => a.d - b.d)[0];
+  return near || null;
+}
+
+// F7 试错计数（docs/07 §2.2：真实投入门槛）：成功采集/加工一次记一次，不弹数字
+function noteResearch(playerId, kind) {
+  const player = state.players.get(playerId);
+  if (!player) return;
+  player.privateResearch = player.privateResearch || { trials: 0, gathered: {} };
+  player.privateResearch.gathered = player.privateResearch.gathered || {};
+  player.privateResearch.gathered[kind] = (player.privateResearch.gathered[kind] || 0) + 1;
+  player.privateResearch.trials = (player.privateResearch.trials || 0) + 1;
+}
+
+function pickShell(playerId) {
+  const player = state.players.get(playerId);
+  if (!player) return { ok: false, error: '没有这个角色。' };
+  if (player.life.fatigue > 85) return { ok: false, error: '你累得腰都直不起来，摸不动河底的贝了。' };
+  if (fauna.seasonOf(Date.now()) === 'winter') {
+    return { ok: false, error: '水面冻得硬邦邦，河床上的贝摸不到——开春化冻再来。' };
+  }
+  const near = _nearestBySubtype(playerId, ['shell_bank', 'fish', 'spring', 'pebble']);
+  if (!near) return { ok: false, error: '这里没有河滩，贝类栖在近水的河床卵石间。' };
+  const d = near.d * explore.PX_PER_METER;
+  if (d > 30) return { ok: false, error: `离水边还有约 ${Math.round(d)}m，走近些再摸。` };
+  player.materials = player.materials || {};
+  player.materials.shell = (player.materials.shell || 0) + 2;
+  life.addFatigue(player.life, 3);
+  noteResearch(playerId, 'shell');
+  const title = '【摸贝】';
+  const lines = [
+    '你挽起裤腿踩进浅水，在卵石缝里摸出两只河蚌，壳厚肉实。',
+    '（身上有 ' + quant.cnNum(player.materials.shell) + ' 只贝）'
+  ];
+  return { ok: true, action: 'scout', title, lines, ...observe(playerId) };
+}
+
+function cutFiber(playerId) {
+  const player = state.players.get(playerId);
+  if (!player) return { ok: false, error: '没有这个角色。' };
+  if (player.life.fatigue > 85) return { ok: false, error: '你累得抬不起胳膊，割不动草秆了。' };
+  if (fauna.seasonOf(Date.now()) === 'winter') {
+    return { ok: false, error: '雪把草甸盖死了，连秆子都拔不出来——等雪化了再说。' };
+  }
+  const near = _nearestBySubtype(playerId, ['bush']);
+  if (!near) return { ok: false, error: '这里没有草甸，禾秆生在近水的湿土上。' };
+  const d = near.d * explore.PX_PER_METER;
+  if (d > 30) return { ok: false, error: `离那片草甸还有约 ${Math.round(d)}m，走近些再割。` };
+  player.materials = player.materials || {};
+  player.materials.fiber = (player.materials.fiber || 0) + 2;
+  life.addFatigue(player.life, 3);
+  noteResearch(playerId, 'fiber');
+  const title = '【割草筋】';
+  const lines = [
+    '你蹲下身，用石刃贴着地皮割下一把禾秆，又软又韧，能拧能编。',
+    '（身上有 ' + quant.cnNum(player.materials.fiber) + ' 捆草筋）'
+  ];
+  return { ok: true, action: 'scout', title, lines, ...observe(playerId) };
+}
+
+function pickClay(playerId) {
+  const player = state.players.get(playerId);
+  if (!player) return { ok: false, error: '没有这个角色。' };
+  if (player.life.fatigue > 85) return { ok: false, error: '你累得蹲都蹲不住，刨不动胶泥了。' };
+  const near = _nearestBySubtype(playerId, ['clay_slope']);
+  if (!near) return { ok: false, error: '这里的地太干太硬，挖不出能和的黏土。' };
+  const d = near.d * explore.PX_PER_METER;
+  if (d > 30) return { ok: false, error: `那片软乎乎的胶泥地离你还有约 ${Math.round(d)}m，走过去再刨。` };
+  player.materials = player.materials || {};
+  player.materials.clay = (player.materials.clay || 0) + 2;
+  life.addFatigue(player.life, 3);
+  noteResearch(playerId, 'clay');
+  const title = '【取黏土】';
+  const lines = [
+    '河边一片踩上去软乎乎的胶泥地——你扒开表层，挖出两大团黏土，能捏能塑。',
+    '（身上有 ' + quant.cnNum(player.materials.clay) + ' 团黏土）'
+  ];
+  return { ok: true, action: 'scout', title, lines, ...observe(playerId) };
+}
+
+function grindLime(playerId) {
+  const player = state.players.get(playerId);
+  if (!player) return { ok: false, error: '没有这个角色。' };
+  player.materials = player.materials || {};
+  if ((player.materials.shell || 0) < 2) {
+    return { ok: false, error: '你手边没有贝壳——先去河滩摸几只贝来。' };
+  }
+  if (player.life.fatigue > 75) {
+    // 粗磨判废（docs/08 §三 失败分支：磨太粗不凝结→废料）：磨废一只贝，不产出
+    player.materials.shell -= 1;
+    life.addFatigue(player.life, 3);
+    return { ok: false, error: '你手抖得厉害，磨出的粉又粗又碎——这种粉掺进泥里不凝结，白糟蹋了一只贝。' };
+  }
+  player.materials.shell -= 2;
+  player.materials.lime = (player.materials.lime || 0) + 1;
+  life.addFatigue(player.life, 4);
+  noteResearch(playerId, 'lime');
+  const title = '【磨钙粉】';
+  const lines = [
+    '你把贝砸碎，就着凹石一圈圈研磨，筛出细粉——白里泛灰，掺进泥里能凝得硬邦邦。',
+    '（身上有 ' + quant.cnNum(player.materials.lime) + ' 捧钙粉）'
+  ];
+  return { ok: true, action: 'scout', title, lines, ...observe(playerId) };
+}
+
+function mixMortar(playerId, grade) {
+  const player = state.players.get(playerId);
+  if (!player) return { ok: false, error: '没有这个角色。' };
+  player.materials = player.materials || {};
+  if (player.life.fatigue > 85) return { ok: false, error: '你累得和不动泥了，先歇口气。' };
+  if ((player.materials.clay || 0) < 1) return { ok: false, error: '没有黏土——去河边软胶泥地刨两团来。' };
+  if (grade === 'straw' && (player.materials.fiber || 0) < 1) {
+    return { ok: false, error: '没有草筋——掺不进秆子，和不出草筋泥。' };
+  }
+  if (grade === 'lime' && (player.materials.lime || 0) < 1) {
+    return { ok: false, error: '没有钙粉——拌不进贝粉，和不出钙粉泥。' };
+  }
+  const near = _nearestBySubtype(playerId, ['spring', 'fish', 'clay_slope']);
+  if (!near) return { ok: false, error: '和泥要水——离泉河太远，土干得捏不成团。' };
+  const d = near.d * explore.PX_PER_METER;
+  if (d > 30) return { ok: false, error: `离水还有约 ${Math.round(d)}m，就近取水再和。` };
+  player.materials.clay -= 1;
+  if (grade === 'straw') player.materials.fiber -= 1;
+  if (grade === 'lime') player.materials.lime -= 1;
+  player.materials.mortar = (player.materials.mortar || 0) + 1;
+  const GRADE_NAME = { mud: '土泥', straw: '草筋泥', lime: '钙粉泥' };
+  player.materials.mortarGrade = GRADE_NAME[grade];
+  life.addFatigue(player.life, 2);
+  noteResearch(playerId, 'mortar');
+  const title = grade === 'lime' ? '【和钙粉泥】' : grade === 'straw' ? '【和草筋泥】' : '【和泥】';
+  const lines = grade === 'lime'
+    ? ['黏土兑水拌开，掺进磨细的贝粉——泥浆发灰，干透了会凝得像石头一样硬，还防水。', '（这团是钙粉泥·原始混凝土）']
+    : grade === 'straw'
+      ? ['黏土兑水拌开，把草筋一把把揉进泥里——秆子拉结着，干后不容易裂。', '（这团是草筋泥）']
+      : ['黏土兑水拌开，揉成一团湿泥，能糊能抹。', '（这团是土泥）'];
+  return { ok: true, action: 'scout', title, lines, ...observe(playerId) };
+}
+
 // 物料 → 量词短语（**唯一出处**）：原先 `startCraft` 与 `dispatchManualCraft` 各写了一份，
 //   "登记一处 ≠ 改一处"——文案整治时就漏掉了一份。现统一到这里。
-const MATERIAL_LABEL = { pebble: '块卵石', flint: '块燧石', wood: '根直木柄', rope: '条皮绳', bark: '块树皮纤维', fat: '份兽脂', sinew: '条兽筋' };
+const MATERIAL_LABEL = { pebble: '块卵石', flint: '块燧石', wood: '根直木柄', rope: '条皮绳', bark: '块树皮纤维', fat: '份兽脂', sinew: '条兽筋', shell: '只贝', lime: '捧钙粉', fiber: '捆草筋', clay: '团黏土', mortar: '团砂浆' };
 
 // ============ 打制石器（托管等待，1:1 真实工时）============
 // 统一入口：开工扣料扣体力，工序节点按概率崩裂废品，崩了真实再耗料；
@@ -4163,6 +4647,10 @@ function startCraft(playerId, craftType) {
   // 须先被教（v0.7.17 · P5）：部分工艺不是凭本能能做的（如缝制水囊），得有人先教过 / 演示过
   if (cfg.requireTaught && !skills.hasCraftKnowledge(player, craftType)) {
     return { ok: false, error: `你得先有人教你怎么做${cfg.label}——族中长者会在新手引导里把这些教给你。` };
+  }
+  // 文明门禁（#28）：挂了 eraGate 的工序，"这个年月还没想到"就拦截（认知边界：原始人脑子里还没有"存肉"这回事）
+  if (cfg.eraGate && !CONFIG.eraUnlocked(cfg.eraGate)) {
+    return { ok: false, error: '这个年代还没有人想到把肉存起来——等世道再变一变吧。' };
   }
   if (player.task && player.task.status === 'moving') {
     return { ok: false, error: '你还在赶路，先停下来再开石。' };
@@ -4192,6 +4680,10 @@ function startCraft(playerId, craftType) {
   if (cfg.caveOnly && !inCave(player.x, player.y)) {
     return { ok: false, error: `在露天做${cfg.label}不行——风吹日晒，皮会硬、线会松。先找个岩洞。` };
   }
+  // shadedVentilated：须岩洞背阴通风（不靠火），否则肉只会招蝇发馊（#28 晾肉）
+  if (cfg.shadedVentilated && !inCave(player.x, player.y)) {
+    return { ok: false, error: '背阴通风处才能挂肉阴干——这里敞着，肉只会招蝇发馊。找个岩洞背阴的角落。' };
+  }
   // requiresAxe：需背包先有一把石斧才开工（如石矛削柄）
   if (cfg.requiresAxe) {
     const axe = (player.inventory || []).find(i => i.type === 'stone_axe');
@@ -4208,12 +4700,19 @@ function startCraft(playerId, craftType) {
     }
   }
   const needOf = (k) => cfg[k + 'Need'] || 0;
-  const needStr = NEED_KEYS.filter(k => needOf(k) > 0).map(k => `${quant.cnNum(needOf(k))} ${NEED_LABEL[k]}`).join('、');
+  // needEither：捆扎料这类"任选其一"——凑齐任一份即可开工，扣的是先满足的那一样
+  const eitherOpt = cfg.needEither
+    ? Object.keys(cfg.needEither).map(k => `${quant.cnNum(cfg.needEither[k])} ${NEED_LABEL[k]}`).join('或')
+    : null;
+  const needStr = NEED_KEYS.filter(k => needOf(k) > 0).map(k => `${quant.cnNum(needOf(k))} ${NEED_LABEL[k]}`).join('、')
+    + (eitherOpt ? '、' + eitherOpt : '');
   const miss = [];
   for (const k of NEED_KEYS) {
     const need = needOf(k);
     if (need > 0 && (m[k] || 0) < need) miss.push(`还差 ${quant.cnNum(need - (m[k] || 0))} ${NEED_LABEL[k]}——${NEED_HINT[k]}。`);
   }
+  const eitherKey = (eitherOpt && Object.keys(cfg.needEither).find(k => (m[k] || 0) >= cfg.needEither[k])) || null;
+  if (cfg.needEither && !eitherKey) miss.push(`${eitherOpt}（任挑一种）`);
   // inventoryNeed：从 inventory 拿原料（如 raw_hide / tanned_hide），开工时扣
   if (cfg.inventoryNeed) {
     const inv = player.inventory || [];
@@ -4242,6 +4741,7 @@ function startCraft(playerId, craftType) {
   }
   // 开工：先扣所用材料，再扣体力
   for (const k of NEED_KEYS) { const need = needOf(k); if (need > 0) m[k] -= need; }
+  if (eitherKey) m[eitherKey] -= cfg.needEither[eitherKey];   // 任选其一：只扣先满足的那一样
   // 扣 inventoryNeed 原料（生皮/鞣皮等，consumeOn:'firstStep' → 托管开工即扣）
   if (cfg.inventoryNeed) {
     for (const req of cfg.inventoryNeed) {
@@ -4292,6 +4792,7 @@ function startCraft(playerId, craftType) {
 function craftStoneAxe(playerId)   { return startCraft(playerId, 'stone_axe'); }
 function craftStoneSpear(playerId) { return startCraft(playerId, 'stone_spear'); }
 function craftDriedMeat(playerId)  { return startCraft(playerId, 'dried_meat'); }
+function craftAirDry(playerId)     { return startCraft(playerId, 'air_dry'); }
 
 /** tick 推进打制：跨工序节点（可能崩裂废品），到点完工 */
 function advanceCraft(player, now, events) {
@@ -4330,7 +4831,7 @@ function advanceCraft(player, now, events) {
     const st = cfg.stages[c.stage];
     if (Math.random() < cfg.failChance * failMul) {
       c.failures += 1;
-      player.materials = player.materials || { pebble: 0, flint: 0, wood: 0, rope: 0 };
+      player.materials = player.materials || { pebble: 0, flint: 0, wood: 0, rope: 0, shell: 0, lime: 0, fiber: 0, clay: 0, mortar: 0 };
       // 该工序返工用料：默认卵石+燧石（石斧旧行为），石矛按 st.redo 声明
       const redo = st.redo || { pebble: 1, flint: 1 };
       const redoOk = Object.entries(redo).every(([k, v]) => (player.materials[k] || 0) >= v);
@@ -4541,6 +5042,14 @@ function dispatchManualCraft(playerId, raw) {
         const need = cfg[k + 'Need'] || 0;
         if (need > 0 && (m[k] || 0) < need) miss.push(`${quant.cnNum(need)} ${NEED_LABEL[k] || k}`);
       }
+      // 任选其一：捆绑料这类，凑齐任一份即可开工
+      if (cfg.needEither) {
+        const ok = Object.keys(cfg.needEither).find(k => (m[k] || 0) >= cfg.needEither[k]);
+        if (!ok) {
+          const opt = Object.keys(cfg.needEither).map(k => `${quant.cnNum(cfg.needEither[k])} ${NEED_LABEL[k] || k}`).join('或');
+          miss.push(`${opt}（任挑一种）`);
+        }
+      }
       // inventoryNeed 检查（生皮/鞣皮等）
       if (cfg.inventoryNeed) {
         const inv = player.inventory || [];
@@ -4563,6 +5072,11 @@ function dispatchManualCraft(playerId, raw) {
       for (const k of NEED_KEYS) {
         const need = cfg[k + 'Need'] || 0;
         if (need > 0) m[k] -= need;
+      }
+      // 任选其一的捆绑料：只扣先满足的那一样
+      if (cfg.needEither) {
+        const pick = Object.keys(cfg.needEither).find(k => (m[k] || 0) >= cfg.needEither[k]);
+        if (pick) m[pick] -= cfg.needEither[pick];
       }
       // inventoryNeed 扣减
       if (cfg.inventoryNeed) {
@@ -4588,7 +5102,14 @@ function dispatchManualCraft(playerId, raw) {
   // 9. 检查是否崩裂（failChance）——只对有 redo 声明的"实质性打制步骤"生效
   let fail = false;
   const hasRedo = Object.keys(redo).length > 0;
-  if (hasRedo && Math.random() < cfg.failChance) {
+  // 【QQ-3 拍①保底】头一根石矛必定一次过（CONFIG.config.craft.firstSpearNoCrack）。
+  //   旧行为：四个工序节点各 30% 崩裂 ⇒ 首次一次过只有 0.7^4 ≈ 24%，七成半会崩、还掉品质。
+  //   新手"第一次做成一件事"不该交给骰子。这次必定过 ⇒ mc.failures=0 ⇒ 自然拿到精打（+15% 命中），
+  //   **不给额外品质加成**——一次过的奖励就是"没崩"，多给会掀翻曲线。
+  //   ⛔ 记账口径是"还没打出过矛"（firstSpearAt），不是"还没崩过"——老档无此字段 ⇒ 视为还没打过 ⇒ 给保底。
+  const isFirstSpear = craftType === 'stone_spear' && !player.firstSpearAt;
+  const noCrack = isFirstSpear && CONFIG.config.craft.firstSpearNoCrack;
+  if (hasRedo && !noCrack && Math.random() < cfg.failChance) {
     fail = true;
     mc.failures += 1;
     mc.failedStep = raw;
@@ -4643,6 +5164,15 @@ function dispatchManualCraft(playerId, raw) {
       player.inventory = player.inventory || [];
       player.inventory.push(item);
     }
+    // 【QQ-3 拍①】记下"头一根自己打的矛"，并在完工文案上补一句落点（双档）。
+    //   落点指向下一拍：有兽落了坑，才轮到这根矛说话。
+    if (isFirstSpear) {
+      player.firstSpearAt = Date.now();
+      const landing = player.role === 'scout'
+        ? '【成品观测】首件。四道工序一次走通，没崩过——刃口虽稳，手法还带着生涩。往后有兽落了坑，就轮到它说话。'
+        : '矛在手里掂了掂——你头一回把一件东西从头做到底，一次没崩。往后有兽落了坑，就轮到它说话了。';
+      finishInfo.lines = (finishInfo.lines || []).concat(landing);
+    }
     // 【学习系统 S1】分步打制走到最终步 ⇒ 同样记一次"亲手做成"（与 finishCraft 同一条口径）
     learn.markMade(player, craftType, Date.now());
     // 【S4 §3.7 第 4 条 b】分步做到底也算"在线完整跑完过一次" ⇒ 解锁 `craft:<type>`
@@ -4664,235 +5194,17 @@ function dispatchManualCraft(playerId, raw) {
 }
 
 /** 查询当前正在制作的进度（可查托管 craft 或分步 manualCraft） */
-function queryCraftProgress(playerId) {
-  const player = state.players.get(playerId);
-  const lines = [];
-  if (player.craft) {
-    const cfg = CRAFTS[player.craft.type];
-    const progress = Math.min(1, (Date.now() - player.craft.startedAt) / player.craft.durationMs);
-    const stageIdx = Math.min(player.craft.stage, cfg.stages.length);
-    const stageName = (cfg.stages.slice(0, stageIdx).map(s=>s.name).join(' → ') || '刚开始') + (stageIdx < cfg.stages.length ? ` → ${cfg.stages[stageIdx].name}（进行中）` : ' → 即将完工');
-    // 【N6】不报「已走 37%」/「崩过 3 次」/「还需 1.2 小时」——进度、成败计数、剩余估算
-    //   三者都在替玩家判断，一律走 quant 的处境词（世界里的量才允许留数字）。
-    lines.push(`托管打制${cfg.label}，${quant.progressWord(progress)}`);
-    lines.push(`当前工序：${stageName}`);
-    lines.push(`这些日子里${quant.timesWord(player.craft.failures)}。`);
-    const remainMs = Math.max(0, player.craft.durationMs - (Date.now() - player.craft.startedAt));
-    lines.push(`${quant.remainWord(remainMs)}（按真实时辰走，离线也在走）。`);
-  } else if (player.manualCraft) {
-    const cfg = CRAFTS[player.manualCraft.craftType];
-    const mc = player.manualCraft;
-    const done = mc.doneSteps;
-    const stepNames = cfg.manualSteps.map(s => done.indexOf(s.cmd) >= 0 ? `✔${s.cmd}` : `·${s.cmd}`);
-    const last = done[done.length - 1];
-    lines.push(`分步打制${cfg.label}${last ? `，做到「${last}」了` : '，还没下第一步'}。`);
-    lines.push(stepNames.join(' → '));
-    if (mc.failures) lines.push(`${quant.timesWord(mc.failures)}（影响成色）。`);
-  } else {
-    lines.push('你手头正闲着，没在打什么东西。');
-  }
-  return { ok: true, action: 'scout', title: '【打制进度】', lines, ...observe(playerId) };
-}
-
-/** 查询当前场景环境：是否在洞中 / 露天 / 背风 / 近火 —— 影响打制失败率 */
-function querySceneEnv(playerId) {
-  const player = state.players.get(playerId);
-  const inCave_ = inCave(player.x, player.y);
-  const nearFire = smoke.nearbyAll(player.x, player.y, 50, ['fire']).some(f => f.lit);
-  const night = explore.isNight();
-  const env = [];
-  env.push(inCave_ ? '✅ 在洞中风干处（打制失败率正常）' : (night ? '⚠️ 夜间露天（夜风易吹落石片，失败率略升）' : '🌿 露天（天气好，失败率正常）'));
-  if (nearFire) env.push('🔥 附近有火塘（指尖暖和，不容易冻僵）');
-  else env.push('❄️ 离火塘远（露天或远处洞角，手指容易发麻）');
-  // 【N6】不报「疲劳 78」也不报阈值「>70」——那等于把判定线直接告诉玩家（铁律 1）。
-  //   档位词走 `life` 的分段描述（同一套词，别再在 world 里自建；旧代码的饥饿档位是反的）。
-  const fatigueW = life.describeFatigue(player.life.fatigue);
-  const hungerW = life.describeHunger(player.life.hunger);
-  env.push(`💪 疲劳：${fatigueW}${player.life.fatigue >= 70 ? '（手在抖，这会儿打制容易失手，先歇歇）' : ''}`);
-  env.push(`🍖 饱腹：${hungerW}${player.life.hunger <= 40 ? '（肚子空着打不动，先垫垫）' : ''}`);
-  return { ok: true, action: 'scout', title: '【打制环境】', lines: env, ...observe(playerId) };
-}
-
-/** 查询兽皮状态（为后续鞣制/穿兽皮预留的轻量查询） */
-function queryHideStatus(playerId) {
-  const player = state.players.get(playerId);
-  const inv = player.inventory || [];
-  const now = Date.now();
-  const isScout = player.role === 'scout';
-  const lines = [];
-
-  // —— 生兽皮 / 鞣制软皮（type='hide'）——
-  const hides = inv.filter(i => i.type === 'hide');
-  if (hides.length > 0) {
-    lines.push(isScout ? '【兽皮观测】' : '你翻了翻身上的皮张：');
-    for (const h of hides) {
-      const kind = h.kind || '?';
-      const label = h.label || kind;
-      if (kind === 'raw_hide') {
-        // 生皮：显示剩余腐败时间
-        const remainMs = h.spoilAt ? Math.max(0, h.spoilAt - now) : 0;
-        const remainH = Math.round(remainMs / 3600000 * 10) / 10;
-        const spoiled = remainMs <= 0;
-        const status = spoiled ? '已经发馊发黑，快丢'
-          : remainH <= 6 ? `快坏了——只剩 ${remainH} 小时，赶紧鞣`
-          : remainH <= 24 ? `还行——剩约 ${remainH} 小时`
-          : `新鲜得很——还剩 ${remainH} 小时（岩洞存的）`;
-        lines.push(isScout
-          ? `· 生皮（${label}）：${status}。${h.size === 'full' ? '整张' : h.size || ''}。`
-          : `· 生皮：${status}。`);
-      } else if (kind === 'tanned_hide') {
-        const edge = h.edge || '';
-        lines.push(isScout
-          ? `· 鞣软皮（${label}）：${edge}`
-          : `· 鞣软皮：${h.quality === 'fine' ? '揉得软而润' : h.quality === 'fair' ? '大部分吃脂了' : '硬邦邦的，小心裂'}。${edge}`);
-      } else {
-        lines.push(`· 皮（${kind}）`);
-      }
-    }
-  }
-
-  // —— 衣物（type='gear'）——
-  const gears = inv.filter(i => i.type === 'gear');
-  if (gears.length > 0) {
-    if (lines.length) lines.push('');
-    lines.push(isScout ? '【衣物观测】' : '你摸了摸身上的穿戴：');
-    for (const g of gears) {
-      const kind = g.kind || '?';
-      const label = g.label || kind;
-      const warmth = g.quality === 'fine' ? '严实挡风' : g.quality === 'fair' ? '大体挡得住' : '漏风漏得厉害';
-      lines.push(isScout
-        ? `· ${label}：${warmth}。${g.edge || ''}`
-        : `· ${label}：${warmth}。`);
-    }
-  }
-
-  if (lines.length === 0) {
-    lines.push('你行囊里没有兽皮，也没有缝制的衣物。');
-  }
-  return { ok: true, action: 'scout', title: '【兽皮与衣物】', lines, ...observe(playerId) };
-}
-
-/** 列出当前可用的打制分步指令（帮助玩家按顺序敲） */
-function listCraftCommands(playerId) {
-  const player = state.players.get(playerId);
-  const mc = player.manualCraft;
-  const lines = [];
-  if (mc) {
-    const cfg = CRAFTS[mc.craftType];
-    const done = mc.doneSteps;
-    lines.push(`== 当前打制：${cfg.label}（分步模式）==`);
-    cfg.manualSteps.forEach((s, i) => {
-      const marker = done.indexOf(s.cmd) >= 0 ? '✔' : '·';
-      const extra = (s.finalStep || s.finalStage) ? '  ← 完工' : (s.redo ? `（崩了重敲耗 ${Object.entries(s.redo).map(([k,v])=>`${quant.cnNum(v)} ${MATERIAL_LABEL[k] || k}`).join('、')}）` : '');
-      lines.push(`${marker} ${s.cmd}${extra}`);
-    });
-  } else {
-    lines.push('== 可用分步打制指令 ==');
-    lines.push('（挑一个想做的，先敲第一步；或用「制作XX」一键托管）');
-    for (const [ct, cfg] of Object.entries(CRAFTS)) {
-      if (!cfg || !cfg.manualSteps) continue;
-      if (ct === 'stone_whistle') continue;
-      lines.push(`· ${cfg.label}：${cfg.manualSteps.map(s=>s.cmd).join(' → ')}`);
-    }
-  }
-  return { ok: true, action: 'scout', title: '【打制指令】', lines, ...observe(playerId) };
-}
-
-function applyTrackingEvent(ev) {
-  const p = ev.player;
-  if (ev.mark && !p.marks.confirmed.some(m => m.id === ev.mark.id)) {
-    p.marks.confirmed.push(ev.mark);
-    savePlayer(p);
-  }
-  try {
-    fs.mkdirSync(DAILY_DIR, { recursive: true });
-    const d = new Date();
-    const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-    const file = path.join(DAILY_DIR, `${day}.md`);
-    const stamp = d.toTimeString().slice(0, 8);
-    fs.appendFileSync(file, `\n## [${stamp}] ${p.name}（${p.role}）· 象群跟踪\n${ev.text}\n`, 'utf8');
-  } catch (e) { /* 落盘失败不影响游戏 */ }
-}
-
-// ============ 投放滚石（驱赶道具）============
-// 释放已备妥的滚石：广播世界事件（巨大轰鸣）+ 增加生态狩猎压力
-// 后续驱赶系统（A5）将以此为核心道具之一，配合火把/呐喊把象群赶向陷坑
-function releaseBoulderCmd(playerId) {
-  const player = state.players.get(playerId);
-  if (player.task && player.task.status === 'moving') {
-    return { ok: false, error: '你还在赶路，先停下来再拉绳子。' };
-  }
-  const r = construction.releaseBoulder(player, { resources: state.resources, shelter: state.shelter });
-  if (!r.ok) return { ok: false, error: r.error };
-  // 生态加压：滚石是强驱赶手段，加 0.3 压力
-  try { ecology.onStampede('boulder'); } catch (e) { /* 生态失败不影响投放 */ }
-  // 兽群惊逃：滚石是强惊扰源（强度 1.0），从释放位置向外扩散
-  // 滚石组加成：早把支台垫稳、绳子理顺了，石头出坡更急（强度 1.0 → 1.15）
-  const boulderBoost = player.huntRole === 'boulder';
-  let stampedeResult = null;
-  try {
-    stampedeResult = fauna.triggerStampede({
-      x: r.released.x, y: r.released.y,
-      strength: boulderBoost ? 1.15 : 1.0, type: 'boulder',
-      sourceName: player.name
-    });
-  } catch (e) { /* 兽群驱赶失败不影响投放 */ }
-  // 检查落坑：兽群被惊逃后可能踩进陷坑
-  let pitEvents = [];
-  try { pitEvents = checkHerdPitCollisions(); } catch (e) {}
-  // 保存玩家（marks 已被 construction 改掉）
-  savePlayer(player);
-  // 构造世界公告：全体族人都能听到那声轰鸣
-  const noticeText = `【荒原轰鸣】远处传来轰隆隆的巨响，像天雷滚过地面——有人在坡上放了滚石，大地震得脚底下发麻。`;
-  const isScout = player.role === 'scout';
-  const lines = [...(isScout ? r.scout : [r.member])];
-  // 滚石组的合力加成给一句体感反馈（不暴露任何数值）
-  if (boulderBoost) lines.push('你早把支台垫稳、绳子理顺了，石头出坡又顺又急，轰声比平日更沉。');
-  return {
-    ok: true,
-    action: 'scout',
-    title: '【投放滚石】',
-    lines,
-    worldNotice: { type: 'boulder', text: noticeText, ts: Date.now() },
-    released: r.released,
-    stampede: stampedeResult,
-    pitEvents: pitEvents.length ? pitEvents : undefined,
-    ...observe(playerId)
-  };
-}
-
-// ============ 搬运石球（S5 · 离合项：石球堆缓存 + 装卸）============
-// 石球（`stone_ball`）早已能打制，缺的是"石球在哪、搬到哪"。这里补上世界实体"石球堆"。
-// ⚠️ 离合项（`permit.CLUTCH`）：托管「搬运石球」在线专属，人一走开就停。
-function dumpBallsCmd(playerId) {
-  const player = state.players.get(playerId);
-  if (player.task && player.task.status === 'moving') {
-    return { ok: false, error: '你还在赶路，先停下再卸石球。' };
-  }
-  const r = haul.dump(player);
-  if (!r.ok) return { ok: false, error: r.error };
-  savePlayer(player);
-  return { ok: true, action: 'scout', title: '【石球堆】', lines: r.lines, ...observe(playerId) };
-}
-
-function takeBallsCmd(playerId, raw) {
-  const player = state.players.get(playerId);
-  if (player.task && player.task.status === 'moving') {
-    return { ok: false, error: '你还在赶路，先停下再取石球。' };
-  }
-  const m = /(\d+)/.exec(raw || '');
-  const r = haul.take(player, m ? parseInt(m[1], 10) : 0);
-  if (!r.ok) return { ok: false, error: r.error };
-  savePlayer(player);
-  return { ok: true, action: 'scout', title: '【取石球】', lines: r.lines, ...observe(playerId) };
-}
-
-function viewBallsCmd(playerId) {
-  const player = state.players.get(playerId);
-  const r = haul.view(player);
-  if (!r.ok) return { ok: false, error: r.error };
-  return { ok: true, action: 'scout', title: '【石球堆】', lines: r.lines, ...observe(playerId) };
-}
+// ===== 打制查询 / 场景查询 / 兽皮状态 / 可用指令清单 / 兽迹事件 / 投放滚石 / 石球堆装卸 =====
+// 实现已搬到 server/worldCraftQuery.js（world.js 切分 · 第 7 刀，2026-09-24；纪律见 AGENTS.md §2.1）。
+// 这 9 个函数在 world.js 内零内部调用者，命令路由仍走 w.queryCraftProgress / w.viewBallsCmd 这些，
+// 所以**对外导出面一个字段都没变**，_verify 不受影响。
+// ⚠️ 下一节「战利品分配」的 _CN_TENTHS 与 parseTenths 留在下面（parseTenths 被 allocCmd 调）。
+// ⚠️ checkHerdPitCollisions 本块要用、别处也要用 ⇒ 留在 world.js，注入给本模块（函数声明，已提升）。
+const {
+  queryCraftProgress, querySceneEnv, queryHideStatus, listCraftCommands, applyTrackingEvent,
+  releaseBoulderCmd, dumpBallsCmd, takeBallsCmd, viewBallsCmd
+} = require('./worldCraftQuery')({ DAILY_DIR, CRAFTS, state, MATERIAL_LABEL,
+                                  savePlayer, inCave, observe, checkHerdPitCollisions });
 
 // ============ 战利品分配（S5 · 离合项 `butcher:allocate`）============
 // "你三我七"——原始人不在乎比例，**玩家必须在乎**（§3.5）。计划落在尸体上（随 carcass 持久化）。
@@ -4922,7 +5234,7 @@ function allocCmd(playerId, raw) {
   carcass.setShare(c, who, tenths);
   savePlayer(player);
   return { ok: true, action: 'scout', title: '【分配】',
-    lines: [`你们说定了：${who} 分 ${tenths} 成。`, ...carcass.describeAlloc(c, player)],
+    lines: [`你们说定了：${who} 分 ${quant.cnNum(tenths)} 成。`, ...carcass.describeAlloc(c, player)],
     ...observe(playerId) };
 }
 
@@ -5104,6 +5416,150 @@ function teamCmd(playerId) {
   return { ok: true, action: 'scout', title: '【队伍】', lines, ...observe(playerId) };
 }
 
+// ============ 围猎「下一步」（QQ-7 · 协作可读性）============
+// 分工是**自报**、队伍是**主动查**，可一个刚走到现场的人仍然不知道**此刻**该伸手做什么。
+// 这里补最后一块：按现场已有的可观测量，给出一句可执行的下一步。
+// 【三条纪律】
+//   ① 铁律 5（无组队面板）⇒ 协作只能靠文本，不建任何面板/队伍对象；
+//   ② 铁律 8 ⇒ **不新造任何状态字段** —— 全部从现场已有的量推导（traps.trapState / repair.stage、
+//      herd.posture / mode、getTrappedNearby 的 stage、player.huntRole），纯呈现层；
+//   ③ 铁律 3（双档）⇒ member 给"该干什么"，scout 给"你看见了什么"，一句话一个口径。
+// 【为什么不顺便调用 approachRisk】它有扣血副作用（faunaTrapped.js:201）——只读 victim.stage 就够。
+const NEXTSTEP_PIT_PX = 60;   // 找"手边的坑"：比驱赶半径宽一些，让还没走到坑边的人也能问到话
+const NEXTSTEP_HERD_PX = 60;  // 找"附近的象群"
+const NEXTSTEP_HARVEST_PX = 40; // 找"手边的活物"（尸体 / 冻窖 / 洞内堆放点）——QQ-9 起猎后加工链用
+
+// ============ 猎后加工链的「下一步」（QQ-9 · 第一次收获的落点）============
+// 验收口径原话：「一条链上新人知道下一步住哪走」。这条链是
+//   尸体 → 屠宰 → 分肉 → 存窖 / 晾干 → （拖架搬运），四条环在代码里**全是通的**
+//   （取证见 docs/42 §五之十），真正断的是"没人告诉他下一步往哪儿走"。
+// 【纪律】与上面围猎那一支完全一致：只读推导、**零新状态字段**、member/scout 双档。
+// 【接线位置】"下一步"是**一个**指令、一处推导：围猎现场还有可指的事（坑/象/困兽）时，
+//   照旧答围猎；只有当围猎没得可指（或人已经拿到肉、站在尸体和窖边上）时，这一支才接管。
+//   顺序在 nextStepCmd 里，排在 usablePit 之后、myPits 之前 —— 故意的：
+//   "象掉进你挖的坑"和"坑边倒着一头象"同时在场时，前者该说了结，不該说屠宰。
+
+/** 皮囊里还有几份鲜肉（只读；不含已被带走的批次） */
+function bagMeatPortions(player) {
+  return (player.inventory || [])
+    .filter(i => i.type === 'food' && i.kind === 'meat' && i.portions > 0)
+    .reduce((s, i) => s + i.portions, 0);
+}
+
+/**
+ * 猎后加工链的下一步。**没有可指的事时返回 null**（由 nextStepCmd 退回围猎那一支）。
+ * @returns {{ next: string, scout: string }|null}
+ */
+function harvestNextStep(player) {
+  // ① 手上还有活没干完（正在加工的肉 / 拖架）—— 这是最该先答的一句
+  if (player.craft && player.craft.type) {
+    const cfg = CRAFTS[player.craft.type];
+    return {
+      next: `手上${cfg.label}还没收尾——说：查看，看它到哪一步了。`,
+      scout: `你正做着${cfg.label}，手还没停。`
+    };
+  }
+
+  // ⚠️ carcass 两个查询的签名都是 (x, y, rangePx)：**半径是第三个参数**。
+  //    漏传 y 会把半径当成 y、半径退回默认 20 ⇒ 这一支永远进不来（QQ-7 已踩过一次）。
+  const freshCarve = carcass.nearbyWithMeat(player.x, player.y, NEXTSTEP_HARVEST_PX) || [];
+  const stores = larder.nearby(player.x, player.y, NEXTSTEP_HARVEST_PX) || [];
+  const cache = stores.find(s => s.kind === 'cache') || null;   // 冻窖：靠气温，才是过冬的去处
+  const pile = stores.find(s => s.kind === 'ground') || null;   // 洞内堆放点：恒温，存不住鲜肉
+  const travois = transport.byOwner(player.id);                 // 造过拖架（拖 150kg vs 背 50kg）
+  const meat = bagMeatPortions(player);
+
+  // ② 近旁还有一头没收拾干净的
+  if (freshCarve.length) {
+    return {
+      next: '边上还有一头没收拾干净——说：屠宰，把该取的取了。',
+      scout: '附近有具尸体，皮和肉都还在，骨头也还是新的。'
+    };
+  }
+
+  // ③ 皮囊里有鲜肉：这才是"下一步住哪走"的地方（存 / 晾 / 挖）
+  if (meat > 0) {
+    if (cache) {
+      return {
+        next: '鲜肉别摊在风口——搬进冻窖里存着，说：存窖。',
+        scout: '冻窖就在手边，洞口垂着一线冰，风从里头往外顶。'
+      };
+    }
+    if (pile) {
+      // ⚠️ 这一句是 QQ-9-C 的落点：洞内堆放点恒温、存不住鲜肉。
+      //    数值一个没动（改 CAVE_TEMP_C 会波及全局），只在呈现层把话说明白 ——
+      //    玩家踩过这个坑之后，才知道"过冬得靠冻窖或晾干"，而不是以为存了就万事大吉。
+      return {
+        next: '这个洞里的堆放点恒温，存不住鲜肉——要么在背阴处挂起来说：晾肉；要么挖一个冻窖。',
+        scout: '附近的堆放点只是个背风的角落，洞里不见光，空气闷着。'
+      };
+    }
+    return {
+      next: '这一带没有能藏东西的地方——找个背阴的岩角把肉挂起来，说：晾肉；或者在洞口挖一个冻窖。',
+      scout: '这一带没有能藏东西的窟窿，风把地上的碎叶卷着走。'
+    };
+  }
+
+  // ④ 手上没肉、边上也没尸体 ⇒ 这条链此刻没得可指，交回给围猎那一支
+  return null;
+}
+
+function nextStepCmd(playerId) {
+  const player = state.players.get(playerId);
+  const lines = [];
+  // QQ-8 起的双档选档：member 给"该干什么"，scout 给"你看见了什么"。
+  //   ⚠️ 猎后那一支（harvestNextStep）一次就产两句，这里必须**按 role 取一句**——
+  //   写成两句都推就等于没分档（QQ-8 立的那条：两者同源，但取用要按人）。
+  const isScout = player.role === 'scout';
+
+  // —— 现场事实（只读） ——
+  const myPits = traps.nearby(player.x, player.y, NEXTSTEP_PIT_PX).filter(t => t.type === 'big_pit');
+  const usablePit = myPits.find(t => t.trapState === 'armed') || null;
+  const brokenPit = myPits.find(t => t.trapState === 'broken') || null;
+  // ⚠️ 签名是 (x, y, rangePx) —— 半径是**第三个参数**。写成 (player.x, NEXTSTEP_PIT_PX)
+  //    会把半径当成 y、半径退回默认 20，于是"坑里有货"这一支永远进不来（本行已踩过，2026-09-26）。
+  const trapped = fauna.getTrappedNearby(player.x, player.y, NEXTSTEP_PIT_PX) || [];
+  const herd = fauna.state.herds.find(h =>
+    h.kind === 'mammoth' && h.status !== 'gone' &&
+    explore.distancePx(player.x, player.y, h.x, h.y) <= NEXTSTEP_HERD_PX) || null;
+
+  // —— 双档：先是"你看见了什么"，再是"你该干什么" ——
+  // QQ-9：猎后加工链（harvestNextStep）只在**围猎现场没得可指**时才接管。
+  //   位置很讲究：排在 usablePit 之后 ⇒ "象掉进你挖的坑"仍然说了结，"坑边倒着一头象"才说屠宰。
+  const harvest = harvestNextStep(player) || null;
+
+  const scoutLine = (() => {
+    if (trapped.length) return '坑底有东西在挣，石头上留着一道湿痕——它还没停。';
+    if (herd && herd.mode === 'rescuing') return '象群掉头往这边跑，鼻子冲着那几个坑。';
+    if (brokenPit) return '坑口的伪装草被拱开，边上塌下去一块。';
+    if (usablePit) return '坑还张着口，边上压着新土，没塌。';
+    if (herd) return '象群就在附近晃，脑袋朝着你们来的方向。';
+    if (harvest) return isScout ? harvest.scout : harvest.next;   // 交给猎后那一支
+    return '风里只有草和土的味道，什么活物的动静都没有。';
+  })();
+
+  const nextLine = (() => {
+    if (trapped.length) return '坑里的还没了结——绕到它旁边，说：查看陷坑。';
+    if (herd && herd.mode === 'rescuing') return '象群在往这边涌，先把它们赶开——别硬挡，说：呐喊。';
+    if (brokenPit) return '这个坑塌了，先收拾它：说 修整坑壁 / 夯实土层 / 覆土伪装。';
+    if (usablePit) return '坑张着口，就差把它引过来——站到象和坑之间，说：呐喊。';
+    if (myPits.length) return '手边的坑都不能用了，换个方向再找，或者自己动手挖一个。';
+    if (herd) return '这附近有象，可没有下手的处所——说：查看陷坑，找找族人挖的坑。';
+    if (harvest) return isScout ? harvest.scout : harvest.next;   // 同上：交给猎后那一支
+    return '眼下没看出该动手的地方——说：队伍，看看别人在干什么。';
+  })();
+
+  lines.push(`【下一步】${nextLine}`);
+  lines.push(`> 观测：${scoutLine}`);
+
+  // 自己领了什么活 —— 分工是自报的，这里顺手对一遍，别让人自报完就忘了
+  const role = player.huntRole ? HUNT_ROLES[player.huntRole] : null;
+  if (role) lines.push(`你归${role.label}——${role.task}。`);
+  else lines.push('你还没领活计——可说：分工 滚石组 / 警戒组 / 刺击组 / 休息。');
+
+  return { ok: true, action: 'scout', title: '【下一步】', lines, ...observe(playerId) };
+}
+
 /** 歇着的人按真实时间把力气攒回来（由 index.js 的 5 秒循环调用，内部自行节流） */
 function tickHuntRest() {
   const now = Date.now();
@@ -5175,9 +5631,9 @@ function shoutCmd(playerId, direction) {
   // 生态少量加压（呐喊比滚石弱）
   try { ecology.onStampede('shout'); } catch (e) {}
 
-  // 检查落坑
-  let pitEvents = [];
-  try { pitEvents = checkHerdPitCollisions(); } catch (e) {}
+  // 检查落坑（⛔ 副作用照旧：生成困兽 / 开围困战役 / 坑转破损。
+  //   返回值不再向外传 —— 落坑不做全族播报，见 index.js command() 里的说明。）
+  try { checkHerdPitCollisions(); } catch (e) {}
 
   savePlayer(player);
 
@@ -5225,7 +5681,6 @@ function shoutCmd(playerId, direction) {
     title,
     lines,
     stampede: stampedeResult,
-    pitEvents: pitEvents.length ? pitEvents : undefined,
     worldNotice: { type: 'shout', text: noticeText, ts: Date.now() },
     ...observe(playerId)
   };
@@ -5272,6 +5727,29 @@ function checkHerdPitCollisions() {
         timestamp: Date.now()
       };
       events.push(ev);
+      // 【QQ-11】落坑那一刻补一条留痕（2026-09-26 取证查出此处原本是空的）。
+      //   此前「一头象落进了坑里」**当场没有任何记录**：事后唯一的取证入口，是玩家恰好敲过
+      //   「查看陷坑」、并靠前后两次文本比对把它看出来——没敲过就什么都查不到。
+      //   可这是整条弧的枢纽：trapped.json / carcass.json / 史记那条胜利线都从这一刻长出来。
+      //   ⛔ 只入史，不做任何判定：不碰 chance / trapFromHerd / 下面的坑破损逻辑，
+      //      也不给任何一侧加数值（留痕不是玩法）。
+      //   ⛔ 也不在这里给玩家播报（QQ-8 已定案：落坑不做全族播报）——入史 ≠ 推送。
+      try {
+        chronicle.recordWorldEvent({
+          type: 'herd_pitfall',
+          text: `${ev.victimDescription || '一头巨兽'}踩空——整个身子跌进了那口地坑。` +
+                `坑口的土簌簌往下落，它在坑底晃了晃长鼻，暂时爬不上来。`,
+          ts: ev.timestamp,
+          meta: {
+            pitfallId: ev.id, victimId: ev.victimId, pitId: ev.pitId,
+            herdId: ev.herdId, herdName: ev.herdName,
+            pitOwnerId: ev.pitOwnerId, pitOwnerName: ev.pitOwnerName,
+            impact: ev.impact, victimDescription: ev.victimDescription
+          }
+        });
+      } catch (e) { console.warn('[world] 落坑入史失败：' + e.message); }
+      // A3：把这头落坑巨兽挂到战役运行时上（开一场围困战役；失败不影响原流程）
+      try { huntBattle.onPitfall(ev); } catch (e) { console.warn('[huntBattle] onPitfall 钩子异常：', e.message); }
       // 触发即破损（可修复复用，docs/trap-reuse-and-mammoth-memory.md §二）：
       // 坑保留在共享层转 broken；owner 私有 mark 同步破损态（象群记险由 fauna.recordDanger 负责）
       traps.patchTrap(pit.id, {
@@ -5372,10 +5850,16 @@ function checkPitCmd(playerId) {
       explore.distancePx(player.x, player.y, m.x, m.y) <= 20
     );
     if (closePit) {
+      // QQ-8 双档：member 说清"这坑废了、下一步怎么办"，scout 只报"刚才还有东西在这儿挣过"。
+      //   先验一条：spearKillCmd 的击杀半径也是 20（world.js 5865 处），
+      //   "亲手了结一头 → 走开一步再回来看"是这条弧上必撞的路径 ——
+      //   所以这句话**不能**说成"不知道是逃了还是已经被拖走了"：那等于玩家亲手做的事，他不认得。
       return {
         ok: true, action: 'scout',
         title: '【空坑】',
-        lines: ['你走到坑边往下看——坑里空荡荡的，壁上留着几道长鼻刮过的深痕，不知道是逃了还是已经被拖走了。'],
+        lines: [player.role === 'scout'
+          ? '坑底有一道新鲜的刮痕，边上散着几撮粗糙的毛和一块带泥的蹄甲。刚才还有东西在这儿挣过——它没死在这儿。'
+          : '坑里空了，壁上留着几道长鼻刮过的深痕。这坑废了——要么填回去换个地方挖，要么先留着看还有没有别的挨着掉下来的。'],
         ...observe(playerId)
       };
     }
@@ -5400,12 +5884,13 @@ function checkPitCmd(playerId) {
   savePlayer(player);
 
   let lines = [];
-  // 风险结果
+  // 风险结果（QQ-8 双档：member 给"能不能靠"，scout 给"你看见了什么"；同一判定，口径不打架）
+  const riskLine = isScout ? (risk.reasonScout || risk.reason) : risk.reason;
   if (!risk.safe) {
-    lines.push(risk.reason);
+    lines.push(riskLine);
     lines.push(`你受了伤，退了回来。`);
-  } else if (risk.reason) {
-    lines.push(risk.reason);
+  } else if (riskLine) {
+    lines.push(riskLine);
   }
 
   // 如果受伤了，不给完整观察（只看到一眼）
@@ -5444,7 +5929,7 @@ function checkPitCmd(playerId) {
     }
     if (victim.deterUntil > Date.now()) {
       const remainMin = Math.ceil((victim.deterUntil - Date.now()) / 60000);
-      lines.push(`逼退状态：象群被惊走，约 ${remainMin} 分钟后可能回来`);
+      lines.push(`逼退状态：象群被惊走，约 ${remainMin} 分钟后可能回来`); // digit-ok: scout 原始观测里的倒计时（铁律 3；_verify_digit_leak 出口体检暂不覆盖本指令）
     } else if (herd && herd.mode === 'rescuing') {
       lines.push('> 象群正在救援！需先驱赶（呐喊/滚石）逼退再动手。');
     }
@@ -5466,7 +5951,7 @@ function checkPitCmd(playerId) {
       ...(watchNote ? [watchNote] : []),
       `坑里困着${victim.description}。`,
       stageDesc[victim.stage] || '',
-      `已经困了大约 ${hoursTrapped} 个时辰。`
+      `已经困了大约 ${hoursTrapped} 个时辰。` // digit-ok: member 档的困兽时长（铁律 3；同上，出口体检暂不覆盖本指令）
     ];
     // 象群救援提示（member 视角只给直白警告）
     const herdM = fauna.state.herds.find(h => h.id === victim.herdId);
@@ -5533,20 +6018,36 @@ function spearKillCmd(playerId, target) {
   const tInfo = fauna.SPEAR_TARGETS[target];
   if (!tInfo) return { ok: false, error: '你不知道该往哪儿扎。' };
 
-  // 先做靠近风险（愤怒期靠近就可能被抽）
-  const isScout = player.role === 'scout';
+  // 先做靠近风险（愤怒期靠近就可能被抽）—— 双档口径与 checkPitCmd 保持一致（QQ-8）
   let preLines = [];
   const approachRisk = fauna.approachRisk(victim, player.life);
+  const riskLine = player.role === 'scout'
+    ? (approachRisk.reasonScout || approachRisk.reason)
+    : approachRisk.reason;
   if (!approachRisk.safe) {
     // 靠近受伤了，但玩家坚持要刺 → 扣血 + 降低命中
-    preLines.push(approachRisk.reason);
+    preLines.push(riskLine);
     preLines.push('你咬着牙，攥紧石矛，硬着头皮凑上去。');
-  } else if (approachRisk.reason) {
-    preLines.push(approachRisk.reason);
+  } else if (riskLine) {
+    preLines.push(riskLine);
   }
 
+  // 【QQ-3 拍②保底】"第一次得手"——在**第一次扎中**之前，每一矛都必中
+  //   （CONFIG.config.hunt.firstSpearGuarantee）。
+  //   ⚠️ 记账口径是"扎中"而不是"挥矛"：旧口径下第一次被反扑打飞就把保底烧掉了，
+  //      玩家反而永远等不到那声"扎中了"。改成"扎中之前一直有效"，保底才有意义。
+  //   ⛔ 同样只保命中、不保放倒（一次放倒成年象会掀翻平衡）。
+  // isScout 提到这儿，与下面三处首击/首杀文案共用同一把口径（QQ-8 起，靠近风险那句也用这把尺）
+  const isScout = player.role === 'scout';
+  const guardOn = CONFIG.config.hunt.firstSpearGuarantee && !player.firstSpearHitAt;
   // 执行刺杀
-  const result = fauna.attemptSpear(victim, target, spearQ);
+  const result = fauna.attemptSpear(victim, target, spearQ, { guaranteedHit: guardOn });
+  // 记下"头一回到这时候"——第一次扎中之后，后续手感照旧按概率走
+  const firstHit = result.hit && guardOn;
+  if (result.hit && !player.firstSpearHitAt) player.firstSpearHitAt = Date.now();
+  // 第一次放倒（与"第一次扎中"是两件事：扎中了未必放得倒，放倒一定先扎中）
+  const firstKill = result.killed && !player.firstKillAt;
+  if (result.killed) player.firstKillAt = Date.now();
 
   // 反扑伤害（叠加到 approachRisk 伤害上）
   if (result.counterAttack) {
@@ -5582,15 +6083,30 @@ function spearKillCmd(playerId, target) {
       lines.push(`它临死反扑，${victim.stage === 'angry' ? '象鼻横扫' : '头猛地一甩'}，你被撞得连退几步。`);
     }
     lines.push('它还在喘气，没死透。');
+    // 【QQ-3 拍②】第一次得手：第一次把矛扎进活物（双档；只叙事，不代玩家做任何判断）
+    if (firstHit) {
+      lines.push(isScout
+        ? '【刺中】首中。矛尖没偏，扎进后腿，血顺着矛杆往下淌——这根矛，头一回咬进活物。'
+        : '第一矛，扎中了。你的手在抖，可这一下扎实——活物头一回在你矛尖上吃了亏。');
+    }
   } else if (result.killed) {
     // 成功击杀！
     lines.push(`你把石矛狠狠扎进它的${tInfo.label}——`);
     lines.push('它浑身一僵，长鼻猛地向上一扬，发出一声沉闷的低吼，然后重重塌进坑里，尘土飞扬。');
     lines.push('不动了。');
+    // 【QQ-3 拍②】第一次放倒——这一声的落点（双档）
+    if (firstKill) {
+      lines.push(isScout
+        ? '【猎杀】首杀。它不再喘气，伤口也不再冒血——这根矛头一回单独拿下一头活的。'
+        : '它倒下了。你手里这根矛，头一回放倒一头活的——往后，冬天是有指望的。');
+    }
+
+    // A3：这场围猎 VICTORY —— 战役结算 + 入史（失败不影响本指令返回）
+    try { huntBattle.onSpearKill(victim.id, player.name); } catch (e) { console.warn('[huntBattle] onSpearKill 钩子异常：', e.message); }
 
     // 落尸：整头巨兽留在原地（按体重出肉，一次拿不走）——杀完之后才是重头戏
     const meatLabel = victim.kind === 'mammoth' ? '猛犸肉' : '兽肉';
-    const c = carcass.spawnFromVictim(victim, { byName: player.name });
+    const c = carcass.spawnFromVictim(victim, { byName: player.name, source: 'trap' });
     // 当场能割走的，受"背得动多少"+"这段时间割得多快"双重限制
     const carveNow = Date.now();
     if (!player.carveAt) player.carveAt = carveNow - CONFIG.config.butcher.secPerPortion * 1000;
@@ -5612,6 +6128,13 @@ function spearKillCmd(playerId, target) {
 
     // 生态：狩猎成功 +1 压力
     try { ecology.onHuntSuccess(); } catch (e) {}
+
+    // —— C4 判据（方案 A）：这一头是不是"群里还有幼崽的育龄母兽" ——
+    //   是 ⇒ 在**角色**身上记一个时刻（跨重启保留，见 savePlayer 的 selectiveKillAt）。
+    //   ⛔ 只记事实、不做任何惩罚/限制：神经元 selective_hunt_hint 会据此起一句"克制"的念头，
+    //      纯叙事提示，玩家照样可以继续杀（可玩性优先，AGENTS.md §1.7）。
+    //   ⛔ 判据落在 fauna.isMotherWithCalves（与落坑抽样的 ages 同源）——别在这里另写一把尺子。
+    try { if (fauna.isMotherWithCalves(victim)) player.selectiveKillAt = Date.now(); } catch (e) {}
 
     // 全族公告
     const notice = {
@@ -5660,6 +6183,104 @@ function huntModeFlavor(mode) {
   if (mode === 'target') return '你们挑上了象牙最壮的那头公象——它比同群高出半个身子，眼里没有惧色。';
   if (mode === 'primitive') return '留守的族人没逞勇，先挑好下手的幼象，趁母象护崽时一并拿下。';
   return '困住谁，从来由不得人挑。';
+}
+
+/**
+ * 掷矛（H8：抛体弹道 · 真实物理）——远程猎兽/驱赶
+ * 物理对应：初速（臂做功 E=½·m_eff·v²，品质+疲劳修正）→ 抛体解析积分（射程/仰角）
+ *          → 命中判定（距离命中率）→ 动能×穿透率 → 伤害/减员；惊扰（命中 0.5 / 落空 0.35）
+ * 铁律 1：文案不给裸数；射程/动能只在内部走 physics，外显走量感词。
+ */
+function throwSpearCmd(playerId) {
+  const player = state.players.get(playerId);
+  if (!player) return { ok: false, error: '没有这个人。' };
+  if (player.task && player.task.status === 'moving') {
+    return { ok: false, error: '你还在赶路，先停下来再掷。' };
+  }
+  const spear = (player.inventory || []).find(i => i && i.type === 'stone_spear');
+  if (!spear) return { ok: false, error: '你手里没有石矛——先打一把石矛再来。' };
+  const fatigue = player.life ? (player.life.fatigue || 0) : 0;
+  const v0 = physics.throwSpeed({ quality: spear.quality || 'fair', fatigue });
+  if (v0 <= 0) return { ok: false, error: '你累得胳膊都抬不起来了——这矛掷不出去。' };
+
+  // 目标：最近的非 gone 兽群
+  let target = null, targetDistPx = 0;
+  for (const h of fauna.state.herds) {
+    if (h.status === 'gone') continue;
+    const d = explore.distancePx(player.x, player.y, h.x, h.y);
+    if (!target || d < targetDistPx) { target = h; targetDistPx = d; }
+  }
+  if (!target) return { ok: false, error: '近处没有兽群——矛掷向空处没什么用。' };
+
+  const targetDistM = targetDistPx * explore.PX_PER_METER; // 1px = 5m（H10 修正：米 = px × 比例尺，勿用除法）
+  const rangeM = physics.maxRange(v0);
+  if (targetDistM < 5) return { ok: false, error: '兽群就在跟前，伸手就够得着——用「刺杀」更实在。' };
+  if (targetDistM > rangeM) {
+    const farWord = quant.scaleWord(Math.max(0, 1 - rangeM / targetDistM), ['差一截', '差一大截', '远得够不着']);
+    return { ok: false, error: '那兽群' + farWord + '——你使尽力气也够不着。' };
+  }
+
+  // H9/H10：掷矛走离散度查表（无风基础弹道已预计算，命中免实时数值积分）；
+  //    风修正用解析近似 Δrange ≈ 风速 × 飞行时间（弱风 1.2 m/s 影响小，不再逐步积分）
+  const windVec = (fauna.windVector && fauna.windVector()) || { x: 0, y: 0 };
+  const spearHit = lut.lookup('spear_throw', { v0, distM: targetDistM });
+  const traj = spearHit && spearHit.reachable
+    ? { range: spearHit.rangeM + windVec.x * 1.2 * spearHit.tFlight, tFlight: spearHit.tFlight, apex: spearHit.apex, fromLut: spearHit.from }
+    : { range: (spearHit && spearHit.rangeM) || physics.maxRange(v0), tFlight: 0, apex: 0, fromLut: (spearHit && spearHit.from) || 'live' };
+  // 命中判定：距离越近命中越高（真实散布）；兽群是目标（体型修正）
+  const hitP = Math.max(0.12, Math.min(0.9, 0.9 * (1 - targetDistM / rangeM) + 0.12));
+  const hit = Math.random() < hitP;
+
+  // 惊扰：命中=打击+挣扎（强度由**投掷动能×穿透**物理映射——刺得越深越惊；
+  //   厚皮（猛犸）刺不深→惊扰弱；落空=擦地入土→掠过弱扰，走最小惊扰 0.3）
+  let stampedeResult = null;
+  try {
+    const penDamage = hit ? physics.throwDamage(v0, target.kind) : 0;
+    stampedeResult = fauna.triggerStampede({
+      x: target.x, y: target.y,
+      strength: Math.max(0.3, Math.min(0.8, 0.3 + penDamage * 0.02)), type: 'boulder',
+      sourceName: player.name
+    });
+  } catch (e) {}
+
+  const kindLabel = target.name || '兽群';
+  const damage = hit ? physics.throwDamage(v0, target.kind) : 0;
+  const flight = '矛在空中飞了' + physics.flightTimeWord(traj.tFlight) + '。';
+  let lines;
+  if (!hit) {
+    lines = [
+      '你抡圆了胳膊，把石矛朝着' + kindLabel + '掷了出去——',
+      flight,
+      '矛尖擦着兽群的边儿插进土里，扬起一小撮草屑。它们被惊得跳了一下，没伤着。'
+    ];
+  } else if (damage >= physics.THROW_KILL_THRESHOLD) {
+    // 动能穿透到位（皮薄中型兽：鹿/马/驴/羚/狼/猞猁）→ 放倒一头；致死线见 physics.THROW_KILL_THRESHOLD
+    target.count = Math.max(0, (target.count || 1) - 1);
+    lines = [
+      '你抡圆了胳膊，把石矛朝着' + kindLabel + '掷了出去——矛尖划出一道弧，噗地扎中一头，',
+      flight,
+      '它悲鸣一声栽倒下去，剩下的四散奔逃。'
+    ];
+  } else {
+    // 厚皮吸收（猛犸/披毛犀/野牛/熊）→ 只添伤 + 惊扰
+    lines = [
+      '你抡圆了胳膊，把石矛朝着' + kindLabel + '掷了出去——矛尖划出一道弧，噗地扎进一头' + (target.kind === 'mammoth' ? '猛犸' : '巨兽') + '的肩颈，',
+      flight,
+      '它猛地甩头，痛吼一声，血珠子溅在冻土上。',
+      '可皮糙肉厚，这一矛只算给它添了道伤——要放倒它，还是得靠坑和围猎。'
+    ];
+  }
+
+  // 磨损矛头（投掷磕碰，比刺击轻）
+  spear.wear = Math.min(100, (spear.wear || 0) + 3);
+  savePlayer(player);
+  return {
+    ok: true, action: 'scout', title: '【掷矛】', lines,
+    spearDamage: damage,
+    flightTimeS: +traj.tFlight.toFixed(2), // 供前端/教学（玩家文案已走词）
+    stampede: stampedeResult,
+    ...observe(playerId)
+  };
 }
 
 /**
@@ -5726,6 +6347,8 @@ function huntBullCmd(playerId) {
   if (Math.random() > factor) {
     lines.push('人墙才一合拢，它就红了眼，低着头硬冲出一条口子——你们没能拦下它，地上只留下几道深脚印。');
     savePlayer(player);
+    // A3：正面猎雄失手 → 战役 DEFEAT（失败也入史）
+    try { huntBattle.onBullHuntOutcome({ player, herd: target, success: false, lines }); } catch (e) {}
     return { ok: true, action: 'scout', title: '【围拦未成】', lines, ...observe(playerId) };
   }
 
@@ -5734,9 +6357,12 @@ function huntBullCmd(playerId) {
   if (!loss || loss.killed <= 0) {
     lines.push('你们逼了上去，它却趁乱钻进同群后面——到底没能当场按倒它。');
     savePlayer(player);
+    try { huntBattle.onBullHuntOutcome({ player, herd: target, success: false, lines }); } catch (e) {}
     return { ok: true, action: 'scout', title: '【围拦未成】', lines, ...observe(playerId) };
   }
   lines.push('几条石矛同时递上去——它轰然侧倒，扬起一片尘土。一头壮年公象，就这么撂在了荒原上。');
+  // A3：正面猎雄得手 → 战役 VICTORY（成功也入史）
+  try { huntBattle.onBullHuntOutcome({ player, herd: target, success: true, lines }); } catch (e) {}
   // 落尸：整头留在原地（回头再分割搬运）
   carcass.spawn({
     kind: 'mammoth',
@@ -5744,7 +6370,8 @@ function huntBullCmd(playerId) {
     y: target.y + (Math.random() * 8 - 4),
     desc: '一头倒毙的壮年公象',
     herdId: target.id,
-    byName: player.name
+    byName: player.name,
+    source: 'hunt'
   });
   // 生态：狩猎成功加压
   try { ecology.onHuntSuccess(); } catch (e) {}
@@ -5819,239 +6446,20 @@ function butcherCmd(playerId, arg) {
 }
 
 // ===== 兽皮副产品：剥皮 / 刮脂 / 剥筋（v0.7.0）=====
-
-/** 工具检查：有没有任何一件石片/石斧/石矛/刮削器可用于剥皮刮脂 */
-function hasFlakeTool(player) {
-  const inv = player.inventory || [];
-  return inv.some(i => {
-    const t = i.type || '';
-    return t === 'stone_flake' || t === 'stone_axe' || t === 'stone_spear'
-        || t === 'stone_ball' || t === 'stone_shard';
-  });
-}
-
-/** 通用"从尸体拿副产品"骨架 */
-function _takeByproduct(playerId, opts) {
-  const player = state.players.get(playerId);
-  if (!hasFlakeTool(player)) {
-    return { ok: false, error: '你没有可用的石片刮削器——先打一片「石片」或「石斧」再来处理尸体。' };
-  }
-  if (player.life.fatigue > 85) return { ok: false, error: '你太累了，蹲下来就站不稳——先歇歇。' };
-  if (player.life.hunger < 20) return { ok: false, error: '饿得眼前发黑，手抖得握不住石片——先吃点东西。' };
-
-  const c = carcass.nearbyAny(player.x, player.y, 50)[0];
-  if (!c) return { ok: false, error: '附近没有能处理的尸体——走到猎物边上再操作。' };
-  if (c.rotten) return { ok: false, error: '这具已经烂透了——皮肉发臭，剥不下来，只能招野狗。' };
-
-  const by = carcass.yieldByproduct(c.kind);
-  if (opts.isTaken(c)) return { ok: false, error: opts.alreadyMsg };
-  if (!by[opts.yieldKey] || by[opts.yieldKey] <= 0) {
-    return { ok: false, error: opts.noYieldMsg };
-  }
-
-  // 执行：标记尸体 + 给玩家加东西 + 扣疲劳
-  opts.markTaken(c);
-  opts.givePlayer(player, by[opts.yieldKey]);
-  player.carveAt = Date.now();
-  life.refresh(player.life, { night: explore.isNight(), inShelter: inCave(player.x, player.y) });
-  life.addFatigue(player.life, opts.fatigueCost);
-  carcass.save();
-  savePlayer(player);
-  const lines = opts.feedback(c, by[opts.yieldKey]);
-  return { ok: true, action: 'scout', title: opts.title, lines, ...observe(playerId) };
-}
-
-/** 剥离兽皮：从尸体取一张生兽皮入 inventory（type='raw_hide'，带腐败倒计时） */
-function flayHideCmd(playerId) {
-  return _takeByproduct(playerId, {
-    title: '【剥离兽皮】',
-    yieldKey: 'hide',
-    isTaken: c => c.flayed,
-    markTaken: c => { c.flayed = true; },
-    alreadyMsg: '这具尸体的皮已经被剥走了——只剩一副露着筋腱的骨架。',
-    noYieldMsg: '这头猎物太小，没什么像样的皮。',
-    fatigueCost: 2,
-    givePlayer(player, n) {
-      const now = Date.now();
-      // 生兽皮有腐败倒计时：露天快，岩洞慢
-      const inCave_ = inCave(player.x, player.y);
-      const spoilHours = inCave_ ? 72 : 24; // 岩洞可存 3 天，露天只 1 天
-      const spoilAt = now + spoilHours * 3600000;
-      player.inventory = player.inventory || [];
-      player.inventory.push({
-        type: 'hide', kind: 'raw_hide',
-        label: c_kindLabel(state.players.get(playerId)), // 简化：用通用名
-        spoilAt, storedAt: now,
-        size: 'full'
-      });
-    },
-    feedback(c) {
-      const inCave_ = inCave(state.players.get(playerId).x, state.players.get(playerId).y);
-      const spoil = inCave_ ? '在岩洞通风处挂着能放三天' : '露天风吹日晒，一天就得坏——快鞣了';
-      return [ `你攥住尸体的皮，石片插进皮肉之间一片一片地刮——一张完整的生兽皮剥下来了。`,
-        `这张皮还带着体温，${spoil}。` ];
-    }
-  });
-}
-
-/** 刮取兽脂：从尸体取兽脂入 materials.fat（鞣制必备） */
-function scrapeFatCmd(playerId) {
-  return _takeByproduct(playerId, {
-    title: '【刮取兽脂】',
-    yieldKey: 'fat',
-    isTaken: c => c.fatScraped,
-    markTaken: c => { c.fatScraped = true; },
-    alreadyMsg: '这具尸体的脂已经被刮干净了——骨头上干干净净，一点油花都没剩。',
-    noYieldMsg: '这头猎物太瘦，没什么脂肪——石片刮过去，只带起几根瘦肉丝。',
-    fatigueCost: 1,
-    givePlayer(player, n) {
-      const m = player.materials || (player.materials = { pebble: 0, flint: 0, wood: 0, rope: 0, bark: 0, fat: 0, sinew: 0 });
-      m.fat = (m.fat || 0) + n;
-    },
-    feedback(c, n) {
-      return [ `你用石片顺着肉缝刮——一片片黄色的软脂剥下来，抹进掌心。`,
-        `这一下刮出了${quant.pieceWord(n)}兽脂。鞣制兽皮必备，别浪费。` ];
-    }
-  });
-}
-
-/** 剥离兽筋：从尸体取兽筋入 materials.sinew（缝斗篷的线材） */
-function stripSinewCmd(playerId) {
-  return _takeByproduct(playerId, {
-    title: '【剥离兽筋】',
-    yieldKey: 'sinew',
-    isTaken: c => c.sinewStripped,
-    markTaken: c => { c.sinewStripped = true; },
-    alreadyMsg: '这具尸体的筋腱已经被剥走了——骨头上只剩些碎肉渣。',
-    noYieldMsg: '这头猎物没什么大筋——石片挑来挑去，尽是些细细的肉丝。',
-    fatigueCost: 1,
-    givePlayer(player, n) {
-      const m = player.materials || (player.materials = { pebble: 0, flint: 0, wood: 0, rope: 0, bark: 0, fat: 0, sinew: 0 });
-      m.sinew = (m.sinew || 0) + n;
-    },
-    feedback(c, n) {
-      return [ `你把尸体翻过来，石片挑开后肢和脊椎附近的筋膜——一条条半透明的长筋被剥离出来。`,
-        `一共 ${n} 条兽筋。浸软了能当线，韧得能捆石片。` ];
-    }
-  });
-}
-
-/** 尸体种类→通用皮张描述（flayHideCmd 里 givePlayer 用） */
-function c_kindLabel(player) {
-  const c = carcass.nearbyAny(player.x, player.y, 50)[0];
-  if (!c) return '生兽皮';
-  const map = { mammoth: '生猛犸皮（巨幅厚皮，能做大斗篷）', deer: '生鹿皮', rabbit: '生兔皮（小块，做裹腿）', badger: '生獾皮' };
-  return map[c.kind] || '生兽皮';
-}
-
-/** 拾荒：现代人的机会主义——找找附近有没有（自然死/陷困/被别的猎食者放倒的）尸体 */
-function scavengeCmd(playerId) {
-  const player = state.players.get(playerId);
-  if (player.task && player.task.status === 'moving') {
-    return { ok: false, error: '你还在赶路，先停下再找。' };
-  }
-  const isScout = player.role === 'scout';
-  const near = carcass.list().filter(c => c.remaining > 0);
-  // 视线/气味可及范围（远处只给方位感）
-  const RANGE = 70;   // 70px ≈ 350m
-  const hits = near
-    .map(c => ({ c, d: explore.distancePx(player.x, player.y, c.x, c.y) }))
-    .filter(x => x.d <= RANGE)
-    .sort((a, b) => a.d - b.d);
-  if (!hits.length) {
-    return { ok: true, action: 'scout', title: '【拾荒】',
-      lines: [isScout ? '【搜寻观测】方圆里没有腐肉的气味，也不见盘旋的食腐鸟——这一带干净。'
-                      : '你四下张望了一圈，这一带没什么可捡的。'],
-      ...observe(playerId) };
-  }
-  const { c, d } = hits[0];
-  const dx = c.x - player.x, dy = c.y - player.y;
-  const dirName = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? '东' : '西') : (dy > 0 ? '南' : '北');
-  const lines = isScout
-    ? ['【搜寻观测】',
-       `约 ${Math.round(d * explore.PX_PER_METER)}m 外的${dirName}侧，有食腐鸟盘旋、气味不对；`,
-       c.rotten ? '看情形已烂了多日。' : '像是新倒下的大家伙。',
-       d <= 20 ? '> 就在近前，可上前处置。' : '> 得走过去看看。']
-    : [`你循着气味找过去——${dirName}边约 ${Math.round(d * explore.PX_PER_METER)}m 处，撂着${c.desc}。`];
-  return { ok: true, action: 'scout', title: '【拾荒】', lines, found: { x: c.x, y: c.y }, ...observe(playerId) };
-}
-
-/** 存窖 / 存入粮仓：把身上带的吃食存进近旁的储藏点 */
-function storeToLarderCmd(playerId, arg) {
-  const player = state.players.get(playerId);
-  const stores = larder.nearby(player.x, player.y, 20);
-  if (!stores.length) return { ok: false, error: '你不在仓（窖）边上——得先把东西搬到仓口。' };
-  const store = stores[0];
-  const foods = (player.inventory || []).filter(i => i.type === 'food' && i.portions > 0);
-  if (!foods.length) return { ok: false, error: '你身上没带着吃食，存什么？' };
-  const isScout = player.role === 'scout';
-  const bits = [];
-  let full = false;
-  for (const it of foods.slice()) {
-    const r = larder.deposit(store.id, it.kind, it.portions);
-    if (!r.ok) { if (r.full) { full = true; break; } continue; }
-    bits.push(it.label);
-    if (r.stored >= it.portions) {
-      const idx = player.inventory.indexOf(it);
-      if (idx >= 0) player.inventory.splice(idx, 1);
-    } else {
-      it.portions -= r.stored;
-      full = true; break;
-    }
-  }
-  savePlayer(player);
-  const lines = [];
-  if (bits.length) {
-    lines.push(isScout ? `【入仓观测】你逐样码进去：${bits.join('、')}；仓内阴凉干燥，隔着一层衬草落定。`
-                       : `你把${bits.join('、')}码进了${store.name}。`);
-  }
-  lines.push(full ? '仓快满了，剩下的只能自己背着。' : '存妥了。往后取用，记着先取早先存的，别让老肉烂在底下。');
-  return { ok: true, action: 'scout', title: '【入仓】', lines, ...observe(playerId) };
-}
-
-/** 取窖 / 取粮：从近旁储藏点取吃食（先进先出） */
-function takeFromLarderCmd(playerId, arg) {
-  const player = state.players.get(playerId);
-  const stores = larder.nearby(player.x, player.y, 20);
-  if (!stores.length) return { ok: false, error: '你不在仓（窖）边上。' };
-  const store = stores[0];
-  const space = Math.max(0, BAG_FOOD_CAP - bagFoodPortions(player));
-  if (space <= 0) return { ok: false, error: '你皮囊装不下了——先吃几口再取。' };
-  const kind = /肉/.test(arg || '') ? 'meat' : /果/.test(arg || '') ? 'berry' : (/鱼/.test(arg || '') ? 'fish' : null);
-  let want = space;
-  const m = /(\d+)/.exec(arg || '');
-  if (m) want = Math.max(1, Math.min(space, parseInt(m[1], 10)));
-  const r = larder.withdraw(store.id, kind, want);
-  if (!r.ok) return { ok: false, error: r.error };
-  const label = larder.KIND_LABEL[r.kind] || FOOD_LABEL[r.kind] || '食物';
-  const anySpoiled = (r.batches || []).some(b => b.spoiled);
-  if (anySpoiled) {
-    // 保留"已馊"事实：单列一批过期时间戳，避免被并入新鲜批次洗白
-    player.inventory.push({ type: 'food', kind: r.kind, label, portions: r.portions,
-      storedAt: Date.now() - (life.FOOD_SPOIL_MS[r.kind] || 0) * 2 });
-  } else {
-    // 保留原批次的收储时刻：出仓不等于换新，否则反复存取就能无限保鲜
-    const oldest = (r.batches || []).reduce((m, b) => ((b.storedAt && b.storedAt < m) ? b.storedAt : m), Date.now());
-    addFoodToBag(player, r.kind, label, r.portions, oldest);
-  }
-  savePlayer(player);
-  const isScout = player.role === 'scout';
-  const lines = [];
-  lines.push(isScout ? `【出仓观测】你从最靠里（最早存下）的那批里取出${quant.carveWord(r.portions)}${label}。`
-                     : `你从${store.name}里取出${quant.carveWord(r.portions)}${label}。`);
-  if (anySpoiled) lines.push('有几份已经发馊变味——这样的别入口，吃了要闹肚子。');
-  return { ok: true, action: 'scout', title: '【出仓】', lines, ...observe(playerId) };
-}
-
-/** 查看粮仓 / 盘点：近旁储藏点的双档描述 */
-function inspectLarderCmd(playerId) {
-  const player = state.players.get(playerId);
-  const stores = larder.nearby(player.x, player.y, 20);
-  if (!stores.length) return { ok: false, error: '你不在仓（窖）边上——走到仓口再看。' };
-  const lines = [];
-  for (const s of stores) lines.push(...larder.describe(s, player));
-  return { ok: true, action: 'scout', title: '【仓廪】', lines, ...observe(playerId) };
-}
+// 实现已搬到 server/worldHide.js（world.js 切分 · 第 4 刀，2026-09-24；纪律见 AGENTS.md §2.1）。
+// 本域 11 个函数整段搬走：命令路由仍走 w.flayHideCmd / w.storeToLarderCmd 这些，
+// 所以**对外导出面一个字段都没变**，_verify 不受影响。
+// ⚠️ ensurePileHere 有一个**域外真实调用者**：unloadTravoisCmd 卸拖橇那一行（切开前在 6421 行，
+//    行号会漂，别信注释里的数字，认名字）。本刀返回的同名引用接住它 ⇒ 语义不变，
+//    它仍是「洞内堆放点懒创建」的**唯一入口**（v0.7.21 定案：系统不主动发仓）。
+// 注入安全：BAG_FOOD_CAP / FOOD_LABEL / bagFoodPortions / addFoodToBag / storeAt 都声明在注入点之前；
+//          savePlayer / inCave / whichCave / observe 是函数声明（已提升）。
+const {
+  hasFlakeTool, _takeByproduct, flayHideCmd, scrapeFatCmd, stripSinewCmd,
+  c_kindLabel, scavengeCmd, ensurePileHere,
+  storeToLarderCmd, takeFromLarderCmd, inspectLarderCmd
+} = require('./worldHide')({ state, savePlayer, inCave, whichCave, observe,
+                             BAG_FOOD_CAP, FOOD_LABEL, bagFoodPortions, addFoodToBag, storeAt });
 
 // ============ 火塘 / 熏沟 / 熏房（v0.6.0）============
 // 现代人的思路：火不只是取暖与做熟——**火就是"时间"**。
@@ -6077,7 +6485,7 @@ function startFireCmd(playerId, opts = {}) {
   if (player.fireTask) {
     return { ok: false, error: '你已经拢好柴在生火了，别急——火得慢慢引。' };
   }
-  player.materials = player.materials || { pebble: 0, flint: 0, wood: 0, rope: 0 };
+  player.materials = player.materials || { pebble: 0, flint: 0, wood: 0, rope: 0, shell: 0, lime: 0, fiber: 0, clay: 0, mortar: 0 };
   const near = smoke.nearby(player.x, player.y, 12, ['fire']);
   if (near && smoke.isLit(near)) {
     return { ok: false, error: '脚边这堆火还烧着——要它更久，就「添柴」。' };
@@ -6130,602 +6538,41 @@ function completeFireTask(player, now, events) {
 }
 
 /** 添柴 [n]：往最近的（火塘 / 熏房灶膛）里添枯木 */
-function feedFireCmd(playerId, arg) {
-  const player = state.players.get(playerId);
-  player.materials = player.materials || { pebble: 0, flint: 0, wood: 0, rope: 0 };
-  const p = smoke.nearby(player.x, player.y, 20, ['fire', 'house']);
-  if (!p) return { ok: false, error: '近旁没有火塘（也没有熏房灶膛）——先「生火」，或走到火边添。' };
-  const m = /(\d+)/.exec(arg || '');
-  let want = m ? Math.max(1, parseInt(m[1], 10)) : 1;
-  const have = player.materials.wood || 0;
-  if (have <= 0) return { ok: false, error: '身上一根柴都没有——先去枯木丛「捡枯枝」。' };
-  want = Math.min(want, have);
-  const added = smoke.feed(p, want);
-  if (added <= 0) {
-    return { ok: false, error: '这堆柴已经堆得不能再高了——烧掉些再添。' };
-  }
-  player.materials.wood -= added;
-  life.refresh(player.life, { night: explore.isNight(), inShelter: inCave(player.x, player.y) });
-  life.addFatigue(player.life, 1.0);
-  savePlayer(player);
-  const lines = [`你往${p.type === 'house' ? '灶膛' : '火塘'}里添了几根枯木，火头一旺，热浪又逼上来。`];
-  if ((player.materials.wood || 0) === 0) lines.push('身上最后一根柴也用完了——要接着烧，得再去折。');
-  lines.push(...smoke.describe(p, player));
-  return { ok: true, action: 'scout', title: '【添柴】', lines, ...observe(playerId) };
-}
+// ===== 火塘运维（添柴 / 查看 / 装熏 / 取熏）+ 拖架（打 / 看 / 装 / 卸 / 松 / 拉）=====
+// 实现已搬到 server/worldFireTravois.js（world.js 切分 · 第 5 刀，2026-09-24；纪律见 AGENTS.md §2.1）。
+// 这 12 个函数在 world.js 内零内部调用者，命令路由仍走 w.feedFireCmd / w.unloadTravoisCmd 这些，
+// 所以**对外导出面一个字段都没变**，_verify 不受影响。
+//
+// ⚠️ 本段**没**带走火塘三件套：nearestSmokePoint / startFireCmd / completeFireTask 都有真实内部调用者
+//   （分别在熏制指令、生火与托管剧本、tickTasks 里），留在上面；其中 nearestSmokePoint 反向注入给本模块。
+// ⚠️ ensurePileHere 也注入进来：unloadTravoisCmd 卸货时是它第二个真实调用者（第一个在 worldHide 的存窖里）。
+//   它是「洞内堆放点懒创建」的唯一入口 —— _verify_larder 钉住「全分片只定义一次」。
+// 注入安全：MEAT_FOOD / FOOD_LABEL / MEAT_KG_PER_PORTION 等常量与 storeAt / startCraft 都在注入点之前声明；
+//          savePlayer / inCave / observe / kgPerPortionOf / bagMeatKg / carveAllowance / addFoodToBag /
+//          nearestSmokePoint 是函数声明（已提升）。
+const {
+  feedFireCmd, inspectFireCmd, loadSmokeCmd, takeSmokeCmd, inspectSmokeCmd,
+  craftTravois, inspectTravoisCmd,
+  loadTravoisFromCarcassCmd, loadTravoisFromBagCmd, unloadTravoisCmd,
+  detachTravoisCmd, attachTravoisCmd
+} = require('./worldFireTravois')({ state, savePlayer, inCave, observe,
+                                    MEAT_FOOD, FOOD_LABEL, MEAT_KG_PER_PORTION,
+                                    kgPerPortionOf, bagMeatKg, carveAllowance, addFoodToBag,
+                                    storeAt, startCraft, nearestSmokePoint, ensurePileHere });
 
-/** 查看火 / 看火：近旁火塘的双档描述 */
-function inspectFireCmd(playerId) {
-  const player = state.players.get(playerId);
-  const f = smoke.nearby(player.x, player.y, CONFIG.config.smoke.fireWarmRadiusPx, ['fire'])
-    || smoke.nearby(player.x, player.y, CONFIG.config.smoke.fireWarmRadiusPx, ['house']);
-  if (!f) return { ok: false, error: '近旁看不见火——先「生火」，或走近些。' };
-  return { ok: true, action: 'scout', title: '【火塘】', lines: smoke.describe(f, player), ...observe(playerId) };
-}
-
-/** 装熏 [n]：把皮囊里的鲜肉 / 半干肉码进近旁的熏制点（先进先出，先码快坏的） */
-function loadSmokeCmd(playerId, arg) {
-  const player = state.players.get(playerId);
-  if (player.task && player.task.status === 'moving') {
-    return { ok: false, error: '你还在赶路，先停下再码货。' };
-  }
-  const p = nearestSmokePoint(player);
-  if (!p) return { ok: false, error: '近旁没有熏制的地方——先「挖熏沟」或「建熏房」。' };
-  const items = (player.inventory || [])
-    .filter(i => i.type === 'food' && smoke.canSmoke(i.kind) && (i.portions || 0) > 0)
-    .sort((a, b) => (a.storedAt || 0) - (b.storedAt || 0));
-  if (!items.length) {
-    return { ok: false, error: '你身上没有可熏的肉——先去「割肉」，或取些半干肉来。' };
-  }
-  if (smoke.freeCapacity(p) <= 0) {
-    return { ok: false, error: '这里塞满了——先出一批成品，腾出位置再来。' };
-  }
-  const m = /(\d+)/.exec(arg || '');
-  let budget = m ? Math.max(1, parseInt(m[1], 10)) : Infinity;
-
-  let total = 0;
-  const kinds = new Set();
-  for (const it of items) {
-    if (budget <= 0) break;
-    const want = Math.max(1, Math.min(it.portions, budget));
-    const r = smoke.deposit(p, it.kind, it.label, want, it.storedAt, player);
-    if (!r.ok || r.took <= 0) break;
-    it.portions -= r.took;
-    total += r.took;
-    kinds.add(FOOD_LABEL[it.kind] || it.kind);
-    budget -= r.took;
-  }
-  if (total <= 0) return { ok: false, error: '没能码进去——先清清位置。' };
-  player.inventory = (player.inventory || []).filter(i => !(i.type === 'food' && (i.portions || 0) <= 0));
-  life.refresh(player.life, { night: explore.isNight(), inShelter: inCave(player.x, player.y) });
-  life.addFatigue(player.life, 2.0);
-  savePlayer(player);
-
-  const what = p.type === 'house' ? '熏房' : '熏沟';
-  const lines = [`你把${[...kinds].join('、')}一条条挂上${what}的横杆，摊开、不叠着——烟才走得均匀。`];
-  if (p.type === 'house' && (p.wood || 0) <= 0) {
-    lines.push('灶膛里还没柴——得有人「添柴」，烟才起得来。');
-  } else if (p.type === 'house') {
-    lines.push(`成批出肉干得凑人手：在场的人不够，烟在梁下压不成层。`);
-  } else {
-    lines.push('沟里得一直有火塘的热气引着，烟才顺着沟走。');
-  }
-  lines.push(...smoke.describe(p, player));
-  return { ok: true, action: 'scout', title: `【装熏】`, lines, ...observe(playerId) };
-}
-
-/** 取熏 / 收熏 [n]：取走近旁熏制点的成品（先进先出，**保留原收储时刻**） */
-function takeSmokeCmd(playerId, arg) {
-  const player = state.players.get(playerId);
-  const p = nearestSmokePoint(player);
-  if (!p) return { ok: false, error: '近旁没有熏制的地方——先「挖熏沟」或「建熏房」。' };
-  if (smoke.outputTotal(p) <= 0) {
-    if (p.lastStall === 'tenders') return { ok: false, error: '还没熏出来——人不够，烟压不住。多叫几个人来守着。' };
-    if (p.lastStall === 'wood') return { ok: false, error: '还没熏出来——灶膛缺柴，火头续不上。' };
-    if (p.lastStall === 'fire') return { ok: false, error: '还没熏出来——旁边那堆火灭了，沟里凉着。' };
-    return { ok: false, error: '还没熏出东西来——得等烟火慢慢把水汽逼出去。' };
-  }
-  const m = /(\d+)/.exec(arg || '');
-  const want = m ? Math.max(1, parseInt(m[1], 10)) : Infinity;
-  const r = smoke.take(p, want);
-  if (!r) return { ok: false, error: '梁上已经没剩下什么了。' };
-  addFoodToBag(player, r.kind, r.label, r.portions, r.storedAt);   // 带上原 storedAt：转移不许洗白
-  life.refresh(player.life, { night: explore.isNight(), inShelter: inCave(player.x, player.y) });
-  life.addFatigue(player.life, 1.0);
-  savePlayer(player);
-  const lines = smoke.batchFeedback(p, player);
-  lines.unshift(`你从横杆上取下一批${FOOD_LABEL[r.kind] || r.label}，收进皮囊。`);
-  return { ok: true, action: 'scout', title: '【取熏】', lines, ...observe(playerId) };
-}
-
-/** 查看熏制 / 看熏房：近旁熏制点（和火塘）的双档描述 */
-function inspectSmokeCmd(playerId) {
-  const player = state.players.get(playerId);
-  const pts = smoke.nearbyAll(player.x, player.y, 20, ['trench', 'house']);
-  const fire = smoke.nearby(player.x, player.y, CONFIG.config.smoke.fireWarmRadiusPx, ['fire']);
-  if (!pts.length && !fire) {
-    return { ok: false, error: '近旁没有火，也没有熏制的地方——先「生火」「挖熏沟」或「建熏房」。' };
-  }
-  const lines = [];
-  for (const p of pts) lines.push(...smoke.describe(p, player));
-  if (fire) lines.push(...smoke.describe(fire, player));
-  return { ok: true, action: 'scout', title: '【熏制】', lines, ...observe(playerId) };
-}
-
-// ============ 拖架（印第安雪橇）：把"搬不完"变成"拖得动" ============
-// 现代人的思路：先做省力的工具，再干活。拖架一趟带走的量是纯背运的四倍（背 50 + 拖 150）。
-// 它同时是**世界实体**：能撂在原地、别人也能拖——所以"谁做的"不重要，"谁在用"才重要。
-// 注意：面向玩家的文案只说"沉/拽不动/要散架"，绝不出现公斤数。
-
-/** 造拖架（走 startCraft 的托管工序；完工时落在脚下并自动挂上肩索） */
-function craftTravois(playerId) { return startCraft(playerId, 'travois'); }
-
-/** 查看拖架：优先看自己拖着的，其次看脚边没人拖的；若是自己的架子被别人拖走了，给一句拖痕叙事 */
-function inspectTravoisCmd(playerId) {
-  const player = state.players.get(playerId);
-  const mine = transport.attachedOf(playerId);
-  if (mine) {
-    return { ok: true, action: 'scout', title: '【拖架】',
-      lines: transport.describe(mine, player, { attached: true }), ...observe(playerId) };
-  }
-  const idle = transport.nearbyIdle(player.x, player.y, 20);
-  if (idle) {
-    return { ok: true, action: 'scout', title: '【拖架】',
-      lines: transport.describe(idle, player, { attached: false }), ...observe(playerId) };
-  }
-  // 主人查看：自己的拖架被别人拖走了（无锁、无真名、无数字）——只给"拖痕往哪去了"
-  const owned = transport.byOwner(playerId);
-  if (owned && owned.lastTakenBy && owned.lastTakenBy !== playerId) {
-    return { ok: true, action: 'scout', title: '【拖架】',
-      lines: transport.describeTaken(owned, player), ...observe(playerId) };
-  }
-  return { ok: true, action: 'scout', title: '【拖架】',
-    lines: ['你身边没有拖架，肩上也没拖着。'], ...observe(playerId) };
-}
-
-/** 从尸体**直接割肉上架**：省掉"先塞满背包、到了仓口再倒出来"这一趟 */
-function loadTravoisFromCarcassCmd(playerId, arg) {
-  const player = state.players.get(playerId);
-  if (player.task && player.task.status === 'moving') {
-    return { ok: false, error: '你还在赶路，先停下再装货。' };
-  }
-  const t = transport.attachedOf(playerId);
-  if (!t) {
-    return { ok: false, error: '你肩上没拖着架子——先「造拖架」，或走到撂下的拖架旁「拉起」。' };
-  }
-  if (!CONFIG.config.transport.loadDirectFromCarcass) {
-    return { ok: false, error: '这副架子装不了生的——先割进皮囊，再「装架」。' };
-  }
-  const near = carcass.nearbyWithMeat(player.x, player.y, 20);
-  if (!near.length) {
-    return { ok: false, error: '你脚边没有还能割的肉——先走到尸体旁。' };
-  }
-  const c = near[0];
-  const chk = carcass.canCarve(c);
-  if (!chk.ok) return { ok: false, error: chk.reason };
-
-  const room = transport.freePortions(t, MEAT_KG_PER_PORTION);
-  if (room <= 0) {
-    return { ok: true, action: 'scout', title: '【上架】',
-      lines: ['皮兜坠得几乎蹭地，杆子吱吱地响——再装，这副架子就要散了。',
-              '要么「卸架」把货送到仓里，要么再打一架来分装。'], ...observe(playerId) };
-  }
-  const now = Date.now();
-  if (!player.carveAt) player.carveAt = now - CONFIG.config.butcher.secPerPortion * 1000;
-  const allow = carveAllowance(player, now);
-  if (allow <= 0) {
-    return { ok: false, error: '刀钝了，气力也尽了——肉还连着骨。匀口气再来，才割得下一份。' };
-  }
-  let want = Math.min(room, allow);
-  const m = /(\d+)/.exec(arg || '');
-  if (m) want = Math.max(1, Math.min(want, parseInt(m[1], 10)));
-  const r = carcass.carve(c.id, want);
-  if (!r.ok) return { ok: false, error: r.error };
-  player.carveAt = now;
-  const put = transport.addLoad(t, 'meat', c.kind === 'mammoth' ? '猛犸肉' : '兽肉',
-                               r.portions, MEAT_KG_PER_PORTION);
-  life.refresh(player.life, { night: explore.isNight(), inShelter: inCave(player.x, player.y) });
-  life.addFatigue(player.life, 1 + r.portions * 0.04);
-  savePlayer(player);
-
-  const lines = [`你顺着肌理下刀，把${quant.carveWord(put.loaded)}肉直接码上皮兜——不必先往自己背上压。`];
-  if (put.full) lines.push('杆子沉甸甸地压下去，皮兜快蹭着地——再放，这副架子怕是要散。');
-  else lines.push('杆子只是微微弯着。拖着走，比压在自己肩上省力得多。');
-  lines.push(c.remaining > 0
-    ? '尸首还撂在那儿，肉远没取完。有这架子，一趟顶过去三趟。'
-    : '这一具算是清空了，只剩一副骨架。');
-  return { ok: true, action: 'scout', title: '【上架】', lines, ...observe(playerId) };
-}
-
-/** 装架：把皮囊里（背上）的肉倒到架上，腾出背来接着割 */
-function loadTravoisFromBagCmd(playerId) {
-  const player = state.players.get(playerId);
-  const t = transport.attachedOf(playerId);
-  if (!t) {
-    return { ok: false, error: '你肩上没拖着架子——先「造拖架」，或走到撂下的拖架旁「拉起」。' };
-  }
-  const movable = (player.inventory || []).filter(i =>
-    i.type === 'food' && i.portions > 0 &&
-    (MEAT_FOOD.has(i.kind) || i.kind === 'dried_meat' || i.kind === 'half_dried'));
-  if (!movable.length) {
-    return { ok: false, error: '你身上没有可倒腾的肉——皮囊里的果子就不必挪了。' };
-  }
-  let moved = 0;
-  const bits = [];
-  let full = false;
-  for (const it of movable.slice()) {
-    const kpp = kgPerPortionOf(it.kind);
-    const put = transport.addLoad(t, it.kind, it.label, it.portions, kpp, it.storedAt);
-    if (put.loaded > 0) {
-      moved += put.loaded;
-      bits.push(it.label);   // 只报"挪了什么"，不报挪了多少份（铁律 1；量感由「查看拖架」的几成给）
-      if (put.loaded >= it.portions) {
-        const idx = player.inventory.indexOf(it);
-        if (idx >= 0) player.inventory.splice(idx, 1);
-      } else {
-        it.portions -= put.loaded;
-      }
-    }
-    if (put.full) { full = true; break; }
-  }
-  if (!moved) {
-    return { ok: true, action: 'scout', title: '【装架】',
-      lines: ['皮兜已经塞得满满当当，你背上的肉也放不下了——先「卸架」清一清。'], ...observe(playerId) };
-  }
-  savePlayer(player);
-  const lines = [`你把背上的${bits.join('、')}挪上皮兜，肩头一下轻了。`];
-  lines.push(full ? '杆子被压得吱吱作响——这架到顶了。' : '腾出的背，还能再割一趟。');
-  return { ok: true, action: 'scout', title: '【装架】', lines, ...observe(playerId) };
-}
-
-/** 卸架：把架上的货卸进近旁仓（窖）；仓装不下的转背在身上；还装不下的留在架上 */
-function unloadTravoisCmd(playerId) {
-  const player = state.players.get(playerId);
-  const t = transport.attachedOf(playerId) || transport.nearbyIdle(player.x, player.y, 20);
-  if (!t) return { ok: false, error: '你身边没有拖架。' };
-  if (!t.load || !t.load.length) return { ok: false, error: '架上是空的，卸什么？' };
-
-  const store = larder.nearby(player.x, player.y, 20)[0] || null;
-  const batches = transport.takeAll(t);   // 先全取下，再按去处分配
-  let toStore = 0, toBag = 0, back = 0;
-  const bits = [];
-  for (const b of batches) {
-    let rest = b.portions;
-    if (store) {
-      const r = larder.deposit(store.id, b.kind, rest);
-      if (r.ok) { toStore += r.stored; rest -= r.stored; }
-    }
-    if (rest > 0) {
-      const bagRoomKg = Math.max(0, CONFIG.config.carry.maxKg - bagMeatKg(player));
-      const room = Math.floor(bagRoomKg / (b.kgPerPortion || MEAT_KG_PER_PORTION));
-      const can = Math.max(0, Math.min(rest, room));
-      if (can > 0) { addFoodToBag(player, b.kind, b.label, can, b.storedAt); toBag += can; rest -= can; }
-    }
-    if (rest > 0) {
-      transport.addLoad(t, b.kind, b.label, rest, b.kgPerPortion, b.storedAt);
-      back += rest;
-    }
-    if (b.portions > rest) bits.push(`${b.label}（${quant.bagWord(b.portions - rest)}）`);
-  }
-  savePlayer(player);
-  transport.save();
-
-  const lines = [];
-  if (toStore > 0) {
-    lines.push(player.role === 'scout'
-      ? `【卸货观测】你逐批把${bits.join('、')}码进${store.name}，皮兜一点点松开，长杆回弹、绷紧的皮绳松了劲。`
-      : `你把架上的${bits.join('、')}一趟趟搬进${store.name}，皮兜慢慢松下来，杆子也不再叫了。`);
-  } else {
-    lines.push('你身边没有仓（窖）——只能把架上的货转到背上。');
-  }
-  if (toBag > 0) lines.push('仓里装不下的，你转手背在了自己肩上。');
-  if (back > 0) lines.push('还有一批实在没处放，仍留在架上——沉甸甸地压着杆子。');
-  if (!back && toStore > 0) lines.push('皮兜空了，架子轻得几乎不费力，拉着就走。');
-  return { ok: true, action: 'scout', title: '【卸货】', lines, ...observe(playerId) };
-}
-
-/** 松架：解下肩索，把拖架撂在原地（谁都能再拖走） */
-function detachTravoisCmd(playerId) {
-  const player = state.players.get(playerId);
-  const t = transport.detach(player);
-  if (!t) return { ok: false, error: '你身上没拖着架子。' };
-  savePlayer(player);
-  const loaded = t.load && t.load.length;
-  const lines = ['你把肩索从肩头褪下来，把拖架就地撂下——长杆斜斜搭在地上，皮兜还兜着' +
-                 (loaded ? '那批货。' : '一片空。')];
-  lines.push(loaded ? '货留在架上，谁路过都能拖走，也随时能回来接着拖。'
-                    : '空架撂在这儿，回头再来拉。');
-  return { ok: true, action: 'scout', title: '【松架】', lines, ...observe(playerId) };
-}
-
-/** 拉起：把脚边没人拖的拖架挂上肩索 */
-function attachTravoisCmd(playerId) {
-  const player = state.players.get(playerId);
-  if (transport.attachedOf(playerId)) {
-    return { ok: false, error: '你肩上已经拖着一架了——先「松架」。' };
-  }
-  const idle = transport.nearbyIdle(player.x, player.y, 20);
-  if (!idle) return { ok: false, error: '你脚边没有撂着的拖架。' };
-  transport.attach(player, idle);
-  savePlayer(player);
-  const owner = idle.ownerName && idle.ownerName !== player.name ? `（是${idle.ownerName}打的那一架）` : '';
-  const lines = [`你弯腰把肩索套上肩，往后退了半步——长杆"沙"地一声离了地${owner}。`];
-  lines.push(idle.load && idle.load.length ? '架上还压着货，分量顺着肩索传上来，你脚下沉了沉。'
-                                           : '空架很轻，拖着走几乎不费劲。');
-  return { ok: true, action: 'scout', title: '【拉起】', lines, ...observe(playerId) };
-}
-
-/** 主循环：自然死亡落尸 + 尸体与粮仓按真实时间 + 气温衰败；返回可广播的事件 */
-function tickDecay(now = Date.now()) {
-  const events = [];
-  // 自然死亡（老象寿终）→ 落成尸体，供"拾荒"
-  try {
-    for (const d of fauna.drainNaturalDeaths()) {
-      carcass.spawn({ kind: d.kind, x: d.x, y: d.y, desc: d.desc, herdId: d.herdId });
-    }
-  } catch (e) {}
-  try { for (const e of carcass.decay(now)) events.push(e); } catch (e) {}
-  try { for (const e of larder.decay(now)) events.push(e); } catch (e) {}
-  // 火与熏制：火塘按真实时间烧柴；熏沟/熏房按【物理在场人数】推进。
-  // 只数"人在圈里"——不读队伍关系、不需要组队面板（铁律 5）。
-  try {
-    const countNear = (x, y, r) => {
-      const r2 = r * r, out = [];
-      for (const p of state.players.values()) {
-        if (!p.online || (p.life && p.life.dead)) continue;
-        if ((p.x - x) ** 2 + (p.y - y) ** 2 <= r2) out.push({ id: p.id, name: p.name });
-      }
-      return out;
-    };
-    const nowMs = typeof now === 'number' ? now : Date.now();
-    // —— L1：推进籽与芽（掉落的籽到期发芽 / 无人照料的芽枯死）——
-    if (ecology && typeof ecology.tickSprouts === 'function') ecology.tickSprouts(nowMs);
-    for (const e of smoke.tick(nowMs, { countNear })) {
-      const nt = smoke.noticeFor(e);
-      if (nt) events.push({ ...e, notice: nt });
-    }
-    // —— 神经中间件：推进神经元 + 触发约束外壳（P0 接入：篝火守卫）
-    try {
-      // 构造依赖（约束外壳需要）
-      const deps = {
-        smoke,
-        world: { state },
-        defense,         // 【v0.7 P2 新增】给 camp_defense handler 用
-        hostingPolicy: CONFIG.config.hosting.policy,
-      };
-
-      // G1 仲裁层世界场景信号（v0.7）——给 arbiter.prioritize 用
-      deps.worldSignals = {
-        night: explore.isNight(),
-        herdNear: (fauna.state && fauna.state.herds || []).some(h => h && h.x != null),
-        hasFire: smoke.fires().length > 0,
-        seasonWinter: life.seasonOf(nowMs) === 'winter',
-        larderEmpty: !larder || Object.values(larder.state?.stores || {}).every(s => !s || s.count <= 0),
-      };
-
-      // —— P1 Level A/B: 猛犸灭绝感知信号（给 hunter_pressure 全局 dendrite 用）——
-      // 计算全局猛犸种群密度、不可恢复状态
-      let mammothPopDensity = 1, anyIrrecoverable = false, climateImpact = 0;
-      if (fauna.state && fauna.state.herds) {
-        let totalMammoth = 0, totalCapacity = 0;
-        for (const h of fauna.state.herds) {
-          if (h.status === 'gone') continue;
-          totalMammoth += h.count || 0;
-          // Level B-1 已改 effectiveCapacity 动态化，fallback 到固定 12
-          totalCapacity += (typeof fauna.effectiveCapacity === 'function'
-            ? fauna.effectiveCapacity('mammoth', nowMs)
-            : (h.capacity || 12));
-          if (h.irrecoverable) anyIrrecoverable = true;
-        }
-        mammothPopDensity = totalCapacity > 0 ? totalMammoth / totalCapacity : 1;
-        mammothPopDensity = Math.max(0, Math.min(1, mammothPopDensity));
-      }
-      // 栖息地收缩：grasslandRatio 来自 ecology（Level B-1），fallback 1.0（无收缩）
-      if (ecology && typeof ecology.grasslandRatio === 'function') {
-        climateImpact = 1 - ecology.grasslandRatio(nowMs);
-      }
-      deps.globalSignals = {
-        mammothPopDensity,           // [0,1] 越低越危险
-        anyIrrecoverable,            // bool
-        climateImpact,               // [0,1] 越高收缩越多
-        // Level C: humanImpact 喂给 hunter_pressure neuron 的 HUMAN_IMPACT dendrite。
-        // 【必须走 recentHuntingPressure】pressure.human 是只增不减的**累计量**——
-        //   拿它当"当前狩猎强度"会让这个 dendrite 一旦升高就永不回落，
-        //   与 D1（灭绝速度由当前强度决定）/ D2（停猎可恢复）冲突。
-        //   recentHuntingPressure 按 extinction.lv.halfLifeDays 衰减；饱和值同样读 config。
-        humanImpact: fauna.state && typeof fauna.recentHuntingPressure === 'function'
-          ? Math.min(1, fauna.recentHuntingPressure(nowMs) / (CONFIG.config.extinction.lv.saturation || 120))
-          : 0,
-        // L1/L2 完备化（2026-09-22）：**当前**狩猎强度（衰减量，停猎会回落）
-        populationPressure: fauna.state && typeof fauna.recentHuntingPressure === 'function'
-          ? Math.min(1, fauna.recentHuntingPressure(nowMs) / (CONFIG.config.extinction.lv.saturation || 120))
-          : 0,
-        // 换季突变强度：全图用中部纬度代表（玩家级信号另外按本人坐标算一遍）
-        seasonalShift: seasonalShiftAt(240, nowMs),
-      };
-
-      // getGlobalSignals：喂给全局 hunter_pressure neuron 的 dendrite 原始值
-      deps.getGlobalSignals = () => ({
-        [neuron.DENDRITES.MAMMOTH_DENSITY]: deps.globalSignals.mammothPopDensity,
-        [neuron.DENDRITES.HUMAN_IMPACT]:    deps.globalSignals.humanImpact,
-        [neuron.DENDRITES.CLIMATE_IMPACT]:  deps.globalSignals.climateImpact,
-        [neuron.DENDRITES.IRRECOVERABLE]:   deps.globalSignals.anyIrrecoverable,
-        [neuron.DENDRITES.POPULATION_PRESSURE]: deps.globalSignals.populationPressure,
-        [neuron.DENDRITES.SEASONAL_SHIFT]:     deps.globalSignals.seasonalShift,
-      });
-      // getFireSignals：给每个火塘守卫神经元喂信号
-      const getFireSignals = (fire) => {
-        let hostedNear = null, minD = Infinity;
-        const r2 = 60 * 60;
-        for (const p of state.players.values()) {
-          if (p.online) continue;
-          if (p.life && p.life.dead) continue;
-          const d2 = (p.x - fire.x) ** 2 + (p.y - fire.y) ** 2;
-          if (d2 <= r2 && d2 < minD) { minD = d2; hostedNear = p; }
-        }
-        const perLog = CONFIG.config.smoke.fireSecPerWood || 3600;
-        // 冷痛强度：火塘所在地的**摄氏**环境温度。
-        // ⚠️ 此前 world.js 从未给火塘喂 tempGap ⇒ defaultFireSignals 的 opts.tempGap 落到 0，
-        //   于是 fire_guard 里权重最大的正项（TEMP_GAP 0.5）在生产里一直空转 ——
-        //   "天冷更该添柴"这条规则从来没生效过。
-        const Dd = require('./neuron/dendrites');
-        const fireTempC = life.ambientTempC(nowMs, fire.y);
-        const result = neuron.defaultFireSignals(fire, {
-          perLog,
-          tempGap: Dd.normalize(Dd.DENDRITES.TEMP_GAP, fireTempC),
-        });
-        if (hostedNear) {
-          result[require('./neuron/dendrites').DENDRITES.HOSTED] = 100;
-          result[require('./neuron/dendrites').DENDRITES.FATIGUE] = Math.round(hostedNear.life.fatigue ?? 0);
-        } else {
-          result[require('./neuron/dendrites').DENDRITES.HOSTED] = 0;
-        }
-        return result;
-      };
-      // getPlayerSignals：给每个玩家照料神经元喂信号（查最近泉眼/野果/兽群）
-      const isNightNow = explore.isNight();
-      const getPlayerSignals = (playerId) => {
-        const p = state.players.get(playerId);
-        if (!p) return {};
-        // 【血泪】此处**不要**声明名为 `life` 的局部变量 —— 它会遮蔽模块级的
-        //   `const life = require('./life')`。`ambientTempC` 是 life **模块**的导出函数，
-        //   不是 life 状态对象（p.life）的方法；写成 p.life.ambientTempC(...) 会抛 TypeError，
-        //   并被 world.tickDecay 的 try/catch 吞掉 ⇒ **整个 neuron tick 每轮静默失败**
-        //   （所有 neuron 全灭），而全部 verify 断言照样绿。2026-09-22 踩过，见 [2b] 回归。
-        // 最近 spring / berry / herd 距离（用 state.resources + fauna.state.herds）
-        let springDist = 1000, berryNear = false, herdNear = false;
-        for (const r of state.resources) {
-          if (!r || typeof r.x !== 'number') continue;
-          const dx = r.x - p.x, dy = r.y - p.y, d2 = dx*dx + dy*dy;
-          if (r.subtype === 'spring' || r.subtype === 'river') {
-            const d = Math.sqrt(d2); if (d < springDist) springDist = d;
-          }
-          if (r.subtype === 'berry' && d2 <= 300*300) berryNear = true;
-        }
-        if (fauna.state && fauna.state.herds) {
-          for (const h of fauna.state.herds) {
-            if (!h || typeof h.x !== 'number') continue;
-            const d2 = (h.x - p.x)**2 + (h.y - p.y)**2;
-            if (d2 <= 500*500) { herdNear = true; break; }
-          }
-        }
-        // 衣物保暖度：查 inventory 里 gear（cloak / leggings），取 quality 映射（fine=100/fair=70/rough=30）
-        let clothesWarmth = 0;
-        if (p.inventory && Array.isArray(p.inventory.items)) {
-          for (const item of p.inventory.items) {
-            if (!item || item.type !== 'gear') continue;
-            const qm = item.quality === 'fine' ? 100 : item.quality === 'fair' ? 70 : 30;
-            if (qm > clothesWarmth) clothesWarmth = qm;
-          }
-        }
-        // 近火：用 smoke.nearby 查
-        const warmR = CONFIG.config.smoke.fireWarmRadiusPx || 80;
-        const fireNear = !!smoke.nearby(p.x, p.y, warmR, ['fire', 'house']);
-        // 环境温度：**必须传摄氏度**（normalize(TEMP_ENV) 期望 [−30,40]）。
-        // ⚠️ 曾误传 life.temperature —— 那是 life 体感尺度（0℃ ≈ 48、托管时被 life 设为 55），
-        //   代进 (t+30)/70×100 后，"零下二十度"只算中等、"托管"直接算最热
-        //   ⇒ "冷"永远进不来，player_warmth 的 TEMP_ENV 抑制项长期失真。
-        // 注意 `life` 这里必须解析到**模块**（本函数不得有同名局部变量，见上方血泪注释）。
-        const tempEnv = life.ambientTempC(nowMs, p.y);
-        const sig = neuron.defaultPlayerSignals(p, {
-          springDist, berryNear, herdNear, isNight: isNightNow, world: { state },
-          clothesWarmth, fireNear, tempEnv,
-        });
-        // —— L1/L2 完备化（2026-09-22）：换季突变 + 近旁的芽（seed_curious 的输入）——
-        const D = require('./neuron/dendrites').DENDRITES;
-        sig[D.SEASONAL_SHIFT] = Math.round(seasonalShiftAt(p.y, nowMs) * 100);
-        // 冷痛强度（fire_guard / player_warmth 的正驱动）：同一个摄氏环境温度再喂一份
-        sig[D.TEMP_GAP] = require('./neuron/dendrites').normalize(D.TEMP_GAP, tempEnv);
-        const nearSprouts = (ecology && typeof ecology.sproutsNear === 'function')
-          ? ecology.sproutsNear(p.x, p.y,
-              (CONFIG.config.seed && CONFIG.config.seed.noticeRadiusPx) || 120, nowMs)
-          : [];
-        let nearestDist = Infinity;
-        for (const s of nearSprouts) {
-          const d = Math.hypot(s.x - p.x, s.y - p.y);
-          if (d < nearestDist) nearestDist = d;
-        }
-        // normalize 期望 { nearestDist, count }；没有芽就给 0（seed_curious 永不凭空 firing）
-        sig[D.FIRST_SEED_TRY] = nearSprouts.length
-          ? {
-              nearestDist: Math.round(nearestDist),
-              count: nearSprouts.length,
-              berryNear: !!berryNear,
-              seasonalShift: Math.round(seasonalShiftAt(p.y, nowMs) * 100)
-            }
-          : 0;
-        return sig;
-      };
-      // getCampSignals：给每个完整洞防御神经元喂信号（OBSTACLE_GAP / FIRE_OUT / MEAT_ATTRACT / NIGHT / RECENT_RAID / HOSTED_COUNT）
-      const getCampSignals = (shelterId) => {
-        const sh = defense.getShelters().find(s => s.id === shelterId);
-        if (!sh) return {};
-        const fort = defense.fortFor(shelterId);
-        const totalObstacle = (fort.branches || []).length + (fort.stones || []).length;
-        const cx = sh.x + (sh.width || 16) / 2;
-        const cy = sh.y + (sh.height || 16) / 2;
-        // 洞口火
-        const fire = smoke.litFireNear(cx, cy, 40);
-        // 肉吸引
-        const att = defense.meatAttraction(cx, cy);
-        // 洞内托管族人数量
-        let hostedCount = 0;
-        for (const p of state.players.values()) {
-          if (p.online || (p.life && p.life.dead)) continue;
-          if (p.life && !p.life.inShelter) continue;
-          if (Math.hypot(p.x - cx, p.y - cy) < 120) hostedCount++;
-        }
-        // RECENT_RAID：距上次 raid < RAID_COOLDOWN（20h）
-        const recentRaid = (nowMs - (fort.lastRaidAt || 0)) < 20 * 3600 * 1000;
-        return {
-          [require('./neuron/dendrites').DENDRITES.OBSTACLE_GAP]: 100 - Math.min(totalObstacle * 20, 100),
-          [require('./neuron/dendrites').DENDRITES.FIRE_OUT]: fire ? 0 : 100,
-          [require('./neuron/dendrites').DENDRITES.MEAT_ATTRACT]: (att.stocked || att.carcass) ? 100 : 0,
-          [require('./neuron/dendrites').DENDRITES.NIGHT]: isNightNow ? 100 : 0,
-          [require('./neuron/dendrites').DENDRITES.RECENT_RAID]: recentRaid ? 100 : 0,
-          [require('./neuron/dendrites').DENDRITES.HOSTED_COUNT]: Math.min(hostedCount * 25, 100),
-        };
-      };
-      const notices = neuron.tick(nowMs, deps, getFireSignals, getPlayerSignals, getCampSignals);
-      for (const nt of notices) {
-        // Level D-2: 保留 global 标记——hunter_pressure 全局 neuron firing → 广播给全体在线玩家
-        const ev = {
-          kind: 'neuron_notice',
-          level: nt.level,
-          shelterId: nt.shelterId,
-          fireId: nt.fireId,
-          notice: nt.text,
-          axon: nt.axon,
-          neuronKind: nt.neuronKind,
-          global: !!nt.global,
-          playerId: nt.playerId || null,  // 透传玩家级神经元的 playerId
-        };
-        // v2 教程集成：玩家级 neuron firing → 查该玩家 tutorial 状态
-        if (nt.playerId && !nt.global) {
-          const p = state.players.get(nt.playerId);
-          if (p && p.tutorial && !p.tutorial.finished) {
-            const tutResult = tutorial.onNeuronFiring(p.tutorial, nt.neuronKind);
-            if (tutResult.hintText || tutResult.completedStep) {
-              ev.tutorial = {
-                hintText: tutResult.hintText || null,
-                stepId: tutResult.stepId || null,
-                completedStep: tutResult.completedStep || false,
-                rewardText: tutResult.rewardText || null,
-                tutorialState: {  // 让前端同步 tutorial 完整状态
-                  currentStep: p.tutorial.currentStep,
-                  completedSteps: [...p.tutorial.completedSteps],
-                  finished: p.tutorial.finished,
-                }
-              };
-            }
-          }
-        }
-        events.push(ev);
-      }
-    } catch (e) { console.error('[world] neuron tick 失败：', e.message); }
-  } catch (e) { console.error('[world] smoke tick 失败：', e.message); }
-  return events;
-}
+// ===== 世界主循环 tickDecay =====
+// 实现已搬到 server/worldTick.js（world.js 切分 · 第 8 刀，2026-09-24；纪律见 AGENTS.md §2.1）。
+// 它是**单个函数 277 行**——world.js 的胖有一部分是长函数，不是函数多。
+// 调用方是 index.js 的调度器（走 world.tickDecay），world.js 内部只有一个引用：导出表 ⇒ 搬走不牵动内部逻辑。
+// ⚠️ 热路径：每 60 秒一次。里面那些 try/catch 是故意的（任一支线炸了不能拖垮整个 tick），别合并掉。
+// ⚠️ `hostingPolicyFor` 是**托管策略的唯一权威判据**（铁律 6：含 steward 阶梯——
+//   有 steward⇒config / 老档⇒config / 引导中⇒protect / 引导完成却没学会⇒harsh）。
+//   神经元层必须**按人**问它，⛔ 不许拿 `config.hosting.policy` 这个全局标量代替
+//   （那样"引导完成却没学会托付族里"的人会被当成有人代劳，保护网静默落空）。
+const { tickDecay } = require('./worldTick')({ state, seasonalShiftAt, spoilOpts, foodRotRaw,
+                                            countSpoiledFood, clearSpoiledFood, storeAt,
+                                            hostingPolicyFor, tryBuryNearbyCarcass,
+                                            tryForageNearby });
 
 module.exports = {
   init,
@@ -6748,6 +6595,13 @@ module.exports = {
   permit,
   // 托管策略（config.hosting.policy）的两条离线路径：主循环逐 tick / 重启分段补算
   autoFeedOffline, autoDrinkOffline, settleOfflineLife,
+  // 坏食管理（v0.7.21 · food_rot_guard）：导出供 _verify 直接断言喂线 / 清理动作
+  foodRotRaw, countSpoiledFood, clearSpoiledFood,
+  tryBuryNearbyCarcass,   // C2 托管自动掩埋（dryRun 可先问能不能埋）
+  tryForageNearby,        // C3 托管自动转采（dryRun 可先问能不能采）
+  // 托管技能化（v0.7.18 · 报告 §5.4）：导出是为了 _verify_steward 能**逐档穷举**保护阶梯，
+  //   而不是绕一大圈去猜。判据同"引导 → steward"这条不变量，别在别处再写一份。
+  hostingPolicyFor, stewardAllowed, startCaretakerIfAllowed,
   tickTracking: (players) => tracking.tickTracking(players),
   applyTrackingEvent,
   tickConstruction: (players) => construction.tickConstruction(players),
@@ -6773,7 +6627,7 @@ module.exports = {
   // transport group handlers（供 commands/transport.js lazy require 委托）
   inspectTravoisCmd, loadTravoisFromCarcassCmd, loadTravoisFromBagCmd, unloadTravoisCmd, detachTravoisCmd, attachTravoisCmd,
   // hunt group handlers（供 commands/hunt.js lazy require 委托）
-  releaseBoulderCmd, huntRoleCmd, teamCmd, shoutCmd, confrontHerdCmd, checkPitCmd, spearKillCmd,
+  releaseBoulderCmd, huntRoleCmd, teamCmd, nextStepCmd, shoutCmd, confrontHerdCmd, checkPitCmd, spearKillCmd, throwSpearCmd,
   huntBullCmd, huntModeFlavor,
   inspectCarcassCmd, butcherCmd, flayHideCmd, scrapeFatCmd, stripSinewCmd, scavengeCmd,
   // S5 狩猎侧（离合项）：搬运石球 / 战利品分配 + 托管 tick
@@ -6781,17 +6635,36 @@ module.exports = {
   tickBallHaul: (players) => haul.haulTick(players), tickAllocate, haul,
   CHARGE_CHOICE,
   // craft group handlers（供 commands/craft.js lazy require 委托）
-  harvest, fishAt, searchBush, twistRope, startCraft, craftStoneAxe, craftStoneSpear, craftDriedMeat,
+  harvest, fishAt, searchBush, twistRope, startCraft, craftStoneAxe, craftStoneSpear, craftDriedMeat, craftAirDry,
   CRAFTS,   // 工序表（学习系统 learn.js 用来解析工序名 / 查"现场备料"）
   dispatchManualCraft, eatFromBag, startCraftFromHosting,
   gatherMaterial, filterWater,
+  pickShell, cutFiber, pickClay, grindLime, mixMortar,
+  detailCardCmd, landmarkListCmd,
+  researchCmd, teachSkillCmd,
+  chronicleVideoPromptCmd,
+  // —— G1 plaster 增强施工（docs/12）——
+  plasterCmd, tickPlaster, plasterGradeLabel,
   // scout group handlers（供 commands/scout.js lazy require 委托）
   scoutSurvey, scoutTrack, scoutTrail, scoutWind, scoutStealth, scoutLook, scoutWater, scoutEcology,
   recordNearby, drink, drinkWater,
+  // ⚠️ 2026-09-26 QQ-4：导出 `postureLines` 是为了让验证器能对"玩家到底看得到什么"做端到端断言。
+  //   QQ-4 的验收标准之一是"四类场景各有双档文本"，若只验 fauna.describeInvasion 是否返回文本，
+  //   接线被人删掉也照样绿——这正是本项目最贵的缺陷类（写了没接线）。所以这里宁可多露一个
+  //   纯呈现函数（无副作用、不改状态），也要把那道口子堵上。
+  postureLines,
   // larder group handlers（供 commands/larder.js lazy require 委托）
-  storeToLarderCmd, takeFromLarderCmd, inspectLarderCmd,
+  //   `storeAt` 一并导出：验证器要断言"人站在洞口也够得着洞里那摊"（旧版 20px 半径的坑）
+  storeToLarderCmd, takeFromLarderCmd, inspectLarderCmd, storeAt,
   // hosting group handlers（供 commands/hosting.js lazy require 委托）
   listHostingTasks, todayLog, stopCurrentWork,
+  // 【这一趟 · 交代】主动歇下 + 「报告」回看（v0.7.19）。
+  //   导出是为了 `_verify_report.js` 能直接穷举"歇下 → 交代 → 回看 → 离线门禁"这条链，
+  //   而不是去绕 socket 层。`describeRunningWork` 一并导出，好逐档验"留下/撂下"的分档。
+  stewardLeave, sessionReportFor, advanceReportGate, describeRunningWork,
+  // 族中长者（v0.7.19）：教学入口 + 名目表 + 实体（`elder` 一并导出，好让验证器直接断言
+  //   "他不在 state.players 里""位置随主洞现算"这类布景性质）
+  askElder, elderTeachables, elder,
   // state/inventory group handlers（供 commands/state.js lazy require 委托）
   viewLifeStatus, markResource, queryCraftProgress, querySceneEnv, queryHideStatus, listCraftCommands,
   viewInventory, listDeceasedCmd, conflictCmd,

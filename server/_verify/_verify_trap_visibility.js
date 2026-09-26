@@ -35,6 +35,9 @@ const sp = world.state.players.get(sId);
 mp.x = trapX; mp.y = trapY; mp.life.fatigue = 0; mp.task = null;
 sp.x = trapX; sp.y = trapY; sp.life.fatigue = 0; sp.task = null;
 sp.marks = sp.marks || { confirmed: [], suspected: [], path: [] };
+// 【口径】分工后置（v0.7.17）后 enterWorld 一律落 member、不解构 role 选项；
+// 第 3 例要的是"高阶 scout 凭象群知识推断出大型兽陷坑"，故手搓后显式定岗。
+sp.role = 'scout'; sp.roleChosen = true;
 
 const OWNER_OFFLINE = 'someone_offline_builder'; // 离线造坑者：不在 state.players 里
 

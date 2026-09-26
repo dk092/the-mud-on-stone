@@ -28,6 +28,14 @@ function fmtDur(ms) {
   return (d ? d + ' 天 ' : '') + (h ? h + ' 小时 ' : '') + m + ' 分';
 }
 
+function fmtBytes(bytes) {
+  bytes = Number(bytes) || 0;
+  if (bytes < 1024) return bytes + ' B';
+  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+  if (bytes < 1024 * 1024 * 1024) return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
+  return (bytes / (1024 * 1024 * 1024)).toFixed(2) + ' GB';
+}
+
 async function api(path, opts) {
   const res = await fetch('/api/admin/' + path, Object.assign({
     headers: token ? { 'x-admin-token': token } : {}
@@ -213,8 +221,111 @@ VIEWS.culture = (d) => {
     <div class="card wide"><h3>翻档史</h3><ul class="plain">${hist || '<li class="empty">尚无。</li>'}</ul></div>`;
 };
 
-VIEWS.chronicles = (d) => {
-  const rows = (d.entries || []).map(e => `<tr>
+// D3 · 神经元注册目录 / 监控面板（docs/15 §5）
+VIEWS.neuron = (d) => {
+  const fam = d.byFamily || {}, fams = d.families || {};
+  const auditOk = !!(d.audit && d.audit.ok);
+  const famCards = ['A', 'B', 'C', 'D'].map(f => `
+    <div class="kv"><span>${f} · ${esc((fams[f] && fams[f].name) || f)}</span>
+      <b class="tag">${esc(fam[f] || 0)} 实例</b></div>`).join('');
+  const catRows = (d.catalog || []).map(c => `
+    <tr>
+      <td>${esc(c.kind)}</td>
+      <td><span class="tag">${esc(c.family)}</span></td>
+      <td>${esc(c.domain)}</td>
+      <td class="num">${esc(c.scope)}</td>
+      <td class="num">${esc(c.eraGate)}</td>
+      <td>${c.hasGates ? '✓' : '—'}</td>
+      <td class="zh">${esc(c.blurb)}</td>
+    </tr>`).join('');
+  const unitRows = (d.units || []).map(u => `
+    <tr>
+      <td>${esc(u.unitId)}</td>
+      <td class="num">${esc(u.stage)}</td>
+      <td class="num">${esc(u.bound)}</td>
+      <td><b class="tag green">${esc(u.active)}</b> / <span class="tag red">${esc(u.dormant)}</span></td>
+      <td class="zh">${(u.kinds || []).map(k => esc(k.kind) + (k.dormant ? '(休)' : '')).join('、')}</td>
+    </tr>`).join('');
+  // —— QQ-10 · 这条弧的视角 ——
+  //   运营打开面板，第一个要答的问题是「第一次狩猎这条弧涉及的念头，现在响不响？」
+  //   ⚠️ 2026-09-26 之前答不了：弧的 kind 清单只活在 tools/ 的一个常量里，server/ 与 client/ 零引用。
+  const arcData = d.arc || null;
+  const arcCheck = d.arcCheck || null;
+  const arcSegRows = [];
+  if (arcData) {
+    for (const seg of (arcData.segments || [])) {
+      for (const k of (seg.kinds || [])) {
+        arcSegRows.push(`<tr class="${k.dormant ? 'dead' : ''}">
+          <td>${esc(seg.name)}</td>
+          <td class="zh">${esc(k.kind)}</td>
+          <td class="num">${esc(k.instances)}</td>
+          <td class="num">${esc(k.totalFired)}</td>
+          <td>${k.hot ? '<span class="tag green">已响应</span>' : '<span class="tag">未响应</span>'}${k.dormant ? ' <span class="tag red">门禁休眠</span>' : ''}</td>
+          <td class="zh">${esc(k.blurb)}</td>
+        </tr>`);
+      }
+    }
+  }
+  const arcCard = arcData ? `
+    <div class="card wide"><h3>这条弧（${esc(arcData.title)}）—— ${esc(arcData.fired)} / ${esc(arcData.totalKinds)} 个念头已响应</h3>
+      ${(arcCheck && !arcCheck.ok) ? `<p class="hint">弧清单里的 <b class="tag red">${esc((arcCheck.ghosts || []).join('、'))}</b> 不在注册表里 —— 面板会列幽灵 kind。</p>` : ''}
+      ${(arcData.silent || []).length ? `<p class="hint">${esc(arcData.silent.length)} 个 kind 有实例却从未触发（恒静息）：${esc(arcData.silent.map(s => s.kind).join('、'))}</p>` : ''}
+      <div class="table-scroll"><table>
+        <thead><tr><th>弧段</th><th>念头</th><th>实例</th><th>累计触发</th><th>状态</th><th>作用</th></tr></thead>
+        <tbody>${arcSegRows.join('') || '<tr><td colspan="6" class="empty">无。</td></tr>'}</tbody>
+      </table></div>
+      <p class="hint">只读呈现 —— 每个实例的权重（驱动力）与门控（前提条件）见运行实例表；受限调节只有休眠/唤醒，不动 eraGate。</p>
+    </div>` : '';
+  const instRows = (d.instances || []).map(n => `
+    <tr class="${n.dormant ? 'dead' : ''}">
+      <td>${esc(n.id)}<div class="sub">${esc(n.kind)}${n.blurb ? ' · ' + esc(n.blurb) : ''}</div><div class="sub">${esc(n.domain)}</div></td>
+      <td><span class="tag">${esc(n.family)}</span></td>
+      <td>${n.unitId ? esc('单元 ' + n.unitId) : (n.playerId ? esc('玩家 ' + n.playerId) : (n.shelterId ? esc('洞 ' + n.shelterId) : '全局'))}</td>
+      <td class="num">${esc(n.membrane)} / ${esc(n.threshold)}</td>
+      <td class="num">${esc(n.totalFired)}</td>
+      <td>${n.dormant ? '<span class="tag red">门禁休眠</span>' : (n.hibernated ? '<span class="tag">CPU休眠</span>' : '<span class="tag green">活跃</span>')}</td>
+      <td>${n.dormant ? '—' : (n.hibernated
+        ? `<button class="admin-btn tiny" data-nwake="${esc(n.id)}">唤醒</button>`
+        : `<button class="admin-btn tiny" data-nsleep="${esc(n.id)}">休眠</button>`)}</td>
+    </tr>`).join('');
+  const planned = (d.planned || []).map(p => `<li><b class="tag">${esc(p.family)}</b> ${esc(p.kind)} — ${esc(p.blurb)}</li>`).join('');
+  return `<div class="card-grid">
+      <div class="card"><h3>总览（${esc(d.total)} 实例）</h3>
+        ${famCards}
+        <div class="kv"><span>CPU 休眠</span><b>${esc(d.hibernated)}</b></div>
+        <div class="kv"><span>门禁休眠（dormant）</span><b class="tag red">${esc(d.dormant)}</b></div>
+        <div class="kv"><span>目录核对</span><b class="tag ${auditOk ? 'green' : 'red'}">${auditOk ? '一致' : '漂移'}</b></div>
+      </div>
+      <div class="card"><h3>四族口径（docs/15）</h3>
+        <div class="kv"><span>A 行为决策</span><b>${esc((fams.A && fams.A.desc) || '')}</b></div>
+        <div class="kv"><span>B/C/D</span><b>社交 / 知识关联 / 观察样本（预留）</b></div>
+        <p class="hint">dormant kind 永不 firing、永不推 notice（铁律 8）。</p>
+      </div>
+    </div>
+    ${arcCard}
+    <div class="card wide"><h3>注册目录（${(d.catalog || []).length} kind）</h3>
+      <div class="table-scroll"><table>
+        <thead><tr><th>kind</th><th>族</th><th>域</th><th>scope</th><th>eraGate</th><th>门控</th><th>作用</th></tr></thead>
+        <tbody>${catRows || '<tr><td colspan="7" class="empty">无。</td></tr>'}</tbody></table>
+      </div>
+    </div>
+    <div class="card wide"><h3>文明单元级激活/休眠（配合 B1）</h3>
+      <div class="table-scroll"><table>
+        <thead><tr><th>单元</th><th>阶段</th><th>绑定</th><th>激活/休眠</th><th>绑定 kind</th></tr></thead>
+        <tbody>${unitRows || '<tr><td colspan="5" class="empty">尚无按单元绑定的神经元。</td></tr>'}</tbody></table>
+      </div>
+      <p class="hint">同服可并存不同纪元的单元：旧石器单元的战斗念头 dormant，新石器单元的同源念头激活。</p>
+    </div>
+    <div class="card wide"><h3>运行实例（${(d.instances || []).length}）</h3>
+      <div class="table-scroll"><table>
+        <thead><tr><th>id / kind</th><th>族</th><th>归属</th><th>膜电位/阈值</th><th>累计触发</th><th>状态</th><th>操作</th></tr></thead>
+        <tbody>${instRows || '<tr><td colspan="7" class="empty">尚无实例。</td></tr>'}</tbody></table>
+      </div>
+    </div>
+    <div class="card wide"><h3>预留未落地 kind（B/C/D 族）</h3><ul class="plain">${planned || '<li class="empty">无。</li>'}</ul></div>`;
+};
+
+VIEWS.chronicles = (d) => {  const rows = (d.entries || []).map(e => `<tr>
     <td>${esc(e.expeditionNo)}</td><td>${esc(e.year)}</td>
     <td class="zh">${esc((e.zh || '').slice(0, 120))}…</td>
     <td>${esc(e.textSource || '—')}</td>
@@ -259,10 +370,98 @@ VIEWS.ops = () => {
 
 VIEWS.audit = (d) => {
   const rows = (d.lines || []).map(l => `<tr><td>${esc(fmtTime(l.ts))}</td><td>${esc(l.action)}</td><td><pre class="code inline">${esc(JSON.stringify(l.detail))}</pre></td></tr>`).join('');
-  return `<div class="card wide"><h3>操作审计（最近 ${(d.lines || []).length} 条）</h3>
+  return `<div class="card wide"><h3>运营操作审计（最近 ${(d.lines || []).length} 条）</h3>
     <div class="table-scroll"><table>
       <thead><tr><th>时刻</th><th>动作</th><th>详情</th></tr></thead>
-      <tbody>${rows || '<tr><td colspan="3" class="empty">尚无操作记录。</td></tr>'}</tbody></table></div></div>`;
+      <tbody>${rows || '<tr><td colspan="3" class="empty">尚无运营操作记录。</td></tr>'}</tbody></table></div></div>`;
+};
+
+VIEWS.snapshots = (d) => {
+  const snaps = (d.snapshots || []);
+  const cfg = (d.config && d.config.persistence) || (DATA.config && DATA.config.persistence) || {};
+  const rows = snaps.map(s => `<tr>
+    <td>${esc(s.name)}</td>
+    <td class="num">${esc(s.meta.keyframe)}</td>
+    <td>${esc(fmtTime(s.meta.createdAt))}</td>
+    <td class="num">${esc(s.meta.fileCount)}</td>
+    <td class="num">${esc(fmtBytes(s.size))}</td>
+    <td><pre class="code inline">${esc(s.meta.sha1Hash.slice(0, 12))}…</pre></td>
+    <td>
+      <button class="admin-btn tiny" data-snap-verify="${esc(s.name)}">验</button>
+      <button class="admin-btn tiny" data-snap-rollback="${esc(s.name)}">回滚</button>
+    </td></tr>`).join('');
+  return `<div class="card-grid">
+    <div class="card"><h3>快照定时</h3>
+      <div class="kv"><span>定期关键帧</span><b>${esc(cfg.keyframeIntervalSec || '—')} s</b></div>
+      <div class="kv"><span>定期全量 flush</span><b>${esc(cfg.fullFlushIntervalSec || '—')} s</b></div>
+      <div class="kv"><span>最多保留</span><b>${esc(cfg.maxKeyframes || 12)} 份</b></div>
+      <p class="hint">改配置要重启。快照目录：<code>.data/snapshots/keyframe_XXXXXXX/</code></p>
+    </div>
+    <div class="card"><h3>手动操作</h3>
+      <div class="row"><button class="admin-btn" id="snap-capture">立即生成关键帧</button></div>
+      <div class="row wrap"><button class="admin-btn" id="snap-purge">清理旧快照（留最近 12 份）</button></div>
+      <p class="hint">回滚是高危操作：替换文件系统上的世界状态，进程需要重启才能加载。</p>
+    </div>
+  </div>
+  <div class="card wide"><h3>现有快照（${snaps.length}）</h3>
+    <div class="table-scroll"><table>
+      <thead><tr><th>目录</th><th>#</th><th>创建时间</th><th>文件数</th><th>大小</th><th>SHA1</th><th>操作</th></tr></thead>
+      <tbody>${rows || '<tr><td colspan="7" class="empty">尚无快照。可点上方"立即生成关键帧"。</td></tr>'}</tbody></table></div></div>`;
+};
+
+VIEWS.cmdAudit = (d) => {
+  const entries = d.entries || [];
+  const st = d.stats || {};
+  const rows = entries.map(e => `<tr>
+    <td>${esc(fmtTime(e.ts))}</td>
+    <td>${esc(e.pid)}</td>
+    <td>${esc(e.who || '—')}</td>
+    <td class="zh">${esc(e.cmd)}</td>
+    <td>${e.ok ? '<span class="tag green">成</span>' : '<span class="tag red">败</span>'}</td>
+    <td>${esc(e.act || '—')}</td>
+    <td class="zh">${esc(e.brief || e.err || '—')}</td></tr>`).join('');
+  return `<div class="card-grid">
+    <div class="card"><h3>审计文件</h3>
+      <div class="kv"><span>文件</span><b><pre class="code inline">${esc(st.file || '—')}</pre></b></div>
+      <div class="kv"><span>已落盘</span><b>${esc(fmtBytes(st.totalBytes || 0))}</b></div>
+      <div class="kv"><span>缓冲未刷</span><b>${esc(st.bufferedEntries || 0)} 条</b></div>
+      <div class="kv"><span>累计已写</span><b>${esc(st.flushedEntries || 0)} 条</b></div>
+    </div>
+    <div class="card"><h3>过滤</h3>
+      <div class="row"><input type="text" id="cmd-pid" placeholder="只看某角色 id（留空=全部）" /></div>
+      <div class="row wrap"><label class="admin-toggle"><input type="checkbox" id="cmd-onlyOk" /> 只看成功</label></div>
+      <div class="row"><button class="admin-btn" id="cmd-refresh">刷新</button></div>
+      <p class="hint">实时接口 <code>/api/admin/cmdAudit?limit=50&playerId=xxx&onlyOk=1</code></p>
+    </div>
+  </div>
+  <div class="card wide"><h3>指令记录（${entries.length}）</h3>
+    <div class="table-scroll"><table>
+      <thead><tr><th>时刻</th><th>角色 ID</th><th>名</th><th>指令</th><th>结果</th><th>动作</th><th>摘要</th></tr></thead>
+      <tbody>${rows || '<tr><td colspan="7" class="empty">尚无指令记录。</td></tr>'}</tbody></table></div>
+    <p class="hint">审计文件是 JSON-Line append-only，永不删改。谁做了什么出了纠纷，翻这里。</p></div>`;
+};
+
+VIEWS.identityTest = (d) => {
+  const tests = d.tests || [];
+  const rows = tests.map(t => `
+    <tr>
+      <td><code title="${esc(t.token)}">${esc(t.token.slice(0, 24))}…</code></td>
+      <td>${t.livingId ? esc(t.livingId) : '—'}</td>
+      <td class="num">${esc(t.deceased)}</td>
+      <td class="num">${t.hasRestriction ? '是' : '否'}</td>
+    </tr>`).join('');
+  return `
+    <div class="card wide">
+      <h3>测试身份（isTest 标记）</h3>
+      <p class="hint">总身份 ${esc(d.total)} · 测试身份 ${esc(d.testCount)}。测试身份由 config.test 固定密钥建立；「清理全部」会删除其身份记录与角色存档（含在线角色，先踢下线），不可恢复。</p>
+      <div class="table-scroll"><table>
+        <thead><tr><th>密钥</th><th>绑定角色</th><th>已故数</th><th>受限</th></tr></thead>
+        <tbody>${rows || '<tr><td colspan="4" class="empty">没有测试身份。</td></tr>'}</tbody>
+      </table></div>
+      <div class="row">
+        <button class="admin-btn" id="purge-test" type="button">清理全部测试身份</button>
+      </div>
+    </div>`;
 };
 
 // ============ 调度 ============
@@ -308,6 +507,55 @@ function bindOps() {
       doOp('kick', { playerId: b.dataset.kick });
     };
   });
+  // ===== D3 · 神经元手动休眠/唤醒（CPU 休眠态，不改 eraGate）=====
+  document.querySelectorAll('[data-nsleep]').forEach(b => {
+    b.onclick = () => doOp('neuronSleep', { id: b.dataset.nsleep });
+  });
+  document.querySelectorAll('[data-nwake]').forEach(b => {
+    b.onclick = () => doOp('neuronWake', { id: b.dataset.nwake });
+  });
+  // ===== 测试身份清理 =====
+  const purgeTest = $('purge-test');
+  if (purgeTest) purgeTest.onclick = () => {
+    if (!confirm('删除全部测试身份（身份记录 + 角色存档）？\n⚠️ 不可恢复，只影响 isTest 标记的测试账号。')) return;
+    if (!confirm('再确认一次：测试账号及其角色将彻底删除。')) return;
+    doOp('identityPurgeTest', {});
+  };
+  // ===== 快照按钮 =====
+  const snapCap = $('snap-capture');
+  if (snapCap) snapCap.onclick = () => {
+    if (!confirm('立即生成一份关键帧快照？（会 .snapshots/keyframe_XXXXXXX/）')) return;
+    doOp('snapshotCapture', {});
+  };
+  const snapPurge = $('snap-purge');
+  if (snapPurge) snapPurge.onclick = () => {
+    if (!confirm('清理旧快照，只保留最近 12 份？')) return;
+    doOp('snapshotPurge', { keep: 12 });
+  };
+  document.querySelectorAll('[data-snap-verify]').forEach(b => {
+    b.onclick = () => doOp('snapshotVerify', { name: b.dataset.snapVerify });
+  });
+  document.querySelectorAll('[data-snap-rollback]').forEach(b => {
+    b.onclick = () => {
+      const name = b.dataset.snapRollback;
+      if (!confirm('⚠️ 回滚到 ' + name + '？\n\n这是文件系统级替换，会把当前世界状态备份到 world.pre_rollback_*，然后替换为快照内容。**进程需要重启才能加载回滚后的状态。**')) return;
+      if (!confirm('再确认一次：世界状态将被替换，继续？')) return;
+      doOp('snapshotRollback', { name });
+    };
+  });
+  // ===== 指令审计刷新 =====
+  const cmdRefresh = $('cmd-refresh');
+  if (cmdRefresh) cmdRefresh.onclick = () => {
+    const pidInput = $('cmd-pid');
+    const pid = pidInput ? pidInput.value.trim() : '';
+    const onlyOk = !!$('cmd-onlyOk') && $('cmd-onlyOk').checked;
+    const qs = new URLSearchParams();
+    qs.set('limit', 100);
+    if (pid) qs.set('playerId', pid);
+    if (onlyOk) qs.set('onlyOk', 1);
+    view = 'cmdAudit';
+    refresh(); // refresh 会用当前 view 自动刷新
+  };
 }
 
 function setView(v) {

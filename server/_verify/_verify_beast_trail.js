@@ -2,9 +2,9 @@
 // 验证「兽道与饮水规律」（docs/02-玩法设计/兽道与饮水规律.md）：
 //   1) 猛犸有一条约定的固定兽道（夜宿地→水源，含≥1个转弯点），且确定性（重启不变）
 //   2) 兽道随真实小时驱动象群在黎明走向水源（世界里有真实"必经兽道"）
-//   3) 陷阱卡在已确认兽道转弯处 → 落坑概率提升（direct 0.85→0.92，glancing 0.3→0.6）
-//      仅落在兽道上 → 小幅提升（direct 0.88，glancing 0.4）
-//   4) 知识门控：没确认兽道的人，坑即便物理上在转弯处也不享受加成
+//   3) 【决策1 · docs/07 P1-4】兽道落坑加成已取消——坑只按物理属性判定，
+//      不再读 onTrailBend/onTrail 提升概率（direct 恒 0.85，glancing 恒 0.3）
+//   4) 知识门控已随加成一并移除（beastTrailMatch 几何判定保留，供勘探叙事使用）
 //   5) beastTrailMatch：点在转弯处→onTrailBend；远点→都不中
 //
 // 用 MUD_DATA_DIR 指向临时沙箱，与真实 .data 完全隔离（AGENTS.md §3.3）。
@@ -44,29 +44,29 @@ const d1 = Math.hypot(m.x - water.x, m.y - water.y);
 assert(d1 < d0 - 40, `黎明象群沿兽道向水源移动（${Math.round(d0)}→${Math.round(d1)}px）`);
 assert(m.x !== m.homeX || m.y !== m.homeY, '象群确实离开了夜宿地（兽道是真实路径）');
 
-console.log('== 落坑概率：转弯处加成 ==');
+console.log('== 落坑概率：加成已取消（决策1），只按物理属性 ==');
 m.x = 400; m.y = 240; m.homeX = 400; m.homeY = 240;
 const base = fauna.checkPitCollisions(m, [{ name: '猎象陷坑', x: 400, y: 240, onTrailBend: false, onTrail: false }]);
 assert(base[0] && base[0].impact === 'direct' && base[0].chance === 0.85, `基线 direct 概率 0.85（实际 ${base[0] && base[0].chance}）`);
 const bend = fauna.checkPitCollisions(m, [{ name: '猎象陷坑', x: 400, y: 240, onTrailBend: true, onTrail: false }]);
-assert(bend[0] && bend[0].chance === 0.92, `卡在转弯处 direct 概率提升到 0.92（实际 ${bend[0] && bend[0].chance}）`);
+assert(bend[0] && bend[0].chance === 0.85, `转弯处加成已取消：仍 0.85（实际 ${bend[0] && bend[0].chance}）`);
 const onTrail = fauna.checkPitCollisions(m, [{ name: '猎象陷坑', x: 400, y: 240, onTrailBend: false, onTrail: true }]);
-assert(onTrail[0] && onTrail[0].chance === 0.88, `落在兽道 direct 概率 0.88（实际 ${onTrail[0] && onTrail[0].chance}）`);
+assert(onTrail[0] && onTrail[0].chance === 0.85, `兽道加成已取消：仍 0.85（实际 ${onTrail[0] && onTrail[0].chance}）`);
 
 console.log('== 落坑概率：擦边（glancing）加成 ==');
 const gBase = fauna.checkPitCollisions(m, [{ name: '猎象陷坑', x: 411, y: 240, onTrailBend: false, onTrail: false }]);
 assert(gBase[0] && gBase[0].impact === 'glancing' && gBase[0].chance === 0.3, `基线 glancing 0.3（实际 ${gBase[0] && gBase[0].chance}/${gBase[0] && gBase[0].impact}）`);
 const gBend = fauna.checkPitCollisions(m, [{ name: '猎象陷坑', x: 411, y: 240, onTrailBend: true, onTrail: false }]);
-assert(gBend[0] && gBend[0].chance === 0.6, `卡在转弯处 glancing 提升到 0.6（实际 ${gBend[0] && gBend[0].chance}）`);
+assert(gBend[0] && gBend[0].chance === 0.3, `转弯处 glancing 加成已取消：仍 0.3（实际 ${gBend[0] && gBend[0].chance}）`);
 
 console.log('== 知识门控：未确认兽道不享受加成 ==');
 // 把象群放到真实转弯点、坑也挖在那儿：只要没打 onTrailBend 标记（=挖坑者没确认兽道），就只拿基线
 const realBend = m.circuit.bends[0];
 m.x = realBend.x; m.y = realBend.y;
 const noFlag = fauna.checkPitCollisions(m, [{ name: '猎象陷坑', x: realBend.x, y: realBend.y, onTrailBend: false, onTrail: false }]);
-assert(noFlag[0] && noFlag[0].chance === 0.85, '物理坐在转弯处但没确认兽道 → 仍是基线 0.85（知识私有、须自己看出）');
+assert(noFlag[0] && noFlag[0].chance === 0.85, '物理在转弯处 → 仍按物理基线 0.85');
 const withFlag = fauna.checkPitCollisions(m, [{ name: '猎象陷坑', x: realBend.x, y: realBend.y, onTrailBend: true, onTrail: false }]);
-assert(withFlag[0] && withFlag[0].chance === 0.92, '同一位置、打了 onTrailBend 标记 → 0.92（加成只认标记，不认几何）');
+assert(withFlag[0] && withFlag[0].chance === 0.85, '打了 onTrailBend 标记也不再提升 → 0.85（加成已取消，只认物理属性）');
 
 console.log('== beastTrailMatch ==');
 const bm = fauna.beastTrailMatch(m.circuit.bends, m.circuit.trail, realBend.x, realBend.y);

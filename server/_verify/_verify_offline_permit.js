@@ -72,8 +72,15 @@ const permitify = (p, item) => { p.offlinePermit[item] = true; };
 const BIGPIT = 'construction:big_pit';
 /** 赶路：开工并把时间推过终点 */
 function armTravel(p) {
+  // ⚠️ 「开工」这一步必须**在线**做：v0.7.19 起 `world.command` 有在线门禁
+  //    （主动歇下「托付族里」之后角色离线，世界层不再受理指令）。
+  //    本节要测的是 `tickTasks` 那一层的离线守卫，所以这里刻意**绕过 `leaveWorld`**
+  //    直接翻 `online` —— 一个"手工造出来的离线角色"，本来就不走离场流程。
+  const was = p.online;
+  p.online = true;
   at(FAKE);                                   // 保证 startedAt == FAKE
   world.command(p.id, '向东 走 2小时 托管');
+  p.online = was;
   if (!p.task) return false;
   at(p.task.startedAt + p.task.durationMs + 1000);
   return true;

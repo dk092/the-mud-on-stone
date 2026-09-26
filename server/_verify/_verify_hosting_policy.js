@@ -27,6 +27,22 @@ world.init();
 const H = CONFIG.config.hosting;
 const ORIGINAL_POLICY = H.policy;
 
+// 【v0.7.21 用户定案】"游戏初期不设置公共粮仓" ⇒ `world.init()` 之后**一处储藏点都不该有**。
+//   这是世界层的那一半断言（模块层那一半在 `_verify_larder.js` §0）。
+ok('world.init() 之后一处储藏点都没有（系统不发仓）', larder.list().length === 0,
+  'stores=' + JSON.stringify(larder.list().map(s => s.id)));
+
+// 仓不再预置 ⇒ 本文件自己造一摊（`kind:'ground'`，语义与"洞里的堆放点"一致）。
+//   `takeForNearest` 不设半径上限，故坐标随意；关键是"有人往这儿堆过东西"。
+const STORE = larder.ensureStore({
+  id: 'pile_verify_hosting', kind: 'ground', name: '验证洞·堆放点', x: 300, y: 300
+});
+/** 把这摊重置成 n 份鲜肉（返回重置后的用量），供各档复用 */
+function fillStore(n) {
+  STORE.items = [{ kind: 'meat', portions: n, storedAt: Date.now() }];
+  return larder.usedCapacity(STORE);
+}
+
 /** 造一个离线角色放进世界（绕过 enterWorld，直接构造最小可用对象） */
 function makeOffline(id, x = 300, y = 300) {
   const p = {
@@ -88,13 +104,10 @@ function simulate(p, days) {
 {
   H.policy = 'sustain';
   const p = makeOffline('p_sustain_fed', 300, 300);
-  const store = larder.ensureCaveStore(300, 300);   // 就在他"躺"的地方
-  // 清空并放入 200 份熟肉
-  store.items = [{ kind: 'meat', portions: 200, storedAt: Date.now() }];
-  const before = larder.usedCapacity(store);
+  const before = fillStore(200);                    // 就在他"躺"的地方那摊上放 200 份熟肉
   const died = simulate(p, 10);
-  const after = larder.usedCapacity(store);
-  ok('sustain：粮仓有粮 → 活过 10 天', died === -1 && !p.life.dead, 'diedAtHour=' + died);
+  const after = larder.usedCapacity(STORE);
+  ok('sustain：仓有粮 → 活过 10 天', died === -1 && !p.life.dead, 'diedAtHour=' + died);
   ok('sustain：确实从粮仓里取了粮（减少了 ≥40 份）', before - after >= 40,
      `before=${before} after=${after} used=${before - after}`);
   ok('sustain：代食留下了"族人张罗过吃食"的痕迹', !!p.life.lastFedByKinAt);
@@ -106,13 +119,11 @@ function simulate(p, days) {
 {
   H.policy = 'harsh';
   const p = makeOffline('p_harsh', 300, 300);
-  const store = larder.get('larder_cave');
-  store.items = [{ kind: 'meat', portions: 200, storedAt: Date.now() }];
-  const before = larder.usedCapacity(store);
+  const before = fillStore(200);
   const died = simulate(p, 12);
-  const after = larder.usedCapacity(store);
+  const after = larder.usedCapacity(STORE);
   ok('harsh：离线 → 真死', p.life.dead === true, 'diedAtHour=' + died);
-  ok('harsh：粮仓里的肉一份没动（无人代食）', before === after, `before=${before} after=${after}`);
+  ok('harsh：那摊里的肉一份没动（无人代食）', before === after, `before=${before} after=${after}`);
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -122,18 +133,17 @@ function simulate(p, days) {
 {
   H.policy = 'sustain';
   const p = makeOffline('p_restart', 300, 300);
-  const store = larder.ensureCaveStore(300, 300);
-  store.items = [{ kind: 'meat', portions: 300, storedAt: Date.now() }];
+  fillStore(300);
   // 一次补算 5 天（模拟"服务器停了 5 天"）
   world.settleOfflineLife(p, 5 * 24 * 3600 * 1000);
   ok('重启补算（sustain，仓中有粮）→ 没饿死', !p.life.dead, 'health=' + p.life.health.toFixed(1));
   ok('重启补算分段推进：饥饿值合理（不是 0）', p.life.hunger > 0, 'hunger=' + p.life.hunger.toFixed(1));
-  ok('重启补算期间也确实取用了粮仓', larder.usedCapacity(store) < 300,
-     'left=' + larder.usedCapacity(store));
+  ok('重启补算期间也确实取用了那摊存的粮', larder.usedCapacity(STORE) < 300,
+     'left=' + larder.usedCapacity(STORE));
 
   // 对照：同样 5 天，仓里没粮 → 该走完濒死窗口
   const p2 = makeOffline('p_restart_empty', 300, 300);
-  larder.get('larder_cave').items = [];
+  fillStore(0);
   world.settleOfflineLife(p2, 5 * 24 * 3600 * 1000);
   ok('重启补算（sustain，空仓）→ 真死', p2.life.dead === true, 'stage=' + p2.life.stage);
 }
@@ -145,6 +155,77 @@ function simulate(p, days) {
   const l = life.createLifeState({});
   life.tickLife(l, 3 * 24 * 3600 * 1000, { hosted: true });   // 故意不传 policy
   ok('缺省 policy = protect（旧调用行为不变）', !l.dead && l.hunger >= 50, 'hunger=' + l.hunger.toFixed(1));
+}
+
+// ─────────────────────────────────────────────────────────────
+// G) ★ 神经元层必须"按人"问托管档位（2026-09-25 修 · 门禁绕过回归）
+//    背景：worldTick 曾把 `config.hosting.policy`（**全局标量**）喂给神经元 ctx，
+//    于是"引导完成却没学会托付族里"的角色本该 harsh（无人代劳），神经元却照
+//    sustain 替他自动清馊食 / 自动添柴 ⇒ 铁律 6 的保护网**静默落空**。
+//    验证器之所以没报警：`_verify_neuron_integration` 手搓 ctx 是硬编码 sustain。
+// ─────────────────────────────────────────────────────────────
+{
+  const fs = require('fs');
+  const path = require('path');
+  const constraints = require('../neuron/constraints');
+  const { AXONS } = require('../neuron/axons');
+  const skills = require('../skills');
+
+  const read = f => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
+  const strip = s => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+
+  const cSrc = strip(read('neuron/constraints.js'));
+  ok('G1 约束外壳不再直读 ctx.hostingPolicy 标量（一律 policyFor 按人判）',
+    !/ctx\.hostingPolicy\s*===/.test(cSrc));
+
+  const tSrc = strip(read('worldTick.js'));
+  ok('G2 worldTick 从注入里取到 hostingPolicyFor',
+    /const \{[\s\S]*?hostingPolicyFor[\s\S]*?\} = deps/.test(tSrc));
+  ok('G3 worldTick 把 hostingPolicyFor 放进神经元 ctx', /hostingPolicyFor,/.test(tSrc));
+
+  const wSrc = strip(read('world.js'));
+  ok('G4 world.js 把权威判据 hostingPolicyFor 注入 worldTick',
+    /require\('\.\/worldTick'\)\(\{[\s\S]*?hostingPolicyFor/.test(wSrc));
+
+  // —— 行为：三种角色各自落到哪一档，且神经元按该档决定是否代劳 ——
+  const mkP = (id, tutorial, withSteward) => {
+    const p = makeOffline(id, 300, 300);
+    p.tutorial = tutorial;
+    if (withSteward) skills.grantSkill(p, 'steward');
+    return p;
+  };
+  const ctxReal = () => ({
+    world: { state: { players: world.state.players } },
+    hostingPolicyFor: world.hostingPolicyFor,
+    hostingPolicy: CONFIG.config.hosting.policy,
+  });
+  const call = p => constraints.handle(AXONS.FOOD_ROT_GUARD, { playerId: p.id }, ctxReal());
+  const HARSH_TXT = '得自己记得';   // harsh 分支文案："……得自己记得趁早吃掉或处理掉"
+
+  const pNoSteward = mkP('p_g_nosteward', { finished: true }, false);
+  ok('G5 引导完成却没学会托付族里 ⇒ 权威判据 = harsh（无人代劳）',
+    world.hostingPolicyFor(pNoSteward) === 'harsh', 'policy=' + world.hostingPolicyFor(pNoSteward));
+  const r1 = call(pNoSteward);
+  ok('G6 ★ 该角色的坏食念头**不代劳**（走 harsh 只提示分支、无 action）',
+    !!r1.notice && r1.notice.includes(HARSH_TXT) && !r1.action, JSON.stringify(r1));
+
+  const pSteward = mkP('p_g_steward', { finished: true }, true);
+  ok('G7 学会了托付族里 ⇒ 走运营档位（非 harsh）',
+    world.hostingPolicyFor(pSteward) !== 'harsh', 'policy=' + world.hostingPolicyFor(pSteward));
+  ok('G8 该角色不被判 harsh ⇒ 不走"自己想办法"分支',
+    !(call(pSteward).notice || '').includes(HARSH_TXT));
+
+  const pTut = mkP('p_g_tutorial', { finished: false }, false);
+  ok('G9 引导中 ⇒ protect（兜底，不 harsh）',
+    world.hostingPolicyFor(pTut) === 'protect', 'policy=' + world.hostingPolicyFor(pTut));
+
+  // —— 回归哨兵：手搓 ctx 只给标量时行为与改动前一致（验证器不因本次修复而失语）——
+  const pLegacy = mkP('p_g_legacy', { finished: true }, false);
+  const r2 = constraints.handle(AXONS.FOOD_ROT_GUARD, { playerId: pLegacy.id }, {
+    world: { state: { players: world.state.players } }, hostingPolicy: 'sustain',
+  });
+  ok('G10 旧式手搓 ctx（只有标量）⇒ 行为不变（向后兼容）',
+    !(r2.notice || '').includes(HARSH_TXT), JSON.stringify(r2));
 }
 
 H.policy = ORIGINAL_POLICY;   // 复原，避免影响同进程其他测试

@@ -35,6 +35,8 @@ Math.random = () => 0.99;    // > failChance(0.10) → 不触发熏糊，保证�
 
 const world = require(path.join(PROJ, 'world'));
 const life = require(path.join(PROJ, 'life'));
+const civilization = require(path.join(PROJ, 'civilization'));
+const skills = require(path.join(PROJ, 'skills'));
 world.init();
 
 let pass = 0, fail = 0;
@@ -50,6 +52,10 @@ const r = world.enterWorld({ name: '熏', role: 'member' });
 const id = r.player.id;
 const p = world.state.players.get(id);
 p.life.fatigue = 0;
+
+// #28：dried_meat 现为「需被教 + 文明门禁」工艺；验证前先解锁（与「请教」入口一致）
+civilization.setStage(2, 'verify', FAKE);
+skills.setCraftTaught(p, 'dried_meat');
 
 const bagMeat = () => (p.inventory || []).filter(i => i.type === 'food' && i.kind === 'meat').reduce((s, i) => s + i.portions, 0);
 const bagDried = () => (p.inventory || []).filter(i => i.type === 'food' && i.kind === 'dried_meat').reduce((s, i) => s + i.portions, 0);

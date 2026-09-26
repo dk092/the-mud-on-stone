@@ -23,11 +23,14 @@ function check(label, cond, detail) {
   else { fail++; console.log(`  ✗ ${label}  ${detail ? '— ' + detail : ''}`); }
 }
 
-const { Neuron, NeuronGraph, makeFireGuardNeuron } = require('../neuron/core');
+const { Neuron, NeuronGraph, makeFireGuardNeuron,
+  makeBattleAlertNeuron, makeBattleAttackNeuron, makeBattlePursueNeuron,
+  makeBattleRetreatNeuron, makeBattleRallyNeuron, makeBattleScoutNeuron } = require('../neuron/core');
 const { DENDRITES, normalize } = require('../neuron/dendrites');
 const { AXONS, pickFor } = require('../neuron/axons');
 const { SCHEMES } = require('../neuron/schemes');
 const { defaultPlayerSignals } = require('../neuron/index');
+const CFG = require('../config');
 
 console.log('\n====== 神经元核心验证 ======');
 
@@ -227,6 +230,69 @@ check('schemes.player_health.HEALTH 权重为正',
   SCHEMES.player_health.weights[DENDRITES.HEALTH] > 0);
 check('defaultPlayerSignals 会喂 HEALTH（此前漏发 ⇒ 死权重）',
   DENDRITES.HEALTH in defaultPlayerSignals({}, {}));
+
+// ------- 13. A2 战斗神经元族：注册 + gates + 生成端 firing（§1.5 纪律：验证打在生成端）-------
+// 【为什么在这里断言】战斗神经元整族 eraGate:2，stage1 恒 dormant。必须同时验：
+//   ① 六个 kind 都在 schemes 注册、各有 gates（"无敌人不警戒"这类许可写成 gates 不是正权）；
+//   ② eraGate:2 在 stage1 真的 dormant（膜电位恒 0、永不 firing）；
+//   ③ 解锁后，gate 关 → 静息；gate 开 + 主驱动满 → 真的 firing、strength 够得着分档。
+console.log('\n[13] A2 战斗神经元族（eraGate:2）');
+const BATTLE_KINDS = ['battle_scout', 'battle_alert', 'battle_attack', 'battle_pursue', 'battle_retreat', 'battle_rally'];
+for (const k of BATTLE_KINDS) {
+  check(`schemes.${k} 已注册`, !!SCHEMES[k]);
+  check(`schemes.${k} 有 gates（前提条件非空）`, !!(SCHEMES[k] && SCHEMES[k].gates && Object.keys(SCHEMES[k].gates).length > 0));
+  check(`schemes.${k} eraGate=2（旧石器时代不存在此念头）`, SCHEMES[k] && SCHEMES[k].eraGate === 2);
+}
+
+// 13a. stage1（默认）下整族 dormant：喂满驱动也不 firing
+const stageBefore = CFG.civilizationStage();
+CFG.setStageProvider(() => 1);   // 强制 stage1
+const alertDormant = makeBattleAlertNeuron('unit_x', 'btl_alert_probe');
+alertDormant.step(3000, { [DENDRITES.ENEMY_NEAR]: 100, [DENDRITES.NIGHT]: 100 });
+check('stage1：battle_alert 喂满敌近信号仍 dormant（膜电位恒 0、不触发）',
+  alertDormant.membrane === 0 && alertDormant.checkFire(1_000_000) === null,
+  `E=${alertDormant.membrane.toFixed(1)}`);
+
+// 13b. 解锁到 stage2 后：gate 关 → 静息；gate 开 + 主驱动满 → firing、strength 可达
+CFG.setStageProvider(() => 2);   // 解锁 eraGate:2
+// 警戒：无敌人（ENEMY_NEAR=0）即便夜再黑、火再熄，gate 关 → 静息
+const alertNoEnemy = makeBattleAlertNeuron('unit_x', 'btl_alert_noenemy');
+alertNoEnemy.step(3000, { [DENDRITES.ENEMY_NEAR]: 0, [DENDRITES.NIGHT]: 100, [DENDRITES.FIRE_OUT]: 100 });
+check('battle_alert 无敌人不警戒（ENEMY_NEAR gate 关 → 静息）',
+  alertNoEnemy.checkFire(1_000_000) === null && alertNoEnemy.membrane < 1, `E=${alertNoEnemy.membrane.toFixed(2)}`);
+// 警戒：敌贴脸 + 夜 + 火熄 → firing
+const alertOn = makeBattleAlertNeuron('unit_x', 'btl_alert_on');
+for (let i = 0; i < 5; i++) alertOn.step(300, { [DENDRITES.ENEMY_NEAR]: 100, [DENDRITES.NIGHT]: 100, [DENDRITES.FIRE_OUT]: 100 });
+const alertFire = alertOn.checkFire(1_000_000);
+check('battle_alert 敌贴脸 → firing（生成端真能触发）', alertFire !== null, `E=${alertOn.membrane.toFixed(1)}`);
+check('battle_alert 分档可达（strength>0）', !!alertFire && alertFire.strength > 0, alertFire ? `st=${alertFire.strength.toFixed(1)}` : '未触发');
+
+// 13c. 撤退 gate：小挫不撤（OUR_LOSSES<40 → 静息）；重创伤 → firing
+const retreatSmall = makeBattleRetreatNeuron('unit_x', 'btl_retreat_small');
+retreatSmall.step(3000, { [DENDRITES.OUR_LOSSES]: 20, [DENDRITES.ENEMY_OVERWHELM]: 100 });
+check('battle_retreat 小挫(20<40)不撤（gate 关 → 静息）',
+  retreatSmall.checkFire(1_000_000) === null, `E=${retreatSmall.membrane.toFixed(2)}`);
+const retreatHard = makeBattleRetreatNeuron('unit_x', 'btl_retreat_hard');
+retreatHard.step(3000, { [DENDRITES.OUR_LOSSES]: 100, [DENDRITES.ENEMY_OVERWHELM]: 100, [DENDRITES.WOUNDED]: 100 });
+check('battle_retreat 重创伤 → firing', retreatHard.checkFire(1_000_000) !== null, `E=${retreatHard.membrane.toFixed(1)}`);
+
+// 13d. 追击 gate：敌未溃不追
+const pursueNotRouted = makeBattlePursueNeuron('unit_x', 'btl_pursue_nr');
+pursueNotRouted.step(3000, { [DENDRITES.ENEMY_ROUTED]: 0, [DENDRITES.CAVALRY_PURSUIT]: 100 });
+check('battle_pursue 敌未溃不追（gate 关 → 静息）', pursueNotRouted.checkFire(1_000_000) === null);
+
+// 13e. 集结 gate：无号不聚
+const rallyNoSignal = makeBattleRallyNeuron('unit_x', 'btl_rally_ns');
+rallyNoSignal.step(3000, { [DENDRITES.MUSTER_SIGNAL]: 0, [DENDRITES.ALLY_SCATTERED]: 100 });
+check('battle_rally 无号不聚（gate 关 → 静息）', rallyNoSignal.checkFire(1_000_000) === null);
+
+// 13f. axons 注册一致：六个 kind 在 KIND_TO_AXONS 都有轴突
+for (const k of BATTLE_KINDS) {
+  check(`pickFor('${k}',50) 有轴突输出`, pickFor(k, 50) !== null);
+}
+
+// 还原 stage provider（避免污染后续用例）
+CFG.setStageProvider(typeof stageBefore === 'function' ? null : null);
 
 console.log(`\n====== 结果: ${ok} 通过, ${fail} 失败 ${fail === 0 ? '🎉 ALL OK' : ''} ======\n`);
 process.exitCode = fail > 0 ? 1 : 0;

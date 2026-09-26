@@ -23,6 +23,10 @@ const HANDLERS = [
   { test: (raw) =>
       raw === '队伍' || raw === '分工情况' || raw === '看队伍' || raw === '谁在干什么',
     run: (w, pid) => w.teamCmd(pid) },
+  // === 「下一步」（QQ-7 起：围猎现场 / QQ-9 起：猎后加工链）：按现场事实给一句可执行的下一步 ===
+  { test: (raw) =>
+      raw === '下一步' || raw === '接下来' || raw === '现在该干什么' || raw === '该做什么' || raw === '下一步干什么',
+    run: (w, pid) => w.nextStepCmd(pid) },
 
   // === 应对象群（退开/站住/快跑）—— 从 world.CHARGE_CHOICE 动态读取 ===
   { test: (raw, w) => {
@@ -38,6 +42,12 @@ const HANDLERS = [
       raw === '查看陷坑' || raw === '看陷坑' || raw === '探坑' || raw === '看坑里',
     run: (w, pid) => w.checkPitCmd(pid) },
 
+  // === 掷矛（H8：抛体弹道 · 远程猎兽/驱赶）===
+  { test: (raw) =>
+      raw === '掷矛' || raw === '投矛' || raw === '抛矛' || raw === '扔矛' ||
+      /^掷矛\s/.test(raw) || /^投矛\s/.test(raw),
+    run: (w, pid) => w.throwSpearCmd(pid) },
+
   // === 刺杀 ===
   { test: (raw) =>
       raw.startsWith('刺') || raw.startsWith('扎') || raw.startsWith('捅') ||
@@ -52,6 +62,11 @@ const HANDLERS = [
       if (!target) return { ok: false, error: '刺哪里？刺腹/扎肌腱/捅腋下/刺杀（自动）' };
       return w.spearKillCmd(pid, target);
     } },
+
+  // === 驱熊（Q2 · 原型待评审）：多人协作把占洞的洞熊赶出洞（逻辑住 bearCave.js）===
+  { test: (raw) =>
+      raw === '驱熊' || raw === '赶熊' || raw === '驱赶洞熊' || raw === '赶洞熊',
+    run: (w, pid) => require('../bearCave').driveBearCmd(pid) },
 
   // === 正面捕猎成年雄象（A3 · D3：玩家自选目标）===
   { test: (raw) =>

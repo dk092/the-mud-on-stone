@@ -159,6 +159,40 @@
       color: #6E665A;
       padding: 40px 0;
       font-size: 13px;
+      line-height: 2;
+    }
+    /* 分类筛选条 */
+    .filter-bar {
+      display: flex;
+      gap: 10px;
+      justify-content: center;
+      flex-wrap: wrap;
+      margin: 0 0 26px;
+    }
+    .filter-btn {
+      background: rgba(0, 0, 0, 0.3);
+      color: #9A8E7C;
+      border: 1px solid rgba(184, 151, 112, 0.35);
+      border-radius: 3px;
+      padding: 6px 18px;
+      font-size: 13px;
+      letter-spacing: 2px;
+      cursor: pointer;
+    }
+    .filter-btn.active {
+      color: #1a140d;
+      background: #B89770;
+      border-color: #B89770;
+    }
+    /* 世界事件条目（苔绿前缀，与狩猎赭红区分） */
+    .wevent .entry-prefix { color: #7E8C6E; }
+    .deep-link {
+      display: inline-block;
+      color: #B89770;
+      font-size: 12.5px;
+      letter-spacing: 1px;
+      text-decoration: none;
+      border-bottom: 1px dotted #B89770;
     }
     @media (max-width: 600px) {
       .chronicle-header h1 { font-size: 24px; letter-spacing: 6px; }
@@ -186,9 +220,14 @@
     </div>
     <p class="timeline-note">时间线自远古前传始，成功狩猎的对局由复盘自动续写——史记中英双语，并附 AI 四格岩画。</p>
 
-    <div id="entries">
-      <div class="empty-state">正在拂去磐石上的霜雪……</div>
+    <div class="filter-bar" id="filter-bar">
+      <button class="filter-btn active" data-type="" type="button">全部</button>
+      <button class="filter-btn" data-type="hunt" type="button">狩猎史记</button>
+      <button class="filter-btn" data-type="exploration" type="button">探索发现</button>
+      <button class="filter-btn" data-type="world_event" type="button">世界大事</button>
     </div>
+
+    <div id="entries">
   </main>
 
   <script>
@@ -271,21 +310,70 @@
       </article>`;
     }
 
+    // 世界事件类型标签：狩猎 / 探索 / 季节 / 部落 / 生态
+    function evtTag(e) {
+      if (e.kind === 'hunt') return '狩猎';
+      switch (e.type) {
+        case 'exploration': return '探索';
+        case 'season': return '季节';
+        case 'world': return '部落';
+        default: return '生态';
+      }
+    }
+
+    // 渲染一条世界事件（无四格漫画、无英文对照：纯荒原纪年文案）
+    function renderWorldEvent(e) {
+      const meta = e.meta || {};
+      let deep = '';
+      if (e.type === 'exploration') {
+        // 联动知识中心：有 landmarkId → 地标图鉴；有 speciesId → 族群图鉴；都没有只跳 tab
+        const tab = meta.speciesId ? 'species' : 'landmarks';
+        const idParam = meta.landmarkId || meta.speciesId;
+        const qs = 'tab=' + tab + (idParam ? '&id=' + encodeURIComponent(idParam) : '');
+        deep = `<div style="margin-top:10px;"><a class="deep-link" href="/workshop?${qs}" target="_blank" rel="noopener">查看图鉴 ↗</a></div>`;
+      }
+      let metaLine = '';
+      if (meta.attribution) {
+        metaLine = `<span>灭绝归因：人猎 ${esc(meta.attribution.human)}% / 气候 ${esc(meta.attribution.climate)}%</span>`;
+      }
+      return `<article class="entry wevent">
+        <div class="entry-prefix">【荒原纪年 · ${esc(evtTag(e))}】</div>
+        <p class="entry-body-zh">${esc(e.text || '(编年史官正在梳理这一笔……)')}</p>
+        <div class="entry-meta">
+          <span>${esc(fmtTime(e.ts || e.createdAt))}</span>
+          <span class="source-tag">${esc(evtTag(e))}</span>
+          ${metaLine}
+        </div>
+        ${deep}
+      </article>`;
+    }
+
+    // 统一时间线渲染：狩猎史记与世界事件按时间倒序，按 kind 分流渲染
+    function renderList(list) {
+      return list.slice()
+        .sort((a, b) => (b.ts || b.createdAt) - (a.ts || a.createdAt))
+        .map(e => (e.kind === 'world_event' ? renderWorldEvent(e) : renderEntry(e)))
+        .join('');
+    }
+
     let lastGenerating = false;
     let pollTimer = null;
+    let currentType = '';
 
     async function loadChronicles() {
       try {
-        const resp = await fetch('/api/chronicle');
+        const qs = currentType ? '?type=' + encodeURIComponent(currentType) : '';
+        const resp = await fetch('/api/chronicle' + qs);
         const data = await resp.json();
         // 服务端返回 { ok, entries }；兼容早期写成 chronicles 的口径
         const list = data.entries || data.chronicles || [];
+        // 前传为远古静态纪年：只在「全部」视图铺底，筛选视图不显示
+        const preludeHtml = currentType === '' ? PRELUDE.map(renderPrelude).join('') : '';
         document.getElementById('entries').innerHTML =
-          (list.length ? list.map(renderEntry).join('') : '') +
-          PRELUDE.map(renderPrelude).join('') +
-          (list.length === 0 ? '<div class="empty-state">尚无成功远征的记载。第一场围猎，等待你们去完成。</div>' : '');
-        // 有漫画仍在生成时，5 秒轮询直到完成
-        const generating = list.some(e => e.comic && e.comic.status === 'generating');
+          renderList(list) + preludeHtml +
+          (list.length === 0 ? '<div class="empty-state">这一类还没有记载。<br>荒原的故事，要等你们去活出来。</div>' : '');
+        // 有漫画仍在生成时，5 秒轮询直到完成（世界事件无漫画，不轮询）
+        const generating = list.some(e => e.kind !== 'world_event' && e.comic && e.comic.status === 'generating');
         if (generating && !pollTimer) {
           pollTimer = setInterval(loadChronicles, 5000);
         } else if (!generating && pollTimer) {
@@ -297,6 +385,17 @@
           '<div class="empty-state">史册暂不可读（服务未连接），请稍后再试。</div>';
       }
     }
+
+    // 分类筛选条：点击即重新拉取对应 ?type= 视图
+    document.querySelectorAll('#filter-bar .filter-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('#filter-bar .filter-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        currentType = btn.dataset.type || '';
+        if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+        loadChronicles();
+      });
+    });
 
     loadChronicles();
   </script>

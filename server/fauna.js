@@ -17,9 +17,24 @@ const ecology = require('./ecology');
 const explore = require('./explore');
 const CONFIG = require('./config');   // 运营调控（围猎人数曲线等）
 const { dataRoot } = require('./_dataRoot');
+const lut = require('./lut'); // H10 离散度查表（惊扰声学衰减预计算网格；lut 无环）
+// Q2 洞熊玩法化（原型）：驱离窗的目标点计算住在 bearCave（config.bearCave 单一来源）。
+//   bearCave 顶层只 require config，本模块 lazy 与否皆无环；这里顶层拿，跟 lut 同待遇。
+const bearCave = require('./bearCave');
+// QQ-4 血腥味判据（"这一带留着没掩埋的肉"）。**无环**：carcass 顶层 require 的是
+//   store / life / config / smoke / quant / chronicle / _dataRoot，其中**没有 fauna**
+//   （fauna 的反向引用者都是 world / index / construction 这类上层，见各自注释）。
+const carcass = require('./carcass');
 // Level D-1: 编年史集成（ai.js 不可用时降级为 null）
 let chronicle = null;
 try { chronicle = require('./chronicle'); } catch (e) { /* chronicle 依赖 ai.js，ai 不可用时跳过 */ }
+
+// C2 · 统一知识层（knowledge.js 是纯模型层、不 require world，故无环；不可用时降级 null）
+//   象群 danger 记忆 ⇄ trap_location 知识项的双向镜像：
+//   recordDanger 落坑即 emit（全群目睹=整群为载体）；群全灭时 recordExtinction 调 onCarrierDead。
+//   ⛔ 行为侧仍读 h.memory.dangers（C3 再切读侧）；本模块只是把"世界里发生了这件事"登记进知识账本。
+let knowledgeMod = null;
+try { knowledgeMod = require('./knowledge'); } catch (e) { /* knowledge 不可用则不镜像，不影响记险主流程 */ }
 
 // ============ 常量 ============
 const WORLD_DIR = path.join(dataRoot(), 'world');
@@ -40,10 +55,10 @@ const BEASTTRAIL_PX = { bend: 18, trail: 30 };  // ≈90m / ≈150m
 // 象群生命周期（v0.4.8 起步）：种群随季节生灭，受狩猎压力（生态情绪）抑制
 // 内部用整数 count 建模；玩家文案绝不出现数字，status 仅驱动叙事
 const LIFECYCLE_STEP_MS = 30 * 24 * 3600 * 1000;   // 评估节奏：每 1 个游戏月推演一次
-const HERD_DEFAULT_COUNT = { mammoth: 12, deer: 8, rhino: 6 };
+const HERD_DEFAULT_COUNT = { mammoth: 12, deer: 8, rhino: 6, wild_horse: 10, wild_ass: 10, aurochs: 10, antelope: 12, wolf: 7, hyena: 7, lynx: 2, cave_bear: 2 };
 // 承载量 K：每群独立 K 值；整体承载力随 map.json 尺寸放大
 // 2400×1488 ≈ 89.3km²，≈1.2 头/km² → 3 群猛犸 (K=12/12/8) + 2 群鹿 (K=8/6)
-const HERD_CAPACITY = { mammoth: 12, deer: 8, rhino: 6 };
+const HERD_CAPACITY = { mammoth: 12, deer: 8, rhino: 6, wild_horse: 12, wild_ass: 12, aurochs: 12, antelope: 16, wolf: 10, hyena: 10, lynx: 4, cave_bear: 4 };
 // B: 栖息地收缩 → 承载量 K 动态化（grasslandRatio 从 ecology 读；每 tick 由 tickLifecycle 重算）
 const MIN_CAPACITY = 0.5;  // 承载量下限（草原比例有 minRatio 兜底，这里再夹一道，防归零）
 function effectiveCapacity(kind, now = Date.now()) {
@@ -107,6 +122,88 @@ const KINDS = {
     sight: 18, sound: 44, sign: 80,
     boltTrigger: 26,         // 玩家进入 130m 内即惊逃
     boltDistance: [60, 100]
+  },
+  wild_horse: {
+    label: '野马群',                // 普氏野马：开阔草原奔跑（docs/10/03）
+    roamRadius: 140,
+    grazeSpeedPxMin: 4.8,
+    boltSpeedPxMin: 42,
+    sight: 22, sound: 46, sign: 90,
+    boltTrigger: 30,
+    boltDistance: [80, 130],
+    hasMemory: false
+  },
+  wild_ass: {
+    label: '野驴群',               // 蒙古野驴：草原（docs/10/03）
+    roamRadius: 130,
+    grazeSpeedPxMin: 4.2,
+    boltSpeedPxMin: 38,
+    sight: 20, sound: 44, sign: 85,
+    boltTrigger: 30,
+    boltDistance: [75, 120],
+    hasMemory: false
+  },
+  aurochs: {
+    label: '野牛群',               // 原始牛（东北野牛）：草原/河滩，护崽（docs/10/03）
+    large: true,
+    roamRadius: 110,
+    grazeSpeedPxMin: 2.2,
+    boltSpeedPxMin: 26,
+    sight: 16, sound: 44, sign: 80,
+    boltTrigger: 26,
+    boltDistance: [60, 100],
+    hasMemory: false
+  },
+  antelope: {
+    label: '羚羊群',               // 普氏羚羊：草原小型有蹄，最易惊（docs/10/03）
+    roamRadius: 100,
+    grazeSpeedPxMin: 5.0,
+    boltSpeedPxMin: 46,
+    sight: 24, sound: 40, sign: 70,
+    boltTrigger: 32,
+    boltDistance: [90, 140],
+    hasMemory: false
+  },
+  wolf: {
+    label: '狼群',                 // 全域游荡、夜间巡猎（docs/10/03）
+    roamRadius: 180,
+    grazeSpeedPxMin: 6.0,
+    boltSpeedPxMin: 44,
+    sight: 26, sound: 52, sign: 110,
+    boltTrigger: 14,
+    boltDistance: [60, 90],
+    hasMemory: true
+  },
+  hyena: {
+    label: '斑鬣狗群',             // 最后斑鬣狗：群体掠食/捡食尸体（docs/10/03）
+    roamRadius: 170,
+    grazeSpeedPxMin: 5.2,
+    boltSpeedPxMin: 42,
+    sight: 22, sound: 50, sign: 120,
+    boltTrigger: 16,
+    boltDistance: [60, 90],
+    hasMemory: true
+  },
+  lynx: {
+    label: '猞猁',                 // 林地岩石偷袭小兽，独居（docs/10/03）
+    roamRadius: 110,
+    grazeSpeedPxMin: 3.6,
+    boltSpeedPxMin: 38,
+    sight: 24, sound: 42, sign: 60,
+    boltTrigger: 30,
+    boltDistance: [50, 80],
+    hasMemory: true
+  },
+  cave_bear: {
+    label: '洞熊',                 // 岩洞栖息、占洞；独居（docs/10/03）
+    large: true,
+    roamRadius: 90,
+    grazeSpeedPxMin: 1.8,
+    boltSpeedPxMin: 24,
+    sight: 18, sound: 46, sign: 70,
+    boltTrigger: 30,
+    boltDistance: [40, 70],
+    hasMemory: false
   }
 };
 
@@ -233,6 +330,166 @@ function loadFromMap() {
   }
 }
 
+// ============ F9 族群生成（docs/10/02 §一/§二/§三）：服务器凭空生成新族群 ============
+// 生成卡 = 允许落点 box + 排除区 + 水源要求 + 密度/威胁/猎法/掉落（时代硬门=只在清单内）
+const GENERATION_CARDS = {
+  mammoth:    { boxes: [[0,0,2400,480],[0,480,2400,744]], exclude: [[1950,650,2200,900]], needsWater: true, density: 'group',    danger: '🟠', hunt: '多人协作+V型陷阱',   loot: ['长毛','厚皮','象牙','大量肉脂'] },
+  rhino:      { boxes: [[0,0,2400,480],[0,480,2400,744]], exclude: [],                    needsWater: true, density: 'solitary', danger: '🟠', hunt: '厚皮攻坚+陷阱',     loot: ['厚皮','角','肉脂'] },
+  deer:       { boxes: [[0,744,2400,992],[1950,650,2200,900],[150,1150,1200,1488]],        exclude: [],    needsWater: true, density: 'group',    danger: '🟢', hunt: '单人弓猎',         loot: ['肉','皮','角'] },
+  wild_horse: { boxes: [[0,744,2400,992],[0,480,2400,744]], exclude: [],                    needsWater: true, density: 'group',    danger: '🟢', hunt: '围追+绊索',         loot: ['肉','皮','鬃'] },
+  wild_ass:   { boxes: [[0,744,2400,992],[0,480,2400,744]], exclude: [],                    needsWater: true, density: 'group',    danger: '🟢', hunt: '围追+绊索',         loot: ['肉','皮'] },
+  aurochs:    { boxes: [[0,744,2400,992],[400,1100,2400,1488]], exclude: [],                needsWater: true, density: 'group',    danger: '🟡', hunt: '多人协作+陷阱',     loot: ['肉','皮','角'] },
+  antelope:   { boxes: [[400,744,2200,992]], exclude: [],                                  needsWater: true, density: 'group',    danger: '🟢', hunt: '弓猎',               loot: ['肉','皮'] },
+  wolf:       { boxes: [[0,0,2400,1488]], exclude: [],                                     needsWater: false, density: 'pack',     danger: '🔴', hunt: '对峙+火把驱赶',     loot: ['皮','骨'] },
+  hyena:      { boxes: [[0,0,2400,1488]], exclude: [],                                     needsWater: false, density: 'pack',     danger: '🔴', hunt: '捡食不猎',           loot: ['皮','骨'] },
+  lynx:       { boxes: [[1950,650,2200,900],[1000,780,1400,1000]], exclude: [],            needsWater: false, density: 'solitary', danger: '🟡', hunt: '陷阱诱捕',         loot: ['皮'] },
+  cave_bear:  { boxes: [[0,0,2400,1488]], exclude: [],                                     needsWater: false, nearCave: true, density: 'solitary', danger: '🔴', hunt: '洞穴围堵', loot: ['皮','脂'] }
+};
+// 80% 目标：现图仅 3 种（mammoth/deer/rhino），补 8 种到 11（docs/10/02 §五）
+const TARGET80 = ['wild_horse', 'wild_ass', 'aurochs', 'antelope', 'wolf', 'hyena', 'lynx', 'cave_bear'];
+const GEN_SIZE_TEXT = {
+  wild_horse: '一小群十来匹', wild_ass: '一小群十来匹', aurochs: '一大群十来头',
+  antelope: '一大群十几只', wolf: '一小群六七只', hyena: '一小群六七只',
+  lynx: '独自一只', cave_bear: '独自一只'
+};
+
+/** 读取 map.json elements 层洞穴（洞熊近洞穴锚点用） */
+let _caves = null;
+function caveAnchors() {
+  if (_caves) return _caves;
+  try {
+    const raw = JSON.parse(fs.readFileSync(MAP_FILE, 'utf8'));
+    const el = raw.layers.find(l => l.name === 'elements');
+    _caves = (el?.objects || []).filter(o => o.type === 'cave')
+      .map(o => ({ x: o.x + (o.width || 16) / 2, y: o.y + (o.height || 16) / 2 }));
+  } catch { _caves = []; }
+  return _caves;
+}
+
+function inAnyRect(x, y, rects) { return rects.some(r => x >= r[0] && x <= r[2] && y >= r[1] && y <= r[3]); }
+function nearWater(x, y, range) { return state.springs.some(s => explore.distancePx(x, y, s.x, s.y) <= range); }
+function nearCaveAny(x, y, range) { return caveAnchors().some(c => explore.distancePx(x, y, c.x, c.y) <= range); }
+function nearCamp(x, y) {
+  try {
+    const w = require('./world');
+    const shelters = (w.state && w.state.shelter) || [];
+    const CAMP_MIN = 120;   // 600m 内不刷在玩家营地上
+    return shelters.some(s => s && explore.distancePx(x, y, s.x || 0, s.y || 0) <= CAMP_MIN);
+  } catch { return false; }
+}
+function herdNear(x, y, range) {
+  for (const h of state.herds) {
+    if (explore.distancePx(x, y, h.x, h.y) <= range) return true;
+  }
+  return false;
+}
+
+/**
+ * 生成卡选点：box 内随机（真随机，供玩家增长；map.json 预置位由脚本冻结后再注入）。
+ * 校验：时代硬门（卡存在）→ box → exclude → 水源（needsWater，饮水锚点=state.springs）→
+ *       洞熊近洞穴 → 不与既有兽群重叠过近 → 避玩家营地。
+ */
+function pickSpawn(species) {
+  const card = GENERATION_CARDS[species];
+  for (let i = 0; i < 80; i++) {
+    const b = card.boxes[Math.floor(Math.random() * card.boxes.length)];
+    const px = b[0] + Math.random() * (b[2] - b[0]);
+    const py = b[1] + Math.random() * (b[3] - b[1]);
+    if (spawnPointValid(species, px, py)) return { x: px, y: py };
+  }
+  return null;
+}
+
+/**
+ * G2（docs/12 §四）：校验 (x,y) 是否为该物种合法落点——与 pickSpawn 同一套选址规则。
+ * 顺序：地图边界（存档坐标可能被改出图）→ box → exclude → 洞熊近洞 → 水源 → 不叠群 → 避营地。
+ */
+function spawnPointValid(species, x, y) {
+  const card = GENERATION_CARDS[species];
+  if (!card) return false;
+  if (!(x >= 0 && x <= WORLD_W && y >= 0 && y <= WORLD_H)) return false;
+  if (!inAnyRect(x, y, card.boxes)) return false;
+  if (card.exclude && card.exclude.length && inAnyRect(x, y, card.exclude)) return false;
+  if (card.nearCave && !nearCaveAny(x, y, 200)) return false;
+  if (card.needsWater && !nearWater(x, y, 150)) return false;
+  if (herdNear(x, y, 60)) return false;   // 不与既有兽群重叠过近（60px=300m）
+  if (nearCamp(x, y)) return false;
+  return true;
+}
+
+/**
+ * 凭空生成一个新族群（docs/10/02 §三 数据结构实例化）。
+ * K 校验：该物种当前总头数 < 承载量 effectiveCapacity 才生成。
+ * @returns {object|null} 新兽群实体；时代不符 / 满载 / 无落点 → null
+ */
+function spawnHerd(species, opts = {}) {
+  const card = GENERATION_CARDS[species];
+  const cfg = KINDS[species];
+  if (!card || !cfg) return null;                       // 时代硬门：不在清单内不生成
+  const cur = state.herds.filter(h => h.kind === species).reduce((s, h) => s + (h.count || 0), 0);
+  if (cur >= effectiveCapacity(species)) return null;   // 承载量 K：已满
+  const pos = pickSpawn(species);
+  if (!pos) return null;
+  const count = opts.count || HERD_DEFAULT_COUNT[species] || 8;
+  const id = `herd_gen_${species}_${state.herds.length}_${Date.now()}`;
+  const herd = {
+    id, kind: species, generated: true,
+    name: cfg.label,
+    sizeText: GEN_SIZE_TEXT[species] || (cfg.large ? '一大群' : '一小群'),
+    x: Math.round(pos.x), y: Math.round(pos.y),
+    homeX: Math.round(pos.x), homeY: Math.round(pos.y),
+    roamRadius: opts.roamRadius || cfg.roamRadius,
+    mode: 'grazing', targetX: Math.round(pos.x), targetY: Math.round(pos.y),
+    nextMoveAt: Date.now() + Math.floor(Math.random() * 3600 * 1000),
+    updatedAt: Date.now(),
+    count, capacity: effectiveCapacity(species),
+    ages: initAges(count), accum: {}, young: 0,
+    status: 'stable', lifeCheckedAt: Date.now(),
+    stressedUntil: 0, goneAt: 0, lastBirthAt: 0, lastDeathAt: 0
+  };
+  state.herds.push(herd);
+  return herd;
+}
+
+// ============ F9 初始族群批量生成（init 兜底）============
+// 背景：init() 原本只从 map.json fauna 层预置 + fauna.json 存档恢复兽群。
+//   若地图无 fauna 层 / 全新世界（无存档），state.herds 会是空数组——
+//   spawnHerd() 早已实现（时代硬门/K 校验/落点校验齐全），但从未在 init 流程被批量调用。
+// 此处补齐：当兽群为空时，按生成卡为每个物种补初始兽群。
+//   - 初始种群密度取 K 的 50%（任务要求 30%~60% 区间中位）
+//   - 幂等：已有兽群（预置/存档）直接返回，绝不重复生成
+//   - 生成后落盘 fauna.json
+const INITIAL_DENSITY_RATIO = 0.5;
+const INITIAL_MAX_PER_SPECIES = 6;   // 单物种最多补几群（防 pickSpawn 抖动死循环）
+
+function ensureInitialHerds() {
+  if (state.herds.length > 0) return 0;   // 幂等：预置/存档已有兽群，不重复生成
+  console.log('[fauna] 无预置兽群，按生成卡批量生成初始族群...');
+  let generated = 0;
+  for (const species of Object.keys(GENERATION_CARDS)) {
+    const K = effectiveCapacity(species);
+    const targetTotal = Math.floor(K * INITIAL_DENSITY_RATIO);
+    let guard = 0;
+    while (guard++ < INITIAL_MAX_PER_SPECIES) {
+      const cur = state.herds.filter(h => h.kind === species).reduce((s, h) => s + (h.count || 0), 0);
+      if (cur >= targetTotal) break;
+      const room = Math.max(1, targetTotal - cur);
+      // 不超过本群默认头数，也不越过 K 的 50% 目标线（避免一次把 K 打满）
+      const wantCount = Math.min(HERD_DEFAULT_COUNT[species] || 8, room);
+      const h = spawnHerd(species, { count: wantCount });
+      if (!h) break;   // 时代门 / K 满 / 无合法落点 → 该物种作罢
+      generated++;
+    }
+  }
+  if (generated > 0) {
+    save();
+    console.log(`[fauna] 初始族群生成完成：新增 ${generated} 群，共 ${state.herds.length} 群`);
+  } else {
+    console.log('[fauna] 初始族群生成：无合法落点（地图可能缺水源/洞穴锚点），跳过');
+  }
+  return generated;
+}
+
 // ============ 持久化 ============
 function ensureDir() {
   fs.mkdirSync(WORLD_DIR, { recursive: true });
@@ -288,10 +545,12 @@ function restore() {
         status: s.status || 'stable',
         lifeCheckedAt: s.lifeCheckedAt || Date.now(),
         stressedUntil: s.stressedUntil || 0,
+        drivenUntil: s.drivenUntil || 0,   // Q2 洞熊驱离窗（原型）：漏回填 = 发版重启熊立刻回洞
         goneAt: s.goneAt || 0,
         lastBirthAt: s.lastBirthAt || 0,
         lastDeathAt: s.lastDeathAt || 0,
         // 危险记忆持久化（重启后象群仍记得哪里折过同伴）
+        // Q2 洞熊驱离窗（原型）：漏回填 = 发版重启熊立刻回洞，「驱熊」白赶
         memory: s.memory ? {
           dangers: Array.isArray(s.memory.dangers)
             ? s.memory.dangers.map(d => ({ x: d.x, y: d.y, weight: d.weight || 1, lastSeenAt: d.lastSeenAt || 0, permanent: !!d.permanent }))
@@ -306,6 +565,52 @@ function restore() {
       // 已"永久放弃"的水源（记险点附近）不再入选
       if (h.kind === 'mammoth') assignCircuit(h, h.memory);
     }
+    // —— G2（docs/12 §四）：恢复运行时生成兽群（herd_gen_*）——
+    // save() 已把 generated 兽群落盘；此处按物种 K + 选址规则重新推入 state.herds。
+    // 位置按存档坐标还原（还原"世界记忆"，不做二次随机）；K 已满 / 坐标失效即丢并记日志。
+    const restoredGen = [];
+    const savedGen = (data.herds || []).filter(h => h && h.generated === true && !state.herds.some(e => e.id === h.id));
+    for (const h of savedGen) {
+      const species = h.kind;
+      if (!KINDS[species] || !GENERATION_CARDS[species]) continue;   // 时代硬门：清单外不恢复
+      const cur = state.herds.filter(e => e.kind === species).reduce((sum, e) => sum + (e.count || 0), 0);
+      if (cur >= effectiveCapacity(species)) {
+        console.log('[fauna] 跳过恢复 ' + h.id + '：' + species + ' 已达承载量 K');
+        continue;
+      }
+      if (!spawnPointValid(species, h.x, h.y)) {
+        console.log('[fauna] 跳过恢复 ' + h.id + '：坐标失效（' + Math.round(h.x) + ',' + Math.round(h.y) + '）');
+        continue;
+      }
+      const count = h.count || HERD_DEFAULT_COUNT[species] || 8;
+      const herd = {
+        id: h.id, kind: species, generated: true,
+        name: h.name || KINDS[species].label,
+        sizeText: h.sizeText || GEN_SIZE_TEXT[species] || (KINDS[species].large ? '一大群' : '一小群'),
+        x: Math.round(h.x), y: Math.round(h.y),
+        homeX: Math.round(h.x), homeY: Math.round(h.y),
+        roamRadius: h.roamRadius || KINDS[species].roamRadius,
+        mode: 'grazing', targetX: Math.round(h.x), targetY: Math.round(h.y),
+        nextMoveAt: Date.now() + Math.floor(Math.random() * 3600 * 1000),
+        updatedAt: Date.now(),
+        count, capacity: effectiveCapacity(species),
+        ages: h.ages ? { ...h.ages } : initAges(count),
+        accum: h.accum ? { ...h.accum } : {},
+        young: h.young || 0,
+        status: h.status || 'stable',
+        lifeCheckedAt: Date.now(),
+        stressedUntil: h.stressedUntil || 0,
+        goneAt: h.goneAt || 0,
+        lastBirthAt: h.lastBirthAt || 0,
+        lastDeathAt: h.lastDeathAt || 0,
+        memory: h.memory
+          ? { dangers: Array.isArray(h.memory.dangers) ? h.memory.dangers.map(d => ({ x: d.x, y: d.y, weight: d.weight || 1, lastSeenAt: d.lastSeenAt || 0, permanent: !!d.permanent })) : [], abandonedWater: h.memory.abandonedWater || null, abandonedWaterAt: h.memory.abandonedWaterAt || 0, holdUntil: 0, lastRefusalAt: 0 }
+          : { dangers: [], abandonedWater: null, abandonedWaterAt: 0, holdUntil: 0, lastRefusalAt: 0 }
+      };
+      state.herds.push(herd);
+      restoredGen.push(herd.id);
+    }
+    if (restoredGen.length) console.log('[fauna] 恢复运行时兽群 ' + restoredGen.length + ' 群：' + restoredGen.join(', '));
     // 离线补算：长时间停机后兽群已换过若干处草场
     catchUp(Date.now());
     console.log('[fauna] 兽群位置已恢复并补算离线游荡');
@@ -328,6 +633,7 @@ function seasonalOffsetY(now = Date.now()) {
 function grazeTarget(h, now = Date.now()) {
   const mem = h.memory;
   let t = null;
+  const dangers = herdDangerList(h, now); // H1：避让读口由知识项驱动（无知识⇒空⇒不绕行）
   for (let i = 0; i < 8; i++) {
     const ang = Math.random() * Math.PI * 2;
     const r = Math.sqrt(Math.random()) * KINDS[h.kind].roamRadius;
@@ -337,8 +643,8 @@ function grazeTarget(h, now = Date.now()) {
       y: clamp(h.homeY + seasonY + Math.sin(ang) * r, MARGIN, WORLD_H - MARGIN)
     };
     // 危险记忆避让：目标点落在记险范围里 → 重掷（找不到干净点就用最后一次的）
-    if (!mem || !mem.dangers || !mem.dangers.length) break;
-    if (!mem.dangers.some(dg => dangerActive(h, dg, now) &&
+    if (!dangers.length) break;
+    if (!dangers.some(dg => dangerActive(h, dg, now) &&
       explore.distancePx(t.x, t.y, dg.x, dg.y) < (dg.weight >= 2 ? DANGER_RADIUS_STRONG : DANGER_RADIUS))) break;
   }
   return t;
@@ -428,6 +734,7 @@ function legPoints(c, hr) {
 function grazeNear(h, anchor, rngPx, now = Date.now()) {
   const mem = h.memory;
   let t = null;
+  const dangers = herdDangerList(h, now); // H1：避让读口由知识项驱动
   for (let i = 0; i < 8; i++) {
     const ang = Math.random() * Math.PI * 2;
     const r = Math.sqrt(Math.random()) * rngPx;
@@ -435,8 +742,8 @@ function grazeNear(h, anchor, rngPx, now = Date.now()) {
       x: clamp(anchor.x + Math.cos(ang) * r, MARGIN, WORLD_W - MARGIN),
       y: clamp(anchor.y + Math.sin(ang) * r, MARGIN, WORLD_H - MARGIN)
     };
-    if (!mem || !mem.dangers || !mem.dangers.length) break;
-    if (!mem.dangers.some(dg => dangerActive(h, dg, now) &&
+    if (!dangers.length) break;
+    if (!dangers.some(dg => dangerActive(h, dg, now) &&
       explore.distancePx(t.x, t.y, dg.x, dg.y) < (dg.weight >= 2 ? DANGER_RADIUS_STRONG : DANGER_RADIUS))) break;
   }
   return t;
@@ -450,6 +757,35 @@ const DANGER_RADIUS        = 25;  // 记险避让半径（weight1，≈125m）
 const DANGER_RADIUS_STRONG = 40;  // 永久记险避让半径（weight≥2，≈200m）
 const MEMORY_CAP           = 12;  // 每群最多记住的危险点数（超限淘汰最旧）
 const REFUSAL_NOTICE_GAP   = 12 * 3600 * 1000; // "拒绝前进"广播节流
+
+// ============ H1 · 知识驱动绕行读口（docs/39）============
+// 本群"此刻真会去避让的危险点清单"。driveHerdDetour=true（默认）时，避让由统一知识层
+//   trap_location 知识项驱动：本群在知识账本里持有的险点才生效——
+//   · 无 trap_location 知识项 ⇒ 返回空 ⇒ 象群照常走旧道、不绕行（C3 负例 / 铁律 8）；
+//   · 载体随群灭绝被摘挂（recordExtinction → onCarrierDead）⇒ 新群不是载体 ⇒ 不继承旧险（铁律 4）。
+// 几何/重量/淡忘细节仍取 fauna 本地记忆（docs/36 §2.4：群内部分遗忘不投影进知识层），
+//   本地记险点必须在知识账本里也有同坐标(15px)一条才真生效。
+// driveHerdDetour=false ⇒ 原样返回 h.memory.dangers（旧管道，行为与切换前逐字节一致，可回退）。
+// ⚠️ 知识层不可用/读失败一律 fail-open 退回本地：账本故障绝不把象群直接送回陷阱。
+function herdDangerList(h, now = Date.now()) {
+  const mem = h.memory;
+  const local = (mem && Array.isArray(mem.dangers)) ? mem.dangers : [];
+  const on = CONFIG.config.knowledge && CONFIG.config.knowledge.driveHerdDetour;
+  if (!on) return local;
+  if (!knowledgeMod || !h.id) return local;
+  let known;
+  try {
+    known = knowledgeMod.have({ kind: 'herd', id: h.id }, { kind: knowledgeMod.KIND.TRAP_LOCATION });
+  } catch (e) { return local; } // 账本读炸 ⇒ fail-open 本地
+  if (!Array.isArray(known) || !known.length) return []; // ← 负例：本群没有任何陷阱知识 ⇒ 不绕行
+  const pts = [];
+  for (const it of known) {
+    const p = it && it.payload;
+    if (p && Number.isFinite(p.x) && Number.isFinite(p.y)) pts.push(p);
+  }
+  if (!pts.length) return [];
+  return local.filter(dg => pts.some(p => explore.distancePx(dg.x, dg.y, p.x, p.y) <= 15));
+}
 
 /** 危险记忆是否仍活跃 */
 function dangerActive(h, dg, now = Date.now()) {
@@ -465,9 +801,9 @@ function dangerActive(h, dg, now = Date.now()) {
 function dangerRefusal(h, pt, now = Date.now()) {
   // 只有猛犸会"拒绝前进"：鹿群只记险不拒行；披毛犀无危险记忆（落此行下方的 null）
   if (h.kind !== 'mammoth') return null;
-  const mem = h.memory;
-  if (!mem || !mem.dangers || !mem.dangers.length) return null;
-  for (const dg of mem.dangers) {
+  const dangers = herdDangerList(h, now); // H1：避让读口由知识项驱动（无知识⇒空⇒不拒行）
+  if (!dangers.length) return null;
+  for (const dg of dangers) {
     if (!dangerActive(h, dg, now)) continue;
     const r = (dg.weight >= 2 || dg.permanent) ? DANGER_RADIUS_STRONG : DANGER_RADIUS;
     if (explore.distancePx(pt.x, pt.y, dg.x, dg.y) < r) return dg;
@@ -509,6 +845,22 @@ function recordDanger(h, x, y, now = Date.now()) {
       });
     }
   }
+  // C2 · 把这处落坑记险镜像进统一知识层（trap_location；载体=本群，全群目睹=整群一个载体）。
+  //   幂等：同坐标(15px 内已并入 dg)同群重复落坑，emit 按 topic 合并不新建。
+  //   ⛔ 铁律 4：载体是本群弱引用；群全灭时 recordExtinction 调 onCarrierDead 摘挂，不跨代继承。
+  //   ⛔ 失败/knowledge 不可用都 try/catch 吞掉，绝不影响记险主流程与返回值。
+  try {
+    if (knowledgeMod && h.id) {
+      knowledgeMod.emit({
+        kind: knowledgeMod.KIND.TRAP_LOCATION,
+        topic: 'trap:' + dg.x + ',' + dg.y,
+        payload: { x: dg.x, y: dg.y, weight: dg.weight || 1, permanent: !!dg.permanent },
+        carriers: [{ kind: 'herd', id: h.id }],
+        propagation: { scope: knowledgeMod.SCOPE.WITHIN_GROUP, latencyMs: 0, trigger: knowledgeMod.TRIGGER.EVENT_SEEN },
+        nowMs: now
+      });
+    }
+  } catch (e) { /* 知识账本登记失败不影响记险 */ }
   save();
 }
 
@@ -637,6 +989,16 @@ function seasonOf(now) {
   return 'winter';
 }
 
+/** 当前是否处于洞熊冬眠窗（读 config.ecosystem.windows.hibernation.months，与神经元 dendrite 同口径）。
+ *  蛰伏状态只由季节窗自然决定——神经元 B3 只发叙事，不改这里的数值（见 AGENTS.md §1.5 单驱动）。 */
+function isHibernationMonth(now = Date.now()) {
+  const months = (CONFIG.config.ecosystem && CONFIG.config.ecosystem.windows
+    && CONFIG.config.ecosystem.windows.hibernation
+    && CONFIG.config.ecosystem.windows.hibernation.months) || [11, 12, 1, 2];
+  const m = new Date(now).getMonth() + 1;
+  return months.includes(m);
+}
+
 function isHerdStressed(h, stepDate) {
   if ((h.stressedUntil || 0) > stepDate) return true;
   const mood = ecology.getMood();
@@ -701,6 +1063,69 @@ function migrateAges(oldAges) {
   return initAges(agesTotal(oldAges));
 }
 
+// ===== 落坑个体的"身份"：从 ages[sex][band] 抽一个具体个体（C4 · 方案 A，2026-09-25）=====
+// 【为什么要有它】此前 trapFromHerd 造出的 victim 只有 id/herdId/stage/health/strength，
+//   **没有 sex / band** ⇒ "这头是不是带崽母兽"**根本判不出来** ⇒ 神经元 selective_hunt_hint
+//   的驱动 dendrite SELECTIVE_HUNT_RISK 全仓没人喂、gate(≥1) 永不满足 —— 这是本仓第三例
+//   "写了没接线"（前两例：buryNearbyCarcass、forage_broaden）。
+// 【口径】按 ages[sex][band] 的**存量加权**等概率抽一个个体 —— 正是"陷阱困谁是谁"的意思：
+//   群里成年母象多，落坑的自然多是成年母象。**不做任何档位偏好**（偏好是 HUNT_TAKE_ORDER /
+//   onHerdLoss 的 trap/primitive 口径的事，别在这里重复一把尺子）。
+// 【热路径】只读不写（除 ages 缺失时的自愈，与 onHerdLoss 同），抽不到返回 null ⇒ 调用方退回老行为。
+function sampleIndividual(h) {
+  if (!h) return null;
+  if (!h.ages) h.ages = initAges(h.count);
+  else if (h.ages.female === undefined) h.ages = migrateAges(h.ages);
+  let total = 0;
+  const cells = [];
+  for (const sex of ['female', 'male']) {
+    for (const b of AGE_BANDS) {
+      const n = (h.ages[sex] && h.ages[sex][b]) || 0;
+      if (n > 0) { cells.push({ sex, band: b, n }); total += n; }
+    }
+  }
+  if (total <= 0) return null;                  // 空群：理论上不会落坑，但别炸热路径
+  let r = Math.random() * total;
+  for (const c of cells) { r -= c.n; if (r < 0) return { sex: c.sex, band: c.band }; }
+  const last = cells[cells.length - 1];         // 浮点兜底
+  return { sex: last.sex, band: last.band };
+}
+
+/** 群里现存幼崽头数（结构口径，与 sampleIndividual 同源；兼容旧扁平 ages） */
+function calfCount(h) {
+  if (!h || !h.ages) return 0;
+  const a = h.ages;
+  if (a.female === undefined) return a.calf || 0;   // 旧扁平结构（升级期）
+  return ((a.female && a.female.calf) || 0) + ((a.male && a.male.calf) || 0);
+}
+
+/**
+ * 【C4 判据】这一头是不是"群里还有幼崽的育龄母兽"。
+ *  ⚠️ 刻意**不用** herdHasCalves —— 那是"产后约一季内"的**叙事窗口**口径（lastBirthAt 驱动，
+ *     用来决定要不要在观察里提一句"有小象"）。这里要的是"群里有幼崽"这个**结构事实**，
+ *     它比依靠期更长，而且与抽样用的 ages 同源，不会出现"按母兽记了风险、按 ages 却说没崽"
+ *     的自相矛盾（本仓"不许谎报"纪律）。
+ *  ⚠️ 老档 victim 没有 sex/band（undefined）⇒ 一律 false ⇒ 退回"不记风险"的老行为，不误报。
+ */
+function isMotherWithCalves(victim) {
+  if (!victim || victim.sex !== 'female') return false;
+  if (!BREEDER_BANDS.includes(victim.band)) return false;   // 幼/少/老不算育龄母兽
+  const h = state.herds.find(x => x.id === victim.herdId);
+  return !!h && calfCount(h) > 0;
+}
+
+/**
+ * 【减员口径 · 一把尺子】有身份（sex/band）就**精确减那一头**，否则退回默认 trap 口径。
+ *  ⚠️ 为什么要它：落坑抽到母象、死在账上的却是 trap 口径下的成年公象 ⇒ 同一个体两副身份，
+ *     与"不许谎报"直接冲突。faunaTrapped（困死）与 faunaSpear（刺杀）**共用这一份**，
+ *     不各写一把（AGENTS.md §2.1）。老档 victim 无 sex/band ⇒ {} ⇒ 既有行为一字不变。
+ */
+function exactLossOpts(victim) {
+  return (victim && victim.sex && victim.band)
+    ? { mode: 'target', sex: victim.sex, band: victim.band }
+    : {};
+}
+
 function deriveStatus(h) {
   if (h.count <= 0) return 'gone';
   if (structureBroken(h)) return 'dwindling';   // 断层：即便还有头数也算续不下去
@@ -743,6 +1168,9 @@ function addHuntingPressure(amount, asOf) {
 function recordExtinction(h, now) {
   const at = (typeof now === 'number') ? now : Date.now();
   console.log(`[fauna] 象群「${h.name}」已灭绝（最后见于 ${new Date(h.goneAt || at).toISOString()}）`);
+  // C2 · 象群全灭 ⇒ 摘挂它作为载体的所有知识（铁律 4：死亡即失，陷阱知识随群消失、不跨代继承）。
+  //   若它是某条 trap_location 的最后载体，知识项立 extinct；墓碑只留审计，不借尸还魂。
+  try { if (knowledgeMod && h.id) knowledgeMod.onCarrierDead({ kind: 'herd', id: h.id }); } catch (e) { /* 摘挂失败不影响灭绝流程 */ }
   // 社会后果：全服广播（把"象群被猎尽"变成公开的世界事件，不点名——无组队面板、靠社会约束）
   state.pendingNotices.push({
     type: 'herd_extinct',
@@ -976,7 +1404,8 @@ function tickLifecycle(h, now) {
  *    - 'trap'（默认，物理捕猎）：按 band 优先顺序，但每个 band 内**按 AGE_SEX_RATIO 比例**随机抽 female/male
  *      → 自然产生考古 70%♀ 比例（因为 female.adult 本来就多，陷阱困谁是谁）
  *    - 'primitive'（托管原始人）：band 顺序**反转为 calf→juvenile→...**（原始人好猎小象），性别同 trap
- *    - 'target'（玩家自选）：精确指定 { band, sex }
+ *    - 'target'（精确目标）：指定 { band, sex } 减**那一头**（落坑抽到谁就死谁，C4 方案 A）。
+ *      ⚠️ 那一格已空 ⇒ **退化**到 trap 口径减一头（不静默减 0——那会让"死了一头"在账上消失）。
  *  @param {string} [opts.band] — target 模式下的目标年龄 band
  *  @param {'female'|'male'} [opts.sex] — target 模式下的目标性别
  *  @returns {object|null} { killed, breakdown: {female:{adult:2,...}, male:{...}} }
@@ -991,10 +1420,14 @@ function onHerdLoss(herdId, n = 1, opts = {}) {
   const breakdown = { female: {}, male: {} };
   let killed = 0;
 
-  if (mode === 'target' && opts.band && opts.sex) {
+  // ⚠️【target 模式的退化】指定 sex/band 那一格已经空了（被岁月推到下一档 / 已被别人猎走）
+  //    ⇒ **不能**默默减 0（那会让"死了一头"在账上凭空消失），退化到 trap 口径减一头。
+  //    精确档位还在 ⇒ 减那一头（C4 方案 A：落坑抽到谁，死的就是谁）。
+  const exactAvail = (mode === 'target' && opts.band && opts.sex && h.ages[opts.sex])
+    ? (h.ages[opts.sex][opts.band] || 0) : 0;
+  if (exactAvail > 0) {
     // 精确目标：从指定 band + sex 里抽
-    const avail = h.ages[opts.sex][opts.band] || 0;
-    const take = Math.min(n, avail);
+    const take = Math.min(n, exactAvail);
     h.ages[opts.sex][opts.band] -= take;
     breakdown[opts.sex][opts.band] = take;
     killed = take;
@@ -1150,6 +1583,18 @@ function spawnMigrationHerds(now = Date.now()) {
       text: '【荒原】远处的地平线上动了动——几头陌生的猛犸正从南方荒原的方向走来，像是被融化的冰川赶着，往这片草场聚拢。',
       ts: now
     });
+    // —— Level D-1: 新象群迁入入史（type:'herd_migration'，与 mammoth_extinct 同一体例）——
+    // 受 maxHerds / 增长门控天然节流：全生命周期只发生寥寥几次，不是每 tick 刷屏。
+    if (chronicle && typeof chronicle.recordWorldEvent === 'function') {
+      try {
+        chronicle.recordWorldEvent({
+          type: 'herd_migration',
+          text: '远处的地平线上动了动——几头陌生的猛犸从南方荒原走来，像是被融化的冰川赶着，往这片草场聚拢。',
+          ts: now,
+          meta: { spawned },
+        });
+      } catch (err) { console.warn(`[fauna] 象群迁入入史失败：${err.message}`); }
+    }
     save();
   }
   return { spawned, skipped: null };
@@ -1250,6 +1695,39 @@ function tick(now = Date.now(), onlinePlayers = []) {
         h.targetX = t.x; h.targetY = t.y;
         h.nextMoveAt = now + grazingWait();
         changed = true;
+      }
+    }
+
+    if (h.kind === 'cave_bear') {
+      // 洞熊：杂食、近洞独居，不是掠食者——它不追人，是占洞的那个。
+      // 冬眠窗（11-2 月）蛰伏：活动量压到平日两成、回到洞口 home 不动、不四处翻找；
+      // 非冬眠季缓慢游荡翻找根茎。冬眠是"可玩事件"的一部分（冬眠期洞可借住/可利用），
+      // 不是"占了洞玩家就死"的惩罚——不做秒杀、不强制驱逐。
+      const hib = isHibernationMonth(now);
+      h.hibernating = hib;
+      if (hib) {
+        h.mode = 'hibernating';
+        h.targetX = Math.round(h.homeX);
+        h.targetY = Math.round(h.homeY);
+        stepToward(h, cfg.grazeSpeedPxMin * 0.2, dtMin);   // 两成活动量：缓缓爬回洞口就蜷住
+      } else {
+        if (h.mode === 'hibernating') { h.mode = 'grazing'; changed = true; }
+        if (h.drivenUntil && now < h.drivenUntil) {
+          // —— Q2 驱离窗（原型 · 待作者确认）：被「驱熊」赶出洞的熊不回窝，活动目标压在
+          //      离窝 driveOutPx 之外（覆盖 grazeTarget 的近洞偏好）；窗满走 else 分支，
+          //      熊自己溜达回来——不写死"永不回来"（可玩事件不是一次性开关）。
+          const t = bearCave.drivenAwayTarget(h);
+          h.targetX = t.x; h.targetY = t.y;
+          stepToward(h, cfg.grazeSpeedPxMin, dtMin);
+        } else {
+          const arrived = stepToward(h, cfg.grazeSpeedPxMin, dtMin);
+          if (arrived || now >= h.nextMoveAt) {
+            const t = grazeTarget(h, now);
+            h.targetX = t.x; h.targetY = t.y;
+            h.nextMoveAt = now + grazingWait();
+            changed = true;
+          }
+        }
       }
     }
 
@@ -1373,6 +1851,15 @@ function catchUp(now) {
   if (changed) save();
 }
 
+/** 给神经中间件喂兽群清单（含 species=kind，供 ensureHerdNeurons 做物种门控——洞熊才挂冬眠神经元）。
+ *  返回轻量快照，不暴露可变内部状态。 */
+function allHerds() {
+  return state.herds.map(h => ({
+    id: h.id, kind: h.kind, species: h.kind,
+    x: h.x, y: h.y, status: h.status || 'stable',
+  }));
+}
+
 // ============ 文字呈现 ============
 function dirAndMeters(x, y, hx, hy) {
   const d = explore.distancePx(x, y, hx, hy);
@@ -1447,6 +1934,24 @@ function describeNearby(x, y) {
         tactical.push(`${dir}方：地上有碗口大的三趾犀蹄印，深陷进冻土，旁边还蹭落了几撮厚毛。`);
       }
     }
+
+    if (h.kind === 'cave_bear') {
+      if (d <= cfg.sight) {
+        const scene = h.hibernating
+          ? '那头洞熊蜷在背风的角落里，胸口随呼吸沉沉起伏，鼾声低沉——它这一冬都不会挪窝了。'
+          : '一头洞熊正用前爪刨着冻土翻找根茎，闻到人味，慢悠悠地抬起头，小眼睛里没什么慌意。';
+        tactical.push(`${dir}方：${h.name}。${scene}`);
+        survival.push(h.hibernating
+          ? '熊在洞里睡死了——眼下这洞倒像是能借住一晚，动静轻点别惊着它。'
+          : '洞熊皮厚力大，别正面招惹；它护着这地方，真要用得想办法把它赶走。');
+      } else if (d <= cfg.sound) {
+        tactical.push(h.hibernating
+          ? `${dir}方：背风处传来一阵沉闷的鼾声，像远处在打鼓。`
+          : `${dir}方：粗重的鼻息与冻土被拱开的闷响。`);
+      } else if (d <= cfg.sign) {
+        tactical.push(`${dir}方：地上有巨大的掌印，深深陷进冻土，旁边是被拱翻过的土坑。`);
+      }
+    }
   }
   return { tactical, survival };
 }
@@ -1470,6 +1975,59 @@ function sightHint(h) {
   return h.mode === 'fleeing' ? '鹿群正在惊逃' : '鹿群正在吃草';
 }
 
+// ============ 探索里程碑入史（T1）：玩家首次目击某物种 ============
+// 铁律：只在"真正进入目视距离"（cfg.sight）时记一次；听见声/见踪迹不算。
+// 判重落在 player.marks.seenSpecies（持久化随玩家存档）。
+const FIRST_SIGHT_TEXT = {
+  mammoth: '猎人撞见了一群猛犸——那两根长牙比人还高。',
+  rhino:   '猎人撞见了一群披毛犀——比传说里的还要大。',
+  deer:    '猎人撞见了一小群鹿，白尾在枯草间一闪一闪。',
+  wild_horse: '头一回撞见野马群，鬃毛在风里乱飞。',
+  wild_ass:   '头一回撞见野驴群，又叫又踢，跑得比人想的快。',
+  aurochs:    '头一回撞见野牛群，角粗得像老树疙瘩。',
+  antelope:   '头一回撞见羚羊群，小蹄子点地，一眨眼就没影。',
+  wolf:       '头一回撞见一群狼，黄眼睛在暮色里亮成一片。',
+  hyena:      '头一回撞见斑鬣狗群，怪笑似的叫声让人后脖颈发紧。',
+  lynx:       '头一回撞见一只猞猁，耳朵上那撮黑毛竖得笔直。',
+  cave_bear:  '头一回撞见洞熊，那身板堵在洞口像一堵墙。'
+};
+/**
+ * 检查玩家 (x,y) 周边目视距离内的兽群，把首次见到的物种入编年史。
+ * 幂等：player.marks.seenSpecies 已含的物种不再记。
+ * @param {object} player  world.state.players 中的玩家对象（会被写入 marks.seenSpecies）
+ * @param {number} x
+ * @param {number} y
+ * @returns {string[]} 本次新发现的 species kind 列表
+ */
+function discoverFirstSights(player, x, y) {
+  if (!player || !player.marks) return [];
+  if (!Array.isArray(player.marks.seenSpecies)) player.marks.seenSpecies = [];
+  const seen = player.marks.seenSpecies;
+  const fresh = [];
+  for (const h of state.herds) {
+    const cfg = KINDS[h.kind];
+    if (!cfg) continue;
+    if (h.status === 'gone') continue; // 绝群不算目击
+    const d = explore.distancePx(x, y, h.x, h.y);
+    if (d > cfg.sight) continue;       // 只认真·目视，不闻其声不见其迹
+    if (seen.includes(h.kind)) continue;
+    seen.push(h.kind);
+    fresh.push(h.kind);
+    const text = FIRST_SIGHT_TEXT[h.kind] || `头一回撞见了${cfg.label}，猎人把模样刻进了脑子里。`;
+    if (chronicle && typeof chronicle.recordWorldEvent === 'function') {
+      try {
+        chronicle.recordWorldEvent({
+          type: 'exploration_species',
+          text,
+          ts: Date.now(),
+          meta: { species: h.kind, label: cfg.label, herdId: h.id, playerId: player.id }
+        });
+      } catch (err) { console.warn(`[fauna] 物种入史失败：${err.message}`); }
+    }
+  }
+  return fresh;
+}
+
 // ============ 预留：多玩家围猎接口（下一轮实现）============
 // 围猎数据模型：一次围猎 = 多个玩家角色 + 同一个 herd 实体
 // startHunt(herdId, participantIds) → 建立围猎会话、惊扰状态机（平静→警觉→慌乱→分割）
@@ -1482,6 +2040,8 @@ function init() {
   ensureDirs();
   restore();
   loadTrapped();
+  // F9：无预置/存档兽群（全新世界）时，按生成卡 + K 约束批量生成初始族群（幂等）
+  ensureInitialHerds();
 }
 
 function ensureDirs() {
@@ -1531,8 +2091,11 @@ function triggerStampede(src) {
 
     // 计算惊逃方向：远离源点
     const awayAngle = Math.atan2(h.y - src.y, h.x - src.x);
-    // 惊逃距离：基础 + 强度加成，距离越近跑得越远
-    const proximityFactor = Math.max(0.3, 1 - d / effectiveRange);
+    // 惊逃距离：基础 + 强度加成；距离衰减走物理声学（球面扩散 1/r²，
+    //   近场半径 = 有效半程；中心近乎满强度，向边缘按 1/d² 衰减——取代旧线性近似）
+    // H10：离散度查表（scare_atten：strength × xd → factor）；表外（异常距离/强度）回退实时式
+    const attenHit = lut.lookup('scare_atten', { strength: src.strength, xd: d / (effectiveRange / 2) });
+    const proximityFactor = attenHit ? attenHit.factor : 1 / (1 + Math.pow(d / (effectiveRange / 2), 2));
     const boltDist = STAMPEDE_MIN_DIST_PX +
       (STAMPEDE_MAX_DIST_PX - STAMPEDE_MIN_DIST_PX) * src.strength * proximityFactor;
 
@@ -1570,6 +2133,7 @@ function triggerStampede(src) {
   // 逼退救援：对受影响兽群的被困个体设置 deterUntil
   // 逼退时长：基础 15 分钟 × 强度，最强滚石约 15 分钟
   let rescuedDeterred = 0;
+  // physics-ok: 威慑时长基准 15 分钟（惊扰后兽群避让的节奏参数，非物理结果量；强度由 src.strength 物理缩放）
   const deterMs = 15 * 60 * 1000 * Math.min(1.5, src.strength);
   const now = Date.now();
   for (const t of trapped) {
@@ -1635,11 +2199,9 @@ function checkPitCollisions(herd, pits, partyN) {
       impact = 'glancing'; base = 0.3;      // 擦边而过：小概率踩塌
     }
     if (!impact) continue;
-    // 兽道门控加成：坑卡在已确认兽道的转弯处 → 巨兽转弯收不住脚、最易失足；
-    // 仅落在兽道上（非转弯）也有小幅提升。未确认兽道者挖的坑不享受加成。
-    let chance = base;
-    if (pit.onTrailBend) chance = impact === 'direct' ? 0.92 : 0.6;
-    else if (pit.onTrail) chance = impact === 'direct' ? 0.88 : 0.4;
+    // 决策1（docs/07 P1-4）：兽道落坑加成已取消——坑只按物理属性（位置/类型/状态）判定，
+    // 不再读 onTrailBend/onTrail 提升概率。
+    const chance = base;
     // 围猎人数缩放：人手不足时象群不惧，落坑机会被大幅压低（概率只在服务端结算）
     const eff = chance * pf;
     triggered.push({ pit, herd, impact, chance: eff, baseChance: chance, partyFactor: pf });
@@ -1717,200 +2279,18 @@ function saveTrapped() {
  * @param {string} impact - 'direct' | 'glancing'
  * @returns {Object} 被困个体对象
  */
-function trapFromHerd(herd, pit, impact) {
-  const cfg = KINDS[herd.kind];
-  const descs = TRAPPED_DESCRIPTIONS[herd.kind] || ['一头巨兽'];
-  const desc = descs[Math.floor(Math.random() * descs.length)];
-  // 危险记忆：落坑即全群亲眼目睹 → 记录危险点
-  // （猛犸：两天绕行，同地反复损失→永久弃水换道；鹿群：七日即忘。见 §三）
-  try { recordDanger(herd, pit.x, pit.y); } catch (e) { /* 记忆失败不影响落坑主流程 */ }
-
-  const victim = {
-    id: `trapped_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-    herdId: herd.id,
-    herdName: herd.name,
-    kind: herd.kind,
-    description: desc,
-    x: pit.x,
-    y: pit.y,
-    pitId: pit.id,
-    pitOwnerId: pit.ownerId,
-    pitOwnerName: pit.ownerName,
-    impact,
-    stage: 'angry',
-    stageStartedAt: Date.now(),
-    trappedAt: Date.now(),
-    health: 100,           // 生命值（刺杀用）
-    strength: 100,         // 体力（影响危险性）
-    dead: false,
-    escaped: false,
-    rescueProgress: 0,     // 救援进度 0-100（象群推坑壁/填土的进度）
-    deterUntil: 0,         // 被驱离截止时间戳（之前象群不回来救援）
-    updatedAt: Date.now()
-  };
-
-  // 擦边落坑：初始受伤更重，体力更低
-  if (impact === 'glancing') {
-    victim.health = 75;
-    victim.strength = 70;
-  }
-
-  trapped.push(victim);
-  saveTrapped();
-  return victim;
-}
-
-/**
- * 推进所有被困个体的阶段
- * @param {number} now
- */
-function tickTrapped(now = Date.now()) {
-  let changed = false;
-  for (const t of trapped) {
-    if (t.dead || t.escaped) continue;
-
-    const dtMs = now - t.updatedAt;
-    if (dtMs <= 0) continue;
-    t.updatedAt = now;
-
-    // 体力随时间缓慢下降（愤怒期消耗快，疲惫期慢）
-    const strengthDrain = t.stage === 'angry' ? 0.8 : (t.stage === 'exhausted' ? 0.2 : 0.05);
-    t.strength = Math.max(0, t.strength - strengthDrain * (dtMs / 60000)); // 每分钟掉
-
-    // 阶段推进
-    const stageDur = TRAP_STAGE_DURATIONS[t.stage];
-    if (now - t.stageStartedAt >= stageDur) {
-      const curIdx = TRAP_STAGE_ORDER.indexOf(t.stage);
-      if (curIdx < TRAP_STAGE_ORDER.length - 1) {
-        t.stage = TRAP_STAGE_ORDER[curIdx + 1];
-        t.stageStartedAt = now;
-        changed = true;
-      } else {
-        // 绝望期到了 → 死亡
-        t.dead = true;
-        t.diedAt = now;
-        changed = true;
-        try { onHerdLoss(t.herdId, 1); } catch (e) {}   // 困死坑中 → 种群减员
-      }
-    }
-
-    // 愤怒期有极小概率挣脱（擦边落坑概率更高）
-    if (t.stage === 'angry' && Math.random() < 0.002 * (t.impact === 'glancing' ? 2 : 1) * (dtMs / 60000)) {
-      t.escaped = true;
-      t.escapedAt = now;
-      changed = true;
-    }
-
-    // 象群救援：同群象在附近时推进救援进度（推坑壁、填土台）
-    if (!t.escaped && !t.dead && t.deterUntil <= now) {
-      const herd = state.herds.find(h => h.id === t.herdId);
-      if (herd) {
-        const dist = explore.distancePx(herd.x, herd.y, t.x, t.y);
-        if (dist <= 15) {
-          // 象群在坑边 → 推进救援
-          // 愤怒期被困个体挣扎有力，救援更快；绝望期没力气配合，救援慢
-          const rescueRate = t.stage === 'angry' ? 0.8 : (t.stage === 'exhausted' ? 0.3 : 0.1); // 每分钟进度%
-          const progressGain = rescueRate * (dtMs / 60000);
-          t.rescueProgress = Math.min(100, t.rescueProgress + progressGain);
-          if (t.rescueProgress >= 100) {
-            // 救援成功！
-            t.escaped = true;
-            t.escapedAt = now;
-            t.escapedBy = 'herd_rescue';
-            changed = true;
-          }
-        }
-      }
-    }
-  }
-  if (changed) saveTrapped();
-  return changed;
-}
-
-/**
- * 获取某坐标附近的被困个体
- * @param {number} x
- * @param {number} y
- * @param {number} rangePx - 范围（像素）
- */
-function getTrappedNearby(x, y, rangePx = 20) {
-  return trapped.filter(t => !t.dead && !t.escaped &&
-    explore.distancePx(x, y, t.x, t.y) <= rangePx
-  );
-}
-
-/**
- * 检查某点附近的象群威胁（救援中的象群特别危险）
- * @param {number} x
- * @param {number} y
- * @param {number} rangePx - 危险范围（像素）
- * @returns {{ dangerous: boolean, herd: Object|null, dist: number, mode: string }}
- */
-function herdThreatAt(x, y, rangePx = 25) {
-  let nearest = null;
-  let minDist = Infinity;
-  for (const h of state.herds) {
-    if (h.kind !== 'mammoth') continue;
-    const d = explore.distancePx(x, y, h.x, h.y);
-    if (d < minDist) { minDist = d; nearest = h; }
-  }
-  if (!nearest || minDist > rangePx) return { dangerous: false, herd: null, dist: minDist, mode: 'none' };
-  // rescuing 模式的象群特别危险（攻击性强）
-  const dangerous = nearest.mode === 'rescuing' || minDist < 15;
-  return { dangerous, herd: nearest, dist: Math.round(minDist), mode: nearest.mode };
-}
-
-/**
- * 靠近被困个体的风险判定（愤怒期可能被甩伤）
- * @param {Object} victim - 被困个体
- * @param {Object} playerLife - 玩家生命对象（会扣健康）
- * @returns {{ safe: boolean, damage: number, reason: string }}
- */
-function approachRisk(victim, playerLife) {
-  if (victim.dead || victim.escaped) return { safe: true, damage: 0, reason: '' };
-
-  // 愤怒期：高风险
-  if (victim.stage === 'angry') {
-    // 体力越高越危险
-    const danger = victim.strength / 100;
-    if (Math.random() < 0.4 * danger) {
-      const dmg = Math.round(10 + danger * 20);
-      if (playerLife && playerLife.health != null) {
-        playerLife.health = Math.max(0, playerLife.health - dmg);
-      }
-      return {
-        safe: false,
-        damage: dmg,
-        reason: `你刚探出头，象鼻子猛地甩过来——正抽在肩膀上，一阵剧痛。你连滚带爬退了回来。`
-      };
-    }
-    return { safe: true, damage: 0, reason: '你小心翼翼探出头，那头象正用长鼻子卷着坑壁的土乱甩，没注意到你。你赶紧缩了回来。' };
-  }
-
-  // 疲惫期：低风险
-  if (victim.stage === 'exhausted') {
-    if (Math.random() < 0.08) {
-      const dmg = 5;
-      if (playerLife && playerLife.health != null) {
-        playerLife.health = Math.max(0, playerLife.health - dmg);
-      }
-      return {
-        safe: false,
-        damage: dmg,
-        reason: '你凑近了些，那头象突然抬起头，长鼻一扫——你躲开了大半，但肩还是被蹭了一下，火辣辣的。'
-      };
-    }
-    return { safe: true, damage: 0, reason: '你探出头去，那头象正趴在坑底喘粗气，只抬了抬眼皮，没力气动弹。' };
-  }
-
-  // 绝望期：安全
-  return { safe: true, damage: 0, reason: '你走到坑边往下看——它躺在坑底，一动不动，只有腹部还在微微起伏。' };
-}
-
-/** 被困个体阶段名（中文） */
-function stageName(stage) {
-  return { angry: '愤怒', exhausted: '疲惫', dying: '绝望' }[stage] || stage;
-}
+// ===== 被困个体（落坑后的巨兽）：分离 / 阶段推进 / 近旁查询 / 威胁与靠近风险 / 阶段名 =====
+// 实现已搬到 server/faunaTrapped.js（fauna.js 切分 · 第 1 刀，2026-09-24；纪律见 AGENTS.md §2.1）。
+// 这 6 个函数在 fauna.js 内零内部调用者，调用方仍走 fauna.trapFromHerd / fauna.getTrappedNearby 这些，
+// 所以**对外导出面一个字段都没变**，_verify 不受影响。
+// ⚠️ loadTrapped / saveTrapped **留在上面**：它们被初始化、刺杀收尾等多处调用（真内部调用者）；
+//    其中 saveTrapped 反向注入给本模块 —— 写盘入口仍然只有一处。
+// ⚠️ trapped 是 const 数组（只 push、从不重新赋值）⇒ 注入引用是安全的；哪天改成 let 重新赋值，这里会失效。
+const {
+  trapFromHerd, tickTrapped, getTrappedNearby, herdThreatAt, approachRisk, stageName
+} = require('./faunaTrapped')({ KINDS, state, recordDanger, onHerdLoss,
+                               TRAP_STAGE_DURATIONS, TRAP_STAGE_ORDER, TRAPPED_DESCRIPTIONS,
+                               trapped, saveTrapped, sampleIndividual, exactLossOpts });
 
 // ============ 刺杀（近身弱点收尾）============
 // 三部位：腹 / 肌腱 / 腋下
@@ -1956,96 +2336,11 @@ const SPEAR_TARGETS = {
  * @param {string} spearQuality - 'fine' | 'fair' | 'rough' 石矛品质
  * @returns {{ hit: boolean, damage: number, killed: boolean, counterAttack: boolean, counterDamage: number, reason: string, debuff: boolean }}
  */
-function attemptSpear(victim, target, spearQuality) {
-  const t = SPEAR_TARGETS[target];
-  if (!t) return { hit: false, damage: 0, killed: false, counterAttack: false, counterDamage: 0, reason: '你不知道该往哪儿扎。', debuff: false };
-
-  // 愤怒期基本不能近身（腋下/腹直接0；肌腱极低，且反扑概率高）
-  if (victim.stage === 'angry' && (target === 'belly' || target === 'armpit')) {
-    return { hit: false, damage: 0, killed: false, counterAttack: true, counterDamage: 25, reason: '你还没凑近，象鼻子就横扫过来——你举矛去挡，整个人被抽得倒飞出去。', debuff: false };
-  }
-
-  // 基础命中
-  let hitChance = t.hitByStage[victim.stage] ?? 0;
-  // 石矛品质加成
-  const qualityMod = { fine: 1.15, fair: 1.0, rough: 0.8 }[spearQuality] || 1.0;
-  hitChance = Math.min(0.95, hitChance * qualityMod);
-
-  // 体力越低越容易命中（挣扎越弱）
-  const strengthFactor = 1 - victim.strength / 200; // 0.5~1.0
-  hitChance = Math.min(0.95, hitChance * (1 + strengthFactor * 0.3));
-
-  const hit = Math.random() < hitChance;
-
-  if (!hit) {
-    // 未命中 → 可能反扑
-    const counterChance = victim.stage === 'angry' ? 0.6 : (victim.stage === 'exhausted' ? 0.2 : 0.02);
-    if (Math.random() < counterChance * t.reaction) {
-      const dmg = Math.round(8 + victim.strength / 10);
-      return { hit: false, damage: 0, killed: false, counterAttack: true, counterDamage: dmg, reason: '矛尖擦着皮滑了过去——它猛地一甩头，你被撞得胸口发闷。', debuff: false };
-    }
-    return { hit: false, damage: 0, killed: false, counterAttack: false, counterDamage: 0, reason: '矛尖扎偏了，蹭着厚皮滑了开去。它闷哼一声，动了动身子。', debuff: false };
-  }
-
-  // 命中！计算伤害
-  let damage = t.baseDamage;
-  // 品质加成
-  damage *= qualityMod;
-  // 随机浮动
-  damage *= 0.85 + Math.random() * 0.3;
-  damage = Math.round(damage);
-  victim.health = Math.max(0, victim.health - damage);
-
-  // 肌腱：额外减体力
-  let debuff = false;
-  if (target === 'tendon' && t.debuffStrength) {
-    victim.strength = Math.max(0, victim.strength - t.debuffStrength);
-    debuff = true;
-  }
-
-  const killed = victim.health <= 0;
-  if (killed) {
-    victim.dead = true;
-    victim.diedAt = Date.now();
-    victim.killedBy = 'spear_' + target;
-    try { onHerdLoss(victim.herdId, 1); } catch (e) {}   // 真实个体死亡 → 种群减员
-  }
-
-  // 命中后反扑（未死才反扑；越愤怒反扑越猛）
-  let counterAttack = false;
-  let counterDamage = 0;
-  if (!killed) {
-    const counterChance = victim.stage === 'angry' ? 0.8 : (victim.stage === 'exhausted' ? 0.3 : 0.05);
-    if (Math.random() < counterChance * t.reaction) {
-      counterDamage = Math.round(5 + victim.strength / 8);
-      counterAttack = true;
-    }
-  }
-
-  saveTrapped();
-  return {
-    hit: true,
-    damage,
-    killed,
-    counterAttack,
-    counterDamage,
-    debuff,
-    reason: ''
-  };
-}
-
-/**
- * 估算一头巨兽能出多少份肉（简化：按个体体量固定，部位加成）
- */
-function estimateMeat(victim, target) {
-  const t = SPEAR_TARGETS[target] || { meatMultiplier: 1 };
-  // 按真实体重折算（1 份 ≈ 0.375 kg 肉）：
-  //   成年猛犸 6t、可食 45–50% → ≈2.7t → ≈7200 份；披毛犀 ≈2t → ≈3000 份；鹿 ≈140 份。
-  // 部位加成：腋下/腹取到的好肉多些，肌腱（多为筋腱）少些。
-  const MEAT_BASE = { mammoth: 7200, rhino: 3000 };
-  const base = MEAT_BASE[victim.kind] || 140;
-  return Math.round(base * t.meatMultiplier);
-}
+// ===== 刺杀（近身弱点收尾）：三部位 腹 / 肌腱 / 腋下 + 出肉估算 =====
+// 实现已搬到 server/faunaSpear.js（fauna.js 切分 · 第 3 刀，2026-09-24；纪律见 AGENTS.md §2.1）。
+// 这 2 个函数在 fauna.js 内零内部调用者，调用方仍走 fauna.attemptSpear 这些，导出面一个字段都没变。
+// ⚠️ saveTrapped 是「被困个体」唯一写盘入口（faunaTrapped 也注入同一个）⇒ 不存在两份写盘逻辑。
+const { attemptSpear, estimateMeat } = require('./faunaSpear')({ onHerdLoss, saveTrapped, SPEAR_TARGETS, exactLossOpts });
 
 // ============ 象群对人的「姿态阶梯」（态度层，与 mode 行为层正交）============
 // 依据见 docs/02-玩法设计/象群对人的反应-情绪阶梯.md：
@@ -2069,6 +2364,14 @@ const CROSSWIND_PX = 34;                 // 侧风
 const UPWIND_PX = 48;                    // 上风处：气味送过去，这个距离就被闻到（≈240m）
 const KIN_CALF_PX = 12;                  // 「离幼象太近」：象群身位半径（≈60m），不是目击距离
 const RETREAT_MIN_HUMANS = 3;            // 几人成伙算「人多势众」
+// —— QQ-4 血腥味（第 7 条真冲红线）——
+//   ① CARCASS_SMELL_PX：腥味传得到 **这么远**（≈200m）。它们还不会真冲，但会往这边聚、升级更快。
+//   ② CARCASS_CHARGE_PX：腥味 **就在跟前**（≈100m）——这个距离上，血不是"味"，是"它们眼前的东西"。
+//   两级是刻意的：让"留了肉"有个**可读的后果梯度**，而不是一个非黑即白的开关。
+const CARCASS_SMELL_PX = 40;             // 血腥味的传导半径（≈200m）
+const CARCASS_CHARGE_PX = 20;            // 血腥味在跟前 → 真冲（≈100m）
+const CARCASS_DWELL_MUL = 0.5;           // 有血腥味时，姿态升级所需时间乘这个数（快一半）
+const TRAIL_PX = 6;                      // 「压在兽道上」：离象群当天要走的那条折线多近算压住
 const CROWD_NOTICE_BONUS = 0.85;         // 每多一人，被发现距离放大比例（气味+声压叠加）
 
 /** 世界级的风：按小时确定性变化（同一时刻全服一致）。返回风的「来向」 */
@@ -2118,6 +2421,26 @@ function noticeRange(h, humans, now = Date.now()) {
   return Math.min(cfg.sign, best * (1 + CROWD_NOTICE_BONUS * (humans.length - 1)));
 }
 
+/** 象群此刻是不是正「朝着水边」走——用来把"挡道"说成人听得懂的那一条道（QQ-4） */
+function headingToWater(h, now = Date.now()) {
+  if (!h.circuit || !h.circuit.water) return false;
+  const lp = legPoints(h.circuit, new Date(now).getHours());
+  return !!(lp.anchor && lp.anchor.x === h.circuit.water.x && lp.anchor.y === h.circuit.water.y);
+}
+
+/** 人是不是正压在象群当天要走的那条兽道上（QQ-4「兽道」场景的判据） */
+function onKnownTrail(h, p) {
+  if (!h.circuit || !h.circuit.trail || h.circuit.trail.length < 2) return false;
+  if (!h.circuitTravel) return false;                 // 只有出发/返回这两条"赶路"腿才算
+  const t = h.circuit.trail;
+  let best = Infinity;
+  for (let i = 0; i < t.length - 1; i++) {
+    const d = explore.pointToSegmentDistance(p.x, p.y, t[i].x, t[i].y, t[i + 1].x, t[i + 1].y);
+    if (d < best) best = d;
+  }
+  return best <= TRAIL_PX;
+}
+
 /** 人是不是挡在象群要去的方向上（含去水源的路）——真冲红线之一 */
 function blockingPath(h, humans) {
   const tx = h.targetX, ty = h.targetY;
@@ -2133,17 +2456,25 @@ function blockingPath(h, humans) {
 }
 
 /**
- * 真冲红线（六条，全部可读可避，不做随机数）
+ * 真冲红线（七条，全部可读可避，不做随机数）
+ *   ⚠️ 第 7 条（血腥味）是 QQ-4 补的：此前六条里没有一条管"人在这群象的地界上开了肠剖肚"。
+ * @param {object} blood 【QQ-4】h.scent 已在调用方算好传进来，本函数**不写状态**（只读）
  * @returns {string[]} 命中的红线说明
  */
-function chargeRedlines(h, humans, nearest, dist, now) {
+function chargeRedlines(h, humans, nearest, dist, now, blood) {
   const why = [];
   if (!nearest) return why;
   // 1) 靠近幼崽：猛犸是母系群，恒有幼象护在队伍中央。这是"身位"红线（≈60m），
   //    比目击距离近得多——远远看见不算，贴到跟前才算。
   if (h.kind === 'mammoth' && dist <= KIN_CALF_PX) why.push('你离幼象太近了');
   // 2) 挡住去路（含去水源的路）
-  if (blockingPath(h, humans)) why.push('你挡在它们要走的那条道上');
+  //   ⚠️ 2026-09-26 QQ-4 修正：这句原先不分青红皂白都说"那条道"，而 detailCards 的 herd 卡
+  //      白纸黑字承诺过"挡**水路**会惹它跳级"——文案许了、代码没给。现在把水边那条道说出来。
+  if (blockingPath(h, humans)) {
+    why.push(headingToWater(h, now)
+      ? '你挡在它们每天去喝水要走的那条道上'
+      : '你挡在它们要走的那条道上');
+  }
   // 3) 无视佯攻继续进逼：警告之后仍朝象群靠近
   if (h.posture === 'warning' && h.lastDist != null && dist < h.lastDist - 1) why.push('它已经警告过，你还在往前走');
   // 4) 刚被刺激过（滚石/呐喊）人还在近处 → 阈值降低
@@ -2157,7 +2488,38 @@ function chargeRedlines(h, humans, nearest, dist, now) {
   if ((mood === 'resisting' || mood === 'fleeing') && dist <= (KINDS[h.kind] || KINDS.mammoth).sight * 1.5) {
     why.push('这一带的人把它们猎狠了，见着人就往前顶');
   }
+  // 7) 【QQ-4】血腥味：这一带留着没掩埋的肉。
+  //    不是"有肉就冲"——腥味传到（CARCASS_SMELL_PX）只是让它们更警觉（见 updateAwareness 的
+  //    scent 加速）；得腥味就在跟前（CARCASS_CHARGE_PX）才当你是来抢的。
+  if (blood && blood.length && dist <= CARCASS_CHARGE_PX) {
+    why.push('这一带留着血腥气，它们把你当来抢肉的');
+  }
   return why;
+}
+
+/**
+ * 「人闯进来了」——QQ-4 的四个场景，判定层。
+ *   只判**发生了什么**（返回命中的键），不写任何文本；文本在 `faunaPosture.describeInvasion`。
+ *   刻意与姿态阶梯（describePosture）分开：姿态说的是"它对你什么态度"，这里说的是
+ *   "你闯进了它的哪一样东西里"——两件事，别混。
+ * @returns {{keys: string[], scent: boolean}}
+ */
+function invasionScene(h, player, now = Date.now()) {
+  const keys = [];
+  if (!player || !h) return { keys, scent: false };
+  const dist = explore.distancePx(h.x, h.y, player.x, player.y);
+  // 1) 幼崽：贴到群中央的身位半径里（跟真冲红线同一把尺）
+  if (h.kind === 'mammoth' && dist <= KIN_CALF_PX) keys.push('calf');
+  // 2) 水源：挡住那条"每天去喝水要走"的道
+  if (blockingPath(h, [player])) {
+    keys.push(headingToWater(h, now) ? 'water' : 'trail');
+  }
+  // 3) 兽道：正压在它们当天赶路的那条折线上
+  if (!keys.includes('trail') && onKnownTrail(h, player)) keys.push('trail');
+  // 4) 尸体：这一带有带肉的没掩埋死物
+  const scent = CONFIG.config.hunt.carcassScent && carcass.nearbyWithMeat(h.x, h.y, CARCASS_SMELL_PX).length > 0;
+  if (scent) keys.push('carcass');
+  return { keys, scent };
 }
 
 /** 推进所有猛犸象群对人的姿态（由 tick 调用） */
@@ -2201,7 +2563,12 @@ function updateAwareness(now = Date.now(), players = []) {
       continue;
     }
 
-    const redlines = chargeRedlines(h, humans, nearest, dist, now);
+    // 【QQ-4 血腥味】这一带有没掩埋的肉 → 它们更警觉（升级快一半），腥味在跟前则真冲。
+    //   放在这里写 h.scent 而不是塞进 chargeRedlines：后者是被"问"的（只读），这里才是"算状态"的地方。
+    const blood = CONFIG.config.hunt.carcassScent ? carcass.nearbyWithMeat(h.x, h.y, CARCASS_SMELL_PX) : [];
+    h.scent = blood.length > 0;
+
+    const redlines = chargeRedlines(h, humans, nearest, dist, now, blood);
     if (redlines.length) {
       h.posture = 'charging';
       h.postureAt = now;
@@ -2210,9 +2577,11 @@ function updateAwareness(now = Date.now(), players = []) {
     } else if (h.posture !== 'charging' && h.posture !== POSTURE_RETREAT) {
       const i = POSTURE_ORDER.indexOf(h.posture);
       const next = POSTURE_ORDER[Math.min(POSTURE_ORDER.length - 1, i + 1)];
-      // 升级需要「人在近处滞留」够久；生态情绪越高升得越快
+      // 升级需要「人在近处滞留」够久；生态情绪越高升得越快；
+      // 【QQ-4】这一带有血腥味 ⇒ 它们本来就绷着，升级快一半（这是 scent 唯一的作用，别的地方不读它）
       const moodFactor = (ecology.getMood() === 'calm') ? 1 : 0.6;
-      const need = (POSTURE_DWELL_MS[h.posture] || 60000) * moodFactor;
+      const scentFactor = h.scent ? CARCASS_DWELL_MUL : 1;
+      const need = (POSTURE_DWELL_MS[h.posture] || 60000) * moodFactor * scentFactor;
       if (next !== h.posture && now - (h.postureAt || now) >= need) {
         h.posture = next;
         h.postureAt = now;
@@ -2231,121 +2600,14 @@ function updateAwareness(now = Date.now(), players = []) {
  * @param {string} herdId
  * @param {{now?:number}} [opts]
  */
-function probeHerd(herdId, opts = {}) {
-  const h = state.herds.find(x => x.id === herdId);
-  if (!h || h.kind !== 'mammoth' || h.status === 'gone') return { ok: false };
-  const now = opts.now || Date.now();
-  if (!h.posture) { h.posture = 'unaware'; h.postureAt = now; }
-  const i = POSTURE_ORDER.indexOf(h.posture);
-  const cap = POSTURE_ORDER.indexOf('warning');   // 封顶 warning（佯攻），不直达 charging（真冲）
-  const stepped = Math.min(i + 1, cap);
-  if (stepped !== i) {
-    h.posture = POSTURE_ORDER[stepped];
-    h.postureAt = now;
-    save();
-  }
-  return { ok: true, posture: h.posture, advanced: stepped !== i };
-}
-
-/** 象群当前姿态的可观察信号（双档：scout 看细节，member 给直白判断） */
-function describePosture(h, role = 'member') {
-  // 容错：既可传兽群对象，也可直接传姿态名（如 'warning'）——传字符串时不得改动任何状态
-  const p = (typeof h === 'string') ? h : ((h && h.posture) || 'unaware');
-  const scout = {
-    unaware:    ['象群照常采食、甩尾，偶有低沉的腹音互相招呼——没有朝你这边。'],
-    noticing:   ['采食停了。几头抬起头，耳朵张开，长鼻举起朝你这边嗅。', '风把你的气味送过去了。'],
-    assessing:  ['一头母象朝你踱了几步又停住，前蹄在原地前后倒腾。', '有象大声折下枯枝、扬起尘土——这是拿不定主意，还没决定打还是走。'],
-    warning:    ['耳朵整个张开、站得极高，鼻子甩得啪啪响。', '它低吼一声，朝你冲了几步——到跟前猛地刹住，又退回去。', '这是佯攻：它在请你走开。注意：佯攻时它耳朵是张开的、还在叫。'],
-    charging:   ['它不出声了。耳朵紧紧贴向后脑，长鼻向内卷起护住，头压得很低——直直冲着你来。', '这不是吓唬。佯攻会张耳吼叫，真攻是沉默的。'],
-    retreating: ['成年象把幼象拢到中间，掉头朝反方向走开——它们选择不惹你。']
-  }[p] || ['你看不出它在想什么。'];
-  const member = {
-    unaware:    ['象群没注意到你，自顾自地吃。'],
-    noticing:   ['象群好像闻到什么了，都抬起头朝你这边看。'],
-    assessing:  ['有几头象在朝你这边挪，又犹犹豫豫地停下——它们拿不定主意。这时候退开最好。'],
-    warning:    ['一头大象冲你吼叫、扬起尘土，冲了两步又猛地停住——它是在赶你走。再不走就要出事了。'],
-    charging:   ['它闷着头直冲过来，一声不吭，耳朵紧贴着脑袋——这次是真的。'],
-    retreating: ['象群把小的护在中间，掉头走了——不打算跟你计较。']
-  }[p] || ['你看不出它在想什么。'];
-  return { posture: p, name: POSTURE_NAMES[p] || p, lines: role === 'scout' ? scout : member };
-}
-
-/**
- * 玩家面对 warning / charging 的应对结算（依据：转身逃跑＝屈服信号，会招来穷追；
- * 站定正对并发出巨响宣告不怕，反倒可能逼退佯攻）
- * @param {string} herdId
- * @param {'retreat'|'hold'|'flee'} choice
- */
-function resolveCharge(herdId, choice, now = Date.now()) {
-  const h = state.herds.find(x => x.id === herdId);
-  if (!h) return { ok: false, error: '附近没有那群象了。' };
-  const p = h.posture || 'unaware';
-  if (p !== 'warning' && p !== 'charging') {
-    return { ok: false, error: '象群并没有冲着你来——你不需要做什么。' };
-  }
-  const wasCharging = p === 'charging';
-  let damage = 0, posture, title, lines;
-
-  if (choice === 'flee') {
-    // 转身就跑＝屈服 → 追击。最差选项。
-    damage = wasCharging ? 34 : 18;
-    posture = 'charging';
-    title = '【转身就跑】';
-    lines = [
-      '你扭头就跑——身后地面震得发麻。',
-      '跑是认输的意思。它追上来了，长牙一挑，你整个人被掀得飞出去，重重摔在冻土上。',
-      '等你爬起来，它已经停下了——它不要你的命，只要你滚远点。'
-    ];
-  } else if (choice === 'hold') {
-    // 站住 + 大吼：宣告不怕。可能逼退，也可能彻底激怒
-    if (Math.random() < (wasCharging ? 0.35 : 0.65)) {
-      posture = POSTURE_RETREAT;
-      damage = 0;
-      title = '【站住大吼】';
-      lines = [
-        '你没动。迎着它，把嗓子里的气全吼了出去——声音在荒原上炸开。',
-        '它在离你几步的地方刹住，耳朵张了一下，又收回去。',
-        '它掉头了。成年象把幼象拢到中间，慢慢走开——你赌赢了这一回。'
-      ];
-    } else {
-      posture = 'charging';
-      damage = wasCharging ? 26 : 14;
-      title = '【站住大吼】';
-      lines = [
-        '你没动，扯着嗓子朝它吼。',
-        '它根本没停。肩膀一沉，重重撞在你身上——你被撞飞出去，肋骨处一阵剧痛。',
-        '它没再补第二下，甩了甩鼻子走开了。'
-      ];
-    }
-  } else {
-    // retreat：慢慢退开。大概率安全，但不是百分之百
-    if (Math.random() < 0.85) {
-      posture = 'assessing';
-      damage = 0;
-      title = '【慢慢退开】';
-      lines = [
-        '你压着步子，眼睛不离它，一步一步往后退。',
-        '它盯着你看了很久，耳朵慢慢放下来，重新低头去掀冻土。',
-        '你退远了。它没追。'
-      ];
-    } else {
-      posture = 'warning';
-      damage = 8;
-      title = '【慢慢退开】';
-      lines = [
-        '你往后退，脚下一滑踩碎了枯枝——啪的一声。',
-        '它猛地转过来，鼻子一甩扫在你肩上，你踉跄着跌坐在地。',
-        '它没追上来，只是又冲你扬了扬耳朵。'
-      ];
-    }
-  }
-
-  h.posture = posture;
-  h.postureAt = now;
-  if (posture !== 'charging') h.chargeWhy = null;
-  save();
-  return { ok: true, posture, postureName: POSTURE_NAMES[posture], wasCharging, damage, title, lines };
-}
+// ===== 象群对人的「姿态阶梯」：试探 / 描述 / 冲撞裁决 =====
+// 实现已搬到 server/faunaPosture.js（fauna.js 切分 · 第 2 刀，2026-09-24；纪律见 AGENTS.md §2.1）。
+// 这 3 个函数在 fauna.js 内零内部调用者，调用方仍走 fauna.probeHerd / fauna.resolveCharge 这些，
+// 所以**对外导出面一个字段都没变**，_verify 不受影响。
+// ⚠️ 姿态的**内部机制**（windFrom / noticeRange / chargeRedlines / updateAwareness …）互相咬得很紧，
+//    全部留在上面，本刀一块没动。
+const { probeHerd, describePosture, describeInvasion, resolveCharge } = require('./faunaPosture')({ state, save,
+                                                                              POSTURE_ORDER, POSTURE_RETREAT, POSTURE_NAMES });
 
 module.exports = {
   init,
@@ -2355,6 +2617,7 @@ module.exports = {
   describeNearby,
   checkPathEvents,
   sightHint,
+  discoverFirstSights,
   triggerStampede,
   checkPitCollisions,
   cleanStampede,
@@ -2367,11 +2630,16 @@ module.exports = {
   trapped,
   saveTrapped,
   attemptSpear,
+  allHerds,
+  isHibernationMonth,
   // —— 象群对人的姿态阶梯 ——
   updateAwareness,
   probeHerd,
   describePosture,
   resolveCharge,
+  // —— QQ-4「被侵入」四场景（判定层）——
+  invasionScene,
+  describeInvasion,
   noticeRange,
   windFrom,
   windVector,
@@ -2389,6 +2657,7 @@ module.exports = {
   recordDanger,
   dangerActive,
   dangerRefusal,
+  herdDangerList,
   dropOldestDanger,
   // —— 象群生命周期（v0.4.8 起；v0.4.9 加年龄结构 + 性别；v0.7.0 加 K-选择恢复曲线）——
   tickLifecycle,
@@ -2403,6 +2672,10 @@ module.exports = {
   initAges,
   agesTotal,
   breedersOf,
+  // —— 落坑个体身份（C4 · 方案 A）——
+  sampleIndividual,
+  calfCount,
+  isMotherWithCalves,
   structureBroken,
   AGE_BANDS,
   AGE_LABEL,
@@ -2410,6 +2683,10 @@ module.exports = {
   HERD_CAPACITY,
   effectiveCapacity,
   HERD_DEFAULT_COUNT,
+  GENERATION_CARDS,
+  spawnHerd,
+  ensureInitialHerds,
+  TARGET80,
   HERD_THRIVING,
   HERD_STABLE,
   HERD_STRESSED,

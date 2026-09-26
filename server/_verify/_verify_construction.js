@@ -39,7 +39,7 @@ assert(surveyed, 'player.building 建立为 big_pit');
 assert(p.building && p.building.stageIndex === 1, '选址后 stageIndex=1（指向挖坑）');
 
 console.log('== 2. 未选址直接喊工序应被拒 ==');
-world.command(p.id, '停建陷阱'); // 清掉，模拟未选址
+world.command(p.id, '停建陷阱'); // 歇手（QQ-6：工地留在原处），模拟"手上还有活"的状态
 const before = world.command(p.id, '运土出坑');
 assert(before.ok === false, '未开工喊"运土出坑"被拒');
 
@@ -72,9 +72,16 @@ console.log('  看坡设阱 ok=', surv.ok, '| building=', q.building && q.buildi
 assert(surv.ok === true, 'deadfall 选址指令受理');
 assert(q.building && q.building.type === 'deadfall', 'deadfall building 建立');
 
-console.log('== 6. 停建陷阱清理 ==');
-world.command(q.id, '停建陷阱');
-assert(q.building === null, '停建后 building 清空');
+console.log('== 6. 停建陷阱：歇手留工地，再发一次才填平（QQ-6 · 中断可续）==');
+{
+  const r6a = world.command(q.id, '停建陷阱');
+  assert(q.building !== null && q.building.paused === true,
+    '第一次「停建陷阱」＝歇手：工地留在原处（paused），不删状态');
+  assert(r6a.ok === true && (r6a.lines || []).some(l => /接着干/.test(l)),
+    '歇手文案当场给出续接指令（下一道工序名）');
+  const r6b = world.command(q.id, '停建陷阱');
+  assert(r6b.ok === true && q.building === null, '第二次「停建陷阱」＝填平作废：building 清空');
+}
 
 console.log('== 7. deadfall 试机关：instant 阶段也要掷 fail ==');
 // 手动把 deadfall building 推到末道"试机关"(idx5)
@@ -91,6 +98,40 @@ assert(q.marks.confirmed.some(m => m.type === 'landmark' && m.name === '落石�
   '落石陷阱 mark 已写入该玩家私有地图（指令路径直接 push）');
 assert(learn.madeCountOf(q, 'deadfall') >= 1,
   'deadfall 完工 → markMade 进 craftState（madeCount ≥ 1）');
+
+
+console.log('== 8. F2 选址映射：冻窖/熏沟/熏房 judge 直测 ==');
+{
+  const construction = require('../construction');
+  const T = construction.TYPES;
+  const cacheJ = T.cache_pit.survey.judge;
+  const trenchJ = T.smoke_trench.survey.judge;
+  const houseJ = T.smoke_house.survey.judge;
+  const noDigits = (obj) => !/[0-9]/.test(obj.member + obj.scout.join(''));
+
+  // 冻窖：陡坎急坡(1166,480 坡27°) → ok=false；北境缓坡(200,150 坡11°) → ok=true
+  p.x = 1166; p.y = 480;
+  const cBad = cacheJ(p, {});
+  assert(cBad.ok === false, '冻窖：陡坎急坡选址 ok=false（坡太急）');
+  assert(noDigits(cBad), '冻窖反例文案无裸阿拉伯数字 :: ' + cBad.scout.join('|'));
+  p.x = 200; p.y = 150;
+  const cGood = cacheJ(p, {});
+  assert(cGood.ok === true, '冻窖：北境缓坡选址 ok=true');
+  assert(noDigits(cGood), '冻窖正例文案无裸阿拉伯数字 :: ' + cGood.scout.join('|'));
+
+  // 熏沟：白骨河谷低地(1000,540 低洼=1) → ok=true
+  p.x = 1000; p.y = 540;
+  const tOk = trenchJ(p, {});
+  assert(tOk.ok === true, '熏沟：河谷低地选址 ok=true（低洼）');
+  assert(noDigits(tOk), '熏沟文案无裸阿拉伯数字 :: ' + tOk.scout.join('|'));
+
+  // 熏房：无洞遮蔽 → ok=false；洞近旁遮蔽 → ok=true
+  const hNo = houseJ(p, {});
+  assert(hNo.ok === false, '熏房：远离岩洞 ok=false');
+  const hOk = houseJ(p, { shelters: [{ x: p.x - 5, y: p.y - 5, width: 12, height: 12 }] });
+  assert(hOk.ok === true, '熏房：岩洞近旁背风处 ok=true');
+  assert(noDigits(hOk), '熏房正例文案无裸阿拉伯数字 :: ' + hOk.scout.join('|'));
+}
 
 console.log('\nRESULT: ' + (fail === 0 ? 'ALL OK ✅' : fail + ' FAILED'));
 process.exit(fail === 0 ? 0 : 1);

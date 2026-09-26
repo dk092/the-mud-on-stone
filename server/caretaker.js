@@ -257,19 +257,19 @@ function onTaskDone(player) {
 }
 
 /**
- * 服务重启后恢复托管：所有离线角色按当前位置/遗留任务重新决策
+ * 服务重启后恢复托管 —— ⛔ **已删除**（v0.7.18）。
+ * ---------------------------------------------------------------------------
+ * 原来这里有一个 `resumeAll(players)`：遍历离线角色逐个 `start()`。它从来没有被调用过
+ * （全仓 grep = 0 处调用），却是一个**绕过"基础托管"门禁的入口**：
+ * `world.startCaretakerIfAllowed` 才会判 `steward`（见 world.hostingPolicyFor），
+ * 而 `resumeAll` 直接 `start` ⇒ 谁哪天顺手接上它，保护机制就静默失效了。
+ * ⇒ 按项目对"说了没做"的一贯口径**删掉**，恢复托管统一走 `world.loadAllPlayers`。
  */
-function resumeAll(players) {
-  for (const p of players) {
-    if (!p.online) start(p);
-  }
-}
 
 module.exports = {
   start,
   step,
   onTaskDone,
-  resumeAll,
   inCave,
   setCave,
   setShelters,

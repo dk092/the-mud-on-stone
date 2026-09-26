@@ -13,6 +13,8 @@ process.on('exit', () => { try { _vdFs.rmSync(_vdSandbox, { recursive: true, for
 const world = require('../world');
 const learn = require('../learn');
 const CONFIG = require('../config');
+const civilization = require('../civilization');
+const skills = require('../skills');
 world.init();
 
 const fakeSocket = { data: {}, emit() {} };
@@ -28,6 +30,9 @@ const rs = world.enterWorld(fakeSocket, { name: '察者', role: 'scout' });
 const pm = world.state.players.get(rm.player.id);
 const ps = world.state.players.get(rs.player.id);
 const pmId = rm.player.id;
+// 【口径】分工后置（v0.7.17）后 enterWorld 一律落 member、不解构 role 选项；
+// 第 5 例要的是"一个真 scout 即便会了工序也仍收原始观测（不越权给指导）"，故手搓后显式定岗。
+ps.role = 'scout'; ps.roleChosen = true;
 
 function reset(player) {
   player.craftState = {};
@@ -179,6 +184,9 @@ console.log('== 7. scoutGateState=unlearned（关门）：未会 member 也走 s
 console.log('== 8. 另一个 CRAFTS 工序（dried_meat）同样适用 ==');
 {
   CONFIG.config.learn.scoutGateState = 'learned';
+  // #28：dried_meat 现为「需被教 + 文明门禁」工艺；解锁后才能走到 scoutGate 分流
+  civilization.setStage(2, 'verify');
+  skills.setCraftTaught(pm, 'dried_meat');
   prepareInv(pm, 'dried_meat');
   let r = world.startCraft(pmId, 'dried_meat');
   assert(isScoutLines(r),

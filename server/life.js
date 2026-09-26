@@ -31,6 +31,17 @@ const FATIGUE_MOVE_COST = 0.3;        // 每次移动累积疲劳
 const FATIGUE_STARTLE_COST = 2.0;     // 每次惊扰累积疲劳
 const FATIGUE_INTERACT_COST = 0.2;    // 每次交互累积疲劳
 
+// ============ H6 · 季节化代谢（待用户拍板确认，可调整）============
+// 【docs/03 §五 P2】冬天更冷、更耗——体温维持要烧更多热量，于是饿得快；夏天反之。
+//   这与"肉耐放（H3 已接季节低温防腐）"一进一出，形成"过冬必须储备"的因果闭环。
+// 【口径】以春/秋为基线 1.0：
+//   冬 ×1.3（呵气成霜、身子蜷缩，热量从胸口往外漏）；夏 ×0.9（天暖，消耗略小）。
+//   口渴：冬天不出汗、不渴 → ×0.8；夏春秋照常用 shelterMul。
+//   洞内 shelterMul=0.5 与本倍率**相乘**（回洞/拢火 = 既挡风又省柴火）。
+//   体温的季节冷感早已由 ambientTempC + 牛顿冷却承担（config.body），这里只补"饿/渴节奏"。
+const SEASONAL_HUNGER_MUL = { spring: 1.0, summer: 0.9, autumn: 1.0, winter: 1.3 };
+const SEASONAL_THIRST_MUL = { spring: 1.0, summer: 1.0, autumn: 1.0, winter: 0.8 };
+
 // 睡眠（0-100，100=精神饱满）
 const SLEEP_DECAY_AWAKE = 0.08;       // 白天清醒每分钟消耗（约 16 小时清醒掉 ~77 点，夜间补回）
 const SLEEP_RECOVER_SHELTER = 0.15;   // 洞内（有火塘）每分钟恢复（约 8 小时回满）
@@ -259,6 +270,10 @@ function stageFromAge(ageMs) {
 /**
  * 死亡叙事。
  * 【认知边界】败血症是真实死因，但**不点破病名**——原始人只会看见"烫退了、人凉了"。
+ * ⚠️ **本函数已不再面向玩家**（死了白死 · 报告 §11.2）：玩家侧的死亡告知一律走
+ *    `deathSightText`（现场观测，不含结论）。本函数保留 **`deathCause` → 中文** 的内部映射，
+ *    供后台 / 运维 / 遗骸等**非玩家**通道使用 —— 改本函数**不会**改变玩家看到的东西。
+ *    ⛔ 不要"顺手"把它接回任何面向前端的通道（防线见 `_verify_death_sight.js`）。
  * @param {string} cause
  * @param {object} [opts] { septic } 败血而亡（死因已落定为 illness，这里只换措辞）
  */
@@ -273,6 +288,33 @@ function deathText(cause, opts) {
     old_age: '族人走完了漫长的一生，安眠在荒原。',
     wound: '族人被人放倒在血泊里，再没能站起来。'
   }[cause] || '族人长眠于荒原。';
+}
+
+/**
+ * 死亡时的**现场观测句** —— 玩家侧唯一允许的死亡告知。
+ * ---------------------------------------------------------------------------
+ * 【死了白死 · 报告 §11.2 通道 2/3 + §11.3】
+ *   死因**留在 `life.deathCause` 里给后台**（`finalizeDeath` 照旧判定、照旧落档），
+ *   但**不告诉玩家**。他不知道自己是被猛虎在梦里放倒的、还是被一场暴雪收走的——
+ *   这正是原始人的真实处境（用户定案）。
+ *   玩家想弄清，只能**走到现场去认**：尸身、伤口、周围的兽迹与塌土
+ *   （§11.3 的 L2，用现成的 `观察` / `踏勘` / `观察兽迹`）。
+ * ⛔ 本函数**刻意不接收 cause** —— 从签名上就堵死"给它一个结论"的可能。
+ * @param {object} [opts] { inShelter?:boolean, self?:boolean, name?:string }
+ *   - inShelter 死时是否在洞里（只改**场景**，不改结论）
+ *   - self      true = 第二人称（发给本人的 `life:death`）；缺省第三人称
+ *   - name      指定第三人称的主语（简报里点名："阿石没能再睁开眼睛……"）；缺省"他"
+ * @returns {string}
+ */
+function deathSightText(opts = {}) {
+  const scene = opts.inShelter
+    ? '火塘里的火还在烧'
+    : '风从草叶上刮过去，日头的光还亮着';
+  // ⚠️ "身子一点点凉下去"是**感官观测**，不是结论 —— 原始人看见的就是这个。
+  //    它同时是 `_verify_cognitive_boundary.js` 钉住的那条判据（死亡叙事须落在体感上，
+  //    而不是落在"死于何因"上）：改措辞时别把这层体感一起删掉。
+  const who = opts.self ? '你' : (opts.name ? String(opts.name) : '他');
+  return scene + '。' + who + '没能再睁开眼睛——身子正一点点凉下去。';
 }
 
 // ============ 状态初始化 ============
@@ -303,6 +345,11 @@ function createLifeState(opts = {}) {
     woundCause: null,             // 濒死起因（与 deathCause 同表；无人救治时落定成死因）
     woundSeverity: null,          // 'natural' | 'light' | 'grave'
     woundSource: null,            // 被谁所伤（sourceName；自然衰竭为 null）
+    // 【死了白死】受伤那一刻**他到底看清了对方没有**（见 death.js inflictWound 的 sourceSeen）。
+    //   只记"看清与否"这个事实，**不**据此给玩家任何额外提示：
+    //   看清了 ⇒ 濒死预兆里能说出是谁；没看清（夜色/背后/远程）⇒ 只有伤口，没有人。
+    //   缺省 false（老存档 / 自然衰竭一律"没看清"，最保守的那一档）。
+    woundSourceSeen: false,
     woundProgress: 0,             // 0~1，1 即死
     // —— 感染（医疗系统）——
     woundDressings: [],           // [{type, appliedAt}]：包扎/敷药记录（最多 3 条，新的顶旧的）
@@ -338,7 +385,8 @@ function recordLifeEvent(life, type, desc) {
  * 让一个活人跌进濒死窗口（health 见底的自然衰竭 / 被人所伤，都走这里）。
  * @param {object} life
  * @param {string} cause 与 deathCause 同表
- * @param {object} [opts] { severity:'natural'|'light'|'grave', sourceName:string|null }
+ * @param {object} [opts] { severity, sourceName, sourceSeen }
+ *   - sourceSeen  受伤那一刻**是否看清了对方**（死了白死；缺省 false = 没看清）
  */
 function enterWounded(life, cause, opts = {}) {
   if (!life || life.dead || life.wounded) return false;
@@ -348,6 +396,7 @@ function enterWounded(life, cause, opts = {}) {
   life.woundCause = cause;
   life.woundSeverity = severity;
   life.woundSource = opts.sourceName || null;
+  life.woundSourceSeen = !!opts.sourceSeen;
   life.woundProgress = severity === 'grave' ? WOUND_START_GRAVE : WOUND_START_NATURAL;
   // 新伤 = 干净的伤口：感染 / 败血 / 外敷记录全部清零（不存在"新伤自带败血"）
   life.infected = false; life.infectedSince = null; life.infectionCleansed = false;
@@ -362,6 +411,12 @@ function enterWounded(life, cause, opts = {}) {
 
 /**
  * 濒死预兆双档文案：member 直白警告；scout 给原始伤口观测（不暴露数值）。
+ *
+ * 【死了白死 · 报告 §11.2 通道 1 / §11.3】这里**不再无条件点名伤者**。
+ *   限定词是"在没有侦测到敌人**前**"——所以判据是 `life.woundSourceSeen`：
+ *     · 看清了（白天、近身、当面）⇒ 可以说出是谁下的手；
+ *     · 没看清（夜色、背后、远程投掷）⇒ **只有伤口，没有人**，玩家得自己走到现场去认。
+ *   两档（member / scout）都遵守这一条：scout 给的是**观测**，不是"凶手名单"。
  * @param {object} life
  * @param {boolean} isScout
  */
@@ -370,9 +425,10 @@ function woundPremonition(life, isScout) {
   if (isScout) {
     // 追踪者的原始观测：伤在哪、怎么个渗法
     if (life.woundCause === 'wound') {
-      return life.woundSource
-        ? `伤在肋侧，血浸透了皮甲，${life.woundSource}那一击又沉又准——再走下去就要脱力，得有人把你拖回火堆。`
-        : `创口在后腰，血渗过皮甲，再走就要脱力。`;
+      const who = (life.woundSourceSeen && life.woundSource) ? life.woundSource : null;
+      return who
+        ? `伤在肋侧，血浸透了皮甲，${who}那一击又沉又准——再走下去就要脱力，得有人把你拖回火堆。`
+        : `伤在肋侧，血浸透了皮甲，那一击又沉又准——可你始终没看清对面是谁。再走下去就要脱力，得有人把你拖回火堆。`;
     }
     return `气息浮在胸口，脉象虚得像风里的火星。身子不进洞、口腹不添东西，这口气撑不到天亮。`;
   }
@@ -512,8 +568,13 @@ function tickLife(life, deltaMs, opts = {}) {
     life.thirst = Math.max(life.thirst, 50);
   } else {
     const sat = Math.max(SATIETY_MIN, life.satiety || 1);
-    life.hunger = Math.max(0, life.hunger - (HUNGER_PER_MIN / sat) * minutes * shelterMul);
-    life.thirst = Math.max(0, life.thirst - THIRST_PER_MIN * minutes * shelterMul);
+    // H6 季节代谢：冬季更耗（饿得快）、夏季略省；冬天不渴。shelterMul（洞内减半）与之相乘。
+    const seasonNow = (typeof opts.now === 'number') ? opts.now : now;
+    const season = seasonOf(seasonNow);
+    const hunSeasonMul = (SEASONAL_HUNGER_MUL[season] != null ? SEASONAL_HUNGER_MUL[season] : 1.0);
+    const thiSeasonMul = (SEASONAL_THIRST_MUL[season] != null ? SEASONAL_THIRST_MUL[season] : 1.0);
+    life.hunger = Math.max(0, life.hunger - (HUNGER_PER_MIN / sat) * minutes * shelterMul * hunSeasonMul);
+    life.thirst = Math.max(0, life.thirst - THIRST_PER_MIN * minutes * shelterMul * thiSeasonMul);
     // 饱腹惯性随时间回落（吃了高蛋白/肉类后"耐饿"一阵，随后恢复常态）
     life.satiety = Math.max(SATIETY_MIN, sat - SATIETY_DECAY_PER_MIN * minutes);
   }
@@ -616,7 +677,7 @@ function tickLife(life, deltaMs, opts = {}) {
       if (life.woundProgress <= 0) {
         const cause = life.woundCause;
         life.wounded = false; life.woundSince = null; life.woundCause = null;
-        life.woundSeverity = null; life.woundSource = null; life.woundProgress = 0;
+        life.woundSeverity = null; life.woundSource = null; life.woundSourceSeen = false; life.woundProgress = 0;
         // 伤口愈合 ⇒ 感染/败血一并清掉（不存在"伤口好了但败血还在"）
         life.infected = false; life.infectedSince = null; life.infectionCleansed = false;
         life.septic = false; life.septicSince = null;
@@ -677,7 +738,10 @@ function tickLife(life, deltaMs, opts = {}) {
         life.stage = 'dead';
         // 败血而亡落定为 illness（病痛）——自然死，不受任何重生惩罚（铁律 7）
         life.deathCause = life.septic ? 'illness' : (life.woundCause || 'starvation');
-        recordLifeEvent(life, 'warning', deathText(life.deathCause, { septic: !!life.septic }));
+        // 【死了白死】日志里**不写死因结论**——日志会被回归简报原样回放给玩家。
+        //   玩家的例子正是这一条：「下线 → 角色托管中饿死 → 回来一看，简报直接把死因告诉了他」。
+        //   改记"当时看到了什么"，结论由玩家自己拼（报告 §11.2 通道 3）。
+        recordLifeEvent(life, 'warning', deathSightText({ inShelter: !!life.inShelter }));
         died = true;
         // 结算后清空濒死/败血态：死亡即终态，不留残迹（知识私有，铁律 4）
         life.septic = false; life.septicSince = null;
@@ -1021,7 +1085,11 @@ function generateBriefing(life, { offlineMs = 0, isNewMember = false, name = '�
       title: `「${name}」的生存日志 · 长眠`,
       offlineDuration: offlineMs ? formatDuration(offlineMs) : '—',
       timeline: [
-        { time: formatTime(now), type: 'warning', text: `${name} 已长眠于荒原——${deathText(life.deathCause)}` }
+        // 【死了白死 · 报告 §11.2 通道 3】回归简报**不再报死因**。
+        //   原来是 `${name} 已长眠于荒原——${deathText(life.deathCause)}`，
+        //   等于玩家一下线再回来，系统就把"他是饿死的"直接摊在面前。
+        //   现在只给现场观测（日头还亮着 / 身子凉下去），**死因与凶手都不出现**。
+        { time: formatTime(now), type: 'warning', text: deathSightText({ inShelter: !!life.inShelter, name }) }
       ],
       summary: `${name} 没有再醒来。荒原收走了又一缕炊烟。`,
       suggestion: '逝者已矣。若这是你的角色，可另立新族人或重启测试。'
@@ -1155,10 +1223,14 @@ module.exports = {
   describeThirst,
   describeFatigue,
   describeTemperature,
-  deathText,
+  deathText,          // ⚠️ 不再面向玩家（死了白死）：只给后台/运维的内部分因映射
+  deathSightText,     // 玩家侧唯一允许的死亡告知（现场观测，不含结论）
   // 常量供测试
   HUNGER_PER_MIN,
   THIRST_PER_MIN,
+  // H6 季节代谢倍率（供 _verify 注入季节断言）
+  SEASONAL_HUNGER_MUL,
+  SEASONAL_THIRST_MUL,
   FATIGUE_RECOVER_PER_MIN,
   FATIGUE_MOVE_COST,
   FATIGUE_STARTLE_COST,

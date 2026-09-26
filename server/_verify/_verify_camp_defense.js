@@ -37,6 +37,9 @@ const rs = world.enterWorld(fakeSocket, { name: '察洞人', role: 'scout' });
 const mp = world.state.players.get(rm.player.id);
 const sp = world.state.players.get(rs.player.id);
 for (const p of [mp, sp]) { p.x = cx; p.y = cy; p.task = null; p.life.fatigue = 0; }
+// 【口径】分工后置（v0.7.17）后 enterWorld 一律落 member 且不解构 role 选项；
+// 本用例要的是"一个真正的 scout 看洞口"，故手搓后显式定岗（同 _verify_smoke.js 的惯例）。
+sp.role = 'scout'; sp.roleChosen = true;
 
 // —— 把一块石头和一丛枯木挪到洞口边（保证材料可达）——
 const rock = world.state.resources.find(r => r.subtype === 'rock' || r.type === 'rock');
@@ -95,8 +98,9 @@ console.log('== 3. 掩埋尸体：拒活肉 / 埋净残骸除味 ==');
 
 console.log('== 4. 夜袭（在线守洞）：决断事件 + 三选一结算 ==');
 {
-  // 仓里存粮（气味源）；沙箱无火 → 洞口无火
-  const store = larder.ensureStore({ id: 'larder_def_test', kind: 'cave', name: '岩洞公共仓', x: cx, y: cy });
+  // 存粮（气味源）；沙箱无火 → 洞口无火
+  // 【v0.7.21】系统不再发仓 ⇒ 自己造一摊（kind:'ground' == 洞内堆放点）
+  const store = larder.ensureStore({ id: 'larder_def_test', kind: 'ground', name: '验证洞·堆放点', x: cx, y: cy });
   larder.deposit(store.id, 'meat', 5, Date.now());
   const usedBefore = larder.usedCapacity(store);
   // 造一个离线歇洞者 + 在线守洞者
@@ -151,7 +155,7 @@ console.log('== 5. 夜袭（全员离线）：直接结算，掉粮非致死，�
 {
   const sh2 = world.getShelters()[1] || world.getShelters()[0];
   const c2x = sh2.x + (sh2.width || 16) / 2, c2y = sh2.y + (sh2.height || 16) / 2;
-  const store2 = larder.ensureStore({ id: 'larder_def_off', kind: 'cave', name: '洞仓·离线', x: c2x, y: c2y });
+  const store2 = larder.ensureStore({ id: 'larder_def_off', kind: 'ground', name: '验证洞·堆放点', x: c2x, y: c2y });
   larder.deposit(store2.id, 'meat', 4, Date.now());
   const off2 = {
     id: 'p_off_def2', name: '全离线者', role: 'member', online: false,

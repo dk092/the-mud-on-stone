@@ -222,6 +222,8 @@ function registerHouse(o = {}) {
   return ensureSmokePoint('house', o);
 }
 function ensureSmokePoint(type, o = {}) {
+  // 文明门禁（#28）：熏沟/熏房也是"存肉"设施，须文明阶段到才建得起来
+  if (!CONFIG.eraUnlocked(2)) return null;
   const id = o.id || `${type}_${Date.now()}`;
   let p = get(id);
   if (!p) {
@@ -273,6 +275,8 @@ function canSmoke(kind) { return SMOKEABLE.has(kind); }
  */
 function deposit(p, kind, label, portions, storedAt, player, now = Date.now()) {
   if (!p) return { ok: false, took: 0, full: true, error: '这里没有熏制的地方。' };
+  // 文明门禁（#28）：熏制也是"存肉"的一种，须文明阶段到才出现（认知边界：这个年月还没想到）
+  if (!CONFIG.eraUnlocked(2)) return { ok: false, took: 0, full: false, error: '这个年代还没有人想到把肉存起来——长者自己也还没想到。' };
   if (!canSmoke(kind)) return { ok: false, took: 0, full: false, error: '这东西熏不了。' };
   const room = freeCapacity(p);
   if (room <= 0) return { ok: false, took: 0, full: true, error: '塞满了，先出一批再说。' };

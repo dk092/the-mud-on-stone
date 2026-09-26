@@ -29,6 +29,12 @@ const traps = require('./traps');
 const chronicle = require('./chronicle');
 const learn = require('./learn');
 const permit = require('./permit');
+const snapshot = require('./snapshot');
+const cmdAudit = require('./audit'); // 玩家指令审计（别名，避撞本地 audit() 运营操作审计）
+const identities = require('./identities');   // 身份层（密钥制登录）
+const neuron = require('./neuron');          // D3 · 神经元注册目录 / 监控面板
+const correction = require('./behavior-correction');      // D2 · L4 知识校正
+const correctionBridge = require('./behavior-correction-bridge'); // D2 · 校正样本→C1 知识项桥
 
 const AUDIT_FILE = path.join(dataRoot(), 'admin-audit.log');
 const STARTED_AT = Date.now();
@@ -257,6 +263,211 @@ function ecologyView() {
   };
 }
 
+// ============ 生态神经元面板（运营只读 · S2） ============
+// 设计目的：运营唯一杠杆 = 调节人数带来的压力（civilization 阈值）。
+// 本面板把 L1 生态数值（fauna/ecology/life/config）聚合成一屏，每条同时给数值+档位词，
+// 让运营判断"粮够不够过冬 / 压力是否够触发文明阈值"。
+// ⚠️ 只读：本函数不写任何生态状态，也不挂 POST/PUT——定案"运营不调其他生态量"。
+const SEASON_CN = { spring: '春', summer: '夏', autumn: '秋', winter: '冬' };
+const PREDATOR_KINDS = ['wolf', 'hyena', 'lynx', 'cave_bear'];
+const PREY_KINDS = ['mammoth', 'deer', 'rhino', 'wild_horse', 'wild_ass', 'aurochs', 'antelope'];
+
+/** 密度比档位：≥0.7 丰饶 / 0.4-0.7 正常 / 0.2-0.4 紧张 / <0.2 危急 */
+function densityTier(r) {
+  if (r >= 0.7) return '丰饶';
+  if (r >= 0.4) return '正常';
+  if (r >= 0.2) return '紧张';
+  return '危急';
+}
+/** 压力档位：≥0.7 高 / 0.4-0.7 中 / <0.4 低 */
+function pressureTier(p) {
+  if (p >= 0.7) return '高';
+  if (p >= 0.4) return '中';
+  return '低';
+}
+/** 收缩档位：≥0.7 严重 / 0.4-0.7 明显 / <0.4 轻微 */
+function climateTier(c) {
+  if (c >= 0.7) return '严重';
+  if (c >= 0.4) return '明显';
+  return '轻微';
+}
+/** 统一指标壳：value=数值（运营看），tier=档位词（对照玩家感知），label/source 溯源 */
+function ecoMetric(value, tier, label, source) { return { value, tier, label, source }; }
+
+function ecologyPanel() {
+  const now = Date.now();
+  const month = new Date(now).getMonth() + 1;
+  const season = life.seasonOf(now);
+
+  // —— 季节窗（config.ecosystem.windows）——
+  const win = (config.ecosystem && config.ecosystem.windows) || {};
+  const inWindow = (w) => !!(w && Array.isArray(w.months) && w.months.includes(month));
+  const windows = {
+    breed: inWindow(win.breed),
+    fatten: inWindow(win.fatten),
+    hibernation: inWindow(win.hibernation),
+    migration: inWindow(win.migration),
+    label: '季节窗', source: 'config.ecosystem.windows'
+  };
+
+  // —— 换季突变强度 [0,1]（SEASONAL_SHIFT 数据源，全图用中部纬度代表）——
+  let seasonalShift = 0;
+  try { seasonalShift = typeof world.seasonalShiftAt === 'function' ? world.seasonalShiftAt(240, now) : 0; } catch (e) {}
+
+  // —— 物种种群 / 承载量 K（按 kind 聚合存活兽群）——
+  const herds = (fauna.state && fauna.state.herds) || [];
+  const byKind = {};
+  for (const h of herds) {
+    if (!h || h.status === 'gone') continue;
+    byKind[h.kind] = byKind[h.kind] || { count: 0, capacity: 0, herds: 0, irrecoverable: false };
+    byKind[h.kind].count += num(h.count, 0);
+    byKind[h.kind].capacity += (typeof fauna.effectiveCapacity === 'function'
+      ? fauna.effectiveCapacity(h.kind, now)
+      : num(h.capacity, (fauna.HERD_CAPACITY || {})[h.kind] || 12));
+    byKind[h.kind].herds++;
+    if (h.irrecoverable) byKind[h.kind].irrecoverable = true;
+  }
+  const species = {};
+  const kindsTable = fauna.HERD_CAPACITY || {};
+  for (const kind of Object.keys(kindsTable)) {
+    const agg = byKind[kind] || { count: 0, capacity: 0, herds: 0, irrecoverable: false };
+    const ratio = agg.capacity > 0 ? agg.count / agg.capacity : 0;
+    species[kind] = {
+      value: { count: agg.count, capacity: Math.round(agg.capacity * 10) / 10, herds: agg.herds, ratio: Math.round(ratio * 100) / 100 },
+      tier: agg.count <= 0 ? '灭绝' : densityTier(ratio),
+      label: (fauna.KINDS && fauna.KINDS[kind] && fauna.KINDS[kind].label) || kind,
+      source: 'fauna',
+      irrecoverable: !!agg.irrecoverable
+    };
+  }
+
+  // —— 猛犸密度比（hunter_pressure 神经元 MAMMOTH_DENSITY 数据源）——
+  const mm = byKind['mammoth'] || { count: 0, capacity: 0 };
+  const mammothRatio = mm.capacity > 0 ? Math.max(0, Math.min(1, mm.count / mm.capacity)) : 1;
+
+  // —— 大型猎物总密度（草食，非掠食者）——
+  let preyCount = 0, preyCap = 0;
+  for (const k of PREY_KINDS) {
+    const a = byKind[k]; if (!a) continue;
+    preyCount += a.count; preyCap += a.capacity;
+  }
+  const preyRatio = preyCap > 0 ? preyCount / preyCap : 1;
+
+  // —— 掠食者数量（狼/鬣狗/猞猁/洞熊）——
+  let predatorCount = 0;
+  const predatorBreakdown = {};
+  for (const k of PREDATOR_KINDS) {
+    const c = (byKind[k] ? byKind[k].count : 0);
+    predatorBreakdown[k] = c;
+    predatorCount += c;
+  }
+
+  // —— 狩猎压力：当前（衰减量，喂 civilization.populationPressure）+ 累计（编年史用）——
+  const saturation = (config.extinction && config.extinction.lv && config.extinction.lv.saturation) || 120;
+  let recentP = 0;
+  try { recentP = fauna.recentHuntingPressure ? fauna.recentHuntingPressure(now) : 0; } catch (e) {}
+  const populationPressure = Math.min(1, recentP / saturation);
+  const cumHuman = (fauna.state && fauna.state.global && fauna.state.global.pressure) ? fauna.state.global.pressure.human : 0;
+
+  // —— 栖息地收缩（CLIMATE_IMPACT 数据源）——
+  let grass = 1;
+  try { grass = ecology.grasslandRatio(now); } catch (e) {}
+  const climateImpact = Math.max(0, Math.min(1, 1 - grass));
+
+  // —— 不可恢复标记（IRRECOVERABLE 数据源）——
+  let anyIrrecoverable = false;
+  for (const k of Object.keys(species)) if (species[k].irrecoverable) anyIrrecoverable = true;
+
+  // —— 掠食者管理开关（只读展示运行时值）——
+  const predCfg = (config.ecosystem && config.ecosystem.predator) || {};
+
+  // —— 文明阶段（运营调节人数压力的核心指标）——
+  const civStage = civilization.stage();
+  const civPending = civilization.pending();
+  const civTh = (config.civilization && config.civilization.thresholds) || {};
+  const nextRule = civStage === 1 ? civTh.toStage2 : civStage === 2 ? civTh.toStage3 : null;
+
+  return {
+    ok: true,
+    ts: now,
+    readOnly: true,   // 显式声明：本面板不提供任何修改生态数值的操作
+    season: {
+      value: SEASON_CN[season] || season,
+      raw: season, month,
+      label: '当前季节', source: 'life.seasonOf'
+    },
+    windows,
+    seasonalShift: ecoMetric(Math.round(seasonalShift * 100) / 100,
+      seasonalShift >= 0.7 ? '剧变' : seasonalShift >= 0.3 ? '过渡' : '平稳',
+      '换季突变强度', 'world.seasonalShiftAt'),
+    mammothDensity: ecoMetric(Math.round(mammothRatio * 100) / 100, densityTier(mammothRatio), '猛犸密度比', 'fauna'),
+    preyDensity: ecoMetric(Math.round(preyRatio * 100) / 100, densityTier(preyRatio), '大型猎物总密度', 'fauna'),
+    predatorCount: {
+      value: predatorCount,
+      breakdown: predatorBreakdown,
+      tier: predatorCount > 0 ? '在场' : '绝迹',
+      label: '掠食者总数（狼/鬣狗/猞猁/洞熊）', source: 'fauna'
+    },
+    huntingPressure: ecoMetric(Math.round(populationPressure * 100) / 100, pressureTier(populationPressure), '当前狩猎压力（衰减量）', 'fauna.recentHuntingPressure'),
+    cumulativePressure: ecoMetric(Math.round(num(cumHuman, 0) * 100) / 100, '累计', '累计狩猎压力（只增不减）', 'fauna.global.pressure.human'),
+    habitatShrink: ecoMetric(Math.round(climateImpact * 100) / 100, climateTier(climateImpact), '栖息地收缩度', 'ecology.grasslandRatio'),
+    grasslandRatio: ecoMetric(Math.round(grass * 100) / 100, climateTier(1 - grass), '草原比例', 'ecology.grasslandRatio'),
+    irrecoverable: {
+      value: anyIrrecoverable,
+      tier: anyIrrecoverable ? '已不可恢复' : '可逆',
+      label: '猛犸不可恢复标记', source: 'fauna.herds[].irrecoverable'
+    },
+    predatorConfig: {
+      value: {
+        mode: predCfg.mode || 'natural',
+        followSensitivity: num(predCfg.followSensitivity, 1.0),
+        scavengerHangAround: !!predCfg.scavengerHangAround,
+        reducePopulation: !!predCfg.reducePopulation
+      },
+      tier: '只读',
+      label: '掠食者管理开关（运行时配置）', source: 'config.ecosystem.predator'
+    },
+    domestication: ecoMetric(0, '未开启', '驯化进度（eraGate:2 后累积，stage1 恒 0）', '神经元占位'), // digit-ok: 运营面板内部标注 eraGate 阶段号，非玩家可见文案
+    civilization: {
+      value: civStage,
+      stageCn: civStage === 1 ? '狩猎' : civStage === 2 ? '前农耕萌芽' : '农耕',
+      populationPressure: Math.round(populationPressure * 100) / 100,
+      pending: civPending,
+      nextThreshold: nextRule,
+      autoAdvance: !!(config.civilization && config.civilization.autoAdvance),
+      tier: civPending ? '待翻档' : '稳定',
+      label: '文明阶段（运营调节人数压力的核心指标）', source: 'civilization'
+    },
+    species
+  };
+}
+
+function neuronView() {
+  try {
+    return neuron.adminSnapshot();
+  } catch (e) { return { ok: false, error: String(e && e.message || e) }; }
+}
+
+// D2 · L4 校正闭环面板：按文明单元铺开"对齐/偏离"账本（只读校正日志 + C1 知识项反查）
+function correctionView() {
+  try {
+    const reports = correction.unitReports();
+    // 附每个单元已登记的校正样本知识项数（C1 桥接读数；失败不阻塞主报告）
+    const samples = {};
+    for (const unit of Object.keys(reports)) {
+      try { samples[unit] = correctionBridge.unitKnowledgeSamples(unit).length; }
+      catch { samples[unit] = 0; }
+    }
+    return {
+      ok: true,
+      note: '第四层校正闭环：校正结论按文明单元聚合，供范式包微调与运营决策；★不在线改神经元权重。',
+      evidenceTiers: correction.EVIDENCE_TIERS,
+      reports,
+      knowledgeSamples: samples
+    };
+  } catch (e) { return { ok: false, error: String(e && e.message || e) }; }
+}
+
 function stockView() {
   let stores = [];
   try {
@@ -382,7 +593,72 @@ const OPS = {
   policy: (a) => opPolicy(a.value),
   stage: (a) => opStage(a.value),
   autoAdvance: (a) => opAutoAdvance(a.value),
-  kick: (a) => opKick(a.playerId)
+  kick: (a) => opKick(a.playerId),
+  snapshotCapture: () => {
+    try {
+      const r = snapshot.captureKeyframe();
+      audit('snapshotCapture', r);
+      return { ok: r.ok, keyframe: r.keyframe, dir: r.meta && r.meta.dir };
+    } catch (e) { return { ok: false, error: String(e.message || e) }; }
+  },
+  snapshotVerify: (a) => {
+    const name = a && a.name;
+    if (!name) return { ok: false, error: '缺少 name' };
+    const r = snapshot.verifyHash(name);
+    audit('snapshotVerify', { name, ok: r.ok, expect: r.expect, actual: r.actual });
+    return r;
+  },
+  snapshotRollback: (a) => {
+    const name = a && a.name;
+    if (!name) return { ok: false, error: '缺少 name' };
+    const r = snapshot.rollbackTo(name);
+    audit('snapshotRollback', { name, ok: r.ok, backup: r.rollbackBackup });
+    if (r.ok) r.note = '回滚是文件系统级替换 — 进程内存态未重置，**必须重启进程后生效**';
+    return r;
+  },
+  snapshotPurge: (a) => {
+    const keep = Math.max(1, Math.min(200, Number(a && a.keep) || 12));
+    const purged = snapshot.purgeOldSnapshots(keep);
+    audit('snapshotPurge', { keep, purged });
+    return { ok: true, purged, keep };
+  },
+  neuronSleep: (a) => {
+    const id = String(a && a.id || '').trim();
+    if (!id) return { ok: false, error: '缺少 id' };
+    const r = neuron.sleepNeuron(id);
+    audit('neuronSleep', r);
+    return r;
+  },
+  neuronWake: (a) => {
+    const id = String(a && a.id || '').trim();
+    if (!id) return { ok: false, error: '缺少 id' };
+    const r = neuron.wakeNeuron(id);
+    audit('neuronWake', r);
+    return r;
+  },
+  identityPurgeTest: () => {    // 高危：删除全部 isTest 标记的测试身份（身份记录 + 绑定角色存档），不可恢复
+    const recs = identities.all();
+    const testTokens = Object.keys(recs).filter(t => recs[t].isTest);
+    const removed = [];
+    for (const t of testTokens) {
+      const rec = recs[t];
+      const pid = rec.livingCharacterId || null;
+      if (pid) {
+        const p = world.state.players.get(pid);
+        if (p && p.online && typeof world.leaveWorld === 'function') {
+          try { world.leaveWorld(pid); } catch (e) {}   // 先交回托管再删
+        }
+        try {
+          const f = path.join(dataRoot(), 'world', 'players', String(pid).replace(/[^a-zA-Z0-9_-]/g, '') + '.json');
+          if (fs.existsSync(f)) fs.unlinkSync(f);        // 删角色存档
+        } catch (e) {}
+      }
+      identities.dropIdentity(t);
+      removed.push({ token: t, characterId: pid });
+    }
+    audit('identityPurgeTest', { removed });
+    return { ok: true, purged: removed.length, removed, note: '测试身份与角色存档已删除（不可恢复）' };
+  }
 };
 
 // ============ 挂载 ============
@@ -435,8 +711,10 @@ function mount(app, io, opts) {
   });
 
   const VIEWS = {
-    overview, players, ecology: ecologyView, stock: stockView,
+    overview, players, ecology: ecologyView, ecologyPanel, stock: stockView,
     culture: cultureView,
+    neuron: neuronView,
+    correction: correctionView,
     chronicles: () => ({ ok: true, entries: chronicle.listEntries() }),
     audit: () => ({ ok: true, lines: readAudit(60) }),
     config: () => ({
@@ -445,15 +723,56 @@ function mount(app, io, opts) {
       death: config.death,
       civilization: { stage: config.civilization.stage, autoAdvance: config.civilization.autoAdvance, thresholds: config.civilization.thresholds },
       learn: { scoutGateState: config.learn && config.learn.scoutGateState },
-      permit: { enabled: typeof permit.enabled === 'function' ? permit.enabled() : null }
-    })
+      permit: { enabled: typeof permit.enabled === 'function' ? permit.enabled() : null },
+      persistence: {
+        fullFlushIntervalSec: config.persistence && config.persistence.fullFlushIntervalSec,
+        keyframeIntervalSec: config.persistence && config.persistence.keyframeIntervalSec,
+        maxKeyframes: config.persistence && config.persistence.maxKeyframes
+      }
+    }),
+    identityTest: () => {
+      // 运维视图：列出 config.test 固定密钥建立的测试身份（isTest 标记），供清理决策
+      const recs = identities.all();
+      const tests = [];
+      for (const t of Object.keys(recs)) {
+        const r = recs[t];
+        if (r.isTest) {
+          tests.push({
+            token: t,
+            livingId: r.livingCharacterId || null,
+            deceased: (r.deceased || []).length,
+            hasRestriction: (Number(r.restoreAt) || 0) > 0
+          });
+        }
+      }
+      return { ok: true, total: Object.keys(recs).length, testCount: tests.length, tests };
+    },
+    snapshots: () => {
+      try {
+        const snaps = snapshot.listSnapshots();
+        return { ok: true, snapshots: snaps, stats: snapshot._internalStats ? snapshot._internalStats() : null };
+      } catch (e) { return { ok: false, error: String(e.message || e) }; }
+    },
+    cmdAudit: (q) => {
+      try {
+        const limit = Math.min(500, Math.max(10, Number(q && q.limit) || 100));
+        const opts = { limit };
+        if (q && q.playerId) opts.playerId = String(q.playerId);
+        if (q && q.onlyOk) opts.onlyOk = true;
+        return {
+          ok: true,
+          stats: cmdAudit.stats(),
+          entries: cmdAudit.readRecent(opts)
+        };
+      } catch (e) { return { ok: false, error: String(e.message || e) }; }
+    }
   };
 
   app.get('/api/admin/:view', (req, res) => {
     if (!guard(req, res)) return;
     const fn = VIEWS[req.params.view];
     if (!fn) return res.status(404).json({ ok: false, error: '没有这个视图' });
-    try { res.json(fn()); } catch (e) { res.status(500).json({ ok: false, error: String(e && e.message || e) }); }
+    try { res.json(fn(req.query || {})); } catch (e) { res.status(500).json({ ok: false, error: String(e && e.message || e) }); }
   });
 
   app.post('/api/admin/op', (req, res) => {
@@ -470,6 +789,11 @@ function mount(app, io, opts) {
 
 module.exports = {
   mount, audit, readAudit, allow, overview, players,
+  // 神经元只读快照入口（= VIEWS.neuron 的同一实现）。
+  // ⚠️ 2026-09-26（QQ-10）补进导出面：`overview` / `players` 这些只读视图都在导出面里，
+  //   只有 neuronView 漏了 —— 于是「管理面板这条链路」无法被验证器直接调用，
+  //   只能靠 grep 源码猜（而 grep 源码盯不住"改了没接线"）。⛔ 别再让它只活在 VIEWS 表里。
+  neuronView,
   // 鉴权内部件（供 _verify_admin_auth.js 做确定性测；勿在业务代码里依赖）
   decideAuth, peerAddress, isLoopbackHost
 };

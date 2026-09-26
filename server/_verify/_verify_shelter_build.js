@@ -14,7 +14,8 @@ process.on('exit', () => { try { _vdFs.rmSync(SANDBOX, { recursive: true, force:
 //     ③ 完工把该洞 halfBuilt 翻 false，并入庇护所体系：
 //        - world.getShelters() 含之、getHalfBuiltShelters() 弃之；
 //        - world.inCave(洞心) 由 false 变 true（可归洞 / 御敌）；
-//        - 自动登记一处岩洞公共仓（可存粮）。
+//        - ⛔ **不**自动发仓（v0.7.21 用户定案"游戏初期不设置公共粮仓"，旧 registerShelterStore 已删）
+//          —— 洞里那摊东西要**玩家真往里放**才出现（懒创建）；本文件顺带走一遍"挖成 → 能存了"。
 //     ④ 持久化：shelters_done.json 落盘；重启（world.init 二次）后该洞仍为非半成品。
 //
 // 【测试口径】构造真实工序时长（跨日），靠"回拨 stageStartedAt + 跑一拍 tick"瞬时完成单道工序，
@@ -100,7 +101,45 @@ ok('并入完整洞列表（getShelters 含之）', world.getShelters().some(s =
 ok('移出半成品列表（getHalfBuiltShelters 弃之）',
    !world.getHalfBuiltShelters().some(s => s.id === CAVE_ID));
 ok('洞心 now 在庇护区内（可归洞/御敌）', world.inCave(CAVE_CX, CAVE_CY) === true);
-ok('自动登记岩洞公共仓（可存粮）', !!larder.get('larder_cave_' + CAVE_ID));
+
+// ---- ③b 洞挖成后：**系统不发仓**，但"人能往里放东西了"（懒创建 + 洞口也够得着）----
+// 【v0.7.21 用户定案】"游戏初期不设置公共粮仓，玩家自己的洞穴内的东西，任何人都可以拾取。"
+//   ⇒ 世界启动、洞开凿完成，这两处都**不再**自动登记储藏点；唯一的诞生地是"有人真放下东西"。
+ok('挖成后洞里仍然什么都没有（系统不发仓）', larder.nearby(CAVE_CX, CAVE_CY, 60).length === 0,
+  JSON.stringify(larder.list().map(s => s.id)));
+
+const g = mkPlayer('pile_1', 180 + 1, 500 + 1);   // 站在洞**角上**：离洞心 ≈32px
+g.inventory = [{ type: 'food', kind: 'meat', label: '兽肉', portions: 5, storedAt: Date.now() }];
+{
+  const rPut = world.command(g.id, '存窖');
+  ok('洞里「存窖」成功（就地腾出一摊）', rPut && rPut.ok === true, JSON.stringify(rPut).slice(0, 140));
+  const pile = larder.get('pile_' + CAVE_ID);
+  ok('堆放点懒建成，id 绑该洞（一洞一堆）', !!pile && pile.kind === 'ground' && pile.id === 'pile_' + CAVE_ID,
+    pile && pile.id);
+  ok('堆放点落在洞心', !!pile && pile.x === CAVE_CX && pile.y === CAVE_CY, pile && (pile.x + ',' + pile.y));
+  ok('吃食真进了那摊', !!pile && larder.stockSummary(pile).meat === 5, pile && JSON.stringify(larder.stockSummary(pile)));
+  ok('身上那几份已卸下', g.inventory.filter(i => i.type === 'food').length === 0);
+
+  // ★ 这条钉的是旧版的一个坑：堆放点登记在**洞心**，而洞是 40×50 的矩形 —— 站在洞角离洞心
+  //   ≈32px，旧版 `larder.nearby(20)` **永远够不着自己洞里的东西**。判据改成"人在哪个洞里"。
+  ok('站在洞里就够得着洞中的堆放点（不受 20px 半径限制）', world.storeAt(g).store === pile);
+  const rInspect = world.command(g.id, '盘点');
+  ok('「盘点」读得到', rInspect && rInspect.ok === true, JSON.stringify(rInspect).slice(0, 140));
+  const rTake = world.command(g.id, '取窖 肉');
+  // ⚠️ 判据写 `!(x > 0)` 而不是 `=== 0`：取空之后 stockSummary 里**没有 meat 这个键**
+  //   （`{}.meat === undefined`），写成 `=== 0` 会永远失败 —— 本项目栽过同类"断言写反"的坑。
+  ok('「取窖」取得回（那摊清空、肉回到身上）',
+    rTake && rTake.ok === true && !(larder.stockSummary(pile).meat > 0)
+      && g.inventory.filter(i => i.type === 'food').reduce((s, i) => s + i.portions, 0) === 5,
+    JSON.stringify(larder.stockSummary(pile)));
+
+  // 半成品洞（1007 东南谷洞）里还不能存：没挖完的洞不挡风，也不进 whichCave
+  const h = mkPlayer('pile_half', 2100 + 1, 1280 + 1);
+  h.inventory = [{ type: 'food', kind: 'meat', label: '兽肉', portions: 2, storedAt: Date.now() }];
+  const rHalf = world.command(h.id, '存窖');
+  ok('半成品洞里「存窖」被拒（洞还没挖完）', rHalf && rHalf.ok === false, JSON.stringify(rHalf).slice(0, 120));
+  ok('半成品洞也没被凭空建出一摊', larder.get('pile_res_1007') === null);
+}
 
 // ---- ④ 持久化落盘 ----
 let persisted = false;

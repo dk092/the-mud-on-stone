@@ -35,15 +35,29 @@ const life = require('./life');
 const CONFIG = require('./config');
 const smoke = require('./smoke');   // 火塘：半径内尸体不冻透（"守火的人"换"分割时间"）
 const quant = require('./quant');   // 量感措辞（割下多少只说量感，不给裸数）
+const chronicle = require('./chronicle');  // T2：分肉完工入史（按尸体 id 节流；无环）
 const { dataRoot } = require('./_dataRoot');
 
 const WORLD_DIR = path.join(dataRoot(), 'world');
 const CARCASS_FILE = path.join(WORLD_DIR, 'carcass.json');
 
 // —— 出肉量（现实基线折算）——
-// 1 份 ≈ 0.375 kg 肉（≈ 一顿正餐的肉量）。成年猛犸 6t、可食 45–50% → ≈2.7t → ≈7200 份。
-// 鹿按 ~55kg 可食折算。数值只用于服务端结算，不直接给玩家看。
-const EDIBLE_PORTIONS = { mammoth: 7200, deer: 140 };
+// 1 份 ≈ 0.375 kg 肉（≈ 一顿正餐的肉量，PER_PORTION_KG）。
+// 按物种成体体重 × 可食率（≈45–50%）折算：
+//   猛犸 6t → 可食 ~2.7t → ≈7200 份；披毛犀 ~2t → ≈2800 份（千份级）；
+//   原牛/野牛 ~数百份；鹿/马/驴/羚 ~百余份；小猎物（兔/獾/狐等皮骨为主）→ 40 份默认。
+// 数值只用于服务端结算，绝不直接给玩家看（玩家只见"够吃一冬/大半月"的量感叙事）。
+// 【热量自洽】一份 ≈ 0.375kg 瘦肉 ≈ 700–800 kcal；一头猛犸 ≈ 7200×0.375×1900 ≈ 513 万 kcal，
+//   按 5 人一冬 ≈ 270 万 kcal 计，一头猛犸即富余近一倍——这正是"围猎一头巨兽过一冬"的物理依据。
+const EDIBLE_PORTIONS = {
+  mammoth: 7200,     // 猛犸（6t 级）→ 数千份
+  rhino: 2800,       // 披毛犀（~2t）→ 千份级
+  aurochs: 420,      // 原牛/野牛（~数百份）
+  deer: 140,         // 鹿（~百余份）
+  wild_horse: 130,   // 野马（~百余份）
+  wild_ass: 120,     // 野驴（~百余份）
+  antelope: 110      // 羚羊（~百余份）
+};
 // 副产品产量：每种野兽一张皮、若干脂和筋。只取一次——剥完就没了。
 const BYPRODUCT_YIELDS = {
   mammoth: { hide: 1, fat: 4, sinew: 3 },
@@ -53,6 +67,15 @@ const BYPRODUCT_YIELDS = {
   default: { hide: 1, fat: 1, sinew: 1 }
 };
 const PER_PORTION_KG = 0.375;
+
+// —— H6 · 自然死亡出肉折扣（待用户拍板确认，可调整）——
+// 【docs/03 §四】5 人小队的真实主玩法是"捡食"自然倒毙的野兽，而非正面围猎。
+//   但老死/绝群的个体瘦、且往往已被食腐兽（鬣狗/狼/鸟）啄过一轮——人能取走的肉
+//   比当场放倒的同体型猎物少。这里在 spawn 时对 source:'natural' 的尸体打个折扣：
+//   总肉量 = EDIBLE_PORTIONS[kind] × NATURAL_YIELD_MUL。
+// 【口径】折扣只作用于"人能取走的份额"，不碰 H1 的 EDIBLE_PORTIONS 体重折算基准；
+//   玩家可见文案仍零裸数（量感措辞见 quant.carveWord）。
+const NATURAL_YIELD_MUL = 0.6;
 
 // —— 变质：食腐动物啄食速率（每分钟占残余比例），随气温变化 ——
 function scavLossPerMin(tempC) {
@@ -99,18 +122,25 @@ function yieldByproduct(kind) { return BYPRODUCT_YIELDS[kind] || BYPRODUCT_YIELD
 // ============ 落尸 ============
 /**
  * 在某处留下一具尸体（杀死 / 自然死 / 被别的猎食者放倒，都走这里）。
- * @param {object} o { kind, x, y, desc, herdId, byName, portions? }
+ * @param {object} o { kind, x, y, desc, herdId, byName, source?, portions? }
+ *   source: 'hunt'(围猎/放倒) | 'trap'(落坑困死) | 'natural'(老死/绝群)——叙事与拾荒判据用
  * @returns {object} 尸体实体
  */
 function spawn(o = {}) {
   const kind = o.kind || 'deer';
-  const total = typeof o.portions === 'number' ? o.portions : yieldFor(kind);
+  // 自然死亡（老死/绝群）：瘦、且已被食腐兽啄过一轮 → 人能取走的肉 ×NATURAL_YIELD_MUL。
+  //   显式传 portions 的调用方（测试/落坑刺杀）不受折扣影响。
+  let total = typeof o.portions === 'number' ? o.portions : yieldFor(kind);
+  if ((o.source || 'hunt') === 'natural' && typeof o.portions !== 'number') {
+    total = Math.max(1, Math.floor(total * NATURAL_YIELD_MUL));
+  }
   const now = Date.now();
   const c = {
     id: `carcass_${now}_${Math.random().toString(36).slice(2, 6)}`,
     kind,
     x: Math.round(o.x || 0),
     y: Math.round(o.y || 0),
+    source: o.source || 'hunt',   // hunt | trap | natural
     totalPortions: total,
     remaining: total,
     killedAt: now,
@@ -338,8 +368,24 @@ function shareTarget(c, name) {
 function takenBy(c, name) { return (c.allocTaken && c.allocTaken[name]) || 0; }
 function addTaken(c, name, n) {
   if (!c.allocTaken || typeof c.allocTaken !== 'object') c.allocTaken = {};
-  c.allocTaken[name] = (c.allocTaken[name] || 0) + n;
+  const before = c.allocTaken[name] || 0;
+  c.allocTaken[name] = before + n;
   save();
+  // —— T2：托管分肉「完工」入史 ——
+  //   完工 = 某人这一刀割完，累计 taken 首次达到/越过他议定的成数上限（before < target ≤ now）。
+  //   addTaken 仅由 world.tickAllocate 在托管割肉时调用，故这一刀即"分肉完工"那一刀。
+  //   按尸体 id 节流（chronicle 内部一个游戏日窗口）：同一具尸体几人轮分不刷屏。
+  const target = shareTarget(c, name);
+  if (target > 0 && before < target && c.allocTaken[name] >= target) {
+    try {
+      chronicle.recordTrusteeEvent({
+        type: 'trustee_butcher',
+        text: '兽肉按份分妥——火塘边的皮囊都鼓了起来。',
+        targetId: c.id,
+        meta: { carcassId: c.id, byName: name },
+      });
+    } catch (err) { console.warn(`[carcass] 分肉完工入史失败：${err.message}`); }
+  }
   return c.allocTaken[name];
 }
 function clearShare(c) { c.share = null; c.allocTaken = null; save(); }
@@ -360,14 +406,15 @@ function describeAlloc(c, player) {
     const target = shareTarget(c, n);
     const got = takenBy(c, n);
     const done = target > 0 && got >= target;
+    // 【铁律 1】成数是 §3.5 点名允许的协作数值，但**必须用汉字**（三成），不许露阿拉伯数字（3 成）
     lines.push(scout
-      ? `> ${n}：议定 ${t} 成（其中可取的，${done ? '已取足' : '尚有余'}）。`
-      : `${n} 说好了 ${t} 成，${done ? '已经取够了自己那份。' : '还没取够。'}`);
+      ? `> ${n}：议定 ${quant.cnNum(t)} 成（其中可取的，${done ? '已取足' : '尚有余'}）。`
+      : `${n} 说好了 ${quant.cnNum(t)} 成，${done ? '已经取够了自己那份。' : '还没取够。'}`);
   }
   const sum = names.reduce((s, n) => s + plan[n], 0);
   lines.push(scout
-    ? `> 合计 ${sum} 成（满十成为整头）。`
-    : (sum >= 10 ? '十成凑满，正好一整头。' : `眼下议定的还不到一整头（合计 ${sum} 成）。`));
+    ? `> 合计 ${quant.cnNum(sum)} 成（满十成为整头）。`
+    : (sum >= 10 ? '十成凑满，正好一整头。' : `眼下议定的还不到一整头（合计 ${quant.cnNum(sum)} 成）。`));
   return lines;
 }
 
@@ -386,5 +433,6 @@ module.exports = {
   // 战利品分配（S5 · butcher:allocate）
   setShare, getShare, shareTarget, takenBy, addTaken, clearShare, describeAlloc,
   drainNotices,
-  EDIBLE_PORTIONS, BYPRODUCT_YIELDS, PER_PORTION_KG, scavLossPerMin
+  EDIBLE_PORTIONS, BYPRODUCT_YIELDS, PER_PORTION_KG, scavLossPerMin,
+  NATURAL_YIELD_MUL
 };

@@ -8,6 +8,15 @@ let currentLiving = null;   // identity:claim 返回的活角色（用于"回到
 let me = null;                       // 当前角色（含 marks）
 let ecologyMood = null;
 
+// ============ 称呼系统：观察 → 提议 → 认领 ============
+// 头像 emoji 临时方案（后续可能换 SVG/文字符号）；key 与服务端 player.avatar 对齐
+const AVATAR_MAP = { spear: '🗡️', gather: '🍇', grind: '⚒️', fire: '🔥', scout: '👁️', walker: '🚶' };
+const AVATAR_LABEL = { spear: '持矛者', gather: '采果者', grind: '磨石者', fire: '守火者', scout: '望风者', walker: '负重者' };
+function avatarEmoji(a) { return AVATAR_MAP[a] || '🚶'; }
+function avatarLabel(a) { return AVATAR_LABEL[a] || '族人'; }
+let namingTarget = null;     // 正在给其起称呼的目标 { playerId, avatar, gender, description }
+let pendingProposal = null;  // 正等我认领的提议 { fromId, name }
+
 // ============ DOM ============
 const $ = (id) => document.getElementById(id);
 const els = {
@@ -17,7 +26,18 @@ const els = {
   ecologyMood: $('ecology-mood'),
   loginOverlay: $('login-overlay'),
   createOverlay: $('create-overlay'),
-  playerName: $('player-name'),
+  // 称呼系统：提议遮罩 + 认领/否认通知条
+  namingOverlay: $('naming-overlay'),
+  namingTargetDesc: $('naming-target-desc'),
+  recommendList: $('recommend-list'),
+  namingInput: $('naming-input'),
+  namingError: $('naming-error'),
+  btnNamingPropose: $('btn-naming-propose'),
+  btnNamingCancel: $('btn-naming-cancel'),
+  nameNotify: $('name-notify'),
+  nameNotifyText: $('name-notify-text'),
+  btnNameClaim: $('btn-name-claim'),
+  btnNameDeny: $('btn-name-deny'),
   btnEnter: $('btn-enter'),
   roleOverlay: $('role-overlay'),
   btnChooseRole: $('btn-choose-role'),
@@ -30,6 +50,38 @@ const els = {
   loginNote: $('login-note'),
   loginAge: $('login-age'),
   deceasedList: $('deceased-list'),
+  // 玩家层 · 记事簿（报告 §四）：入口页与抽屉各一个入口，共用同一块遮罩
+  btnNotebook: $('btn-notebook'),
+  drawerNotebookBtn: $('drawer-notebook-btn'),
+  notebookOverlay: $('notebook-overlay'),
+  notebookList: $('notebook-list'),
+  notebookInput: $('notebook-input'),
+  notebookAdd: $('notebook-add'),
+  notebookClear: $('notebook-clear'),
+  notebookClose: $('notebook-close'),
+  notebookLegend: $('notebook-legend'),
+  notebookError: $('notebook-error'),
+  notebookSub: $('notebook-sub'),
+  // 工作室 · 只读知识橱窗（知识百科 / 记录报告 / 研究手札）
+  btnStudio: $('btn-studio'),
+  studioOverlay: $('studio-overlay'),
+  studioBody: $('studio-body'),
+  studioTabs: $('studio-tabs'),
+  studioError: $('studio-error'),
+  studioClose: $('studio-close'),
+  // 知识中心独立页：新标签打开 workshop.html（只读 REST，与游戏页双开互不顶替）
+  btnWorkshop: $('btn-workshop'),
+  // 【这一趟 · 交代】主动歇下后的「歇下」卡片（内容全由服务端给）
+  restOverlay: $('rest-overlay'),
+  gateOverlay: $('gate-overlay'),
+  gateProgress: $('gate-progress'),
+  gateBody: $('gate-body'),
+  gateNext: $('gate-next'),
+  restTitle: $('rest-title'),
+  restLines: $('rest-lines'),
+  restResume: $('rest-resume'),
+  restNotebook: $('rest-notebook'),
+  restStay: $('rest-stay'),
   lifeStatus: $('life-status'),
   lifeOverall: $('life-overall'),
   lifeStage: $('life-stage'),
@@ -225,14 +277,101 @@ function renderReport(report) {
     // 生存经验：单独一段，语气更像"隐约觉得"
     html += `<p class="narr-warn">${survival.map(s => dimNums(esc(s))).join(' ')}。</p>`;
   }
+  // 附近的其他族人：头像 + 描述，可点击 → 打开称呼提议遮罩
+  const others = report.others || [];
+  if (others.length) {
+    html += `<div class="others-block"><div class="narr-title">附近的族人——</div>`;
+    for (const o of others) {
+      const known = o.claimedName ? `（${esc(o.claimedName)}）` : '<span class="other-unknown">（还没人喊过他）</span>';
+      const pending = o.pendingForMe ? '<span class="other-pending">· 你已提议，等他应</span>' : '';
+      const clickable = o.pendingForMe ? '' : ' data-action="open-naming"';
+      html += `<div class="other-row"${clickable} data-pid="${esc(o.playerId)}">`
+        + `<span class="other-avatar">${avatarEmoji(o.avatar)}</span>`
+        + `<span class="other-desc">${esc(o.description || '')}</span>`
+        + `<span class="other-name">${known}${pending}</span>`
+        + `</div>`;
+    }
+    html += `</div>`;
+  }
   div.innerHTML = html || '<p class="narr-empty">周围没什么异常。</p>';
   const wrap = document.createElement('div');
   wrap.className = 'term-line narr';
   wrap.innerHTML = `<span class="term-time">${nowTime()}</span>`;
+  // 可点击族人 → 打开称呼提议遮罩
+  for (const row of div.querySelectorAll('.other-row[data-action="open-naming"]')) {
+    row.addEventListener('click', () => {
+      const pid = row.dataset.pid;
+      const o = others.find(x => String(x.playerId) === String(pid));
+      if (o) openNaming(o);
+    });
+  }
   wrap.appendChild(div);
   els.terminal.appendChild(wrap);
   els.terminal.scrollTop = els.terminal.scrollHeight;
   while (els.terminal.children.length > 200) els.terminal.removeChild(els.terminal.firstChild);
+}
+
+// ---- 称呼提议遮罩：从观察列表点开，系统先给推荐，也可自拟 ----
+function openNaming(target) {
+  namingTarget = target;
+  els.namingTargetDesc.textContent = target.description
+    ? `${avatarEmoji(target.avatar)} ${target.description}`
+    : '一个族人。';
+  els.recommendList.innerHTML = '<p class="muted small">族人正歪着脑袋琢磨……</p>';
+  els.namingInput.value = '';
+  els.namingError.hidden = true;
+  els.namingOverlay.classList.remove('hidden');
+  socket.emit('name:recommend', { targetId: target.playerId }, (ack) => {
+    if (!ack || !ack.ok || !ack.names || !ack.names.length) {
+      els.recommendList.innerHTML = '<p class="muted small">一时想不出什么妥当的称呼，自己想一个吧。</p>';
+      return;
+    }
+    renderRecommend(ack.names);
+  });
+}
+function renderRecommend(names) {
+  els.recommendList.innerHTML = '';
+  for (const n of names) {
+    const div = document.createElement('div');
+    div.className = 'recommend-item';
+    div.innerHTML = `<span class="rec-name">${esc(n.name)}</span>`
+      + `<span class="rec-reason">${esc(n.reason || '')}</span>`;
+    div.addEventListener('click', () => {
+      els.namingInput.value = n.name;
+      els.namingInput.focus();
+    });
+    els.recommendList.appendChild(div);
+  }
+}
+function closeNaming() {
+  els.namingOverlay.classList.add('hidden');
+  namingTarget = null;
+}
+// 服务端过滤失败的提示词（侮辱 / 出戏），其余原样回显
+function namingErrorText(err) {
+  if (!err) return '这称呼喊不出口，换一个。';
+  if (/侮辱|辱骂|不妥|脏话/.test(err)) return '这称呼不妥，换一个。';
+  if (/出戏|时代|现代|穿越/.test(err)) return '这词不像这个时代的话。';
+  return err;
+}
+function proposeName() {
+  if (!namingTarget || !socket) return;
+  const name = els.namingInput.value.trim();
+  if (!name) {
+    els.namingError.textContent = '总得想个称呼。';
+    els.namingError.hidden = false;
+    return;
+  }
+  els.namingError.hidden = true;
+  socket.emit('name:propose', { targetId: namingTarget.playerId, name }, (ack) => {
+    if (ack && ack.ok) {
+      termAdd(`你喊了他一声『${esc(name)}』，等他应不应。`, 'system');
+      closeNaming();
+    } else {
+      els.namingError.textContent = namingErrorText(ack && ack.error);
+      els.namingError.hidden = false;
+    }
+  });
 }
 
 function updateLife(life) {
@@ -530,6 +669,10 @@ els.logOverlay.addEventListener('click', (e) => { if (e.target === els.logOverla
 els.logOnline.addEventListener('click', () => setTimeout(closeLogModal, 300));
 els.logOffline.addEventListener('click', () => setTimeout(closeLogModal, 300));
 
+// F10 标准地图（docs/10/05）：新标签页打开坐标 1:1 标准图
+const mapBtn = $('map-btn');
+if (mapBtn) mapBtn.addEventListener('click', () => window.open('/map-standard.svg', '_blank'));
+
 // ============ Socket ============
 function connect() {
   socket = io({ reconnection: true, reconnectionAttempts: 10, reconnectionDelay: 1500 });
@@ -589,10 +732,11 @@ function connect() {
     updateLife(player.life);
     if (!els.mapOverlay.hidden) drawMapWithCamera();
     // 分工后置（v0.7.17 P4）：未选活计的新角色，开局不谎报分工
+    // 单人系统消息不显示名字（名字由族人日后称呼），统一第一人称
     if (player.roleChosen) {
-      termAdd(`<b>${esc(player.name)}</b> 睁开了双眼。（分工：${esc(roleName(player.role))}）`, 'enter');
+      termAdd(`你睁开了双眼。（分工：${esc(roleName(player.role))}）`, 'enter');
     } else {
-      termAdd(`<b>${esc(player.name)}</b> 睁开了双眼。荒原在眼前铺开，你两手空空，什么都得从头学。`, 'enter');
+      termAdd(`你睁开了双眼。荒原在眼前铺开，你两手空空，什么都得从头学。`, 'enter');
     }
   });
 
@@ -619,7 +763,31 @@ function connect() {
   });
 
   // 行动结果
-  socket.on('world:message', ({ text }) => termAdd(esc(text), 'action'));
+  socket.on('world:message', ({ text }) => {
+    if (typeof text === 'string' && text.indexOf('【导出·豆包视频提示词】') === 0) {
+      // F5 编年史视频化：一键复制 10 秒豆包视频提示词（docs/11 F5）
+      const promptBody = text.replace(/^【导出·豆包视频提示词】/, '').split('\n——粘贴到豆包')[0].trim();
+      termAdd('<div class="video-export"><div class="detail-title">导出 · 豆包视频提示词（约十秒）</div>' +
+        '<pre class="scout-panel">' + esc(text) + '</pre>' +
+        '<button class="pb-item" type="button">一键复制</button></div>', 'action');
+      const btns = document.querySelectorAll('.video-export button');
+      const last = btns[btns.length - 1];
+      if (last) last.addEventListener('click', () => {
+        const done = (ok) => { last.textContent = ok ? '已复制 ✓' : '复制失败，请手动选中复制'; setTimeout(() => { last.textContent = '一键复制'; }, 1800); };
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(promptBody).then(() => done(true)).catch(() => done(false));
+        } else {
+          const ta = document.createElement('textarea');
+          ta.value = promptBody; ta.style.position = 'fixed'; ta.style.opacity = '0';
+          document.body.appendChild(ta); ta.select();
+          try { document.execCommand('copy'); done(true); } catch (e) { done(false); }
+          document.body.removeChild(ta);
+        }
+      });
+    } else {
+      termAdd(esc(text), 'action');
+    }
+  });
 
   // 分工选择提示（P4）：引导收尾 / 转职 → 弹出分工遮罩
   socket.on('role:prompt', ({ current } = {}) => {
@@ -661,6 +829,27 @@ function connect() {
   socket.on('world:scout', ({ title, lines }) => {
     const body = (lines || []).map(l => esc(l)).join('\n');
     termAdd(`<pre class="scout-panel"><span class="scout-title">${esc(title || '')}</span>\n${body}</pre>`, 'scout');
+  });
+
+  // F1 状态机详情卡（docs/06）：key → 文本块；只讲过程/材料/来源，不弹数字
+  socket.on('world:detail', (card) => {
+    if (!card || !card.title) return;
+    let html = `<div class="detail-card"><div class="detail-title">${esc(card.title)}</div>`;
+    for (const b of (card.body || [])) html += `<div class="detail-body">${esc(b)}</div>`;
+    if (card.materials && card.materials.length) {
+      html += `<div class="detail-sec">用什么 · 去哪找</div>`;
+      for (const m of card.materials) {
+        html += `<div class="detail-material"><span class="detail-mname">${esc(m.name || '')}</span><span class="detail-msrc">${esc(m.source || '')}</span></div>`;
+      }
+    }
+    if (card.steps && card.steps.length) {
+      html += `<div class="detail-sec">一步步来</div><div class="detail-steps">`;
+      for (const st of card.steps) html += `<span class="detail-step">${esc(st)}</span>`;
+      html += `</div>`;
+    }
+    if (card.hint) html += `<div class="detail-hint">${esc(card.hint)}</div>`;
+    html += `</div>`;
+    termAdd(html, 'detail');
   });
 
   // 赶路日志
@@ -712,8 +901,10 @@ function connect() {
   });
 
   // 族人聊天（说 xxx）——口耳相传的唯一渠道
-  socket.on('world:chat', ({ from, text }) => {
-    termAdd(`<b class="chat-from">${esc(from)}</b>：${esc(text)}`, 'chat');
+  // fromName：服务端下发的称呼（claimedName 或兜底"一个族人"）；不再显示 player.name（新角色名字为 null）
+  socket.on('world:chat', ({ from, fromName, text }) => {
+    const who = fromName || from || '一个族人';
+    termAdd(`<b class="chat-from">${esc(who)}</b>：${esc(text)}`, 'chat');
   });
 
   // 全员名册（在线 + 离线托管角色）
@@ -731,6 +922,76 @@ function connect() {
     }
   });
 
+  // 称呼系统 · 出站事件（服务端 → 前端）
+  // 有人喊你 → 顶部通知条，认领 / 否认
+  socket.on('name:proposed', ({ fromId, fromAvatar, fromGender, name, observation }) => {
+    pendingProposal = { fromId, name };
+    const who = fromGender === 'female' ? '女人' : '男人';
+    els.nameNotifyText.textContent = `一个${who}（${avatarEmoji(fromAvatar)} ${avatarLabel(fromAvatar)}）喊你『${name}』。`
+      + (observation ? ' ' + observation : '');
+    els.nameNotify.hidden = false;
+  });
+  // 称呼被认领：targetId 是被喊的人。是自己 → 认领成功；是别人 → 他应了
+  socket.on('name:claimed', ({ targetId, name }) => {
+    if (me && String(targetId) === String(me.id)) {
+      termAdd(`你认领了称呼『${esc(name)}』，以后族人这么喊你。`, 'system');
+    } else {
+      termAdd(`他应了『${esc(name)}』这个称呼——往后就这么喊他。`, 'system');
+    }
+  });
+  socket.on('name:denied', ({ targetId, name }) => {
+    termAdd(`那人没应『${esc(name)}』这个称呼。`, 'system');
+  });
+  socket.on('name:consensus', ({ targetId, name }) => {
+    termAdd(`族里都喊他『${esc(name)}』——这称呼就算定下了。`, 'system');
+  });
+
+  // 玩家层 · 记事簿：门禁与文案**全部由服务端给**（前端不写第二份判据，免得两处漂开）
+  socket.on('notebook:update', (res) => {    if (!res) return;
+    if (res.action === 'clear' && res.ok && !res.needConfirm) notebookAskClear = false;
+    renderNotebook(res);
+  });
+
+  // 【这一趟 · 交代】「托付族里」歇下（mode='left' → 盖屏卡片）／「报告」回看（mode='review' → 终端一栏）
+  socket.on('session:report', (p) => renderSessionReport(p));
+// ============ 登录门禁 · 报告阅读（v0.7.20）============
+// 谁读完了谁才可以游戏 —— 服务端按顺序发：上一趟的交代 → 生存日志；
+// 读完最后一份服务端才放行（真正睁眼，补发上线广播）。
+let gateWhich = null;
+socket.on('report:gate', (g) => renderReportGate(g));
+function renderReportGate(g) {
+  if (!g) return;
+  gateWhich = g.step || 'briefing';
+  els.gateProgress.textContent = '第 ' + g.index + ' 份 / 共 ' + g.total + ' 份';
+  els.gateNext.textContent = (g.index >= g.total) ? '读完了，睁眼入世' : '读完了，看下一份';
+  let body = '';
+  if (g.step === 'session' && g.session) {
+    const rows = (g.session.lines || []).length ? g.session.lines : [g.session.title || '上一趟 · 交代'];
+    body = '<div class="report-card"><div class="report-title">' + esc(g.session.title || '上一趟 · 交代') + '</div>'
+      + rows.map(l => '<div class="report-line">' + esc(l) + '</div>').join('') + '</div>';
+  } else if (g.briefing) {
+    const timeline = (g.briefing.timeline || []).map(t =>
+      '<div class="life-log-item"><span class="life-log-time">' + esc(t.time || '') + '</span> ' + esc(t.text || '') + '</div>').join('');
+    body = '<div class="briefing-card">'
+      + '<div class="briefing-title">' + esc(g.briefing.title || '生存日志') + '</div>'
+      + '<div class="briefing-duration">' + esc(g.briefing.offlineDuration || '—') + '</div>'
+      + '<div>' + esc(g.briefing.summary || '') + '</div>'
+      + '<div class="briefing-timeline">' + timeline + '</div>'
+      + '<div class="briefing-tip">' + esc(g.briefing.suggestion || '') + '</div>'
+      + (g.briefing.notebookHint ? '<div class="briefing-notebook">' + esc(g.briefing.notebookHint) + '</div>' : '')
+      + (g.briefing.reportHint ? '<div class="briefing-notebook">' + esc(g.briefing.reportHint) + '</div>' : '')
+      + '</div>';
+  }
+  els.gateBody.innerHTML = body;
+  els.gateOverlay.classList.remove('hidden');
+}
+function closeReportGate() {
+  els.gateOverlay.classList.add('hidden');
+  els.gateBody.innerHTML = '';
+  gateWhich = null;
+}
+
+
   // 育婴简报
   socket.on('life:briefing', (briefing) => {
     if (!briefing) return;
@@ -743,6 +1004,8 @@ function connect() {
         <div>${esc(briefing.summary || '')}</div>
         <div class="briefing-timeline">${timeline}</div>
         <div class="briefing-tip">${esc(briefing.suggestion || '')}</div>
+        ${briefing.notebookHint ? `<div class="briefing-notebook">${esc(briefing.notebookHint)}</div>` : ''}
+        ${briefing.reportHint ? `<div class="briefing-notebook">${esc(briefing.reportHint)}</div>` : ''}
       </div>`, 'briefing');
     if (briefing.life) updateLife(briefing.life);
   });
@@ -831,7 +1094,9 @@ function connect() {
   }
 
   // 长眠（在线角色死亡广播）
-  socket.on('life:death', ({ name, cause, text }) => {
+  // 【死了白死】载荷里**没有 cause**（服务端刻意不发，见 server/index.js）——
+  //   所以这里绝不解构它：一旦解构，读到的永远是 undefined，还给了下一个人"接回去"的错觉。
+  socket.on('life:death', ({ name, text }) => {
     termAdd(`<b class="death">【长眠】</b>${esc(text || (name + ' 已长眠于荒原。'))}`, 'death');
     els.commandText.disabled = true;
     els.btnCommand.disabled = true;
@@ -888,6 +1153,13 @@ function claimIdentity(token) {
       identityToken = ack.token;
       localStorage.setItem('mud_identity_token', ack.token);
     }
+    // 内部测试入口：服务端只在 config.test.enabled 时下发 testKey
+    const tb = document.getElementById('btn-load-test-key');
+    if (tb) {
+      const has = !!(ack.testKey && ack.testKey.length);
+      tb.hidden = !has;
+      if (has) tb.dataset.key = ack.testKey;
+    }
     if (ack.living) showLogin(ack.living, ack.deceased || []);
     else showCreate(ack.deceased || []);
   });
@@ -896,7 +1168,9 @@ function claimIdentity(token) {
 // 活角色存在 → 显示"归来"登录遮罩
 function showLogin(living, deceased) {
   currentLiving = living;
-  els.loginName.textContent = living.name || '无名者';
+  // 名字不再自起：优先称呼（claimedName），兜底旧存档 name，再兜底"无名族人"；头像一并画出
+  const selfName = living.claimedName || living.name || '无名族人';
+  els.loginName.textContent = living.avatar ? `${avatarEmoji(living.avatar)} ${selfName}` : selfName;
   els.loginRole.textContent = roleName(living.role);
   els.loginNote.textContent = living.note || roleNote(living.role);
   els.loginAge.textContent = (living.age != null ? living.age : '数');
@@ -904,6 +1178,8 @@ function showLogin(living, deceased) {
   els.loginError.hidden = true;
   els.createOverlay.classList.add('hidden');
   els.loginOverlay.classList.remove('hidden');
+  const lk = document.getElementById('login-key');
+  if (lk) lk.textContent = identityToken || '';
 }
 
 // 无活角色 → 显示"睁眼"创建遮罩
@@ -912,9 +1188,13 @@ function showCreate(/* deceased */) {
   els.loginOverlay.classList.add('hidden');
   els.createOverlay.classList.remove('hidden');
   els.createError.hidden = true;
+  const ck = document.getElementById('create-key');
+  if (ck) ck.textContent = identityToken || '';
 }
 
-// 折叠区：列出逝者碑文
+// 折叠区：列出逝者"往哪边去了"
+// 【死了白死】服务端下发的名单是**白名单**（name / role / lostAt / diedAt）——
+//   里面**没有**死因、也没有凶手，所以这里也拼不出来。别"顺手"去读 d.epitaph / d.cause。
 function renderDeceased(list) {
   const box = els.deceasedList;
   box.innerHTML = '';
@@ -926,10 +1206,267 @@ function renderDeceased(list) {
     const div = document.createElement('div');
     div.className = 'deceased-item';
     const died = d.diedAt ? `<div class="muted">卒于 ${esc(d.diedAt)}</div>` : '';
-    div.innerHTML = `<span class="d-name">${esc(d.name)}</span>（${esc(roleName(d.role))}）<br/>${esc(d.epitaph || '长眠于荒原。')}${died}`;
+    const line = d.lostAt ? `往${esc(d.lostAt)}去了，再没回来。` : '长眠于荒原，再没回到火堆旁。';
+    div.innerHTML = `<span class="d-name">${esc(d.name)}</span>（${esc(roleName(d.role))}）<br/>${line}${died}`;
     box.appendChild(div);
   }
 }
+
+// ============ 玩家层 · 记事簿（报告 §四）============
+// ★ 可见性门禁**只在服务端**（"此刻有没有玩家正在操控的在线活角色"）。
+//   前端**不做**第二次判断——两处判据迟早漂开，而且是"能看/不能看"这种安全相关的分叉。
+//   前端只负责把服务端回来的 lines / message / error 画出来。
+// ★ 薄子里的字一律 `textContent` 落 DOM，**绝不用 innerHTML**：那是玩家的自由输入。
+// ★ 它不产生任何世界影响（不占物资、不计工时、不出现在「观察」里），只本人可见。
+let notebookAskClear = false;   // 二次确认：第一次点「擦掉」只警告，带了「确定」那次才真清
+
+function sendNotebook(text) {
+  if (!socket) return;
+  socket.emit('notebook:cmd', { token: identityToken, text });
+}
+
+function openNotebook() {
+  notebookAskClear = false;
+  els.notebookError.hidden = true;
+  els.notebookOverlay.classList.remove('hidden');
+  sendNotebook('记事簿');
+}
+
+function closeNotebook() {
+  els.notebookOverlay.classList.add('hidden');
+  els.notebookError.hidden = true;
+  notebookAskClear = false;
+}
+
+function renderNotebook(res) {
+  const box = els.notebookList;
+  box.innerHTML = '';
+  const lines = res.lines || [];
+  if (lines.length) {
+    for (const l of lines) {
+      const row = document.createElement('div');
+      row.className = 'notebook-item';
+      const no = document.createElement('span');
+      no.className = 'nb-no';
+      no.textContent = l.no + '.';
+      const tx = document.createElement('span');
+      tx.className = 'nb-text';
+      tx.textContent = l.text;
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'nb-del';
+      del.textContent = '划掉';
+      del.addEventListener('click', () => sendNotebook('划掉 ' + l.no));
+      row.append(no, tx, del);
+      box.appendChild(row);
+    }
+  } else if (res.ok) {
+    // ⚠️ **只有"确实看得到、确实是空的"才说空**。
+    //    被门禁拒答时（角色还在线）若也走这里，玩家会读到"薄子上还什么都没有"——
+    //    那等于告诉他"你的笔记没了"，而真相只是"现在不给看"。锁与空必须分开说。
+    const p = document.createElement('p');
+    p.className = 'notebook-empty';
+    p.textContent = res.message || '薄子上还什么都没有。';
+    box.appendChild(p);
+  }
+  els.notebookLegend.textContent = res.legend || '';
+  if (res.ok) {
+    els.notebookSub.textContent = res.message || '';
+    els.notebookError.hidden = true;
+  } else {
+    els.notebookSub.textContent = '';
+    els.notebookError.textContent = res.error || '';
+    els.notebookError.hidden = false;
+  }
+}
+
+els.btnNotebook?.addEventListener('click', openNotebook);
+els.drawerNotebookBtn?.addEventListener('click', () => { closeDrawer(); openNotebook(); });
+els.notebookClose?.addEventListener('click', closeNotebook);
+els.notebookAdd?.addEventListener('click', () => {
+  const v = (els.notebookInput.value || '').trim();
+  if (!v) return;
+  sendNotebook('记 ' + v);
+  els.notebookInput.value = '';
+});
+els.notebookInput?.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') { e.preventDefault(); els.notebookAdd?.click(); }
+});
+// 「擦掉」两步：第一次只警告（服务端回 needConfirm），第二次才真清
+els.notebookClear?.addEventListener('click', () => {
+  sendNotebook(notebookAskClear ? '擦掉 确定' : '擦掉');
+  notebookAskClear = true;
+});
+
+// ============ 工作室 · 独立页（client/workshop.html，统一走 REST /api/workshop/*）============
+// ★ B 方案双入口：PC 大屏可开第二个 web（独立页）一边游戏一边查；手机/平板单窗口时，
+//   点本按钮打开同一张独立页（_blank 新标签）。独立页自带返回荒原链接。
+// ★ 数据通道唯一 = REST /api/workshop/*（曾并存的 socket studio:open 已废弃）。
+let studioData = null;
+let studioTab = 'knowledge';
+
+function openStudio() {
+  // 独立页为主入口：新标签打开（PC 双开）；窄屏同标签切换也在独立页完成。
+  window.open('/workshop', '_blank');
+}
+function closeStudio() {
+  // 弹层形态已让位于独立页；此函数保留占位，不再弹出内嵌面板。
+  studioData = null;
+}
+function switchStudioTab(tab) {
+  studioTab = tab;
+  els.studioTabs?.querySelectorAll('.studio-tab').forEach(b =>
+    b.classList.toggle('active', b.dataset.studioTab === tab));
+  renderStudio();
+}
+function el(tag, cls, text) {
+  const d = document.createElement(tag);
+  if (cls) d.className = cls;
+  if (text != null) d.textContent = text;
+  return d;
+}
+
+function renderStudio() {
+  const box = els.studioBody;
+  box.textContent = '';
+  if (!studioData) return;
+  if (studioTab === 'knowledge') renderStudioKnowledge(box, studioData.knowledge || {});
+  else if (studioTab === 'report') renderStudioReport(box, studioData.report || {});
+  else renderStudioResearch(box, studioData.research || {});
+}
+
+function renderStudioKnowledge(box, k) {
+  box.append(el('h4', 'studio-group', '物种档案'));
+  for (const s of (k.species || [])) {
+    const card = el('div', 'studio-card');
+    card.append(el('div', 'studio-card-head', s.name));
+    card.append(el('div', 'studio-card-line', `行止：${s.density} · 威胁：${s.danger}`));
+    card.append(el('div', 'studio-card-body', s.habit));
+    card.append(el('div', 'studio-card-foot', `猎法：${s.hunt}　可得：${(s.loot || []).join('、')}`));
+    box.append(card);
+  }
+
+  box.append(el('h4', 'studio-group', '地形带'));
+  for (const b of (k.bands || [])) {
+    const card = el('div', 'studio-card');
+    card.append(el('div', 'studio-card-head', b.name));
+    card.append(el('div', 'studio-card-line', b.veg));
+    card.append(el('div', 'studio-card-body', `${b.detail}。${b.slope}。`));
+    box.append(card);
+  }
+
+  box.append(el('h4', 'studio-group', '技能一览'));
+  for (const s of (k.skills || [])) {
+    const card = el('div', 'studio-card');
+    card.append(el('div', 'studio-card-head', s.name + (s.needsTeaching ? '（需面授）' : '（学问）')));
+    card.append(el('div', 'studio-card-body', s.note));
+    box.append(card);
+  }
+
+  box.append(el('h4', 'studio-group', '荒原里的理'));
+  for (const p of (k.physics || [])) {
+    const card = el('div', 'studio-card studio-card-physics');
+    card.append(el('div', 'studio-card-head', p.title));
+    card.append(el('div', 'studio-card-body', p.body));
+    box.append(card);
+  }
+}
+
+function renderStudioReport(box, r) {
+  box.append(el('h4', 'studio-group', '生存报告'));
+  if (!r.present) {
+    box.append(el('p', 'studio-empty', r.note || '你还没有留下任何记录。'));
+    return;
+  }
+  const card = el('div', 'studio-card');
+  card.append(el('div', 'studio-card-head', r.title || '这一趟 · 交代'));
+  for (const line of (r.lines || [])) card.append(el('div', 'studio-card-line', line));
+  box.append(card);
+  box.append(el('p', 'studio-empty', '行动记录：当日的亲手与托管动静，随这张交代一并刻下了。'));
+}
+
+function renderStudioResearch(box, rs) {
+  box.append(el('h4', 'studio-group', '私门手艺'));
+  const skills = rs.skills || [];
+  if (!skills.length) {
+    box.append(el('p', 'studio-empty', '你还没有研究出任何私门手艺——在荒原上用「研究 <做法>」试试。'));
+  }
+  for (const s of skills) {
+    const card = el('div', 'studio-card');
+    card.append(el('div', 'studio-card-head', s.name));
+    card.append(el('div', 'studio-card-body', s.desc));
+    card.append(el('div', 'studio-card-line', `用料：${(s.materials || []).join('、')}`));
+    card.append(el('div', 'studio-card-line', `工序：${(s.stages || []).join(' → ')}`));
+    if (s.boostText) card.append(el('div', 'studio-card-line', `好处：${s.boostText}`));
+    card.append(el('div', 'studio-card-line', `手头：${s.made}；${s.taught}。`));
+    box.append(card);
+  }
+  box.append(el('h4', 'studio-group', '试错的火候'));
+  box.append(el('p', 'studio-empty', rs.trialsText || ''));
+  box.append(el('p', 'studio-empty', rs.gatheredText || ''));
+}
+
+els.btnStudio?.addEventListener('click', openStudio);
+els.studioClose?.addEventListener('click', closeStudio);
+els.studioOverlay?.addEventListener('click', (e) => { if (e.target === els.studioOverlay) closeStudio(); });
+els.studioTabs?.addEventListener('click', (e) => {
+  const btn = e.target.closest('.studio-tab');
+  if (btn && studioData) switchStudioTab(btn.dataset.studioTab);
+});
+// 知识中心独立页：新标签打开（纯只读 REST，不建 Socket、不 enterWorld，游戏连接不受影响）
+els.btnWorkshop?.addEventListener('click', () => window.open('/workshop.html', '_blank'));
+
+// ============ 这一趟 · 交代（主动下线「托付族里」+ 「报告」回看）============
+// ★ 内容一律 `textContent` 落 DOM（**不用 innerHTML**）：交代里夹着玩家自己输入过的原话。
+// ★ 这里**不做**任何"该不该显示"的判断——服务端发来什么就画什么。
+function renderSessionReport(p) {
+  if (!p) return;
+  const lines = p.lines || [];
+  if (p.mode === 'left') {
+    // 歇下：盖住屏幕的卡片（此时角色已离线，终端上的指令基本都不受理了）
+    els.restTitle.textContent = p.title || '托付族里 · 这一趟';
+    els.restLines.textContent = '';
+    const rows = lines.length ? lines : (p.note ? [p.note] : []);
+    for (const l of rows) {
+      const d = document.createElement('div');
+      d.className = 'rest-line';
+      d.textContent = l;
+      els.restLines.appendChild(d);
+    }
+    els.restOverlay.classList.remove('hidden');
+    return;
+  }
+  // 回看：落在终端里的一栏（在线离线都能敲「报告」）
+  if (!lines.length) {
+    termAdd(`<div class="report-card"><div class="report-note">${esc(p.note || '还没有可看的交代。')}</div></div>`, 'report');
+    return;
+  }
+  const body = lines.map(l => `<div class="report-line">${esc(l)}</div>`).join('');
+  termAdd(`<div class="report-card"><div class="report-title">${esc(p.title || '这一趟 · 交代')}</div>${body}</div>`, 'report');
+}
+
+// 回到荒原：让这个（已经歇下的）角色重新接管身体。与登录页的「回到荒原」是同一条路。
+function resumeFromRest() {
+  els.restOverlay.classList.add('hidden');
+  if (!socket) return;
+  if (!playerId) { termAdd('<span class="cmd-error">页面状态丢了——刷新一下再回来。</span>', 'error'); return; }
+  socket.emit('player:enter', { playerId, token: identityToken }, (res) => {
+    if (res && !res.ok) termAdd(`<span class="cmd-error">${esc(res.error || '回到荒原失败')}</span>`, 'error');
+  });
+}
+
+els.restResume?.addEventListener('click', resumeFromRest);
+els.restNotebook?.addEventListener('click', () => {
+  els.restOverlay.classList.add('hidden');
+  openNotebook();
+});
+els.restStay?.addEventListener('click', () => els.restOverlay.classList.add('hidden'));
+els.gateNext?.addEventListener('click', () => {
+  if (!socket || !gateWhich) return;
+  socket.emit('report:read', { which: gateWhich }, (res) => {
+    if (res && res.ok && res.done) closeReportGate();
+  });
+});
 
 // "回到荒原"：续用活角色进世界
 els.btnResume.addEventListener('click', () => {
@@ -943,26 +1480,101 @@ els.btnResume.addEventListener('click', () => {
   });
 });
 
-// "睁眼入世"：创建新角色进世界（分工留到引导收尾再选）
+// "睁眼入世"：创建新角色进世界（分工留到引导收尾再选；不再自起名字，改选头像+性别）
 els.btnEnter.addEventListener('click', enterWorld);
-els.playerName.addEventListener('keydown', (e) => { if (e.key === 'Enter') enterWorld(); });
+
+// 称呼提议遮罩：提交 / 取消 / 回车提交
+els.btnNamingPropose.addEventListener('click', proposeName);
+els.btnNamingCancel.addEventListener('click', closeNaming);
+els.namingInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') proposeName(); });
+
+// 称呼认领 / 否认通知条
+els.btnNameClaim.addEventListener('click', () => {
+  if (!pendingProposal || !socket) return;
+  socket.emit('name:claim', { fromId: pendingProposal.fromId, name: pendingProposal.name, accept: true }, () => {
+    els.nameNotify.hidden = true;
+    pendingProposal = null;
+  });
+});
+els.btnNameDeny.addEventListener('click', () => {
+  if (!pendingProposal || !socket) return;
+  socket.emit('name:claim', { fromId: pendingProposal.fromId, name: pendingProposal.name, accept: false }, () => {
+    els.nameNotify.hidden = true;
+    pendingProposal = null;
+  });
+});
+
+// ============ 密钥制登录（无账号、无找回：密钥即身份） ============
+// 复制密钥
+async function copyKey(codeId, btn) {
+  const t = identityToken || '';
+  if (!t) return;
+  try {
+    await navigator.clipboard.writeText(t);
+    btn.textContent = '已抄下';
+    setTimeout(() => { btn.textContent = '抄下'; }, 1800);
+  } catch (e) {
+    btn.textContent = '抄不了，请手动复制';
+  }
+}
+// 凭密钥回来：只读探测（服务端 peekIdentity，不建号）——对得上才认领，对不上就明说。
+function resumeByKey() {
+  const box = document.getElementById('resume-key');
+  const k = (box && box.value.trim()) || '';
+  els.createError.hidden = true;
+  if (!k) {
+    els.createError.textContent = '把你存下的那串密钥贴进来。';
+    els.createError.hidden = false;
+    return;
+  }
+  socket.emit('identity:probe', { token: k }, (ack) => {
+    if (!ack || !ack.exists) {
+      els.createError.textContent = (ack && ack.message) || '这串密钥对不上任何已知身份——是不是记岔了？';
+      els.createError.hidden = false;
+      return;
+    }
+    identityToken = ack.token;
+    localStorage.setItem('mud_identity_token', ack.token);
+    if (box) box.value = '';
+    claimIdentity(ack.token);
+  });
+}
+document.getElementById('btn-copy-key')?.addEventListener('click', (e) => copyKey('#create-key', e.currentTarget));
+document.getElementById('btn-copy-login-key')?.addEventListener('click', (e) => copyKey('#login-key', e.currentTarget));
+document.getElementById('btn-resume-key')?.addEventListener('click', resumeByKey);
+document.getElementById('resume-key')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') resumeByKey(); });
+// 换身份 / 忘密钥：抹掉本机密钥（角色不删，但没有密钥就永远回不来了）
+function forgetKey() {
+  if (!confirm('把这串密钥从这台机器上抹掉？\n荒原只当没你这个人——角色还在，但没了密钥你就永远回不来了。')) return;
+  try { localStorage.removeItem('mud_identity_token'); } catch (e) {}
+  location.reload();
+}
+document.getElementById('btn-forget-key-login')?.addEventListener('click', forgetKey);
+document.getElementById('btn-forget-key-create')?.addEventListener('click', forgetKey);
+// 载入测试密钥（内部）：把服务端下发的固定密钥填进输入框并直接认领
+document.getElementById('btn-load-test-key')?.addEventListener('click', () => {
+  const tb = document.getElementById('btn-load-test-key');
+  const k = (tb && tb.dataset.key) || '';
+  const box = document.getElementById('resume-key');
+  if (!k || !box) return;
+  box.value = k;
+  resumeByKey();
+});
 // "定下活计"：引导收尾 / 转职 时选定分工
 els.btnChooseRole.addEventListener('click', chooseRole);
 [...document.querySelectorAll('input[name="choose-role"]')].forEach(r =>
   r.addEventListener('keydown', (e) => { if (e.key === 'Enter') chooseRole(); }));
 
 function enterWorld() {
-  const name = els.playerName.value.trim();
-  if (!name) {
-    els.createError.textContent = '先给自己起个名字。';
-    els.createError.hidden = false;
-    return;
-  }
+  // 创建角色不再输入名字：选头像 + 性别即可（名字由族人日后称呼）
+  const avatarEl = document.querySelector('input[name="avatar"]:checked');
+  const genderEl = document.querySelector('input[name="gender"]:checked');
+  const avatar = avatarEl ? avatarEl.value : 'walker';
+  const gender = genderEl ? genderEl.value : 'male';
   els.createError.hidden = true;
-  socket.emit('player:enter', {
-    token: identityToken,
-    name
-  }, (res) => {
+  const payload = { token: identityToken, avatar, gender };
+  if (playerId) payload.playerId = playerId;   // 重连/换身份回来时带上
+  socket.emit('player:enter', payload, (res) => {
     if (res && !res.ok) {
       els.createError.textContent = res.error || '进入失败';
       els.createError.hidden = false;
@@ -988,10 +1600,19 @@ function chooseRole() {
 }
 
 // ============ 指令 ============
+// 「回到荒原」是一条**客户端指令**（不是服务端世界指令）：歇下之后这个角色已经离线，
+//   世界层只会回一句"他已经歇下了"。所以它在这里被截住，改走 `player:enter` 那条回归路径。
+//   ⇒ 玩家有两条路回荒原：歇下卡片上的按钮，或者直接敲这四个字。
+const REST_CMDS = ['回到荒原', '回荒原', '重返荒原'];
 function sendCommand(text) {
   const t = (text ?? els.commandText.value).trim();
   if (!t || !socket) return;
   termAdd(`<span class="cmd-echo">${esc(t)}</span>`, 'echo');
+  if (REST_CMDS.includes(t)) {
+    els.commandText.value = '';
+    resumeFromRest();
+    return;
+  }
   socket.emit('player:command', { text: t }, (res) => {
     if (res && !res.ok) termAdd(`<span class="cmd-error">${esc(res.error || '指令无效')}</span>`, 'error');
   });
@@ -1196,8 +1817,10 @@ function renderSideRoster(list) {
   for (const p of others) {
     const li = document.createElement('li');
     li.className = 'side-roster-item' + (p.online ? '' : ' offline');
+    const displayName = p.claimedName || p.name || '无名族人';
     li.innerHTML = `<span class="sr-dot"></span>`
-      + `<span class="sr-name">${esc(p.name)}</span>`
+      + `<span class="sr-avatar">${avatarEmoji(p.avatar)}</span>`
+      + `<span class="sr-name">${esc(displayName)}</span>`
       + `<span class="sr-role">${esc(roleName(p.role))}</span>`
       + `<span class="sr-state">${p.online ? '在荒原上' : '洞中托管'}</span>`;
     els.sideRoster.appendChild(li);

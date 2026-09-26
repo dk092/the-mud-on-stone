@@ -19,6 +19,8 @@ process.on('exit', () => { try { _vdFs.rmSync(_vdSandbox, { recursive: true, for
 const world = require('../world');
 const carcass = require('../carcass');
 const transport = require('../transport');
+const civilization = require('../civilization');
+const skills = require('../skills');
 world.init();
 
 let pass = 0, fail = 0;
@@ -72,6 +74,9 @@ function stringLiterals(src) {
 const fakeSocket = { data: {}, emit() {} };
 const r = world.enterWorld(fakeSocket, { name: '辰', role: 'member' });
 const p = world.state.players.get(r.player.id);
+// #28：dried_meat 现为「需被教 + 文明门禁」工艺；解锁后第 3 段才能走到"缺料"分支
+civilization.setStage(2, 'verify');
+skills.setCraftTaught(p, 'dried_meat');
 p.x = 700; p.y = 700; p.task = null; p.craft = null; p.fireTask = null;
 p.materials = { pebble: 0, flint: 0, wood: 0, rope: 0, fat: 0, sinew: 0 };
 p.inventory = [];

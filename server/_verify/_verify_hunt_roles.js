@@ -22,7 +22,8 @@ world.init();
 
 function assert(cond, msg) { if (!cond) { console.error('FAIL: ' + msg); process.exitCode = 1; } else console.log('  ok: ' + msg); }
 
-const r = world.enterWorld({ name: '岩额', role: 'member' });
+const fakeSocket = { data: {}, emit() {} };
+const r = world.enterWorld(fakeSocket, { name: '岩额', role: 'member' });
 const id = r.player.id;
 const p = world.state.players.get(id);
 assert(!!p, '测试角色进入世界');

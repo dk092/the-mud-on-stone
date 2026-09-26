@@ -45,6 +45,7 @@
     <span class="pb-item" id="pb-temp">体温</span>
     <span class="pb-sep">|</span>
     <button class="pb-item" id="log-btn" type="button" title="下载今日记录（纯文本，手机可直接打开）">下载记录</button>
+    <button class="pb-item" id="map-btn" type="button" title="打开标准地图（坐标 1:1，1px=5m）">查看地图</button>
   </div>
 
   <!-- 身份遮罩一：续用活角色（登录）。活角色存在时显示，点"回到荒原"续进世界 -->
@@ -54,10 +55,24 @@
       <p class="muted">荒原没有忘记你。</p>
       <p class="living-line">你是 <b id="login-name">—</b>（<span id="login-role">—</span> · <span id="login-note">—</span>），<br/>已在荒原上活了约 <b id="login-age">—</b> 年。</p>
       <button id="btn-resume" type="button">回到荒原</button>
+      <!-- 玩家层 · 记事簿：此刻角色不在世上（离线托管中），正是薄子唯一可读可写的窗口 -->
+      <button id="btn-notebook" class="ghost-btn" type="button">你的薄子（趁他不在）</button>
+      <!-- 工作室：知识百科 + 记录报告 + 研究手札。与薄子并列，同属"角色不在场"的玩家层橱窗 -->
+      <button id="btn-studio" class="ghost-btn" type="button">进入工作室</button>
+      <!-- 密钥制登录：当前浏览器这把密钥就是你的身份。此处展示好让你抄下收好。 -->
+      <div class="key-line">
+        <span class="muted small">你的密钥：</span>
+        <code class="key-code" id="login-key">—</code>
+        <button id="btn-copy-login-key" class="ghost-btn key-copy" type="button">抄下</button>
+      </div>
+      <!-- 知识中心独立页：新标签打开（只读 REST，不建 Socket、不 enterWorld，与游戏页双开互不顶替）。
+           与上方「进入工作室」弹层并存——弹层是速览，独立页是主界面。 -->
+      <button id="btn-workshop" class="ghost-btn" type="button" title="在新标签页打开知识中心（物理教学 / 族群图鉴 / 地标 / 私有手艺 / 研究台）">知识中心 · 独立页 ↗</button>
       <details class="deceased-fold">
         <summary>看看逝者</summary>
         <div id="deceased-list" class="deceased-list"></div>
       </details>
+      <button id="btn-forget-key-login" class="ghost-btn forget-key-btn" type="button">忘了这串密钥（换一个人）</button>
       <p class="login-error" id="login-error" hidden></p>
     </div>
   </div>
@@ -68,13 +83,63 @@
       <h2>睁眼</h2>
       <p class="open-scene">风从冻土上刮过，草叶伏倒，天压得很低。<br/>你独自站在这里，两手空空——身后没有部落，眼前没有路，<br/>只有一具还活着的身体，和整片荒原。</p>
       <p class="muted">你是一个从远方部落独自走出的原始人。角色一旦建立，生死荣辱皆不可重来。</p>
-      <div class="form-row">
-        <label for="player-name">你的名字</label>
-        <input type="text" id="player-name" maxlength="20" placeholder="族人如何称呼你" />
+      <div class="key-box" id="create-key-box">
+        <p class="muted small">这是你的<b>密钥</b>——一串随机字符，像荒原上一枚只认你的印记。我们不做账号、不做找回。</p>
+        <div class="key-line">
+          <code class="key-code" id="create-key">—</code>
+          <button id="btn-copy-key" class="ghost-btn key-copy" type="button">抄下</button>
+        </div>
+        <p class="muted small warn">收好它：换台机器、清了缓存，就靠它回来。忘了？那对不起，荒原就当没你这个人。</p>
+        <details class="key-resume">
+          <summary>凭密钥回来</summary>
+          <div class="form-row resume-row">
+            <input type="text" id="resume-key" placeholder="把你存下的那串密钥贴进来" autocomplete="off" />
+            <button id="btn-resume-key" class="ghost-btn" type="button">用它回来</button>
+          </div>
+          <button id="btn-load-test-key" class="ghost-btn test-key-btn" type="button" hidden>载入测试密钥（内部）</button>
+        </details>
       </div>
-      <p class="muted small">分工的事，等你熬过新手引导，族中长者自会问你。——先给自己起个名字。</p>
+      <!-- 模样与性别：创建角色不再自起名字——名字是族人日后喊出来的（称呼系统） -->
+      <div class="avatar-select" id="avatar-select">
+        <p class="muted small">选一副模样——族人凭这个认出你。</p>
+        <div class="avatar-options">
+          <label class="avatar-option"><input type="radio" name="avatar" value="spear" /><span class="avatar-icon">🗡️</span><span class="avatar-label">持矛者</span></label>
+          <label class="avatar-option"><input type="radio" name="avatar" value="gather" /><span class="avatar-icon">🍇</span><span class="avatar-label">采果者</span></label>
+          <label class="avatar-option"><input type="radio" name="avatar" value="grind" /><span class="avatar-icon">⚒️</span><span class="avatar-label">磨石者</span></label>
+          <label class="avatar-option"><input type="radio" name="avatar" value="fire" /><span class="avatar-icon">🔥</span><span class="avatar-label">守火者</span></label>
+          <label class="avatar-option"><input type="radio" name="avatar" value="scout" /><span class="avatar-icon">👁️</span><span class="avatar-label">望风者</span></label>
+          <label class="avatar-option"><input type="radio" name="avatar" value="walker" checked /><span class="avatar-icon">🚶</span><span class="avatar-label">负重者</span></label>
+        </div>
+      </div>
+      <div class="gender-select" id="gender-select">
+        <div class="gender-options">
+          <label class="gender-option"><input type="radio" name="gender" value="male" checked /><span>男</span></label>
+          <label class="gender-option"><input type="radio" name="gender" value="female" /><span>女</span></label>
+        </div>
+      </div>
+      <p class="muted small">分工的事，等你熬过新手引导，族中长者自会问你。——至于叫什么，族里以后自会给你个称呼。</p>
       <button id="btn-enter" type="button">睁眼入世</button>
+      <button id="btn-forget-key-create" class="ghost-btn forget-key-btn" type="button">忘了这串密钥（换一个人）</button>
       <p class="login-error" id="create-error" hidden></p>
+    </div>
+  </div>
+
+  <!-- 称呼系统 · 提议遮罩：观察到其他族人时，给他起个称呼（系统推荐 + 自拟，服务端过滤） -->
+  <div class="login-overlay hidden" id="naming-overlay">
+    <div class="login-card naming-card">
+      <h2>给族人起个称呼</h2>
+      <p class="muted" id="naming-target-desc">—</p>
+      <div class="naming-recommend" id="naming-recommend">
+        <p class="muted small">族人觉得可以这么喊：</p>
+        <div class="recommend-list" id="recommend-list"></div>
+      </div>
+      <div class="form-row">
+        <label for="naming-input">或者你自己想一个</label>
+        <input type="text" id="naming-input" maxlength="6" placeholder="2-6个字，如：溪边石磨" />
+      </div>
+      <p class="login-error" id="naming-error" hidden></p>
+      <button id="btn-naming-propose" type="button">就这么喊他</button>
+      <button id="btn-naming-cancel" class="ghost-btn" type="button">算了</button>
     </div>
   </div>
 
@@ -96,6 +161,82 @@
     </div>
   </div>
 
+  <!--
+    玩家层 · 记事簿（报告《玩家记事簿·托管分层·恶名记录-设计评审-2026-09-23.md》§四）
+    ⚠️ 这不是留言板、不是邮件、不是 noteboard：**只本人可见** ⇒ 不碰铁律 5（无组队面板）。
+    ⚠️ 内容只在"角色不在场上"时可读可写；在场时服务端会拒绝并说明原因。
+       那句话由服务端给（`notebook.T.online`），前端不另写一份，免得两处漂开。
+  -->
+  <div class="login-overlay hidden" id="notebook-overlay">
+    <div class="login-card notebook-card">
+      <h2>你的薄子</h2>
+      <p class="muted notebook-intro">他自己不认得这里的东西——这是你的记性，不是他的。</p>
+      <p class="muted" id="notebook-sub"></p>
+
+      <div class="notebook-write">
+        <input type="text" id="notebook-input" maxlength="100" placeholder="记一笔：明天要带什么、哪处有坑、谁拿走了什么" />
+        <button id="notebook-add" type="button">记下</button>
+      </div>
+
+      <div class="notebook-list" id="notebook-list"></div>
+      <p class="notebook-legend" id="notebook-legend"></p>
+      <p class="login-error" id="notebook-error" hidden></p>
+
+      <button id="notebook-clear" class="ghost-btn" type="button">擦掉</button>
+      <button id="notebook-close" type="button">收起来</button>
+    </div>
+  </div>
+
+  <!--
+    工作室：登录后、角色离线托管时打开的只读知识橱窗（server/studio.js）。
+    三个标签页：知识百科（游戏知识 + 物理知识）/ 记录报告 / 研究手札。
+    ⚠️ 内容全由服务端经 studio:open 的 ack 下发，前端只负责画；
+       可见性门禁（角色在线时拒绝）也在服务端，前端不另判。
+  -->
+  <div class="login-overlay hidden" id="studio-overlay">
+    <div class="login-card studio-card">
+      <h2>工作室</h2>
+      <p class="muted studio-intro">趁他歇着，翻翻族里攒下的见识——这些他自己不认得。</p>
+
+      <div class="studio-tabs" id="studio-tabs">
+        <button type="button" class="studio-tab active" data-studio-tab="knowledge">知识百科</button>
+        <button type="button" class="studio-tab" data-studio-tab="report">记录报告</button>
+        <button type="button" class="studio-tab" data-studio-tab="research">研究手札</button>
+      </div>
+
+      <div class="studio-body" id="studio-body"></div>
+
+      <p class="login-error" id="studio-error" hidden></p>
+      <button id="studio-close" type="button">合上</button>
+    </div>
+  </div>
+
+  <!--
+    【这一趟 · 交代】主动歇下（「托付族里」）之后盖住屏幕的那张卡片。
+    ⚠️ 这里**只负责画**服务端算好的 lines —— 交代属于哪一层（角色层，不是玩家层记事簿）、
+       什么时候能看，判据**全在服务端**（world.stewardLeave / world.sessionReportFor）。
+       前端不另写一份可见性判断（同记事簿那条纪律：两处判据迟早漂开）。
+  -->
+  <div class="login-overlay hidden" id="rest-overlay">
+    <div class="login-card rest-card">
+      <h2 id="rest-title">托付族里 · 这一趟</h2>
+      <p class="muted">这一摊已经交代给族里了。他人还在荒原上，只是眼下没人替他拿主意。</p>
+      <div class="rest-lines" id="rest-lines"></div>
+      <button id="rest-resume" type="button">回到荒原</button>
+      <button id="rest-notebook" class="ghost-btn" type="button">你的薄子</button>
+      <button id="rest-stay" class="ghost-btn" type="button">就这样歇着</button>
+    </div>
+  </div>
+
+  <!-- 登录门禁：先读完上一趟的交代 + 这份生存日志，才睁眼入世 -->
+  <div class="login-overlay hidden" id="gate-overlay">
+    <div class="login-card rest-card gate-card">
+      <div class="gate-progress" id="gate-progress"></div>
+      <div id="gate-body"></div>
+      <button id="gate-next" type="button">读完了，睁眼入世</button>
+    </div>
+  </div>
+
   <!-- 主区：文字终端为主界面 -->
   <main class="main-grid">
     <section class="panel terminal-panel main-terminal">
@@ -114,6 +255,14 @@
             <span id="life-fatigue">精神饱满</span>
             <span id="life-temperature">凉爽宜人</span>
           </span>
+        </div>
+      </div>
+      <!-- 称呼认领/否认通知条：有族人喊你时从这里弹出，点认领或否认 -->
+      <div class="name-notify" id="name-notify" hidden>
+        <p id="name-notify-text">—</p>
+        <div class="name-notify-buttons">
+          <button id="btn-name-claim" type="button">认领</button>
+          <button id="btn-name-deny" class="ghost-btn" type="button">否认</button>
         </div>
       </div>
       <div class="terminal" id="terminal" role="log" aria-live="polite" aria-label="荒原记事"></div>
@@ -200,6 +349,7 @@
     <div class="drawer-section">
       <div class="drawer-section-title">其它</div>
       <button class="drawer-btn" data-cmd="帮助" type="button">帮助</button>
+      <button class="drawer-btn" id="drawer-notebook-btn" type="button">你的薄子</button>
       <button class="drawer-btn" id="drawer-keys-btn" type="button" hidden>键位设置</button>
       <button class="drawer-btn" id="drawer-log-btn" type="button">下载记录</button>
       <a class="drawer-btn" href="chronicle.html">世界史册</a>

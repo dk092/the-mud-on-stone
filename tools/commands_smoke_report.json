@@ -16,7 +16,7 @@
     "building": null,
     "task": null,
     "craftState": "{}",
-    "marksN": 10
+    "marksN": 11
   },
   {
     "step": 2,
@@ -35,7 +35,7 @@
     "building": null,
     "task": null,
     "craftState": "{}",
-    "marksN": 10
+    "marksN": 11
   },
   {
     "step": 3,
@@ -54,7 +54,7 @@
     "building": null,
     "task": null,
     "craftState": "{}",
-    "marksN": 10
+    "marksN": 11
   },
   {
     "step": 4,
@@ -73,7 +73,7 @@
     "building": null,
     "task": null,
     "craftState": "{}",
-    "marksN": 10
+    "marksN": 11
   },
   {
     "step": 5,
@@ -92,7 +92,7 @@
     "building": null,
     "task": null,
     "craftState": "{}",
-    "marksN": 10
+    "marksN": 11
   },
   {
     "step": 6,
@@ -111,7 +111,7 @@
     "building": null,
     "task": null,
     "craftState": "{}",
-    "marksN": 10
+    "marksN": 11
   },
   {
     "step": 7,
@@ -121,7 +121,7 @@
     "title": "",
     "first": "",
     "last": "",
-    "pos": "300,366.6666666666667",
+    "pos": "300,370.02",
     "lifeH": 70,
     "lifeT": 80,
     "lifeF": 23,
@@ -130,7 +130,7 @@
     "building": null,
     "task": null,
     "craftState": "{}",
-    "marksN": 10
+    "marksN": 11
   },
   {
     "step": 8,
@@ -140,7 +140,7 @@
     "title": "",
     "first": "",
     "last": "",
-    "pos": "366.6666666666667,366.6666666666667",
+    "pos": "366.6666666666667,370.02",
     "lifeH": 70,
     "lifeT": 80,
     "lifeF": 26,
@@ -149,7 +149,7 @@
     "building": null,
     "task": null,
     "craftState": "{}",
-    "marksN": 10
+    "marksN": 11
   },
   {
     "step": 9,
@@ -159,7 +159,7 @@
     "title": "【打简易石片（刮削器）】",
     "first": "你挑定一块圆卵石，掂了掂——够沉，够圆，适合当坯。",
     "last": "下一步：「硬锤打击剥片」——左手握坯，右手握锤石，沿脊线下打",
-    "pos": "366.6666666666667,366.6666666666667",
+    "pos": "366.6666666666667,370.02",
     "lifeH": 70,
     "lifeT": 80,
     "lifeF": 31,
@@ -168,7 +168,7 @@
     "building": null,
     "task": null,
     "craftState": "{}",
-    "marksN": 10
+    "marksN": 11
   },
   {
     "step": 10,
@@ -178,7 +178,7 @@
     "title": "【打简易石片（刮削器）】",
     "first": "一锤下去，石片剥下来了——厚薄凑合，断口成贝壳状，能用。",
     "last": "下一步：「边缘轻敲修刃」——把刃口轻敲细琢，磨出能用的刃",
-    "pos": "366.6666666666667,366.6666666666667",
+    "pos": "366.6666666666667,370.02",
     "lifeH": 70,
     "lifeT": 80,
     "lifeF": 36,
@@ -187,7 +187,7 @@
     "building": null,
     "task": null,
     "craftState": "{}",
-    "marksN": 10
+    "marksN": 11
   },
   {
     "step": 11,
@@ -197,7 +197,7 @@
     "title": "【简易石片（刮削器）成了】",
     "first": "简易石片（刮削器）打成了。刃口平直，可用来削木、剥皮——拿得出手。",
     "last": "简易石片（刮削器）打成了。刃口平直，可用来削木、剥皮——拿得出手。",
-    "pos": "366.6666666666667,366.6666666666667",
+    "pos": "366.6666666666667,370.02",
     "lifeH": 70,
     "lifeT": 80,
     "lifeF": 41,
@@ -206,7 +206,7 @@
     "building": null,
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 10
+    "marksN": 11
   },
   {
     "step": 12,
@@ -216,7 +216,7 @@
     "title": "【打石球（投掷/滚石）】",
     "first": "你挑定一块磨圆了的卵石——圆得刚好，琢几下就能成球。",
     "last": "下一步：「反复琢击修圆石球」——把棱角敲掉",
-    "pos": "366.6666666666667,366.6666666666667",
+    "pos": "366.6666666666667,370.02",
     "lifeH": 70,
     "lifeT": 80,
     "lifeF": 46,
@@ -225,7 +225,7 @@
     "building": null,
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 10
+    "marksN": 11
   },
   {
     "step": 13,
@@ -235,7 +235,7 @@
     "title": "【石球（投掷/滚石）成了】",
     "first": "石球（投掷/滚石）打成了。圆润规整，滚起来不歪——拿得出手。",
     "last": "石球（投掷/滚石）打成了。圆润规整，滚起来不歪——拿得出手。",
-    "pos": "366.6666666666667,366.6666666666667",
+    "pos": "366.6666666666667,370.02",
     "lifeH": 70,
     "lifeT": 80,
     "lifeF": 51,
@@ -244,7 +244,7 @@
     "building": null,
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 10
+    "marksN": 11
   },
   {
     "step": 14,
@@ -254,7 +254,7 @@
     "title": "【树皮纤维（捆扎）成了】",
     "first": "树皮纤维（捆扎）打成了。纤维长，扎得紧——拿得出手。",
     "last": "树皮纤维（捆扎）打成了。纤维长，扎得紧——拿得出手。",
-    "pos": "366.6666666666667,366.6666666666667",
+    "pos": "366.6666666666667,370.02",
     "lifeH": 70,
     "lifeT": 80,
     "lifeF": 56,
@@ -263,7 +263,7 @@
     "building": null,
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 10
+    "marksN": 11
   },
   {
     "step": 15,
@@ -273,7 +273,7 @@
     "title": "",
     "first": "",
     "last": "打石矛要先有石斧——你腰间没有。",
-    "pos": "366.6666666666667,366.6666666666667",
+    "pos": "366.6666666666667,370.02",
     "lifeH": 70,
     "lifeT": 80,
     "lifeF": 56,
@@ -282,7 +282,7 @@
     "building": null,
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 10
+    "marksN": 11
   },
   {
     "step": 16,
@@ -292,7 +292,7 @@
     "title": "",
     "first": "",
     "last": "「挑选砾石，制作矛尖毛坯」还没做呢，先做完上一步再说。（敲「查询可用指令」看完整工序）",
-    "pos": "366.6666666666667,366.6666666666667",
+    "pos": "366.6666666666667,370.02",
     "lifeH": 70,
     "lifeT": 80,
     "lifeF": 56,
@@ -301,7 +301,7 @@
     "building": null,
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 10
+    "marksN": 11
   },
   {
     "step": 17,
@@ -311,7 +311,7 @@
     "title": "",
     "first": "",
     "last": "「修形，修整矛尖两侧刃缘」还没做呢，先做完上一步再说。（敲「查询可用指令」看完整工序）",
-    "pos": "366.6666666666667,366.6666666666667",
+    "pos": "366.6666666666667,370.02",
     "lifeH": 70,
     "lifeT": 80,
     "lifeF": 56,
@@ -320,7 +320,7 @@
     "building": null,
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 10
+    "marksN": 11
   },
   {
     "step": 18,
@@ -329,8 +329,8 @@
     "action": "error",
     "title": "",
     "first": "",
-    "last": "「嵌入石矛尖，使用树皮纤维捆扎固定」还没做呢，先做完上一步再说。（敲「查询可用指令」看完整工序）",
-    "pos": "366.6666666666667,366.6666666666667",
+    "last": "「嵌入石矛尖，用捆绑料捆扎固定」还没做呢，先做完上一步再说。（敲「查询可用指令」看完整工序）",
+    "pos": "366.6666666666667,370.02",
     "lifeH": 70,
     "lifeT": 80,
     "lifeF": 56,
@@ -339,7 +339,7 @@
     "building": null,
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 10
+    "marksN": 11
   },
   {
     "step": 19,
@@ -349,7 +349,7 @@
     "title": "【选址】",
     "first": "这儿四面透风，烟一升起来就被吹散，存不住；熏房得建在岩洞近旁的背风处。",
     "last": "这儿四面透风，烟一升起来就被吹散，存不住；熏房得建在岩洞近旁的背风处。",
-    "pos": "366.6666666666667,366.6666666666667",
+    "pos": "366.6666666666667,370.02",
     "lifeH": 70,
     "lifeT": 80,
     "lifeF": 56,
@@ -358,7 +358,7 @@
     "building": null,
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 10
+    "marksN": 11
   },
   {
     "step": 20,
@@ -368,7 +368,7 @@
     "title": "",
     "first": "",
     "last": "你还没在这儿开工——先「建熏房」选址。",
-    "pos": "366.6666666666667,366.6666666666667",
+    "pos": "366.6666666666667,370.02",
     "lifeH": 70,
     "lifeT": 80,
     "lifeF": 56,
@@ -377,7 +377,7 @@
     "building": null,
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 10
+    "marksN": 11
   },
   {
     "step": 21,
@@ -387,7 +387,7 @@
     "title": "【挖坑选址】",
     "first": "你在这片平缓荒地上蹲下，用脚蹭开表土——土够厚、坡够缓，正容得下一头象也踏不出去的大坑。",
     "last": "【定坑址】上口范围已用脚划出，下挖中心线取定；坑壁按近垂直预留。",
-    "pos": "366.6666666666667,366.6666666666667",
+    "pos": "366.6666666666667,370.02",
     "lifeH": 70,
     "lifeT": 80,
     "lifeF": 56,
@@ -396,7 +396,7 @@
     "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 10
+    "marksN": 11
   },
   {
     "step": 22,
@@ -406,7 +406,7 @@
     "title": "【开始挖坑】",
     "first": "【挖坑开工】",
     "last": "> 单人下挖，工时跨日；随深度你会依次见表土、立壁、掏沟三道变化。",
-    "pos": "366.6666666666667,366.6666666666667",
+    "pos": "366.6666666666667,370.02",
     "lifeH": 70,
     "lifeT": 80,
     "lifeF": 62,
@@ -415,7 +415,7 @@
     "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 10
+    "marksN": 11
   },
   {
     "step": 23,
@@ -425,7 +425,7 @@
     "title": "",
     "first": "",
     "last": "眼下的工序是「开始挖坑」，还没轮到「运土出坑」。",
-    "pos": "366.6666666666667,366.6666666666667",
+    "pos": "366.6666666666667,370.02",
     "lifeH": 70,
     "lifeT": 80,
     "lifeF": 62,
@@ -434,7 +434,7 @@
     "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 10
+    "marksN": 11
   },
   {
     "step": 24,
@@ -444,7 +444,7 @@
     "title": "",
     "first": "",
     "last": "你手上已有一处没干完的活——先「停建陷阱」或把它做完。",
-    "pos": "366.6666666666667,366.6666666666667",
+    "pos": "366.6666666666667,370.02",
     "lifeH": 70,
     "lifeT": 80,
     "lifeF": 62,
@@ -453,7 +453,7 @@
     "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 10
+    "marksN": 11
   },
   {
     "step": 25,
@@ -463,7 +463,7 @@
     "title": "",
     "first": "",
     "last": "你手上已有一处没干完的活——先「停建陷阱」或把它做完。",
-    "pos": "366.6666666666667,366.6666666666667",
+    "pos": "366.6666666666667,370.02",
     "lifeH": 70,
     "lifeT": 80,
     "lifeF": 62,
@@ -472,7 +472,7 @@
     "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 10
+    "marksN": 11
   },
   {
     "step": 26,
@@ -482,7 +482,7 @@
     "title": "",
     "first": "",
     "last": "我没听懂你要往哪走。可以说「往前走」「往左走」「往太阳升起的方向走」，或「往某处标志走」——别用东/南/西/北这类罗盘词。",
-    "pos": "366.6666666666667,366.6666666666667",
+    "pos": "366.6666666666667,370.02",
     "lifeH": 70,
     "lifeT": 80,
     "lifeF": 62,
@@ -491,7 +491,7 @@
     "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 10
+    "marksN": 11
   },
   {
     "step": 27,
@@ -501,7 +501,7 @@
     "title": "",
     "first": "",
     "last": "我没听懂你要往哪走。可以说「往前走」「往左走」「往太阳升起的方向走」，或「往某处标志走」——别用东/南/西/北这类罗盘词。",
-    "pos": "366.6666666666667,366.6666666666667",
+    "pos": "366.6666666666667,370.02",
     "lifeH": 70,
     "lifeT": 80,
     "lifeF": 62,
@@ -510,7 +510,7 @@
     "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 10
+    "marksN": 11
   },
   {
     "step": 28,
@@ -520,7 +520,7 @@
     "title": "",
     "first": "",
     "last": "你手上已有一处没干完的活——先「停建陷阱」或把它做完。",
-    "pos": "366.6666666666667,366.6666666666667",
+    "pos": "366.6666666666667,370.02",
     "lifeH": 70,
     "lifeT": 80,
     "lifeF": 62,
@@ -529,7 +529,7 @@
     "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 10
+    "marksN": 11
   },
   {
     "step": 29,
@@ -539,7 +539,7 @@
     "title": "",
     "first": "",
     "last": "我没听懂你要往哪走。可以说「往前走」「往左走」「往太阳升起的方向走」，或「往某处标志走」——别用东/南/西/北这类罗盘词。",
-    "pos": "366.6666666666667,366.6666666666667",
+    "pos": "366.6666666666667,370.02",
     "lifeH": 70,
     "lifeT": 80,
     "lifeF": 62,
@@ -548,7 +548,7 @@
     "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 10
+    "marksN": 11
   },
   {
     "step": 30,
@@ -558,7 +558,7 @@
     "title": "",
     "first": "",
     "last": "你手上已有一处没干完的活——先「停建陷阱」或把它做完。",
-    "pos": "366.6666666666667,366.6666666666667",
+    "pos": "366.6666666666667,370.02",
     "lifeH": 70,
     "lifeT": 80,
     "lifeF": 62,
@@ -567,7 +567,7 @@
     "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 10
+    "marksN": 11
   },
   {
     "step": 31,
@@ -577,7 +577,7 @@
     "title": "",
     "first": "",
     "last": "你手上已有一处没干完的活——先「停建陷阱」或把它做完。",
-    "pos": "366.6666666666667,366.6666666666667",
+    "pos": "366.6666666666667,370.02",
     "lifeH": 70,
     "lifeT": 80,
     "lifeF": 62,
@@ -586,7 +586,7 @@
     "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 10
+    "marksN": 11
   },
   {
     "step": 32,
@@ -596,7 +596,7 @@
     "title": "",
     "first": "",
     "last": "我没听懂你要往哪走。可以说「往前走」「往左走」「往太阳升起的方向走」，或「往某处标志走」——别用东/南/西/北这类罗盘词。",
-    "pos": "366.6666666666667,366.6666666666667",
+    "pos": "366.6666666666667,370.02",
     "lifeH": 70,
     "lifeT": 80,
     "lifeF": 62,
@@ -605,7 +605,7 @@
     "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 10
+    "marksN": 11
   },
   {
     "step": 33,
@@ -615,7 +615,7 @@
     "title": "",
     "first": "",
     "last": "你手上已有一处没干完的活——先「停建陷阱」或把它做完。",
-    "pos": "366.6666666666667,366.6666666666667",
+    "pos": "366.6666666666667,370.02",
     "lifeH": 70,
     "lifeT": 80,
     "lifeF": 62,
@@ -624,7 +624,7 @@
     "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 10
+    "marksN": 11
   },
   {
     "step": 34,
@@ -634,7 +634,7 @@
     "title": "",
     "first": "",
     "last": "眼下的工序是「开始挖坑」，还没轮到「验收」。",
-    "pos": "366.6666666666667,366.6666666666667",
+    "pos": "366.6666666666667,370.02",
     "lifeH": 70,
     "lifeT": 80,
     "lifeF": 62,
@@ -643,7 +643,7 @@
     "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 10
+    "marksN": 11
   },
   {
     "step": 35,
@@ -653,7 +653,7 @@
     "title": "",
     "first": "",
     "last": "我没听懂你要往哪走。可以说「往前走」「往左走」「往太阳升起的方向走」，或「往某处标志走」——别用东/南/西/北这类罗盘词。",
-    "pos": "366.6666666666667,366.6666666666667",
+    "pos": "366.6666666666667,370.02",
     "lifeH": 70,
     "lifeT": 80,
     "lifeF": 62,
@@ -662,7 +662,7 @@
     "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 10
+    "marksN": 11
   },
   {
     "step": 36,
@@ -672,7 +672,7 @@
     "title": "",
     "first": "",
     "last": "我没听懂你要往哪走。可以说「往前走」「往左走」「往太阳升起的方向走」，或「往某处标志走」——别用东/南/西/北这类罗盘词。",
-    "pos": "366.6666666666667,366.6666666666667",
+    "pos": "366.6666666666667,370.02",
     "lifeH": 70,
     "lifeT": 80,
     "lifeF": 62,
@@ -681,7 +681,7 @@
     "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 10
+    "marksN": 11
   },
   {
     "step": 37,
@@ -691,7 +691,7 @@
     "title": "",
     "first": "",
     "last": "我没听懂你要往哪走。可以说「往前走」「往左走」「往太阳升起的方向走」，或「往某处标志走」——别用东/南/西/北这类罗盘词。",
-    "pos": "366.6666666666667,366.6666666666667",
+    "pos": "366.6666666666667,370.02",
     "lifeH": 70,
     "lifeT": 80,
     "lifeF": 62,
@@ -700,7 +700,7 @@
     "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 10
+    "marksN": 11
   },
   {
     "step": 38,
@@ -708,18 +708,18 @@
     "ok": true,
     "action": "scout",
     "title": "【停建】",
-    "first": "你停下手里的活，拍了拍手上的土。这处大型猎象陷坑先晾着，不挪它，也不接着干了。",
-    "last": "你停下手里的活，拍了拍手上的土。这处大型猎象陷坑先晾着，不挪它，也不接着干了。",
-    "pos": "366.6666666666667,366.6666666666667",
+    "first": "你停下手里的活，把工具往土边一放。这处大型猎象陷坑还留在原地——没挪，也没塌。",
+    "last": "（再敲一次「停建陷阱」＝把这处填平作废，另择址重起。）",
+    "pos": "366.6666666666667,370.02",
     "lifeH": 70,
     "lifeT": 80,
     "lifeF": 62,
     "invN": 5,
     "craft": null,
-    "building": null,
+    "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 10
+    "marksN": 11
   },
   {
     "step": 39,
@@ -729,16 +729,16 @@
     "title": "【生火】",
     "first": "你蹲下来，把干枝拢成一堆，刮木取火。",
     "last": "约莫要磨上十来分钟，火才点得起来；这阵子你守在柴堆边，别走远。",
-    "pos": "366.6666666666667,366.6666666666667",
+    "pos": "366.6666666666667,370.02",
     "lifeH": 70,
     "lifeT": 80,
     "lifeF": 62,
     "invN": 5,
     "craft": null,
-    "building": null,
+    "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 10
+    "marksN": 11
   },
   {
     "step": 40,
@@ -748,16 +748,16 @@
     "title": "",
     "first": "",
     "last": "你已经拢好柴在生火了，别急——火得慢慢引。",
-    "pos": "366.6666666666667,366.6666666666667",
+    "pos": "366.6666666666667,370.02",
     "lifeH": 70,
     "lifeT": 80,
     "lifeF": 62,
     "invN": 5,
     "craft": null,
-    "building": null,
+    "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 10
+    "marksN": 11
   },
   {
     "step": 41,
@@ -767,16 +767,16 @@
     "title": "",
     "first": "",
     "last": "你已经拢好柴在生火了，别急——火得慢慢引。",
-    "pos": "366.6666666666667,366.6666666666667",
+    "pos": "366.6666666666667,370.02",
     "lifeH": 70,
     "lifeT": 80,
     "lifeF": 62,
     "invN": 5,
     "craft": null,
-    "building": null,
+    "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 10
+    "marksN": 11
   },
   {
     "step": 42,
@@ -786,16 +786,16 @@
     "title": "",
     "first": "",
     "last": "你已经拢好柴在生火了，别急——火得慢慢引。",
-    "pos": "366.6666666666667,366.6666666666667",
+    "pos": "366.6666666666667,370.02",
     "lifeH": 70,
     "lifeT": 80,
     "lifeF": 62,
     "invN": 5,
     "craft": null,
-    "building": null,
+    "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 10
+    "marksN": 11
   },
   {
     "step": 43,
@@ -805,16 +805,16 @@
     "title": "",
     "first": "",
     "last": "你已经拢好柴在生火了，别急——火得慢慢引。",
-    "pos": "366.6666666666667,366.6666666666667",
+    "pos": "366.6666666666667,370.02",
     "lifeH": 70,
     "lifeT": 80,
     "lifeF": 62,
     "invN": 5,
     "craft": null,
-    "building": null,
+    "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 10
+    "marksN": 11
   },
   {
     "step": 44,
@@ -824,16 +824,16 @@
     "title": "",
     "first": "",
     "last": "你已经拢好柴在生火了，别急——火得慢慢引。",
-    "pos": "366.6666666666667,366.6666666666667",
+    "pos": "366.6666666666667,370.02",
     "lifeH": 70,
     "lifeT": 80,
     "lifeF": 62,
     "invN": 5,
     "craft": null,
-    "building": null,
+    "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 10
+    "marksN": 11
   },
   {
     "step": 45,
@@ -843,16 +843,16 @@
     "title": "",
     "first": "",
     "last": "",
-    "pos": "366.6666666666667,366.6666666666667",
+    "pos": "366.6666666666667,370.02",
     "lifeH": 70,
     "lifeT": 80,
     "lifeF": 62,
     "invN": 5,
     "craft": null,
-    "building": null,
+    "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 10
+    "marksN": 11
   },
   {
     "step": 46,
@@ -862,16 +862,16 @@
     "title": "",
     "first": "",
     "last": "当前没有进行中的行动。",
-    "pos": "366.6666666666667,366.6666666666667",
+    "pos": "366.6666666666667,370.02",
     "lifeH": 70,
     "lifeT": 80,
     "lifeF": 62,
     "invN": 5,
     "craft": null,
-    "building": null,
+    "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 10
+    "marksN": 11
   },
   {
     "step": 47,
@@ -881,16 +881,16 @@
     "title": "",
     "first": "",
     "last": "我没听懂你要往哪走。可以说「往前走」「往左走」「往太阳升起的方向走」，或「往某处标志走」——别用东/南/西/北这类罗盘词。",
-    "pos": "366.6666666666667,366.6666666666667",
+    "pos": "366.6666666666667,370.02",
     "lifeH": 70,
     "lifeT": 80,
     "lifeF": 62,
     "invN": 5,
     "craft": null,
-    "building": null,
+    "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 10
+    "marksN": 11
   },
   {
     "step": 48,
@@ -900,16 +900,16 @@
     "title": "",
     "first": "",
     "last": "",
-    "pos": "366.6666666666667,366.6666666666667",
+    "pos": "366.6666666666667,370.02",
     "lifeH": 70,
     "lifeT": 80,
     "lifeF": 62,
     "invN": 5,
     "craft": null,
-    "building": null,
+    "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 10
+    "marksN": 11
   },
   {
     "step": 49,
@@ -919,16 +919,16 @@
     "title": "",
     "first": "",
     "last": "",
-    "pos": "366.6666666666667,366.6666666666667",
+    "pos": "366.6666666666667,370.02",
     "lifeH": 70,
     "lifeT": 80,
     "lifeF": 62,
     "invN": 5,
     "craft": null,
-    "building": null,
+    "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 10
+    "marksN": 11
   },
   {
     "step": 50,
@@ -938,16 +938,16 @@
     "title": "",
     "first": "",
     "last": "",
-    "pos": "366.6666666666667,366.6666666666667",
+    "pos": "366.6666666666667,370.02",
     "lifeH": 70,
     "lifeT": 80,
     "lifeF": 62,
     "invN": 5,
     "craft": null,
-    "building": null,
+    "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 10
+    "marksN": 11
   },
   {
     "step": 51,
@@ -957,16 +957,16 @@
     "title": "【打制皮囊（水袋）】",
     "first": "【皮囊打制记录】",
     "last": "原料：生兽皮一张、皮绳一束。工艺：缝边留口、皮绳束颈。工时约半个时辰。——开工。",
-    "pos": "366.6666666666667,366.6666666666667",
+    "pos": "366.6666666666667,370.02",
     "lifeH": 70,
     "lifeT": 80,
     "lifeF": 66,
     "invN": 5,
     "craft": "water_skin s=0",
-    "building": null,
+    "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 10
+    "marksN": 11
   },
   {
     "step": 52,
@@ -976,16 +976,16 @@
     "title": "",
     "first": "",
     "last": "你正在托管打制皮囊（水袋），先让它跑完，或用「停止」取消再分步。",
-    "pos": "366.6666666666667,366.6666666666667",
+    "pos": "366.6666666666667,370.02",
     "lifeH": 70,
     "lifeT": 80,
     "lifeF": 66,
     "invN": 5,
     "craft": "water_skin s=0",
-    "building": null,
+    "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 10
+    "marksN": 11
   },
   {
     "step": 53,
@@ -995,16 +995,16 @@
     "title": "",
     "first": "",
     "last": "你正在托管打制皮囊（水袋），先让它跑完，或用「停止」取消再分步。",
-    "pos": "366.6666666666667,366.6666666666667",
+    "pos": "366.6666666666667,370.02",
     "lifeH": 70,
     "lifeT": 80,
     "lifeF": 66,
     "invN": 5,
     "craft": "water_skin s=0",
-    "building": null,
+    "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 10
+    "marksN": 11
   },
   {
     "step": 54,
@@ -1014,15 +1014,15 @@
     "title": "",
     "first": "",
     "last": "你正在托管打制皮囊（水袋），先让它跑完，或用「停止」取消再分步。",
-    "pos": "366.6666666666667,366.6666666666667",
+    "pos": "366.6666666666667,370.02",
     "lifeH": 70,
     "lifeT": 80,
     "lifeF": 66,
     "invN": 5,
     "craft": "water_skin s=0",
-    "building": null,
+    "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 10
+    "marksN": 11
   }
 ]

@@ -35,7 +35,7 @@ const SERVER_DIR = path.join(__dirname, '..');
 const CLIENT_DIR = path.join(SERVER_DIR, '..', 'client');
 const srcIndex = _vdFs.readFileSync(path.join(SERVER_DIR, 'index.js'), 'utf8');
 const srcApp = _vdFs.readFileSync(path.join(CLIENT_DIR, 'app.js'), 'utf8');
-const srcReadme = _vdFs.readFileSync(path.join(SERVER_DIR, '..', 'README.md'), 'utf8');
+const srcReadme = _vdFs.readFileSync(path.join(SERVER_DIR, '..', 'docs', '22-README-接口契约.md'), 'utf8');
 
 let pass = 0, fail = 0;
 function ok(name, cond, extra) {
@@ -171,6 +171,13 @@ ok('life:death 带 text',
 ok('chronicle:update 带 expeditionNo',
   badEmits('chronicle:update', e => /expeditionNo/.test(e.payload)).length === 0,
   emitsOf('chronicle:update').map(e => e.payload.slice(0, 60)).join(' | '));
+// session:report（v0.7.19 · 这一趟 · 交代）：歇下卡片与「报告」回看共用同一个事件，
+//   前端靠 `mode` 分流（'left' 盖屏 / 'review' 落终端），靠 `lines` 判断有没有内容。
+//   两处 emit 都必须带这两个键 —— 少一个，前端要么画不出来、要么把"没有"画成"有"。
+ok('session:report 每处都带 mode 与 lines',
+  emitsOf('session:report').length >= 2
+  && badEmits('session:report', e => /mode:/.test(e.payload) && /lines:/.test(e.payload)).length === 0,
+  emitsOf('session:report').map(e => 'L' + e.line + ':' + e.payload.slice(0, 50)).join(' | '));
 
 // notice 的 payload 必须是对象：既允许对象变量（前端读 notice.text），
 //   也允许就地写的对象字面量 `{ type: ..., ts: ..., text: ... }`；绝不能是裸字符串。
@@ -218,7 +225,12 @@ for (const g of world.HELP_MENU) {
 }
 const unwired = [];
 const hijacked = [];
+// 「托付族里」是**终结型**指令（v0.7.19）：它主动歇下、让角色离场，之后世界层不再受理任何指令。
+//   混在循环里跑，会把后面**每一条**指令都判成"没接线"——一个假 FAIL 淹没整张表。
+//   ⇒ 循环里跳过，循环外单独验（见本节末尾）。
+const TERMINAL_CMDS = new Set(['托付族里']);
 for (const k of atomic) {
+  if (TERMINAL_CMDS.has(k)) continue;
   let res;
   try { res = world.command(pid, k); } catch (e) { unwired.push(k + '(throw:' + e.message + ')'); continue; }
   if (!res || typeof res !== 'object') { unwired.push(k + '(返回非对象)'); continue; }
@@ -232,6 +244,16 @@ for (const k of atomic) {
 ok('共扫到 ' + atomic.length + ' 条单词型指令', atomic.length > 40, '实际 ' + atomic.length);
 ok('没有"菜单写了但没接线"的指令', unwired.length === 0, unwired.join(' | '));
 ok('没有"被方向解析劫持"的指令', hijacked.length === 0, hijacked.join(' | '));
+
+// —— 终结型指令（在循环外验；跑完它角色就离场了，故必须放在本文件最后）——
+const rLeave = world.command(pid, '托付族里');
+ok('「托付族里」真接线：角色离场并带回一张交代卡片',
+  rLeave.ok === true && rLeave.action === 'left_world'
+  && isObj(rLeave.card) && isArr(rLeave.card.lines),
+  JSON.stringify({ ok: rLeave.ok, action: rLeave.action, card: !!(rLeave.card) }));
+ok('离场后世界层不再受理指令（在线门禁）', world.command(pid, '观察').ok === false);
+ok('离场后「报告」仍可读（分流排在门禁之前）',
+  world.command(pid, '报告').action === 'session_report');
 
 console.log('\n' + (fail === 0 ? `ALL PASS (${pass})` : `FAILED ${fail} / ${pass + fail}`));
 process.exit(fail ? 1 : 0);

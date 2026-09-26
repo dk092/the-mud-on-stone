@@ -42,6 +42,9 @@ function modulesExportingSave() {
     const i = src.lastIndexOf('module.exports');
     if (i < 0) continue;
     const seg = src.slice(i);
+    // 工厂/函数式导出（module.exports = function / = (...) => ...）不算"对象导出 save"：
+    // 这类模块通过 deps 接收 save，不持有需自行落盘的独立状态（如 faunaPosture）。
+    if (/^\s*module\.exports\s*=\s*(function\b|\([^)]*\)\s*=>)/.test(seg)) continue;
     if (/[{,]\s*save\s*[,}]/.test(seg) || /^\s*save\s*[,}]/m.test(seg)) out.push(f.replace(/\.js$/, ''));
   }
   return out.sort();

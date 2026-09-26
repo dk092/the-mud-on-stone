@@ -27,7 +27,21 @@ const persist = require('./store');
 const CONFIG = require('./config');
 const quant = require('./quant');
 const permit = require('./permit');
+const chronicle = require('./chronicle');  // T2：托管卸料入史（按石球堆 id 节流；无环）
 const { dataRoot } = require('./_dataRoot');
+
+// T2：石球归堆完工入史——托管卸料真把球卸进某一堆时调一次。
+//   按石球堆 id 节流（一个游戏日窗口）：同一堆一天里反复添球不刷屏。文案铁律一：零裸数。
+function noteHaulDone(cacheId) {
+  try {
+    chronicle.recordTrusteeEvent({
+      type: 'trustee_haul',
+      text: '滚石沿坡道归位——崖边的防线又厚了一分。',
+      targetId: cacheId,
+      meta: { cacheId },
+    });
+  } catch (err) { console.warn(`[haul] 卸料入史失败：${err.message}`); }
+}
 
 const WORLD_DIR = path.join(dataRoot(), 'world');
 const FILE = path.join(WORLD_DIR, 'ball_caches.json');
@@ -201,6 +215,7 @@ function haulTick(players) {
     const got = extractBalls(p);
     for (const b of got) c.items.push(b);
     save();
+    noteHaulDone(c.id);   // T2：托管卸料归堆入史（按堆 id 节流）
     out.push({ player: p, title: '【搬运石球】',
       lines: [`你把背上的 ${quant.cnNum(got.length)} 个石球卸进堆里——堆里现在有 ${quant.cnNum(countOf(c))} 个。`] });
   }

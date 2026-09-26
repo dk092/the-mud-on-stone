@@ -17,6 +17,7 @@ const path = require('path');
 const persist = require('./store');
 const { dataRoot } = require('./_dataRoot');
 const { config } = require('./config');
+const civilization = require('./civilization');
 
 // ============ 常量 ============
 
@@ -49,6 +50,14 @@ const WORLD_FILE = path.join(ECOLOGY_DIR, 'world.json');
 // 玩家增长统计用的常量
 const DAY_MS = 24 * 3600 * 1000;
 
+// —— 驯化/广谱化进度（P1 · eraGate:2 才累积）——
+// 滚动窗口：统计近 N 天的采集事件，看"同一植物种类占比"是否占主导。
+const DOMEST_WINDOW_DAYS = 30;          // 采集事件滚动窗口（天）
+const DOMEST_HISTORY_CAP = 200;         // 历史事件上限（防内存膨胀）
+const DOMEST_DECAY_HALFLIFE_DAYS = 60;  // 长期不专采 → 进度半衰期（天）
+const DOMEST_APPROACH_PER_DAY = 0.03;   // 每期向 target 靠近的速率（0.03/天 ≈ 23 天到 50%）
+const DOMEST_DOMINANT_MIN = 0.5;        // 主导种类占比 ≥ 50% 才算"专采"
+
 // 内存中的全局生态状态
 let world = null;
 
@@ -68,7 +77,12 @@ function defaultWorld() {
     seedDrops: [],
     // sprouts:   [{ id, x, y, at, withersAt, tendedAt }]  已出芽；过 withersAt 无人理会即枯
     sprouts: [],
-    firstSproutAt: 0      // 世界上第一次出芽的时刻（编年史用；0=还没发生过）
+    firstSproutAt: 0,      // 世界上第一次出芽的时刻（编年史用；0=还没发生过）
+    // —— P1：驯化/广谱化进度（L1 后端数值，不弹给玩家；eraGate:2 才累积）——
+    domesticationProgress: 0,   // [0,1] 全局生态级驯化进度
+    // gatherHistory: [{ at, species }] 近期采集事件滚动窗（专采同一种的行为统计）
+    gatherHistory: [],
+    lastDomesticationTick: 0,    // 上次 tickDomestication 的时刻（算 dt 用）
   };
 }
 
@@ -94,6 +108,10 @@ function load() {
       if (!Array.isArray(world.seedDrops)) world.seedDrops = [];
       if (!Array.isArray(world.sprouts)) world.sprouts = [];
       if (typeof world.firstSproutAt !== 'number') world.firstSproutAt = 0;
+      // P1：驯化进度（旧存档没有这三个字段）
+      if (typeof world.domesticationProgress !== 'number') world.domesticationProgress = 0;
+      if (!Array.isArray(world.gatherHistory)) world.gatherHistory = [];
+      if (typeof world.lastDomesticationTick !== 'number') world.lastDomesticationTick = 0;
     } else {
       world = defaultWorld();
       save();
@@ -376,6 +394,94 @@ function firstSproutAt() {
   return world.firstSproutAt || 0;
 }
 
+// ============ P1：驯化/广谱化进度（L1 后端数值，不弹给玩家）============
+//
+// 【设计红线】这是 L1 后端数值，**不弹给玩家**、不出现在观察里。
+//   它喂给 C6 domestication_drift neuron 的 DOMESTICATION_PROGRESS dendrite，
+//   firing 的结果是叙事提示（"老去那几丛"），不强制行为。
+//   eraGate:2 之前恒 0（stage1 不累积，门禁挂好、stage 推进自然苏醒）。
+
+/** 记录一次采集植物的行为（玩家摘野果/挖根/采籽时调用）。
+ *  species：植物种类 id（如 'berry' / 'tubers'）。用于统计"专采同一种"的占比。 */
+function noteGather(species, now = Date.now()) {
+  if (!world) load();
+  if (!Array.isArray(world.gatherHistory)) world.gatherHistory = [];
+  world.gatherHistory.push({ at: now, species: String(species || 'unknown') });
+  if (world.gatherHistory.length > DOMEST_HISTORY_CAP) {
+    world.gatherHistory = world.gatherHistory.slice(-DOMEST_HISTORY_CAP);
+  }
+  save();
+}
+
+/** 计算近窗口内"主导植物种类占比" [0,1]。无数据返回 0。 */
+function _dominantConcentration(now) {
+  const cutoff = now - DOMEST_WINDOW_DAYS * DAY_MS;
+  const counts = {};
+  let total = 0;
+  for (const g of world.gatherHistory) {
+    if (g.at < cutoff) continue;
+    counts[g.species] = (counts[g.species] || 0) + 1;
+    total++;
+  }
+  if (total === 0) return 0;
+  let dominant = 0;
+  for (const k in counts) if (counts[k] > dominant) dominant = counts[k];
+  return dominant / total;
+}
+
+/** 推进驯化进度（由 world 主循环定期调用；now 可注入便于测试）。
+ *  - stage1（eraGate:2 未解锁）：进度恒归 0，不累积
+ *  - stage≥2：按近窗口主导种类占比向 target 靠近；长期不专采则指数衰减 */
+function tickDomestication(now = Date.now()) {
+  if (!world) load();
+  if (!Array.isArray(world.gatherHistory)) world.gatherHistory = [];
+
+  // eraGate:2 门禁：stage1 恒 0
+  const unlocked = civilization.unlocked(2);
+  if (!unlocked) {
+    if (world.domesticationProgress !== 0 || world.gatherHistory.length > 0) {
+      world.domesticationProgress = 0;
+      // stage1 不清空历史（stage 推进后历史还在），只不累积
+      save();
+    }
+    world.lastDomesticationTick = now;
+    return { progress: 0, stage: 1 };
+  }
+
+  // dt（天）
+  let dtDays = 0;
+  if (world.lastDomesticationTick > 0) {
+    dtDays = Math.max(0, (now - world.lastDomesticationTick) / DAY_MS);
+  }
+  world.lastDomesticationTick = now;
+
+  const conc = _dominantConcentration(now);
+  let prev = world.domesticationProgress || 0;
+
+  if (conc >= DOMEST_DOMINANT_MIN) {
+    // 有主导种类 → 向 concentration 靠近（专采越多，目标越高）
+    const target = conc;
+    const k = Math.min(1, DOMEST_APPROACH_PER_DAY * dtDays);
+    world.domesticationProgress = prev + (target - prev) * k;
+  } else {
+    // 无主导种类 / 无采集 → 指数衰减（半衰期风格，与 POPULATION_PRESSURE 一致）
+    if (dtDays > 0) {
+      world.domesticationProgress = prev * Math.pow(0.5, dtDays / DOMEST_DECAY_HALFLIFE_DAYS);
+    }
+  }
+  world.domesticationProgress = Math.max(0, Math.min(1, world.domesticationProgress));
+  save();
+  return { progress: world.domesticationProgress, stage: 2, concentration: conc };
+}
+
+/** 当前驯化进度 [0,1]（供 neuron dendrite 归一化调用）。
+ *  eraGate:2 之前恒返回 0。 */
+function getDomesticationProgress() {
+  if (!world) load();
+  if (!civilization.unlocked(2)) return 0;
+  return world.domesticationProgress || 0;
+}
+
 // ============ 初始化 ============
 
 // 模块加载时立即读取（同步，确保服务启动时可用）
@@ -397,6 +503,10 @@ module.exports = {
   sproutsNear,
   tendSprout,
   firstSproutAt,
+  // —— P1：驯化/广谱化进度 ——
+  noteGather,
+  tickDomestication,
+  getDomesticationProgress,
   getMood,
   getStartleThreshold,
   onHuntSuccess,

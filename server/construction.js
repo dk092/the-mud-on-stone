@@ -9,7 +9,10 @@
 // 【铁律】
 //   - 无数值化：给玩家的文案绝不出现攻击/耐久/概率/工时分钟数；时段只用太阳/影子/天色。
 //   - 知识私有：完工 mark 只 push 进该玩家 player.marks.confirmed，不跨玩家同步。
-//   - player.building 视为瞬态（同 player.tracking），不进存档白名单，不改 save/load。
+//   - player.building **是要落盘的**（world.js `savePlayer` 白名单里有 `building`，
+//     且 `freezeWorkDuringOffline` 会按离线时长顺延它的 stageStartedAt）。
+//     所以"歇手"（paused）也一样跨重启活着 —— QQ-6 的"中断可续"就落在这上面。
+//     ⛔ 别照着本行早先的旧说法去"修正"它（旧注释曾写"不进存档白名单"，与实际相反）。
 //   - 不 require world（避免循环依赖）；life/explore/construction_deadfall 都不 require world，可安全 require。
 //
 // 【player.building 结构】
@@ -22,6 +25,10 @@
 //     planned,         // { surveyed:true } 选址完成标记
 //     fails,           // 累计失败（塌/误触）次数，仅叙事，不数值化
 //     mileIdx          // 长工序内部里程碑已播放到第几条
+//     siteX, siteY,    // 工地坐标（阶段开始时按它清点搭手人数）
+//     paused, pausedAt // 【QQ-6】歇手中（停建一次＝歇手，可续；再发一次＝填平）。
+//                      //   歇手期间 tick 不走任何推进；续接就是把 paused 翻回 false，
+//                      //   工序下标/失败数/里程碑全部照旧。
 //   }
 // ============================================================================
 
@@ -29,22 +36,122 @@ const life = require('./life');
 const explore = require('./explore');
 const deadfallTable = require('./construction_deadfall');
 const traps = require('./traps'); // 全局共享陷阱层（无环：traps 只 require explore）
+const siteRules = require('./siteRules'); // 选址映射层：真实地形高程驱动坡度（无环：惰性 require world）
 const fauna = require('./fauna'); // 兽道信息（无环：fauna 不 require construction/world）
 const smoke = require('./smoke'); // 火塘/熏制点（无环：smoke 只 require config/life/_dataRoot）
 const CONFIG = require('./config'); // 熏制平衡量（容量/半径/人数门槛）
 const permit = require('./permit'); // 离线许可（S4 §3.7：线上无门槛 / 线下需许可；无环：permit 只依赖 config + 延迟 learn）
 const learn = require('./learn');   // 学习系统（S6：markMade 让 construction 完工进 craftState，为 scoutGate 门铺路；无环：learn 只依赖 config + explore）
+const physics = require('./physics'); // H8 落石物理对应（纯函数无环：坡面能量积分 → 动能/动量/惊扰强度）
+const quant = require('./quant');     // 量感措辞（坡度/滚程读数走汉字 + 量感词，不给裸数）
+const lut = require('./lut');         // H10 离散度查表（滚石物理预计算网格；lut 无环）
 
 const FATIGUE_START = 6;          // 每道工序开工一次性耗疲劳（疲劳量 0~100，非毫秒）
 const FATIGUE_TICK = 0.05;        // 施工中每 5s tick 缓积疲劳
 const CAVE_NEAR_PX = 20;          // 距庇护区矩形多远算"在洞旁"（0 = 洞内；见 nearCave）
 const DEFAULT_NEAR_PX = 30;       // needs.nearPx 缺省
 
-// 确定性伪随机（照 world.js detRand：同坐标同结果，玩家复现观测）
-function detRand(seed) {
-  const x = Math.sin(seed * 12.9898) * 43758.5453;
-  return x - Math.floor(x);
+// ---------------------------------------------------------------------------
+// M2 建造工时物理化（docs/13 §四 M2）
+// ---------------------------------------------------------------------------
+// 【模型】工时 = 工作量基数 ÷ 单人效率 ÷ 在场人数（人数边际递减 n^0.7，地板 0.5h）。
+//   单人效率 / 工具倍率 / 边际递减 / 地板 全在 physics.js（纯函数无环）；
+//   多人档预计算在 lutTables.js 的 work_hours 表（人数×单人基准工时 → 工时）。
+// 【工作量基数】下表每道工序一个 SI 量纲工作量：dig=土方 m³ / haul·lever=搬移 t·m / build=结构材料 kg。
+//   标定口径：单人 + 本工序工具 + 零疲劳 ⇒ 新工时 == 旧硬编码 durationMs（单人基线不动）。
+// 【多人计数】阶段**开始时**清点工地周围 WORKER_RADIUS_PX 内在线玩家数（含开工者本人），
+//   存进 building.peopleCount；阶段推进中人数再变也**不重算**（避免中途人数波动导致工时跳变）。
+// 【向后兼容】新开工阶段在 startStage 算出 actualDurationMs 存进 building；tick 只读它。
+//   老存档里已在做、没有 actualDurationMs 的阶段 → 退回旧 st.durationMs，不受冲击。
+// ---------------------------------------------------------------------------
+const WORKER_RADIUS_PX = DEFAULT_NEAR_PX; // 工地半径 30px：同坑边搭手的人才算协力
+const WORK_AMOUNT = {
+  // physics-ok: 猎象坑土方 4.5 m³（上口两人围合、一人半深的 T 形剖面）
+  'big_pit:dig': { kind: 'dig', amount: 4.5, tool: 'wood' },
+  // physics-ok: 坑土外运 81 t·m（约 10.8t 土沿短坡运出约 7.5m）
+  'big_pit:cart': { kind: 'haul_earth', amount: 81, tool: 'wood' },
+  // physics-ok: 尖桩四根硬木 40kg（石斧削尖、插入 T 沟）
+  'big_pit:stake': { kind: 'build', amount: 40, tool: 'stone' },
+  // physics-ok: 枯枝浮土伪装层 15kg（徒手折枝铺覆）
+  'big_pit:disguise': { kind: 'build', amount: 15, tool: 'bare' },
+  // physics-ok: 整块巨石搬运 13.5 t·m（600kg 岩撬滚上坡约 22.5m）
+  'boulder:move': { kind: 'lever_rock', amount: 13.5, tool: 'wood' },
+  // physics-ok: 支台木构 40kg（三主柱+楔木，石斧斫料）
+  'boulder:platform': { kind: 'build', amount: 40, tool: 'stone' },
+  // physics-ok: 韧藤粗绳 10kg（徒手拧三股、顺坡布线）
+  'boulder:trigger': { kind: 'build', amount: 10, tool: 'bare' },
+  // physics-ok: 冻窖土方 3.75 m³（背阴厚土、一人多深）
+  'cache_pit:dig': { kind: 'dig', amount: 3.75, tool: 'wood' },
+  // physics-ok: 窖底衬层枯枝干草 40kg（石斧斫枝）
+  'cache_pit:line': { kind: 'build', amount: 40, tool: 'stone' },
+  // physics-ok: 回填覆土压实 15kg（徒手留口压石）
+  'cache_pit:cover': { kind: 'build', amount: 15, tool: 'bare' },
+  // physics-ok: 熏沟土方 2.25 m³（一人长、齐膝深）
+  'smoke_trench:dig': { kind: 'dig', amount: 2.25, tool: 'wood' },
+  // physics-ok: 沟底平石 20kg（徒手搬铺砌膛垒挡墙）
+  'smoke_trench:hearth': { kind: 'build', amount: 20, tool: 'bare' },
+  // physics-ok: 横杆直木 30kg（石斧削直）
+  'smoke_trench:rack': { kind: 'build', amount: 30, tool: 'stone' },
+  // physics-ok: 熏房四柱 160kg（石斧斫杆入土夯实）
+  'smoke_house:post': { kind: 'build', amount: 160, tool: 'stone' },
+  // physics-ok: 三面藤枝编墙 60kg（徒手缠绕压紧）
+  'smoke_house:weave': { kind: 'build', amount: 60, tool: 'bare' },
+  // physics-ok: 抹泥覆顶 50kg（徒手和泥封缝铺枝）
+  'smoke_house:daub': { kind: 'build', amount: 50, tool: 'bare' },
+  // physics-ok: 梁下分层熏杆 60kg（石斧斫料）
+  'smoke_house:rails': { kind: 'build', amount: 60, tool: 'stone' },
+  // physics-ok: 清坍落碎石 2.25 m³（木铲清运出洞）
+  'shelter_finish:clear': { kind: 'dig', amount: 2.25, tool: 'wood' },
+  // physics-ok: 扩洞膛 3.0 m³（向里向外掏宽压平）
+  'shelter_finish:expand': { kind: 'dig', amount: 3.0, tool: 'wood' },
+  // physics-ok: 支护木杆 100kg（石斧斫硬木斜撑顶壁）
+  'shelter_finish:shore': { kind: 'build', amount: 100, tool: 'stone' },
+  // physics-ok: 洞口碎石泥墙 40kg（徒手掺泥垒齐腰矮墙）
+  'shelter_finish:wall': { kind: 'build', amount: 40, tool: 'bare' },
+};
+
+/**
+ * 工时计算（集中入口）：工作量基数 → 单人基准工时（physics）→ 多人档查表（lut work_hours）
+ * → 疲劳修正（physics）。返回毫秒，供 building.actualDurationMs 落库。
+ * @param {{kind:string, amount:number, tool:string}} def  WORK_AMOUNT 条目
+ * @param {number} peopleCount  阶段开始时在场人数（含开工者）
+ * @param {number} [fatigue]    开工者疲劳（>50 缓降）
+ */
+function workHoursFor(def, peopleCount, fatigue) {
+  const soloH = physics.soloWorkHoursH(def); // 单人本工具零疲劳基准工时 h
+  const hit = lut.lookup('work_hours', { peopleCount, workHoursBase: soloH });
+  const hours = (hit && hit.hours ? hit.hours : soloH / physics.crowdFactor(peopleCount))
+    * physics.fatigueWorkFactor(fatigue);
+  return { hoursH: hours, durationMs: hours * 3600 * 1000, soloHoursH: soloH, peopleCount };
 }
+
+/** 某阶段当前应计的时长毫秒：新开工的取实测值；老存档在做的退回旧 durationMs */
+function durOf(b, st) {
+  return (b && typeof b.actualDurationMs === 'number' && b.actualDurationMs > 0)
+    ? b.actualDurationMs
+    : st.durationMs;
+}
+
+/**
+ * 阶段开始时计时：清点工地在线人数 → 算 actualDurationMs 存进 building（后续 tick 只读不重算）。
+ * 未物理化的工序（deadfall 等）没有 WORK_AMOUNT 条目 → 保持旧 durationMs 原样。
+ * @param {boolean} announce  是否给玩家下发"族人搭手"叙事（塌体重做时不再重复报）
+ */
+function beginStageTiming(player, T, st, lines, announce) {
+  const b = player.building;
+  if (st.instant) { b.actualDurationMs = 0; return; }
+  if (b.siteX == null) { b.siteX = player.x; b.siteY = player.y; } // 老存档回填工地坐标
+  const workers = countWorkersAt(b.siteX, b.siteY, WORKER_RADIUS_PX);
+  b.peopleCount = workers;
+  const def = WORK_AMOUNT[T.type + ':' + st.id];
+  if (!def) { b.actualDurationMs = st.durationMs; return; }
+  const wh = workHoursFor(def, workers, player.life && player.life.fatigue);
+  b.actualDurationMs = wh.durationMs;
+  if (announce && workers > 1 && lines) {
+    lines.push(`旁边还有${quant.cnNum(workers - 1)}个族人搭手，这道工序人多手齐，比你一个人做快了不少。`);
+  }
+}
+
 const isScout = (p) => p && p.role === 'scout';
 
 // ---------------------------------------------------------------------------
@@ -201,7 +308,7 @@ function deadfallJudge(player, ctx) {
   if (nearCave(player, ctx)) {
     return { ok: false, member: deadfallTable.survey.badMember, scout: deadfallTable.survey.badScout.slice() };
   }
-  const slope = Math.round(4 + detRand(player.x * 0.31 + player.y * 0.47) * 24);
+  const slope = siteRules.slopeAt(player.x, player.y);
   // 落石要一段顺直缓坡：太平（<8°）砸不动，太陡（>26°）易侧翻
   if (slope < 8 || slope > 26) {
     return { ok: false, member: deadfallTable.survey.badMember, scout: deadfallTable.survey.badScout.slice() };
@@ -224,7 +331,7 @@ function boulderJudge(player, ctx) {
       scout: ['【滚石选址】脚下为岩洞基岩，地势低平，无上坡重力势能可用。', '> 不宜。移至有坡度的上位坡面再看。']
     };
   }
-  const slope = Math.round(4 + detRand(player.x * 0.27 + player.y * 0.53) * 28);
+  const slope = siteRules.slopeAt(player.x, player.y);
   // 滚石需要足够坡度（>15°）才能滚得起来，太陡（>30°）石头容易提前翻
   if (slope < 15) {
     return {
@@ -260,6 +367,7 @@ function boulderJudge(player, ctx) {
     scout: [
       '【滚石选址原始观测】',
       `坐标：约 X${Math.round(player.x)} Y${Math.round(player.y)}`,
+      `所在：${siteRules.regionLabel(player.x, player.y)}（北高南低，坡向朝南）`,
       `坡面倾角：约 ${slope} 度，处于稳定与滚动的临界区间`,
       `滚落方向：${dir}，坡长充足，滚石可达坡下兽道`,
       `料源：周边有整块露头岩石，可撬可滚，体量足`,
@@ -366,10 +474,11 @@ const BOULDER = {
 // 工序名一律取新词（挖窖/铺衬夯实/覆土盖严/查窖），避免与既有"验收"等指令名冲突。
 // ---------------------------------------------------------------------------
 function cacheJudge(player) {
-  const slope = Math.round(6 + detRand(player.x * 0.31 + player.y * 0.17) * 22);
-  const shade = detRand(player.x * 0.07 + player.y * 0.29);   // 越大越背阴
+  const slope = siteRules.slopeAt(player.x, player.y);
+  const shade = siteRules.shadeAt(player.x, player.y);   // 越大越背阴
   const ok = slope <= 22;
   const soil = slope <= 14 ? '砂壤夹碎石，排水好，冻得深' : '土层较厚，含水偏高';
+  const slopeWord = `约${quant.cnNum(slope)}度`;
   return {
     ok,
     member: ok
@@ -379,11 +488,11 @@ function cacheJudge(player) {
       : '这片坡太急，挖下去坑壁存不住土，也难冻透，换片平缓背阴的荒地。',
     scout: ok
       ? ['【窖址观测】',
-         `坡面倾角：约 ${slope} 度，坑壁可近垂直下挖；`,
+         `坡面倾角：${slopeWord}，坑壁可近垂直下挖；`,
          `土层：${soil}；`,
          `背阴度：${shade > 0.5 ? '整日少见日照，冻土层浅，宜为冻窖' : '部分时段向阳，需待严冬方能冻透'}；`,
          '> 据土层与背阴度：可挖一处冻窖。']
-      : ['【窖址观测】', `坡面倾角：约 ${slope} 度，坑壁存土不住，不宜下挖。`, '> 不宜。移出此地另择平缓背阴处。']
+      : ['【窖址观测】', `坡面倾角：${slopeWord}，坑壁存土不住，不宜下挖。`, '> 不宜。移出此地另择平缓背阴处。']
   };
 }
 
@@ -485,11 +594,12 @@ const CACHE_PIT = {
 // 考古依据：沟壑式熏坑（trench smoking）是高纬民族通行的批量保存法。
 // ---------------------------------------------------------------------------
 function trenchJudge(player, ctx) {
-  const low = detRand(player.x * 0.19 + player.y * 0.43);      // 越大越低洼背风
-  const dry = detRand(player.x * 0.53 + player.y * 0.11);      // 越大越干燥
+  const low = siteRules.lowlandAt(player.x, player.y);      // 越大越低洼背风
+  const dry = siteRules.drynessAt(player.x, player.y);      // 越大越干燥
   const hasFire = !!smoke.litFireNear(player.x, player.y, CONFIG.config.smoke.trenchNeedsFirePx);
   const ok = low > 0.35;
   const soil = dry > 0.55 ? '碎石夹砂，坑壁干爽' : '土偏黏湿，得先垫一层碎石';
+  const lowWord = quant.scaleWord(low, ['几无洼陷，敞地受风', '微见低洼', '低洼可挡风', '深陷背风', '洼底藏烟']);
   return {
     ok,
     member: !ok
@@ -498,9 +608,9 @@ function trenchJudge(player, ctx) {
         ? '这条低洼地背风，沟挖在这儿烟散不出去；旁边火塘烧着，正好借它的余烬引烟。'
         : '低洼地是挑对了，可旁边还没有火——先「生火」，火塘点着了才好往里引烟。'),
     scout: !ok
-      ? ['【沟址观测】', `低洼背风度：${(low * 100).toFixed(0)}%，地势敞，烟易被风带走；`, '> 不宜。另择背风低地（如河谷两侧的沟壑）。']
+      ? ['【沟址观测】', `低洼背风度：${lowWord}，地势敞，烟易被风带走；`, '> 不宜。另择背风低地（如河谷两侧的沟壑）。']
       : ['【沟址观测】',
-         `低洼背风度：约 ${(low * 100).toFixed(0)}%，两侧有土坎挡风；`,
+         `低洼背风度：${lowWord}，两侧有土坎挡风；`,
          `土层：${soil}；`,
          `邻近火塘：${hasFire ? '有（可借余烬引烟）' : '无 —— 需先就地生火'}；`,
          `> ${hasFire ? '可掘一处熏沟。' : '地势可行，但须先点火塘。'}`]
@@ -601,7 +711,7 @@ const SMOKE_TRENCH = {
 // ---------------------------------------------------------------------------
 function houseJudge(player, ctx) {
   const shelter = nearCave(player, ctx);
-  const wind = detRand(player.x * 0.37 + player.y * 0.23);
+  const wind = siteRules.windExposureAt(player.x, player.y, !!shelter);
   const ok = shelter;
   return {
     ok,
@@ -611,7 +721,7 @@ function houseJudge(player, ctx) {
     scout: ok
       ? ['【房址观测】',
          '位于岩洞背风侧，可得洞壁挡风；',
-         `地面坡度：约 ${(wind * 8).toFixed(1)} 度，宜起墙；`,
+         `地面受风：${quant.scaleWord(wind, ['四向敞风', '洞壁半遮', '背风稳妥', '风势收敛', '窝风藏烟'])}，宜起墙；`,
          '> 可建一处熏房。']
       : ['【房址观测】', '远离岩洞、四向受风，烟柱无法在梁下压成层。', '> 不宜。移至岩洞近旁背风处。']
   };
@@ -927,9 +1037,9 @@ function nearCave(player, ctx) {
   }
   return false;
 }
-// big_pit 用：由坐标确定性估一个坡度（0~30°）
+// big_pit 用：读真实地形高程坡度（siteRules.slopeAt，同坐标复测一致）
 function pitSlope(player) {
-  return Math.round(6 + detRand(player.x * 0.23 + player.y * 0.61) * 22);
+  return siteRules.slopeAt(player.x, player.y);
 }
 const RES_NAME = { rock: '平石', wood: '枯木', bush: '藤蔓/灌丛', flint: '燧石' };
 
@@ -1012,6 +1122,7 @@ function startStage(player, T, ctx, lines) {
   b.stageStartedAt = Date.now();
   b.startedAtStage = b.stageIndex;
   b.mileIdx = 0;
+  beginStageTiming(player, T, st, lines, true); // M2：按在场人数定工时（仅开工时算一次）
   life.refresh(player.life, { night: explore.isNight(), inShelter: nearCave(player, ctx) });
   life.addFatigue(player.life, FATIGUE_START);
   lines.push(...linesFor(player, st.startMember, st.startScout));
@@ -1101,21 +1212,7 @@ function finishBuilding(player, T, lines) {
     trapState: mark.trapState || 'armed',
     createdAt: Date.now()
   });
-  // 兽道门控：挖坑者已确认兽道，且坑位落在记录的转弯处/兽道上 → 提升落坑概率
-  // （没确认兽道的人，就算碰巧挖在转弯处也不享受加成——知识私有、且必须自己看出来的）
-  if (T.type === 'big_pit') {
-    const bt = player.beastTrail;
-    if (bt && bt.confirmed) {
-      const m = fauna.beastTrailMatch(bt.bends, bt.trail, mark.x, mark.y);
-      if (m.onTrailBend) {
-        mark.onTrailBend = true; tp.onTrailBend = true; traps.save();
-        lines.push('你把坑卡在了兽道转弯处——转弯的巨兽收不住脚，最易失足落坑。');
-      } else if (m.onTrail) {
-        mark.onTrail = true; tp.onTrail = true; traps.save();
-        lines.push('坑落在兽道上了——象群每日必经此处。');
-      }
-    }
-  }
+  // 决策1（docs/07 P1-4）：兽道落坑加成已取消——坑只按物理属性判定，不再写 onTrailBend/onTrail。
   player.building = null;
   player.__pendingMark = mark; // tick 事件再带一份给前端；applyConstructionEvent 按 id 去重
 }
@@ -1123,6 +1220,29 @@ function finishBuilding(player, T, lines) {
 // ---------------------------------------------------------------------------
 // 指令处理器
 // ---------------------------------------------------------------------------
+
+// 【QQ-6】续接那处歇手的工地 —— 「中断可续」的入口。
+//   ★ 工地从来没丢过：`siteX/siteY / stageIndex / fails / mileIdx / actualDurationMs`
+//     整包就存在 `player.building` 里，从前只是被「停建」连人一起抹了。所以续接不需要新状态：
+//     把 `paused` 翻回 false 即可，一道工序都不少。
+//   ⛔ 别另开 `player.site` 之类的新字段 —— 存档格式会漂，而且老档（没有 paused 键）一步也续不上。
+//   ⛔ 别在这里 `player.building = null` 再重建：那样等于从头再来，跨日的挖掘进度白丢。
+function resumeSite(player, T) {
+  const b = player.building;
+  b.paused = false;
+  const stage = T.stages[b.stageIndex];
+  const nextName = stage ? stage.name : '接着干';
+  // ⚠️ `linesFor` 的 member/scout 两个实参**必须是数组**（它内部写的是 `scout.slice()`）——
+  //    递字符串会静默退化成字符串，`lines.push` 当场抛（这个坑刚踩过一次）。
+  //   ⛔ 双档照旧：scout 只给"还敞着、土堆在旁边"这种原始观测，不替玩家下"没被谁动过"的结论。
+  const lines = linesFor(
+    player,
+    ['你顺着来路折回那处工地：坑口还敞着，土堆搁在旁边，工具没被谁动过——歇的那阵子它就晾在那儿。'],
+    ['你折回上回撂下的那处：坑口还敞着，土堆搁在旁边。']
+  );
+  lines.push(`接着干：敲「${nextName}」。`);
+  return { ok: true, title: '【续接】', lines };
+}
 
 // 选址指令（big_pit / deadfall 各自的 surveyCmd）
 function makeSurveyHandler(type) {
@@ -1135,8 +1255,23 @@ function makeSurveyHandler(type) {
     if (player.craft) {
       return { ok: false, error: '你手里正打着石斧，等那把斧成了再动土。' };
     }
-    if (player.building) {
-      return { ok: false, error: '你手上已有一处没干完的活——先「停建陷阱」或把它做完。' };
+    const held = player.building;
+    if (held) {
+      // ★ QQ-6：歇手的活不是"没干完的活"——它是**留着等你的活**，这条指令就是回去的门。
+      //   ⛔ 但门只对**同一样设施**开：`看坡设阱`不许把歇着的大坑当成落石陷阱来续，
+      //      那会拿错工序表、报出下一道工序的名字都不是那一道的（这条断言在 _verify_qq_pit_chain §8）。
+      if (held.type !== type) {
+        return {
+          ok: false,
+          error: held.paused
+            ? `你手上那处${(TYPES[held.type] && TYPES[held.type].label) || '工程'}还歇在原地——先把它填平，或回去接着干。`
+            : '你手上已有一处没干完的活——先「停建陷阱」或把它做完。'
+        };
+      }
+      if (!held.paused) {
+        return { ok: false, error: '你手上已有一处没干完的活——先「停建陷阱」或把它做完。' };
+      }
+      return resumeSite(player, T);
     }
     if (player.life.fatigue > 85) {
       return { ok: false, error: '你累得站都站不稳，先歇够了再出来看地。' };
@@ -1151,7 +1286,8 @@ function makeSurveyHandler(type) {
     player.building = {
       type, stageIndex: 1, stageStartedAt: 0, startedAtStage: 0,
       auto: false, planned: { surveyed: true }, fails: 0, mileIdx: 0,
-      shelterId: v.shelterId || null   // 半成品洞施工：记下认领的洞，完工时翻 halfBuilt
+      shelterId: v.shelterId || null,   // 半成品洞施工：记下认领的洞，完工时翻 halfBuilt
+      siteX: player.x, siteY: player.y, // M2：工地坐标（阶段开始时按它清点搭手人数）
     };
     const st0 = T.stages[0];
     lines.push(...linesFor(player, st0.doneMember, st0.doneScout));
@@ -1198,11 +1334,35 @@ function hostHandler(player) {
 }
 
 // 停建
+// 【QQ-6 语义订正】从前这里直接 `player.building = null` —— 位置、进度、累计失败一次抹平，
+//   而坑址本来就存在这个对象里。文案却说"先晾着，也不接着干了"：说了留，实际丢了，
+//   而且**玩家没有任何一条路能回去**（重发选址＝在原址重开一道，进度归零）。
+//   现在：**第一次 = 歇手**（工地留在原处，`paused` 一翻，回头敲工序名就能续）；
+//         **再发一次 = 填平**（真作废，另择址重起）。两条出口都在，不再有死胡同。
 function stopHandler(player) {
-  if (!player.building) return { ok: false, error: '你这会儿没在建东西。' };
-  const what = (TYPES[player.building.type] && TYPES[player.building.type].label) || '工程';
-  player.building = null;
-  return { ok: true, title: '【停建】', lines: [`你停下手里的活，拍了拍手上的土。这处${what}先晾着，不挪它，也不接着干了。`] };
+  const b = player.building;
+  if (!b) return { ok: false, error: '你这会儿没在建东西。' };
+  const T = TYPES[b.type];
+  const what = (T && T.label) || '工程';
+  if (b.paused) { // 第二次：填平作废
+    player.building = null;
+    return {
+      ok: true, title: '【填平】', lines: [
+        `你弯下腰，把这处${what}重新填了、踩实，抹去脚印——它算废了，土还是那片土。`
+      ]
+    };
+  }
+  b.paused = true;      // ★ 不再删状态
+  b.pausedAt = Date.now();
+  b.auto = false;       // 歇手即退出托管：回来得自己发一道工序的指令
+  const stage = T && T.stages[b.stageIndex];
+  return {
+    ok: true, title: '【停建】', lines: [
+      `你停下手里的活，把工具往土边一放。这处${what}还留在原地——没挪，也没塌。`,
+      `回到那片坡地，敲「${stage ? stage.name : '接着干'}」就能接着干。`,
+      `（再敲一次「停建陷阱」＝把这处填平作废，另择址重起。）`
+    ]
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -1229,6 +1389,10 @@ function tickConstruction(players) {
   for (const p of players) {
     const b = p.building;
     if (!b) continue;
+    // 【QQ-6】歇手中的工地：一拍都不走 —— 不耗疲劳、不计时、不推进下标。
+    //   从前「停建」把 building 抹了所以这条不可能遇到；现在它留着，漏了这行就会
+    //   "人歇着、坑自己挖完了"，等于替玩家把跨日工时跑掉了。
+    if (b.paused) continue;
     // 【S4 §3.7】"线下托管需许可"：离线角色手上未解锁的工程不推进。
     //   正常路径在 leaveWorld 就中止了（`player.building = null`）；这里兜的是"没走 leaveWorld 就变离线"的边角路径。
     if (!p.online && !permit.hasPermit(p, permit.constructionKeyOf(b.type))) continue;
@@ -1248,16 +1412,17 @@ function tickConstruction(players) {
     if (st.instant || b.startedAtStage !== b.stageIndex) continue;
 
     const elapsed = now - b.stageStartedAt;
+    const durMs = durOf(b, st); // M2：新工序读开工时定的 actualDurationMs；老存档退回旧时长
     // 长工序内部里程碑（表土/深壁/T沟…）
     if (st.milestones) {
-      const prog = elapsed / st.durationMs;
+      const prog = elapsed / durMs;
       while (b.mileIdx < st.milestones.length && prog >= st.milestones[b.mileIdx].at) {
         const m = st.milestones[b.mileIdx];
         out.push({ player: p, title: `【${st.name}】`, lines: linesFor(p, m.member, m.scout), cls: b.type });
         b.mileIdx += 1;
       }
     }
-    if (elapsed < st.durationMs) continue;
+    if (elapsed < durMs) continue;
 
     // 到点：roll 失败分支
     const lines = [];
@@ -1271,10 +1436,11 @@ function tickConstruction(players) {
     }
 
     if (failed) {
-      // 塌/误触：原地重做一道，重开计时
+      // 塌/误触：原地重做一道，重开计时（重新清点搭手人数；不再重复播报搭手叙事）
       b.stageStartedAt = now;
       b.startedAtStage = b.stageIndex;
       b.mileIdx = 0;
+      beginStageTiming(p, T, st, lines, false);
     } else {
       b.stageIndex += 1;
       if (b.stageIndex >= T.stages.length) {
@@ -1300,29 +1466,59 @@ function applyConstructionEvent(ev) {
 }
 
 // ---------------------------------------------------------------------------
-// 投放滚石：找到玩家身边最近的已备妥滚石 mark，触发释放
-// 返回 { ok, error, released: { id, x, y, name, direction } }
-// 由 world.js 负责广播世界事件 + 对接生态/兽群
+// 投放滚石：找到坡边最近的已备妥滚石（共享世界实体、无归属），触发释放。
+// P2-1（docs/07 R2 方案A）：不再查建造者私有 mark——任何在场玩家都能拉绳。
+// P2-4（决策2）：三级安全警告——一拉即放、不设锁；只叙事 + 提示在场者 + 示警落石路径上的人。
+// 返回 { ok, error, released:{id,x,y,name,direction}, warnedPath }
 // ---------------------------------------------------------------------------
+// 惰性取 world 玩家列表（避免 construction↔world 加载环；运行时 world 已缓存，同 siteRules 模式）
+let _worldRef = null;
+function worldRef() { return _worldRef || (_worldRef = require('./world')); }
+function nearbyPeople(x, y, range) {
+  const w = worldRef();
+  const players = (w.state && w.state.players) || new Map();
+  const out = [];
+  for (const p of players.values()) {
+    if (!p || p.x == null || p.y == null) continue;
+    if (explore.distancePx(x, y, p.x, p.y) <= range) out.push(p);
+  }
+  return out;
+}
+/**
+ * M2：清点工地半径内**在线**搭手人数（含开工者本人）。
+ * 只数物理在场的身体（与 smoke 熏房同一口径：不读队伍关系）；离线者不算。
+ */
+function countWorkersAt(x, y, range) {
+  return nearbyPeople(x, y, range).filter(p => p.online !== false).length;
+}
 function releaseBoulder(player, ctx) {
-  if (!player.marks || !player.marks.confirmed) {
-    return { ok: false, error: '你没在这儿备过滚石——先「察坡备滚石」选一道坡做一个。' };
-  }
-  // 找最近的滚石标记（30px 内）
-  const boulders = player.marks.confirmed.filter(m => m.name === '猎象滚石');
-  if (!boulders.length) return { ok: false, error: '你还没备过滚石——先找道合适的坡「察坡备滚石」。' };
-  let nearest = null;
-  let minDist = Infinity;
-  for (const m of boulders) {
-    const d = explore.distancePx(player.x, player.y, m.x, m.y);
-    if (d < minDist) { minDist = d; nearest = m; }
-  }
-  if (!nearest || minDist > 30) {
-    return { ok: false, error: `离你最近的滚石在约 ${Math.round(minDist * explore.PX_PER_METER)}m 外——走过去再拉绳。` };
-  }
-  // 释放：移除 mark，返回释放事件
-  player.marks.confirmed = player.marks.confirmed.filter(m => m.id !== nearest.id);
-  traps.removeTrap(nearest.id); // 滚石已离位，共享物理层一并注销
+  // 共享 traps 层为准：附近 30px 内的滚石（无归属，人人可拉）
+  const boulders = traps.nearby(player.x, player.y, 30).filter(t => t.type === 'boulder');
+  if (!boulders.length) return { ok: false, error: '这坡上没见着备好的滚石——先找道合适的坡「察坡备滚石」做一个，再回来拉绳。' };
+  boulders.sort((a, b) => explore.distancePx(player.x, player.y, a.x, a.y) - explore.distancePx(player.x, player.y, b.x, b.y));
+  const nearest = boulders[0];
+
+  // —— P2-4 三级安全警告（不设锁，一拉即放；只叙事 + 提示在场者）——
+  const bystanders = nearbyPeople(player.x, player.y, 60).filter(q => q.id !== player.id);
+  // 落石路径上的人：大致在滚石下方/东侧（滚落方向 南向 / 南偏东 / 东向）
+  const onPath = bystanders.filter(q => q.y > nearest.y + 4 || q.x > nearest.x + 4);
+  const warnLines = [];
+  if (bystanders.length) warnLines.push('坡边有人影晃动——不知是善意还是恶意，你且先看清了再拉。');
+  else warnLines.push('四下一时无人，这一拉，是坡对坡的清净事。');
+  if (onPath.length) warnLines.push('有人正站在滚落方向的下方——你扬声大喊「躲开——！」。');
+
+  // —— H8 物理对应：真实坡度（layers 真值）→ 坡面能量积分 → 末速/动能/动量 ——
+  //    惊扰强度由物理量决定（动能越大越响越震），不再硬编码
+  // —— H10 离散度查表优先：slopeDeg 离散到最近 0.5° 直接查表给预估值；表外（异常坡）实时算并补表 ——
+  const slopeDeg = siteRules.slopeAt(nearest.x, nearest.y);
+  const boulderHit = lut.lookup('boulder_roll', { slopeDeg });
+  const roll = boulderHit && boulderHit.motion
+    ? { motion: true, vFinal: boulderHit.vFinal, ke: boulderHit.ke, momentum: boulderHit.momentum, tRoll: boulderHit.tRoll, pathLenM: boulderHit.pathLenM }
+    : { motion: false, ke: 0, pathLenM: physics.BOULDER_RUN_LEN_M };
+  const scareStrength = (boulderHit && boulderHit.motion) ? boulderHit.scareStrength : 0.4;
+
+  // 释放：滚石离位，共享物理层注销（不再属于任何人的私有 mark）
+  traps.removeTrap(nearest.id);
   const direction = nearest.y < 248 ? '南向' : (nearest.y < 330 ? '南偏东' : '东向');
   const released = {
     id: nearest.id,
@@ -1331,18 +1527,48 @@ function releaseBoulder(player, ctx) {
     name: nearest.name,
     direction
   };
+  const physicsReport = roll.motion
+    ? [
+        '坡面倾角约 ' + quant.cnNum(Math.round(slopeDeg)) + ' 度，滚程约 ' + quant.cnNum(Math.round(roll.pathLenM / 3.333)) + ' 丈',
+        '落底之势' + quant.scaleWord(roll.ke / 3e5, ['刚够爬出坑沿', '能撼动灌木', '撞得树身发颤', '势如奔雷', '山崩地裂'])
+      ]
+    : ['坡面太缓，石头滚不了几步就停住——这坡白备了。'];
+  // —— H9 撞击伤害：路径上有人 → 动能分摊伤害（动量冲量 → 伤害档；叙事不给数）——
+  let hitLines = [];
+  if (roll.motion && onPath.length) {
+    const dmg = (boulderHit && boulderHit.hitDamage) ? boulderHit.hitDamage : physics.personHitDamage(roll.ke);
+    const wRef = worldRef();
+    for (const q of onPath) {
+      if (q.life) {
+        q.life.health = Math.max(0, (q.life.health || 100) - dmg);
+        try { if (wRef && wRef.savePlayer) wRef.savePlayer(q); } catch (e) {}
+      }
+    }
+    hitLines.push(
+      '滚石轰隆隆碾下坡——' + onPath.map(q => q.name).join('、') + '躲闪不及，被撞得' +
+      (dmg >= 20 ? '飞了出去，趴在地上半晌起不来。' : '趔趄倒地，皮肉擦出道道血痕。')
+    );
+  }
   return {
     ok: true,
     released,
-    member: '你攥住触发绳，深吸一口气——猛地一拉！木楔子「咔」地一声脱了槽，支台塌了，那块大石头轰隆隆地顺着坡滚下去，越滚越快，地面都跟着发颤。',
+    warnedPath: !!onPath.length,
+    physics: { ...roll, slopeDeg, scareStrength }, // 供 worldCraftQuery 惊扰强度换算
+    member: [
+      '你攥住触发绳，深吸一口气——猛地一拉！木楔子「咔」地一声脱了槽，支台塌了，那块大石头轰隆隆地顺着坡滚下去，越滚越快，地面都跟着发颤。',
+      ...warnLines,
+      ...hitLines
+    ].join('\n'),
     scout: [
       '【滚石释放】',
       '触发：抽楔成功，支台倾塌，巨石失稳',
       `滚落方向：${direction}，初速近乎为零，加速度沿坡向`,
-      '动能：随坡长持续累积，撞击声与震动可达数十丈外',
-      '> 滚石已离位，冲向坡下。'
+      ...physicsReport,
+      ...hitLines.map(h => '> ' + h),
+      `> 滚石已离位，冲向坡下。${onPath.length ? '（坡下有人，你已大喊示警；一拉即放不设锁——若真砸着人，是场祸。）' : ''}`
     ]
   };
 }
 
-module.exports = { COMMANDS, tickConstruction, applyConstructionEvent, TYPES, releaseBoulder, hostBuilding: hostHandler };
+module.exports = { COMMANDS, tickConstruction, applyConstructionEvent, TYPES, releaseBoulder, hostBuilding: hostHandler,
+  WORK_AMOUNT, workHoursFor, durOf };

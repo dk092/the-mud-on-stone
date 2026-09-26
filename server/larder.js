@@ -1,26 +1,35 @@
-// larder.js - 公共粮仓 / 冻窖（现代猎手"把一次猎获变成一冬的粮"的关键设施）
+// larder.js - 储藏点（洞内堆放点 / 冻窖）
 // ============================================================================
 // 【为什么需要它】
 //   一头猛犸 ≈ 数千份肉，单人皮囊只装得下个位数——没有"储藏"，狩猎产出就是
-//   24 小时后作废的当下粮。现代人懂两条原理：① 低温抑菌（冻窖）② 岩洞恒温避光。
-//   本模块把"储藏点"做成**共享物理设施**（像陷阱那样），不是队伍面板。
+//   24 小时后作废的当下粮。本模块把"储藏点"做成**共享物理设施**（像陷阱那样），不是队伍面板。
 //
-// 【两类储藏点】
-//   - cave  岩洞公共仓：洞内恒温阴凉（≈6℃），容量大、全族共用，四季可用。
+// 【两类储藏点 —— v0.7.21 起，系统不再发仓】
+//   - ground 洞内堆放点：**玩家自己堆出来的**一处地面。容量小、无归属字段、无配额、无锁，
+//     谁走到都能取（铁律 7）。**懒创建**：有人真往里放东西的那一刻才登记（见 ensurePile）。
 //   - cache 冻窖：背阴冻土/积雪地窖，**追随环境气温**——冬季天然冷冻（近乎不腐）。
 //     （冻窖由 construction.js 的 CACHE_PIT 工序挖成后注册进来。）
+//
+// 【用户定案（2026-09-23 · v0.7.21）：游戏初期不设置公共粮仓】
+//   原话："离线托管吃东西，是一个技能……所以，游戏初期不设置公共粮仓，
+//          玩家自己的洞穴内的东西，任何人都可以拾取。"
+//   ⇒ ① 世界启动时 `larder.json` 里**一处都不该有**（旧版的 `initCaveLarder` 已删）；
+//     ② 洞开凿完成**不再自动发仓**（旧版 `registerShelterStore` 已删）；
+//     ③ 剩下的只有"某人在某洞里堆的一摊" —— 有容量上限，但没人守、没锁、没账目。
+//   ⛔ 别把"自动建仓"加回来：那正是这条定案要拿掉的东西。缺粮的正面解法是**冻窖 + 肉干**（工艺）。
 //
 // 【铁律】
 //   - 无数值化：不给玩家"容量百分号/腐坏概率"；只说"塞得下/快满了""冻得梆硬"。
 //   - 1:1 真实时间 + 气温：离线补算。
 //   - 双档：scout 给原始观测（窖壁结霜/肉色/气味），member 给结论。
-//   - 不 require world（避免循环依赖），只 require life/_dataRoot。
+//   - 不 require world（避免循环依赖）；依赖只往"下层"走：life / skills / quant / store。
 // ============================================================================
 
 const fs = require('fs');
 const path = require('path');
 const persist = require('./store');
 const life = require('./life');
+const skills = require('./skills');   // `knowsFoodSafety`：认不认得出吃食坏了（呈现层判据，见 describe）
 const quant = require('./quant');   // 存量叙事口径（仓廪只说状态，不报份数）
 const { dataRoot } = require('./_dataRoot');
 
@@ -28,8 +37,15 @@ const WORLD_DIR = path.join(dataRoot(), 'world');
 const LARDER_FILE = path.join(WORLD_DIR, 'larder.json');
 
 // 容量（份；服务端结算，不直接示人）
-const CAPACITY = { cave: 6000, cache: 4000 };
-// 岩洞恒温：取当地年均气温的量级（≈2℃）——比盛夏户外强得多，但**不是**冻窖：
+// ⚠️ `ground` 只有 `cache` 的十分之一：一摊地面堆不下"一冬的粮"——这正是要把玩家推向
+//   冻窖（CACHE_PIT 工艺）与肉干（熏制 / 晾干）的原因，也让"文明度解锁保存法"有落点。
+const CAPACITY = { ground: 400, cache: 4000 };
+// G1 plaster 增强工事（洞壁抹浆干透 → shelter.enhanced.grade）可提洞内堆放点容量档：
+//   抹过草筋泥/钙粉泥的墙，潮气小、不渗水，能码得更多。等级只升不降（糊上去就结实了）。
+//   mud(土泥)→600 / straw(草筋泥)→900 / lime(钙粉泥)→1200；未抹墙仍走 CAPACITY.ground=400。
+const GROUND_CAPACITY = { mud: 600, straw: 900, lime: 1200 };
+function pileCapacity(grade) { return GROUND_CAPACITY[grade] || CAPACITY.ground; }
+// 洞内恒温：取当地年均气温的量级（≈2℃）——比盛夏户外强得多，但**不是**冻窖：
 // 放鲜肉只有几日；要过一冬，得靠冻窖（冬季零下）或肉干（熏制脱水）。
 const CAVE_TEMP_C = 2;
 
@@ -41,28 +57,28 @@ function ensureDir() { fs.mkdirSync(WORLD_DIR, { recursive: true }); }
 function save() {
   try {
     ensureDir();
-    persist.writeJsonAtomic(LARDER_FILE, { savedAt: Date.now(), stores: state.stores }, '[larder] 粮仓/冻窖');
+    persist.writeJsonAtomic(LARDER_FILE, { savedAt: Date.now(), stores: state.stores }, '[larder] 储藏点');
   } catch (e) { console.error('[larder] 保存失败：', e.message); }
 }
 
 function restore() {
   if (!fs.existsSync(LARDER_FILE)) { save(); return; }
   try {
-    const data = persist.readJson(LARDER_FILE, '[larder] 粮仓/冻窖') || {};
+    const data = persist.readJson(LARDER_FILE, '[larder] 储藏点') || {};
     state.stores = Array.isArray(data.stores) ? data.stores : [];
     decay(Date.now(), true);
-    console.log(`[larder] 粮仓已恢复（${state.stores.length} 处）`);
+    console.log(`[larder] 储藏点已恢复（${state.stores.length} 处）`);
   } catch (e) { console.error('[larder] 恢复失败：', e.message); }
 }
 
-/** 某储藏点当前温度（℃）：冻窖随环境，岩洞恒温 */
+/** 某储藏点当前温度（℃）：冻窖随环境，洞内堆放点恒温 */
 function storeTempC(store, now = Date.now()) {
   if (store.kind === 'cache') return life.ambientTempC(now, store.y);
   return CAVE_TEMP_C;
 }
 
 /** 容量上限 */
-function capacityOf(store) { return store.capacity || CAPACITY[store.kind] || 4000; }
+function capacityOf(store) { return store.capacity || CAPACITY[store.kind] || CAPACITY.ground; }
 
 /** 已用容量（份） */
 function usedCapacity(store) {
@@ -76,10 +92,10 @@ function ensureStore(o = {}) {
   if (s) return s;
   s = {
     id,
-    name: o.name || (o.kind === 'cache' ? '冻窖' : '岩洞公共仓'),
-    kind: o.kind || 'cave',
+    name: o.name || (o.kind === 'cache' ? '冻窖' : '洞内堆放点'),
+    kind: o.kind || 'ground',
     x: Math.round(o.x || 0), y: Math.round(o.y || 0),
-    capacity: o.capacity || CAPACITY[o.kind] || 4000,
+    capacity: o.capacity || CAPACITY[o.kind] || CAPACITY.ground,
     items: [],
     lastDecayAt: Date.now()
   };
@@ -88,10 +104,76 @@ function ensureStore(o = {}) {
   return s;
 }
 
-/** 岩洞公共仓（世界启动时按岩洞坐标登记一次） */
-function ensureCaveStore(x, y) {
-  return ensureStore({ id: 'larder_cave', kind: 'cave', name: '岩洞公共仓', x, y });
+/**
+ * 洞内堆放点（**懒创建**：有人真往里放东西的那一刻才登记）。
+ * ---------------------------------------------------------------------------
+ * 【为什么懒创建（v0.7.21 用户定案）】"游戏初期不设置公共粮仓"。
+ *   世界启动时**一处都不该存在** —— 荒原上还没人堆过东西。
+ *   ⇒ 本函数**不由 `init()` / 洞开凿完成调用**，只在玩家真的放下吃食时创建。
+ *   结果：`larder.json` 里的每一条，都对应"有人在这里堆过东西"这个事实。
+ * 【id】`pile_<caveId>` —— **一洞一堆**，堆在洞心。
+ *   ⚠️ 一洞只有一堆：别按坐标现算 id（洞是矩形、人会走，同一个人两次站的位置不同 ⇒ 会裂出两堆）。
+ * @param {number|string} caveId 岩洞 id（`world.state.shelters[].id`）
+ * @param {number} x @param {number} y 洞心坐标
+ * @param {string} [caveName] 洞名（拼进叙事名）
+ */
+function ensurePile(caveId, x, y, caveName, grade) {
+  if (caveId == null) return null;
+  // 洞壁已抹浆（G1 enhanced.grade）→ 按等级定初始容量档；懒创建那一刻洞已是好墙
+  return ensureStore({
+    id: 'pile_' + caveId, kind: 'ground',
+    name: (caveName || '洞内') + '·堆放点', x, y,
+    capacity: pileCapacity(grade)
+  });
 }
+
+/**
+ * 洞壁抹浆干透后，把**已经存在**的那处堆放点容量提档（只升不降）。
+ * ---------------------------------------------------------------------------
+ * 【为什么单独要这个】堆放点是懒创建的：可能先堆了东西（capacity=400），后来才抹墙。
+ *   这时候 ensurePile 命中已有 id 不会改容量，必须由 plaster 干透时主动提档。
+ *   若还没人堆过东西（pile_<caveId> 不存在），返回 null——等懒创建时 ensurePile 读 grade。
+ * @param {string} caveId 岩洞 id
+ * @param {string} grade  'mud'|'straw'|'lime'
+ * @returns {object|null} 提过档的储藏点（或 null）
+ */
+function upgradePileCapacity(caveId, grade) {
+  if (caveId == null || !grade) return null;
+  const s = state.stores.find(x => x.id === 'pile_' + caveId);
+  if (!s) return null;
+  const target = pileCapacity(grade);
+  if (target > (s.capacity || 0)) { s.capacity = target; save(); }
+  return s;
+}
+
+/**
+ * 就地改格：把一个老档储藏点换成另一种（可顺带改 id / 名 / 容量）。
+ * ---------------------------------------------------------------------------
+ * 【用途】v0.7.21 迁移：系统发的 `kind:'cave'`「岩洞公共仓」降格为各洞的堆放点。
+ *   **刻意不删里面的吃食** —— 迁移不该让玩家凭空少东西；超容的堆放点会自然变成
+ *   "塞不下了"（`deposit` 在 `free <= 0` 时本就拒绝），只能靠取出/吃掉慢慢腾地方。
+ * ⛔ 别改成"直接丢弃"，那是数据损失，且日志里看不出发生过什么。
+ * @param {string} oldId @param {{id?:string, kind?:string, name?:string, capacity?:number}} patch
+ * @returns {object|null} 改完的储藏点
+ */
+function rekindStore(oldId, patch = {}) {
+  const s = state.stores.find(x => x.id === oldId);
+  if (!s) return null;
+  if (patch.id && patch.id !== oldId) {
+    const clash = state.stores.find(x => x.id === patch.id && x !== s);
+    if (clash) {                       // 目标 id 已有人占——不合并，保留原名免得两摊变一摊
+      delete patch.id;
+    } else {
+      s.id = patch.id;
+    }
+  }
+  if (patch.kind) s.kind = patch.kind;
+  if (patch.name) s.name = patch.name;
+  if (patch.capacity) s.capacity = patch.capacity;
+  save();
+  return s;
+}
+
 /** 冻窖（CACHE_PIT 挖成后登记） */
 function registerCache(id, x, y, name) {
   return ensureStore({ id, kind: 'cache', name: name || '冻窖', x, y });
@@ -156,6 +238,7 @@ function withdraw(storeId, kind, portions = 1, now = Date.now()) {
  * 就近取食（供**离线托管 sustain 策略**自动代劳，不面向玩家指令）。
  * 语义：角色下线后，族人替他/她张罗吃的——从最近的储藏点取一份能吃的。
  * **取不到就只能饿着**：这正是"sustain 策略下离线不再免费"的机制来源。
+ * ⚠️ 没人管这摊东西归谁（铁律 7）：不查主人、不查配额 —— 只查"近不近、有没有、坏没坏"。
  * @param {number} x @param {number} y 角色离线时所在坐标
  * @returns {{ok:boolean, kind?:string, portions?:number, storeName?:string, error?:string}}
  */
@@ -229,7 +312,11 @@ function describe(store, player) {
   const sum = stockSummary(store, now);
   // 存量**只说状态、不报份数**（审计 A3：身体能给量、仓库不给量）
   const kinds = [...new Set(Object.keys(sum).map(k => k.split(':')[0]))];
-  const anySpoiled = Object.keys(sum).some(k => k.endsWith(':spoiled'));
+  // 【v0.7.21 · 铁律 8 第一类】"闻得出馊了"是**学来的**（`skills.knowsFoodSafety`）。
+  //   没学过的人，看这堆肉跟好肉没两样 —— 他把坏肉取回去、咽下去，才会闹肚子。
+  //   ⚠️ 只影响**这句话说不说**；坏没坏照实算（`stockSummary` 的 `:spoiled` 后缀不受本判据影响）。
+  const anySpoiled = skills.knowsFoodSafety(player)
+    && Object.keys(sum).some(k => k.endsWith(':spoiled'));
   const contents = kinds.length
     ? kinds.map(k => KIND_LABEL[k] || k).join('、')
     : '';
@@ -238,7 +325,7 @@ function describe(store, player) {
     const lines = ['【仓廪观测】'];
     lines.push(store.kind === 'cache'
       ? (frozen ? '窖口覆着浮土与枯枝，掀开一角，冷气扑面，窖壁结着一层白霜。' : '窖里没有结霜，反倒有些潮气——这样的天，窖藏不住东西。')
-      : '洞壁渗水，阴凉避光，比外头凉出一截，搁得住些时日。');
+      : '洞壁渗水，阴凉避光，比外头凉出一截，搁得住些时日——就堆在地上，也没人看着。');
     if (!kinds.length) lines.push('仓内空无一物，落着薄薄一层灰。');
     else {
       lines.push(`存着${contents}，${quant.fillWord(used, cap)}。`);
@@ -260,10 +347,10 @@ function init() { restore(); }
 
 module.exports = {
   state, init, save, restore,
-  ensureStore, ensureCaveStore, registerCache,
+  ensureStore, ensurePile, upgradePileCapacity, rekindStore, registerCache,
   list, get, nearby,
   deposit, withdraw, takeForNearest, stockSummary,
   storeTempC, capacityOf, usedCapacity,
   decay, describe,
-  CAPACITY, CAVE_TEMP_C, KIND_LABEL
+  CAPACITY, GROUND_CAPACITY, pileCapacity, CAVE_TEMP_C, KIND_LABEL
 };

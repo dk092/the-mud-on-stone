@@ -8,8 +8,8 @@
 //
 // 【三档托管策略】
 //   'protect'  旧行为：离线绝不致死（保命基线；测试服 / 新手期用）
-//   'sustain'  新默认：离线照常消耗；**会自动就近取用公共粮仓的存粮**；
-//              粮仓空了就开始真挨饿 → 濒死窗口 → 真死。（"下线逃避"不再免费）
+//   'sustain'  新默认：离线照常消耗；**族人会自动就近取用洞里的堆放点 / 冻窖的存粮**；
+//              仓空了就开始真挨饿 → 濒死窗口 → 真死。（"下线逃避"不再免费）
 //   'harsh'    离线与在线完全同权：不吃不喝就死。
 //
 // 【铁律仍适用】本文件只放**服务端结算参数**，绝不把概率/公斤/百分比呈现给玩家。
@@ -23,7 +23,7 @@ const config = {
   // ============ 一、托管策略：离线角色怎么活 ============
   hosting: {
     policy: 'sustain',
-    // sustain：离线自动取食的触发线（饥饿低于此值就从粮仓取一份吃的）
+    // sustain：离线自动取食的触发线（饥饿低于此值就从就近储藏点取一份吃的）
     autoEatBelow: 55,
     // sustain：是否允许自动取用公共粮仓 / 冻窖的存粮
     autoEatFromLarder: true,
@@ -98,11 +98,29 @@ const config = {
   //   依据：真实的原始人也这么处理。替代"锁"的是**社会机制**——
   //   生产力低下时，一个人偷不走多少；而他从此失去后续合作，撑不过夏天（食物难存）那段，
   //   第二个冬天必死（除非他不想玩了）。任何游戏都躲不开恶意玩家，所以"防"是没有意义的。
-  //   ⇒ 公共粮仓 / 冻窖 / 尸体 / 拖架**一律无归属、可随意取用**，这是设计，不是欠债。
-  //   详见 AGENTS.md 第 7 条。
-  // 【唯一保留的约束】**死因**。自然死（饥荒 / 寿终 / 病痛 / 被兽杀）不受任何惩罚；
-  //   但**恶意死亡**（守着粮堆自绝、或靠"死了重开"反复来去恶心别人）会限制该身份**立刻重生**。
+  //   ⇒ 洞内堆放点 / 冻窖 / 尸体 / 拖架**一律无归属、可随意取用**，这是设计，不是欠债。
+  //     其中"洞内堆放点"是**玩家自己堆出来的** —— 系统不发仓（v0.7.21 定案）；
+  //     容量小、无锁、人人可取：别人的洞里堆着的东西，走过去一样能拿走。详见 AGENTS.md 第 7 条。
+  // 【唯一保留的约束】**死因**（注：v0.7.21 起**整体关闭**，见下面 `death.enforce`）。
   death: {
+    // ========================================================================
+    // 【用户定案 · 2026-09-23（v0.7.21）】死因管理**先不做、也不统计**
+    // ------------------------------------------------------------------------
+    // 原话："先不做死因管理的系统，也不统计，因为不影响游戏的可玩性，也暂时不管理恶意玩家。
+    //         因为以后要考虑收点卡，频繁死，也浪费玩家的钱。所以用未来的营运策略来管理。"
+    //
+    // ⇒ `enforce: false`（**当前默认**）之下：
+    //   · `world.judgeDeath` **不跑** neglect / repeat 两条判据，恒返回"非恶意"；
+    //   · `finalizeDeath` **不写** `malicious` / `judgedAs`（**这就是"不统计"**）；
+    //   · `restoreAt` 恒 0 ⇒ `identities.rebirthStatus` 永不 restricted ⇒ **没人被挡在重生门外**。
+    //
+    // 【为什么是开关而不是删代码】"用未来的营运策略来管理"⇒ 这套判据
+    //   （有粮不吃 / 反复来去）在**收费运营**下会换一种形态回来（点卡按角色时长计费，
+    //   频繁死本身就是代价，不需要额外罚）。判据留着、关掉，将来要接运营策略时不必重写。
+    // ⛔ **不要**在别处另写一份"现在关着"的判据 —— 全仓只有这一处开关（`_verify_death_identity.js` 钉住）。
+    // ========================================================================
+    enforce: false,
+    // —— 以下旋钮在 `enforce: true` 时才被消费（当前全部空转，保留以便一键恢复）——
     // 自然死亡的重生冷却（默认 0：自然死不受罚，即刻可重生）
     naturalCooldownMs: 0,
     // 恶意死亡的重生限制窗口
@@ -207,16 +225,42 @@ const config = {
     }
   },
 
+  // ============ 一之二、QQ 弧 B「第一次得手」的两拍（2026-09-26 QQ-3）============
+  // 【为什么单列】弧 B 的心智目标是"我做成了一件事——我手里有家伙了"。它有**两拍**：
+  //   拍① 打制石矛成功（我手里有家伙了）· 拍② 第一次用这根矛扎中/放倒（成了）。
+  //   两拍都原本被随机性压着：石矛四个工序节点各三成崩裂（首次一次过只有 0.7^4 ≈ 24%），
+  //   第一次刺杀又可能被概率否掉。新手的"第一次"不该交给骰子。
+  // 【两条都是可一键关掉的保底】关掉即回到旧行为（严格更难），不删判据。
+  craft: {
+    // 第一次打制石矛必定一次过。旧行为：四个工序节点各 30% 崩裂，七成半会崩一次还掉品质。
+    // ⛔ 只保"不崩裂"，不额外加成——一次过 ⇒ failures=0 ⇒ 自然拿到精打（+15% 命中），
+    //    不给额外品质，免得曲线失控。
+    firstSpearNoCrack: true
+  },
+
   // ============ 二、大型狩猎：围猎人数 → 成事概率 ============
   // 现实依据：猛犸是高风险大型猎物，越少人越赶不动、越围不住。
   // 机制落点：fauna.checkPitCollisions 的有效概率会乘上 partyFactor(参与人数)。
   hunt: {
+    // 第一次挥矛必定扎中（拍②保底）。
+    // ⛔ 只保"扎中"，**不保放倒**——一次放倒成年象会直接掀翻平衡；
+    //    第一矛扎中后要不要再补几下、补在哪，仍然是玩家自己的判断。
+    firstSpearGuarantee: true,
     minParty: 4,        // 少于此人数：象群不惧这几个人，驱赶近乎无效
     fullParty: 12,      // 达到此人数：满效（"大型狩猎"成为唯一可靠路径）
     minFactor: 0.06,    // 1 人独猎时的系数（≈6%）
     curve: 'smooth',    // 'linear'（线性）| 'smooth'（低人更难、满编陡增）
     fullBoost: 1.0,     // 满编时对基础概率的整体放大
     driveRadiusPx: 40,  // "在场参与"的判定半径（40px ≈ 200m）
+
+    // —— QQ-4「象群被侵入」· 血腥味（第 7 条真冲红线）——
+    // 【为什么单列】此前六条真冲红线里**没有一条**管"人在这群象的地界上开了肠剖肚"。
+    //   玩家在象群边上屠宰、或者留下一具没掩埋的死物，象群照旧吃草——这是条真实的行为缺口。
+    // 【做什么】① 象群半径内有带肉的尸体 ⇒ 它们更警觉，姿态升级**快一半**；
+    //           ② 腥味就在跟前（更近的一档）⇒ 直接真冲（"当你是来抢的"）。
+    // 【一键调控】关掉 **只** 抹掉血腥味这一条：不额外加成、不减速，比关掉一条红线干净得多。
+    //            ⛔ 别用别的方式"削弱"这条（比如偷偷把半径调到 0）——那等于留了个看不见的开关。
+    carcassScent: true, // 带肉的尸体（carcass.remaining > 0）才算血腥源；只剩骨架的不算
 
     // —— 正面捕猎成年雄象（A3 · D3）——
     // 【为什么单列】D3 定版：正面出击是"玩家自选目标"（专挑成年公象），与"陷阱随机（困谁是谁）"、
@@ -330,6 +374,15 @@ const config = {
     // 1 = 旧石器狩猎时代（**当前**；禁项 1.3：农业畜牧零解锁）
     // 2 = 前农耕萌芽（中度生态压力 → 解锁野生种子拾取 + 试探性松土 + seed_curious 念头）
     // 3 = 农耕时代（重度崩盘：象群濒危/灭绝 + 协作与工具等级达标）
+    //
+    // 【备注 · 作者定案 2026-09-26（QQ-9）】"文明阶段分段解锁"这套**机制**原样留着
+    //   （eraGate / eraUnlocked / 单元级 eraUnlockedIn 一个没动，该 dormant 的念头照旧 dormant）；
+    //   但**食物保存类工艺**先用起来 —— 它们的 eraGate 一律降到 1（恒开），
+    //   不等于"石器时代的人会想到存肉"这条判据作废，而是"**暂时**不作门禁"。
+    //   原因：阶段不会自动翻档（autoAdvance=false，只写 pending），门禁一挂就等于这两条工艺
+    //   **永远开不了**，过冬保存这条路在现网是断的。
+    //   「暂时」二字是明确的收口条件：等后期做**混合模式**（同服并存旧石器部落 / 新石器城邦，
+    //   同一念头对前者 dormant、对后者激活，见 eraUnlockedIn）时，再把这里调回 2 甚至做成单元级。
     stage: 1,
     // 是否由生态压力自动推进。
     //   false（**当前默认**）= 只做**评估与记录**：每轮算出"够不够格进阶"，
@@ -355,6 +408,111 @@ const config = {
     seasonalSwingSaturationC: 18
   },
 
+  // ============ 五之三、生态系统行为窗（2026-09-25 · 生态神经元库 P0 地基）============
+  // 【为什么要有它】生态神经元库（docs/03-神经中间件/生态神经元库-...2026-09-25.md）的
+  //   A/B 族神经元需要"繁殖窗/育肥窗/冬眠窗/迁徙窗"这些**季节行为窗口**作为 dendrite 数据源；
+  //   窗口只回答"哪几个月是哪类行为的窗口"，**不碰任何种群数值**——数值仍由 fauna/ecology 照实算。
+  // 【用户定案（2026-09-25）】生态进化（离散度趋向现代习性）是千年/万年尺度的过程，
+  //   游戏 2-3 年内几乎不动大节奏；所有生态机制**剥离"真实模拟"、服务玩家为主**；
+  //   运营的唯一杠杆 = **调节人数带来的压力**（civilization 阈值），不调节其他。
+  //   ⇒ 本段 = "掠食者如何服务玩家"的运营开关：不做死生态仿真，留 mode + 系数，具体手段后续再议。
+  ecosystem: {
+    // —— 季节行为窗（月份 1–12；沿用 seasonOf 口径：春3-5 / 夏6-8 / 秋9-10 / 冬11-2）——
+    windows: {
+      breed:       { months: [3, 4, 5] },            // 繁殖窗：春季产仔（承接 HERD_BIRTH_RATE.spring 基准）
+      fatten:      { months: [9, 10] },              // 育肥窗：秋季储脂（兽群叙事"壮了"）
+      hibernation: { months: [11, 12, 1, 2] },       // 冬眠窗：洞熊蛰伏（B3 hibernation_seek 用）
+      migration:   { months: [10, 11, 2, 3] }        // 迁徙窗：冬前南下 + 春初北返（A4 herd_migrate_pressure 用）
+    },
+    // —— 掠食者管理（服务玩家 · 运营开关；不做死生态仿真）——
+    predator: {
+      // 模式：'natural' = 神经元按当前数值起念头（默认，服务玩家反馈）；运营手段后续再议。
+      mode: 'natural',
+      // 跟随灵敏度：调小 = 掠食者对猎物稀缺更敏感（1.0 = 按设计文档标定走）。
+      followSensitivity: 1.0,
+      // 腐食驻留开关：弃尸是否真的引掠食者驻留分食（false = 只发叙事不驻留，防可玩性损失）。
+      scavengerHangAround: true,
+      // "减少/迁徙"是否作用于种群数值：false（默认）= 只发叙事/事件、**不真减种群**
+      //   ——服务玩家：夜袭玩法不因生态仿真变少；种群走向由 fauna 自然机制决定。
+      reducePopulation: false
+    },
+    // —— C4「带崽母兽」克制念头的记忆窗口（天）——
+    //   猎杀"群里还有幼崽的育龄母兽"后，这段时间内玩家会起"是不是该留着它"的念头
+    //   （神经元 selective_hunt_hint，纯叙事、不禁止再杀）。过期即忘，不累积、不惩罚。
+    selectiveHuntWindowDays: 7
+  },
+
+  // —— Q2 洞熊玩法化（原型 · ⚠️ 待作者确认）：占洞 / 组队驱赶 / 冬眠借住 ——
+  //   验收（生态神经元库 §7.2 Q2）：洞熊是可玩事件不是惩罚（不加难度、不加惩罚）；
+  //   驱赶需要多人协作（非单人秒杀）；冬眠期洞内可利用不破坏铁律 8；零裸数（数值只住本段）。
+  //   驱熊属狩猎族 ⇒ 不可托管（worldOps 狩猎闸已纳管，_verify_bear_cave 钉）。
+  bearCave: {
+    // "占洞"判定：熊心到洞矩形边缘不超过此距即算它占着（map 里两只熊距窝边实测 ≤180px，
+    // 生成器 nearCave 上限 200px ⇒ 取 260 留裕量；熊游荡半径 90 不会跑出判定圈）
+    claimRadiusPx: 260,
+    // 站在离洞边多近才喊得动「驱熊」（太远了声音传不进洞）
+    driveStandPx: 200,
+    // 协作窗（真实时间）：这段时间内同洞边 others 的驱熊算同一波（与呐喊的"5 秒内同区域"同思路，
+    // 驱熊是更重的活计，窗给宽些）
+    driveWindowMs: 30 * 1000,
+    // 单人两次驱熊之间的喘气间隔（防狂点，与呐喊冷却同量级）
+    driveCooldownMs: 8 * 1000,
+    // 吼走一头醒着的洞熊至少要几个人（验收：多人协作、非单人秒杀）
+    driveMinPeople: 2,
+    // 驱离窗（真实时间）：熊被赶出洞后躲开这么久，窗满自己溜达回来（不写死"永不回来"）
+    drivenAwayMs: 6 * 60 * 60 * 1000,
+    // 驱离期内熊的活动目标压到离窝多远以外（须大于 claimRadiusPx，否则赶了个寂寞）
+    driveOutPx: 320,
+    // 驱赶失败时熊朝人逼近的距离（象征性——真实时间尺度下它本来就走得很慢，威胁主要靠叙事）
+    approachPx: 25,
+    // 一次驱熊吼掉的体力 / 累到什么程度吼不动（与呐喊同口径）
+    fatigueCost: 12,
+    fatigueMax: 88
+  },
+
+  // ============ 五之四、区域分片（方案 X 工程底座 · B2 · server/sharding.js）============
+  // 【为什么默认 false】分片是性能手段不是世界分裂（铁律 2/4）：当前单进程单服，
+  //   世界就是一片。开关关闭时 sharding.shardAt 恒返 'world'、战役钩子为空，
+  //   与本开关不存在时**行为完全一致**；开启后世界才按 regions 划分区域片。
+  // 【跨片最密集场景】大型狩猎 / 军事冲突不静态硬切，而是由战役运行时
+  //   （battleRuntime · A1）按战役临时合并相关片，结算自动还原（docs/19 §五）。
+  sharding: {
+    // false（现状）= 不分片；true = 按 regions 划分（未配则 2×2 缺省网格）
+    enabled: false,
+    // 显式布局：[{ id, label, bounds:{x0,y0,x1,y1} }]；空 = 按 worldExtent 走缺省网格
+    regions: [],
+    // 世界范围（像素，口径同 map.json 的 pixelwidth/pixelheight）
+    worldExtent: { w: 800, h: 496 }
+  },
+
+  // ============ 五之五、纪元推进与老服生命周期（B3 · server/eraAdvance.js）============
+  // 【⛔ D1 / D3 均为开放决策点（docs/19 §2.3/§2.4），本块是"参数化方案 + 待拍板"】
+  //   · D1 推进公式：progress = timeProgress × (1 + activity × activityBoostMax)
+  //     ——时间打底 + 活跃度加速。讨论倾向如此，但**未拍板**：
+  //       enabled=false（当前默认）⇒ eraAdvance.tick() 零副作用，运营仍手翻档（现状不变）。
+  //   · D3 老服到顶：建议纪元重置为新文明轮回，玩家积累部分保留——
+  //     保留/重置清单与拍板项见 docs/37。本模块只产计划对象，不执行任何重置。
+  // 【铁律 2：1:1 真实时间，禁止系统快进】
+  //   timeProgress 只按真实流逝算；activity 放大的是"文明被人逼得快"，不是世界时钟跑快。
+  // 【autoAdvance=false 基调】即便 enabled=true、ready=true，本模块也**不翻档**——
+  //   翻档仍由运营调 civilization.setUnitStage()。拍板后要自动翻档，再加开关。
+  eraAdvance: {
+    // 总开关：false（**当前默认**）= 连评估都不跑，与本块不存在时行为一致
+    enabled: false,
+    // 时间打底：从进入本阶段起，经过这么多**真实天**，时间进度达到 1.0
+    timeBaselineDays: 365,
+    // 活跃度加速系数：活跃度归一化后最多把时间进度放大这么多倍（0=纯时间打底；1=满活跃翻倍）
+    activityBoostMax: 1.0,
+    // 活跃度采样窗口（天）：保留口径用，窗口内活跃密度归一化（拍板后标定）
+    activityWindowDays: 7,
+    // 活跃度饱和锚点：这么多"活跃当量/天"对应 activity=1（拍板后标定）
+    activitySatPerDay: 16,
+    // 生态压力门：农耕是"人多兽少"逼出来的（文明进化与时代更迭.md）。true=未过生态判据不算 ready
+    requireEcologicalPressure: true,
+    // 最高阶段：到顶即老服，标记"待轮回"（D3 拍板前不处理）
+    maxStage: 3
+  },
+
   // ============ 五、籽与芽（L1：农耕起源的触发点）============
   // 【为什么要有这一块】史诗路线图里"猛犸灭绝 = 被迫农耕倒逼"是 2-3 年史诗的核心转折。
   //   而转折点需要一个**世界侧的物**：嚼剩的浆果籽掉在土里，过些天真出了芽——
@@ -376,6 +534,19 @@ const config = {
     noticeRadiusPx: 120
   },
 
+  // ============ 统一知识层 · 行为读口开关（H1 · docs/39，2026-09-25）============
+  // 【为什么要有它】C2 已把象群落坑"镜像写"进知识账本（recordDanger → knowledge.emit），
+  //   C3 神经元 herd_trap_avoid 已读知识项起"绕行念头"；但此前象群**实际换道/避让**仍读
+  //   fauna 本地 h.memory.dangers——念头与走道各读各的，会对不上（念头还在说绕路，本地记忆淡了
+  //   象群却走回老路）。H1 把避让读口切到由 knowledge.trap_location 知识项驱动，二者同读一个账本。
+  // driveHerdDetour:true（**默认**）= 本群在知识账本里持有的险点才真避让；无 trap_location 知识项
+  //   ⇒ 不绕行、照常走旧道（C3 负例，铁律 8：没吃过陷阱亏的群脑子里没有"绕路"这回事）；
+  //   载体随群灭绝被摘挂 ⇒ 新群不是载体 ⇒ 不继承旧险（铁律 4）。
+  // driveHerdDetour:false = 完全退回旧管道 h.memory.dangers，行为与切换前逐字节一致（可回退）。
+  knowledge: {
+    driveHerdDetour: true
+  },
+
   // ============ 神经中间件 · 引擎结构参数（2026-09-22 · A 方案率模型）============
   // 这些数值决定"什么时候该 firing"，属平衡量 ⇒ 按 AGENTS.md §1 放 config，运营改一行即可调。
   neuron: {
@@ -387,6 +558,42 @@ const config = {
     //   ⇒ 这从机制上治好了"任何单个非零正权重都能触发"（N3a 主体），不再依赖人肉审查权重。
     // 【调法】想更敏感就调小（更易触发），想更迟钝就调大。
     driveScaleFactor: 35
+  },
+
+  // ============ 持久化与快照：定期全量落盘（2026-09-23 · Phase 1a）============
+  // 【为什么要这档】历史上 16 个模块（fauna/traps/carcass/smoke/defense/...）**只在关机时才落盘**——
+  //   进程崩在两次关机之间，层 3"世界运行态"（兽群游荡、陷阱损伤、尸体腐败、神经元膜电位）全丢。
+  //   本档把 flushAllState() 的触发频率从"只关机"提升到"定期"，config 可调。
+  persistence: {
+    // 完整落盘间隔（秒）。默认 600 = 10 分钟。
+    //   0 或负数 = 禁用定期全量落盘（退回"只关机"旧行为，留给紧急回退）。
+    fullFlushIntervalSec: 600,
+
+    // ============ Phase 1c：关键帧快照 ============
+    // 快照 = 某一时刻 .data/world/ 的完整冻结版本（只读），带 SHA1 哈希。
+    //   与 Phase 1a 的"定期 flush"关系：flush 每 10 分钟跑，快照每 keyframeIntervalSec 跑——
+    //   意味着一份快照包含了 N 次 flush 的累积。
+    keyframeIntervalSec: 1800,  // 30 分钟一份
+    maxKeyframes: 12            // 保留最近 12 份（约 6 小时）；0 = 不删
+  },
+
+  // ============ 数据回流：匿名神经元训练数据回流（F3 · docs/33）============
+  // 【四约束】单独授权 / 默认关闭 / 去标识化 / 服务器不跑游戏 tick（docs/19 §六）。
+  //   enabled:false（**当前默认**）⇒ data-backfill.exportBatch() 是 no-op，零流出。
+  //   在线服 / 离线沙盒共用此开关；离线沙盒只在作者本地 env MUD_DATA_BACKFILL=1 时开。
+  //   详见 server/data-backfill.js 文件头与 docs/33。
+  dataBackfill: {
+    enabled: false
+  },
+
+  // ============ 测试固定密钥（内部开发专用）============
+  // 【用途】不用传统登录、只认密钥：测试/开发时用这个固定密钥一键进入，省得每次抄随机串。
+  // 【B 方案 · 持久化】测试角色进度照常写入 identities.json / world 存档，重启保留；
+  //   手动清理才删（服务端按 isTest 标记过滤清理，不污染正常身份）。
+  // 【红线】密钥即身份、丢失即丢失——测试密钥同样遵守。enabled:false 可整体关掉前端入口。
+  test: {
+    identityKey: 'test-identity-94a7f268bd3c11ef91b50242ac130003',
+    enabled: true
   }
 };
 
@@ -547,10 +754,18 @@ function describe() {
       + `；洞内兜底 ${config.body.shelterFloorLife}，火塘 +${config.body.fireBonus}`,
     `籽与芽 seed：${config.seed.enabled ? '启用' : '已关闭'}（${config.seed.sproutDelayMinDays}-${config.seed.sproutDelayMaxDays} 天发芽 / 概率 ${config.seed.sproutChance} / ${config.seed.witherDays} 天枯死 / 上限 ${config.seed.maxSprouts} 株）`
       + ` —— 只做"世界里有芽"这个事实，**不做种植玩法**（L4 的事）`,
+    `生态系统 ecosystem（2026-09-25）：季节窗 繁殖[${config.ecosystem.windows.breed.months}] / 育肥[${config.ecosystem.windows.fatten.months}] / 冬眠[${config.ecosystem.windows.hibernation.months}] / 迁徙[${config.ecosystem.windows.migration.months}]`
+      + `；掠食者 predator.mode=${config.ecosystem.predator.mode}（灵敏度 ${config.ecosystem.predator.followSensitivity} / 驻留 ${config.ecosystem.predator.scavengerHangAround ? '开' : '关'} / 减群 ${config.ecosystem.predator.reducePopulation ? '开' : '关'}，默认关=服务玩家不真减种群）`
+      + ` —— 生态进化是万年尺度，服务玩家为主；运营只调人数压力（civilization 阈值），不调其他`,
     `Lotka-Volterra 捕食项 lv：alpha=${config.extinction.lv.alpha} / 饱和 ${config.extinction.lv.saturation} / 半衰期 ${config.extinction.lv.halfLifeDays} 天`
       + `（用**衰减的** recentHuman，不是只增不减的 pressure.human）`,
-    `死因约束 death：自然死冷却 ${(config.death.naturalCooldownMs / 3600000).toFixed(1)}h / 恶意死限制 ${(config.death.maliciousCooldownMs / 3600000).toFixed(1)}h`
-      + `；自绝判定 = 庇护区内守粮 ≥${config.death.neglectPortions} 份；惯犯判定 = ${config.death.repeatWindowMs / 3600000}h 内死 ${config.death.repeatDeathsInWindow} 次`,
+    // 【v0.7.21 定案】死因管理**先不做、也不统计**（用户原话见 config.death 头注释）。
+    //   关闭态下**不打印判据参数**——打印了反而像"这套东西在跑"。
+    // ⛔ 这是全仓对玩家/运维暴露"死因管理开关"的唯一一处；别在别处再写一份。
+    config.death.enforce
+      ? `死因约束 death：**启用**（自然死冷却 ${(config.death.naturalCooldownMs / 3600000).toFixed(1)}h / 恶意死限制 ${(config.death.maliciousCooldownMs / 3600000).toFixed(1)}h）`
+        + `；自绝判定 = 庇护区内守粮 ≥${config.death.neglectPortions} 份；惯犯判定 = ${config.death.repeatWindowMs / 3600000}h 内死 ${config.death.repeatDeathsInWindow} 次`
+      : '死因约束 death：**已关闭**（enforce=false）—— 自然死 / 恶意死一律不受限、不统计；改由营运策略接管（原话见 config.death）',
     `学习与教学 learn：${config.learn.enabled ? '启用' : '已关闭'}（人数不设上限 / 同坐标 ${config.learn.sameSpotPx}px / 不做收益衰减）`
       + `；状态机 madeCount：0=未会 / 1=会了 / 2+=熟练（**只增不减、不遗忘**）；状态只能靠"亲手做成"累加`,
     `【资源约束】无主资源一律不设归属 / 配额 / 账目（设计如此，见 AGENTS.md 第 7 条）`
@@ -575,12 +790,30 @@ let _stageProvider = null;
  */
 function eraUnlocked(eraGate) { return civilizationStage() >= (eraGate || 1); }
 
+/**
+ * 某个念头/行为在**指定文明单元**是否已存在（B1 · eraGate 降级到单元级）。
+ * 同服内旧石器部落与新石器城邦可以并存：同一念头对前者 dormant、对后者激活。
+ * 单元级 provider 由 civilization.js 注入；没注入时（裸 config / 老验证器）退回全局默认阶段。
+ * @param {string|number} unitId 文明单元 id（空 = 默认单元）
+ * @param {number} eraGate 该念头所需的文明阶段
+ */
+function eraUnlockedIn(unitId, eraGate) {
+  if (_unitEraProvider) return !!_unitEraProvider(unitId, eraGate);
+  return civilizationStage() >= (eraGate || 1);
+}
+
+/** 由 civilization.js 在 load() 后注入"单元级门禁"函数 (unitId, eraGate)=>boolean。 */
+function setUnitEraProvider(fn) { _unitEraProvider = typeof fn === 'function' ? fn : null; }
+let _unitEraProvider = null;
+
 module.exports = {
   config,
   KG_PER_PORTION,
   civilizationStage,
   setStageProvider,
   eraUnlocked,
+  eraUnlockedIn,
+  setUnitEraProvider,
   partyFactor,
   partyEnough,
   bullPartyFactor,

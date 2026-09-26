@@ -98,6 +98,27 @@ function recordWorldEvent({ type, text, ts, meta }) {
   return entry.id;
 }
 
+// ============ 托管大事回声（T2）：按 type+targetId 节流的入史 ============
+// 【为什么单独一层】recordWorldEvent 是通用入口（季节/部落/生态大事都走它），
+//   而托管完工（修坑 / 搬石球 / 分肉）是高频重复事件——同一口坑一天里反复修好又砸破，
+//   同一堆石球一上午卸好几回，同一具尸体几个人轮番分。部落史册不该被这些琐碎刷屏。
+//   故在 chronicle 侧加一层「按 type+targetId 节流」：同一类型同一目标在窗口内只记一次。
+//   窗口默认一个游戏日（≈二十四小时真实毫秒）；调用方按需传 windowMs 覆盖（测试用）。
+// 【不影响老调用方】recordWorldEvent 原样不动；season/new_player 等一次性事件继续直调它。
+const TRUSTEE_THROTTLE_DEFAULT_MS = 24 * 3600 * 1000;   // 一个游戏日
+const lastTrusteeEvents = new Map();   // key=`${type}:${targetId}` -> 上次入史 ts
+function recordTrusteeEvent({ type, text, targetId, ts, meta, windowMs }) {
+  if (!type || !targetId) return null;
+  const now = ts || Date.now();
+  const key = `${type}:${targetId}`;
+  const win = (typeof windowMs === 'number' && windowMs >= 0) ? windowMs : TRUSTEE_THROTTLE_DEFAULT_MS;
+  const last = lastTrusteeEvents.get(key) || 0;
+  if (now - last < win) return null;    // 窗口内已记过 ⇒ 静默跳过
+  const id = recordWorldEvent({ type, text, ts: now, meta: meta || null });
+  lastTrusteeEvents.set(key, now);
+  return id;
+}
+
 // ============ 启动恢复 ============
 function restoreAll() {
   ensureDirs();
@@ -276,8 +297,21 @@ async function runPipeline(entry, replay) {
   console.log(`[chronicle] 流水线完成 ${entry.id}，远征编号 ${entry.expeditionNo}`);
 }
 
+// ============ F5 编年史视频化（docs/11 F5）============
+// 编年史只记"可文生视频的关键节点"（狩猎成功对局才触发流水线，见本文件头部触发规则）；
+// 导出 = 把一篇远征做成 10 秒豆包视频提示词（复用 ai.js 岩画美术语言；中文化，方便直接粘贴）。
+const VIDEO_STYLE_ZH = '旧石器时代岩画质感动画短片，约十秒：赭红、炭黑、土黄矿物颜料，粗粝手绘岩画线条，原始人剪影与长毛象，冰期冻原，大地色调，无文字、无现代物件';
+const CN_PANEL_NUM = ['', '一', '二', '三', '四']; // 四格漫画 index 1-4 → 汉字（铁律1零裸数）
+function buildVideoPrompt(entry) {
+  const story = (entry && entry.zh) ? entry.zh : (entry && entry.text) || '(编年史待成文)';
+  const panels = (entry && entry.comic && entry.comic.panels) || [];
+  const beats = panels.length ? panels.map(px => px.captionZh || '第' + (CN_PANEL_NUM[px.index] || px.index) + '格').join('；') : '';
+  return VIDEO_STYLE_ZH + '。叙事：' + story + (beats ? '。分镜：' + beats : '') + '。镜头缓缓推进，风掠过冻原，兽群惊动，尘埃扬起。';
+}
+
 module.exports = {
   init,
+  buildVideoPrompt,
   restoreAll,
   processSuccessfulHunt,
   logFailedHunt,
@@ -285,5 +319,7 @@ module.exports = {
   getEntry,
   // —— Level D-1：世界事件编年史 ——
   recordWorldEvent,
+  // —— T2：托管大事回声（按 type+targetId 节流）——
+  recordTrusteeEvent,
   IMAGES_DIR
 };

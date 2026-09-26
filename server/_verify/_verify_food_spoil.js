@@ -1,12 +1,3 @@
-'use strict';
-// —— 隔离：MUD_DATA_DIR 指向临时沙箱（必须在 require 之前设定），与真实 .data 完全隔离（AGENTS.md §3.3） ——
-const _vdFs = require('fs');
-const _vdOs = require('os');
-const _vdPath = require('path');
-const _vdSandbox = _vdFs.mkdtempSync(_vdPath.join(_vdOs.tmpdir(), 'mud-verify-'));
-process.env.MUD_DATA_DIR = _vdSandbox;
-process.on('exit', () => { try { _vdFs.rmSync(_vdSandbox, { recursive: true, force: true }); } catch {} });
-
 // _verify_food_spoil.js
 // 验证「背包食物腐败计时」：
 //   1) life.isFoodSpoiled 按类别 + 收储时长判定（野果10h / 鱼6h / 兽肉24h）——不传气温时走基准时长；
@@ -40,6 +31,7 @@ Date.now = () => FAKE;
 
 const world = require(path.join(PROJ, 'world'));
 const life = require(path.join(PROJ, 'life'));
+const skills = require(path.join(PROJ, 'skills'));
 world.init();
 
 function assert(cond, msg) { if (!cond) { console.error('FAIL: ' + msg); process.exitCode = 1; } else console.log('  ok: ' + msg); }
@@ -64,17 +56,61 @@ p.inventory = [
   { type: 'food', kind: 'fish',  label: '烤鱼', portions: 1, storedAt: FAKE - 7 * H }
 ];
 
+// ===== 0) 【v0.7.21 · 铁律 8 第一类】没学过「辨食」的人：看不出哪份坏了，但照样吃得坏 =====
+//   用户定案："肉类坏掉不能食用的问题，需要增加一个判断食物是否可吃的技能" +
+//             "吃下去才知坏，会致病"。
+//   ⇒ 判据**只落在呈现层**：`isFoodSpoiled` 照实算，认不认得出看 `skills.knowsFoodSafety`。
+{
+  // ⚠️ 先补上"生产里由 socket 层做的那一步"：
+  //    `index.js` 的 `player:enter` 对新角色执行 `p.tutorial = tutorial.initTutorial()`；
+  //    `world.enterWorld` 自己只写 `tutorial: null`。本验证器直接调 world 层 ⇒ 必须自己补，
+  //    否则 `p.tutorial` 恒为 null，落进下面"老档兼容"分支（视为认得），这一段断言**全部失真**
+  //    （v0.7.21 首次跑就踩到：报了三条 FAIL，且全是假 FAIL）。
+  const tutorial = require(path.join(PROJ, 'tutorial'));
+  p.tutorial = tutorial.initTutorial();
+  assert(p.tutorial && p.tutorial.finished !== true, '新角色处于引导中（与 index.js 的 player:enter 同步）');
+  // 兼容口径的另一半：**没有** `tutorial` 字段（引导之前的老档 / 系统种子角色）⇒ 视为认得。
+  //    与 `skills.requireSkill`（"无引导状态一律放行"）、`world.hostingPolicyFor`（"老档 ⇒ 走 config"）
+  //    是**同一条口径**，不是特例。
+  assert(skills.knowsFoodSafety({}) === true, '兼容：无 tutorial 字段（老档 / 种子角色）视为认得');
+  assert(skills.knowsFoodSafety(null) === false, '传空角色 = 不认得（且不抛错）');
+  assert(skills.knowsFoodSafety(p) === false, '新角色（引导未完成）**还不会辨食**');
+  const v0 = world.command(id, '行囊');
+  assert(v0 && Array.isArray(v0.lines), '行囊查询（未辨食）返回 lines');
+  assert(!v0.lines.join(' ').includes('发馊'),
+    '★没学过辨食 → 行囊里**看不出**"发馊"（那堆肉跟好肉没两样）');
+  assert(life.isFoodSpoiled('meat', FAKE - 30 * H, FAKE) === true,
+    '（对照）后端照样判它馊了 —— 认知边界只管"说不说"，不改"是不是"');
+
+  const hp0 = p.life.health;
+  const e0 = world.command(id, '吃肉');
+  assert(e0 && e0.ok, '没学过辨食也照吃（吃下去才知坏）');
+  assert(!/发馊/.test(e0.message), '★文案**不预先**点破"发馊"（他当时确实不知道）');
+  assert(/不对|坏了/.test(e0.message), '文案把"发现"放在咽下之后：' + e0.message.slice(0, 56));
+  assert(p.life.illness === true && p.life.health < hp0, '照样致病 + 扣健康（不补饥）');
+
+  // 复位（后续各段按"学过辨食"跑）：清掉这一口的病与伤，再由引导/长者补授技能
+  p.life.illness = false;
+  p.life.health = hp0;
+  assert(skills.grantSkill(p, 'food_safety', '族中长者') === true, '长者补教「辨食」成功（补教入口）');
+  assert(skills.grantSkill(p, 'food_safety', '族中长者') === false, '再授一次 = false（幂等，不重复写）');
+  assert(skills.knowsFoodSafety(p) === true, '授予辨食后，认得出坏没坏');
+  assert(skills.SKILLS.food_safety && skills.SKILLS.food_safety.label === '辨食', '技能表里有 food_safety（叙事名：辨食）');
+  assert(Array.isArray(skills.SKILLS.food_safety.cmd) && skills.SKILLS.food_safety.cmd.length === 0,
+    'food_safety 不拦任何指令（cmd: []）—— 它是"看得出坏没坏"，不是一条命令');
+}
+
 // ===== 1) isFoodSpoiled 判定 =====
 assert(life.isFoodSpoiled('meat',  FAKE - 30 * H, FAKE) === true,  '兽肉存放 30h（>24h）判定为发馊');
 assert(life.isFoodSpoiled('berry', FAKE - 5 * H,  FAKE) === false, '野果存放 5h（<10h）判定为新鲜');
 assert(life.isFoodSpoiled('fish',  FAKE - 7 * H,  FAKE) === true,  '烤鱼存放 7h（>6h）判定为发馊');
 assert(life.isFoodSpoiled('meat',  FAKE - 1 * H,  FAKE) === false, '兽肉存放 1h（<24h）判定为新鲜');
 
-// ===== 2) 行囊标注"发馊" =====
+// ===== 2) 行囊标注"发馊"（**已学过辨食** —— 第 0 段刚由长者补授） =====
 let inv = world.command(id, '行囊');
 assert(inv && Array.isArray(inv.lines), '行囊查询返回 lines');
 const invText = inv.lines.join(' ');
-assert(invText.includes('发馊'), '行囊文案标注了"发馊"（兽肉/烤鱼）');
+assert(invText.includes('发馊'), '学过辨食 → 行囊文案标注了"发馊"（兽肉/烤鱼）');
 
 // ===== 3) 'any' 优先挑新鲜的吃（应吃下野果，不致病） =====
 const beforeIll = p.life.illness;

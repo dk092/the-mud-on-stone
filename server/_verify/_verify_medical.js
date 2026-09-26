@@ -21,6 +21,9 @@ world.init();
 
 const p = world.state.players.get(world.SEED_PLAYER_ID);
 ok(p, 'seed 角色存在');
+// ⚠️ v0.7.19 起 `world.command` 有**在线门禁**（主动歇下「托付族里」后角色离线不再受理指令）。
+//    种子角色是 `world.init()` 造的世界摆件，默认离线 ⇒ 要驱动指令得先让他"在场"。
+p.online = true;
 
 // 手动让角色进入 wounded 状态（用 death.inflictWound）
 const death = require('../death');

@@ -26,6 +26,21 @@ const explore = require('./explore');
 const life = require('./life');
 const permit = require('./permit');   // 离线许可（S4 §3.7：线上无门槛 / 线下需许可；无环）
 const learn = require('./learn');     // 学习系统（S6：markMade 进 craftState；无环：learn 只依赖 config+explore）
+const chronicle = require('./chronicle');  // T2：托管完工入史（按 trap id 节流；chronicle 不反向依赖本模块，无环）
+
+// T2：陷阱复坑完工入史——只在 broken→armed 真正完工时调一次（手动「试机关」/ 托管自动复坑）。
+//   按 trap id 节流（chronicle.recordTrusteeEvent 内部按一个游戏日窗口去重），反复砸破又修好不会刷屏。
+//   文案铁律一：部落级叙事、零裸数。
+function noteRepairDone(trapId) {
+  try {
+    chronicle.recordTrusteeEvent({
+      type: 'trustee_repair',
+      text: '阱绳重新绷紧——石堆旁的手印又添了一枚。',
+      targetId: trapId,
+      meta: { trapId },
+    });
+  } catch (err) { console.warn(`[trap_repair] 复坑入史失败：${err.message}`); }
+}
 
 const NEAR_PX = 20;              // 必须走回坑边才能动工（同 trapTrigger CHECK_NEAR_PX）
 const FATIGUE_MAX = 85;          // 累得站不稳就干不了重活
@@ -109,9 +124,12 @@ const REPAIR_CMDS = new Set(STAGES.map(s => s.cmd));
 // ---------------------------------------------------------------------------
 // 查找：玩家身边自己的破损大坑（共享层为准，mark 同步随动）
 // ---------------------------------------------------------------------------
-function findNearbyOwnBrokenPit(player, rangePx) {
+function findNearbyBrokenPit(player, rangePx) {
+  // P2-3（docs/07 R2 方案A）：修坑不再锁 owner——任何人在场都可修任何破损大坑。
+  // 唯一约束：正被别人修到一半的坑（t.repair 有主）不可抢着起头（"谁修算谁的贡献"）。
   const list = traps.nearby(player.x, player.y, rangePx)
-    .filter(t => t.type === 'big_pit' && t.trapState === 'broken' && t.ownerId === player.id);
+    .filter(t => t.type === 'big_pit' && t.trapState === 'broken'
+      && !(t.repair && t.repair.stageStartedAt && t.repair.byId && t.repair.byId !== player.id));
   if (!list.length) return null;
   list.sort((a, b) => explore.distancePx(player.x, player.y, a.x, a.y) - explore.distancePx(player.x, player.y, b.x, b.y));
   return list[0];
@@ -130,7 +148,7 @@ function syncOwnerMark(player, trapId, state) {
 // ---------------------------------------------------------------------------
 function repairDispatch(player, raw) {
   if (!REPAIR_CMDS.has(raw)) return null;
-  const t = findNearbyOwnBrokenPit(player, NEAR_PX);
+  const t = findNearbyBrokenPit(player, NEAR_PX);
   if (!t) return null; // 身边没有自己的破损大坑 → 交给后续路由（落石施工的"试机关"等同名指令）
 
   // 开工守卫（与 construction 同口径）
@@ -161,6 +179,7 @@ function repairDispatch(player, raw) {
       disturbance: (t.disturbance || 0) + 1
     });
     syncOwnerMark(player, t.id, 'armed');
+    noteRepairDone(t.id);   // T2：复坑完工入史（按 trap id 节流）
     // 【S4 §3.7 第 4 条 b】在线把"破损→修复→复用"整个来回跑通一次 ⇒ 解锁 `repair:trap`
     //   （离线完成不解锁——那道门写在 permit.grant 里）
     permit.grant(player, permit.REPAIR_TRAP);
@@ -205,7 +224,7 @@ function halfwayLine(stageIdx, st) {
 // 开工：写进度 + 扰动 +1，返回开工叙事
 function startStage(player, t, idx) {
   traps.patchTrap(t.id, {
-    repair: { stage: idx, stageStartedAt: Date.now() },
+    repair: { stage: idx, stageStartedAt: Date.now(), byId: player.id },
     disturbance: (t.disturbance || 0) + 1
   });
   const st = STAGES[idx];
@@ -232,7 +251,7 @@ function hostRepair(player) {
   if (player.building) {
     return { ok: false, error: '你手上已有一处没干完的施工——先把它做完或停了。' };
   }
-  if (!findNearbyOwnBrokenPit(player, NEAR_PX)) {
+  if (!findNearbyBrokenPit(player, NEAR_PX)) {
     return { ok: false, error: '你脚边没有自己的破坑——先走到坑边，再托管修坑。' };
   }
   player.repairTask = { startedAt: Date.now() };
@@ -270,7 +289,7 @@ function tickRepairs(players) {
     if (!permit.hasPermit(p, permit.REPAIR_TRAP)) {
       let dropped = false;
       for (const t of traps.allTraps()) {
-        if (t.type !== 'big_pit' || t.trapState !== 'broken' || t.ownerId !== p.id) continue;
+        if (t.type !== 'big_pit' || t.trapState !== 'broken' || !(t.repair && t.repair.byId === p.id)) continue;
         const rp0 = t.repair;
         if (!rp0 || !rp0.stageStartedAt) continue;
         traps.patchTrap(t.id, { repair: { stage: rp0.stage, stageStartedAt: null } });  // 中止：退回"可开工但未动工"
@@ -281,7 +300,7 @@ function tickRepairs(players) {
       continue;
     }
 
-    const mine = traps.allTraps().filter(t => t.type === 'big_pit' && t.trapState === 'broken' && t.ownerId === p.id);
+    const mine = traps.allTraps().filter(t => t.type === 'big_pit' && t.trapState === 'broken' && t.repair && t.repair.byId === p.id);
 
     // —— 1) 已开工的那一道：到点收工 ——
     for (const t of mine) {
@@ -306,7 +325,7 @@ function tickRepairs(players) {
     if (!p.repairTask) continue;   // 没托管 ⇒ 到此为止（下一步玩家自己下令）
 
     // —— 2) 托管成链：自动往下接（在线专属，须人在跟前） ——
-    const near = findNearbyOwnBrokenPit(p, NEAR_PX);
+    const near = findNearbyBrokenPit(p, NEAR_PX);
     if (!near) continue;           // 人不在坑边 / 没有别的破坑 ⇒ 停在这儿等
     if (p.life && p.life.fatigue > FATIGUE_MAX) {
       p.repairTask = null;
@@ -319,12 +338,13 @@ function tickRepairs(players) {
       // 三道全毕 ⇒ 自动试机关（复坑），随后下一轮找下一口
       traps.patchTrap(near.id, { trapState: 'armed', repair: null, disturbance: (near.disturbance || 0) + 1 });
       syncOwnerMark(p, near.id, 'armed');
+      noteRepairDone(near.id);   // T2：托管三道毕自动复坑完工入史
       const st = STAGES[3];
       out.push({ player: p, title: '【试机关·托管】', lines: linesFor(p, st.startMember, st.startScout) });
       continue;
     }
     const idx = rp ? rp.stage : 0;
-    traps.patchTrap(near.id, { repair: { stage: idx, stageStartedAt: now }, disturbance: (near.disturbance || 0) + 1 });
+    traps.patchTrap(near.id, { repair: { stage: idx, stageStartedAt: now, byId: p.id }, disturbance: (near.disturbance || 0) + 1 });
     const st = STAGES[idx];
     out.push({ player: p, title: `【${st.cmd}·托管】`, lines: linesFor(p, st.startMember, st.startScout) });
   }
@@ -391,4 +411,4 @@ function checkBigPit(player, t) {
 }
 
 module.exports = { repairDispatch, tickRepairs, checkBigPit, REPAIR_CMDS,
-  hostRepair, stopRepairHosting, findNearbyOwnBrokenPit, STAGES };
+  hostRepair, stopRepairHosting, findNearbyBrokenPit, STAGES };
