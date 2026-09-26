@@ -337,7 +337,10 @@ function persistBattle(battle, result) {
       target: battle.target || null,
       battlefield: battle.battlefield || null,
       participants: battle.participants || null,
-      stages: Array.isArray(battle.stages) ? battle.stages.slice() : [],
+      // B1 修复：阶段序列在 battle.stateMachine.stages（battleRuntime 创建的 battle 没有顶层 stages 字段），
+      // 原先错取 battle.stages ⇒ 永远 undefined ⇒ 落盘 stages 恒为 []。
+      stages: Array.isArray(battle.stateMachine && battle.stateMachine.stages)
+        ? battle.stateMachine.stages.slice() : [],
       startedAt: battle.startedAt || null,
       endedAt: battle.endedAt || null,
       // ★ 本轮要留的东西：整场战役的逐句战报

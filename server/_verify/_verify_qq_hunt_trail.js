@@ -133,6 +133,11 @@ section('2. 落坑那一刻有留痕（⛔ 不能只靠玩家恰好敲过「查�
       JSON.stringify((b.reports || []).map(r => r.stage)));
     ok('战报每一条都认得出是哪一拍（stage 字段在）',
       (b.reports || []).every(r => r && typeof r.stage === 'string' && typeof r.text === 'string'));
+    // B1 修复验证：persistBattle 原先取 battle.stages（undefined）⇒ 落盘 stages 恒为 []；
+    // 修后取 battle.stateMachine.stages，应拿到真实阶段序列。
+    ok('★ 落盘的 stages 取到了原值（B1：之前恒为 []）',
+      Array.isArray(b.stages) && b.stages.length > 0,
+      JSON.stringify(b.stages));
     ok('★ 战役落盘认得出打的是谁（target.entityId 与落坑同一条轴）',
       b.target && b.target.entityId === ev.victimId, JSON.stringify(b.target || null));
     ok('落盘里记了结局与时长（回放时知道怎么收的尾）',
