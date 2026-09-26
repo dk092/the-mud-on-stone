@@ -14,7 +14,15 @@
 
 module.exports = function createFaunaSpear(deps) {
   const { onHerdLoss, saveTrapped, SPEAR_TARGETS, exactLossOpts } = deps;
-function attemptSpear(victim, target, spearQuality) {
+/**
+ * 执行一次刺击。
+ * @param {object} [opts]  可选开关：
+ *   opts.guaranteedHit —— 【QQ-3 拍②保底】强制判中（CONFIG.config.hunt.firstSpearGuarantee）。
+ *     ⛔ 只顶掉那次**命中骰**，不越过上面愤怒期的硬挡（"还没凑近就被横扫"是位置问题、
+ *        不是运气问题），也不保证致命——致命与否照旧看伤害结算。
+ *     调用方（world.spearKillCmd）只在该玩家"还没扎过第一矛"时传 true。
+ */
+function attemptSpear(victim, target, spearQuality, opts) {
   const t = SPEAR_TARGETS[target];
   if (!t) return { hit: false, damage: 0, killed: false, counterAttack: false, counterDamage: 0, reason: '你不知道该往哪儿扎。', debuff: false };
 
@@ -33,7 +41,10 @@ function attemptSpear(victim, target, spearQuality) {
   const strengthFactor = 1 - victim.strength / 200; // 0.5~1.0
   hitChance = Math.min(0.95, hitChance * (1 + strengthFactor * 0.3));
 
-  const hit = Math.random() < hitChance;
+  let hit = Math.random() < hitChance;
+  // 【QQ-3 拍②保底】第一次挥矛必定扎中——不把新手的第一次交给骰子（见首部 opts 注释）。
+  // 下面所有"没扎中"的分支（偏了 / 被反扑）因此整块跳过，直接落进命中结算。
+  if (!hit && opts && opts.guaranteedHit) hit = true;
 
   if (!hit) {
     // 未命中 → 可能反扑

@@ -5045,7 +5045,14 @@ function dispatchManualCraft(playerId, raw) {
   // 9. 检查是否崩裂（failChance）——只对有 redo 声明的"实质性打制步骤"生效
   let fail = false;
   const hasRedo = Object.keys(redo).length > 0;
-  if (hasRedo && Math.random() < cfg.failChance) {
+  // 【QQ-3 拍①保底】头一根石矛必定一次过（CONFIG.config.craft.firstSpearNoCrack）。
+  //   旧行为：四个工序节点各 30% 崩裂 ⇒ 首次一次过只有 0.7^4 ≈ 24%，七成半会崩、还掉品质。
+  //   新手"第一次做成一件事"不该交给骰子。这次必定过 ⇒ mc.failures=0 ⇒ 自然拿到精打（+15% 命中），
+  //   **不给额外品质加成**——一次过的奖励就是"没崩"，多给会掀翻曲线。
+  //   ⛔ 记账口径是"还没打出过矛"（firstSpearAt），不是"还没崩过"——老档无此字段 ⇒ 视为还没打过 ⇒ 给保底。
+  const isFirstSpear = craftType === 'stone_spear' && !player.firstSpearAt;
+  const noCrack = isFirstSpear && CONFIG.config.craft.firstSpearNoCrack;
+  if (hasRedo && !noCrack && Math.random() < cfg.failChance) {
     fail = true;
     mc.failures += 1;
     mc.failedStep = raw;
@@ -5099,6 +5106,15 @@ function dispatchManualCraft(playerId, raw) {
         : { type: craftType, craftedAt: Date.now(), quality, edge: cfg.edge[quality] };
       player.inventory = player.inventory || [];
       player.inventory.push(item);
+    }
+    // 【QQ-3 拍①】记下"头一根自己打的矛"，并在完工文案上补一句落点（双档）。
+    //   落点指向下一拍：有兽落了坑，才轮到这根矛说话。
+    if (isFirstSpear) {
+      player.firstSpearAt = Date.now();
+      const landing = player.role === 'scout'
+        ? '【成品观测】首件。四道工序一次走通，没崩过——刃口虽稳，手法还带着生涩。往后有兽落了坑，就轮到它说话。'
+        : '矛在手里掂了掂——你头一回把一件东西从头做到底，一次没崩。往后有兽落了坑，就轮到它说话了。';
+      finishInfo.lines = (finishInfo.lines || []).concat(landing);
     }
     // 【学习系统 S1】分步打制走到最终步 ⇒ 同样记一次"亲手做成"（与 finishCraft 同一条口径）
     learn.markMade(player, craftType, Date.now());
@@ -5775,7 +5791,6 @@ function spearKillCmd(playerId, target) {
   if (!tInfo) return { ok: false, error: '你不知道该往哪儿扎。' };
 
   // 先做靠近风险（愤怒期靠近就可能被抽）
-  const isScout = player.role === 'scout';
   let preLines = [];
   const approachRisk = fauna.approachRisk(victim, player.life);
   if (!approachRisk.safe) {
@@ -5786,8 +5801,21 @@ function spearKillCmd(playerId, target) {
     preLines.push(approachRisk.reason);
   }
 
+  // 【QQ-3 拍②保底】"第一次得手"——在**第一次扎中**之前，每一矛都必中
+  //   （CONFIG.config.hunt.firstSpearGuarantee）。
+  //   ⚠️ 记账口径是"扎中"而不是"挥矛"：旧口径下第一次被反扑打飞就把保底烧掉了，
+  //      玩家反而永远等不到那声"扎中了"。改成"扎中之前一直有效"，保底才有意义。
+  //   ⛔ 同样只保命中、不保放倒（一次放倒成年象会掀翻平衡）。
+  const isScout = player.role === 'scout';  // ↑提前到这儿与下面三处首击文案共用同一把口径
+  const guardOn = CONFIG.config.hunt.firstSpearGuarantee && !player.firstSpearHitAt;
   // 执行刺杀
-  const result = fauna.attemptSpear(victim, target, spearQ);
+  const result = fauna.attemptSpear(victim, target, spearQ, { guaranteedHit: guardOn });
+  // 记下"头一回到这时候"——第一次扎中之后，后续手感照旧按概率走
+  const firstHit = result.hit && guardOn;
+  if (result.hit && !player.firstSpearHitAt) player.firstSpearHitAt = Date.now();
+  // 第一次放倒（与"第一次扎中"是两件事：扎中了未必放得倒，放倒一定先扎中）
+  const firstKill = result.killed && !player.firstKillAt;
+  if (result.killed) player.firstKillAt = Date.now();
 
   // 反扑伤害（叠加到 approachRisk 伤害上）
   if (result.counterAttack) {
@@ -5823,11 +5851,23 @@ function spearKillCmd(playerId, target) {
       lines.push(`它临死反扑，${victim.stage === 'angry' ? '象鼻横扫' : '头猛地一甩'}，你被撞得连退几步。`);
     }
     lines.push('它还在喘气，没死透。');
+    // 【QQ-3 拍②】第一次得手：第一次把矛扎进活物（双档；只叙事，不代玩家做任何判断）
+    if (firstHit) {
+      lines.push(isScout
+        ? '【刺中】首中。矛尖没偏，扎进后腿，血顺着矛杆往下淌——这根矛，头一回咬进活物。'
+        : '第一矛，扎中了。你的手在抖，可这一下扎实——活物头一回在你矛尖上吃了亏。');
+    }
   } else if (result.killed) {
     // 成功击杀！
     lines.push(`你把石矛狠狠扎进它的${tInfo.label}——`);
     lines.push('它浑身一僵，长鼻猛地向上一扬，发出一声沉闷的低吼，然后重重塌进坑里，尘土飞扬。');
     lines.push('不动了。');
+    // 【QQ-3 拍②】第一次放倒——这一声的落点（双档）
+    if (firstKill) {
+      lines.push(isScout
+        ? '【猎杀】首杀。它不再喘气，伤口也不再冒血——这根矛头一回单独拿下一头活的。'
+        : '它倒下了。你手里这根矛，头一回放倒一头活的——往后，冬天是有指望的。');
+    }
 
     // A3：这场围猎 VICTORY —— 战役结算 + 入史（失败不影响本指令返回）
     try { huntBattle.onSpearKill(victim.id, player.name); } catch (e) { console.warn('[huntBattle] onSpearKill 钩子异常：', e.message); }
