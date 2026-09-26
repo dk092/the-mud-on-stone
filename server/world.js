@@ -2792,6 +2792,7 @@ const HELP_MENU = [
       { keys: ['分工 滚石组'], desc: '自报在围猎里干什么（滚石/警戒/刺击/休息）' },
       { keys: ['分工 退出'], desc: '从围猎活计里退出来' },
       { keys: ['队伍', '分工情况'], desc: '看看现场有谁、各自领了什么活' },
+      { keys: ['下一步', '现在该干什么'], desc: '按眼下这个场面，给你一句能立刻做的下一步（含自己领的活）' },
       { keys: ['造拖架'], desc: '两根削直长杆 + 皮绳捆成 A 字框（需石斧）' },
       { keys: ['上架 [份数]'], desc: '从近旁尸体上割肉直接码上皮兜（不加数目就装满能装的部分）' },
       { keys: ['卸下', '下货'], desc: '把架上的货卸进近旁仓（窖）' },
@@ -5401,6 +5402,64 @@ function teamCmd(playerId) {
   return { ok: true, action: 'scout', title: '【队伍】', lines, ...observe(playerId) };
 }
 
+// ============ 围猎「下一步」（QQ-7 · 协作可读性）============
+// 分工是**自报**、队伍是**主动查**，可一个刚走到现场的人仍然不知道**此刻**该伸手做什么。
+// 这里补最后一块：按现场已有的可观测量，给出一句可执行的下一步。
+// 【三条纪律】
+//   ① 铁律 5（无组队面板）⇒ 协作只能靠文本，不建任何面板/队伍对象；
+//   ② 铁律 8 ⇒ **不新造任何状态字段** —— 全部从现场已有的量推导（traps.trapState / repair.stage、
+//      herd.posture / mode、getTrappedNearby 的 stage、player.huntRole），纯呈现层；
+//   ③ 铁律 3（双档）⇒ member 给"该干什么"，scout 给"你看见了什么"，一句话一个口径。
+// 【为什么不顺便调用 approachRisk】它有扣血副作用（faunaTrapped.js:201）——只读 victim.stage 就够。
+const NEXTSTEP_PIT_PX = 60;   // 找"手边的坑"：比驱赶半径宽一些，让还没走到坑边的人也能问到话
+const NEXTSTEP_HERD_PX = 60;  // 找"附近的象群"
+
+function huntNextStepCmd(playerId) {
+  const player = state.players.get(playerId);
+  const lines = [];
+
+  // —— 现场事实（只读） ——
+  const myPits = traps.nearby(player.x, player.y, NEXTSTEP_PIT_PX).filter(t => t.type === 'big_pit');
+  const usablePit = myPits.find(t => t.trapState === 'armed') || null;
+  const brokenPit = myPits.find(t => t.trapState === 'broken') || null;
+  // ⚠️ 签名是 (x, y, rangePx) —— 半径是**第三个参数**。写成 (player.x, NEXTSTEP_PIT_PX)
+  //    会把半径当成 y、半径退回默认 20，于是"坑里有货"这一支永远进不来（本行已踩过，2026-09-26）。
+  const trapped = fauna.getTrappedNearby(player.x, player.y, NEXTSTEP_PIT_PX) || [];
+  const herd = fauna.state.herds.find(h =>
+    h.kind === 'mammoth' && h.status !== 'gone' &&
+    explore.distancePx(player.x, player.y, h.x, h.y) <= NEXTSTEP_HERD_PX) || null;
+
+  // —— 双档：先是"你看见了什么"，再是"你该干什么" ——
+  const scoutLine = (() => {
+    if (trapped.length) return '坑底有东西在挣，石头上留着一道湿痕——它还没停。';
+    if (herd && herd.mode === 'rescuing') return '象群掉头往这边跑，鼻子冲着那几个坑。';
+    if (brokenPit) return '坑口的伪装草被拱开，边上塌下去一块。';
+    if (usablePit) return '坑还张着口，边上压着新土，没塌。';
+    if (herd) return '象群就在附近晃，脑袋朝着你们来的方向。';
+    return '风里只有草和土的味道，什么活物的动静都没有。';
+  })();
+
+  const nextLine = (() => {
+    if (trapped.length) return '坑里的还没了结——绕到它旁边，说：查看陷坑。';
+    if (herd && herd.mode === 'rescuing') return '象群在往这边涌，先把它们赶开——别硬挡，说：呐喊。';
+    if (brokenPit) return '这个坑塌了，先收拾它：说 修整坑壁 / 夯实土层 / 覆土伪装。';
+    if (usablePit) return '坑张着口，就差把它引过来——站到象和坑之间，说：呐喊。';
+    if (myPits.length) return '手边的坑都不能用了，换个方向再找，或者自己动手挖一个。';
+    if (herd) return '这附近有象，可没有下手的处所——说：查看陷坑，找找族人挖的坑。';
+    return '眼下没看出该动手的地方——说：队伍，看看别人在干什么。';
+  })();
+
+  lines.push(`【下一步】${nextLine}`);
+  lines.push(`> 观测：${scoutLine}`);
+
+  // 自己领了什么活 —— 分工是自报的，这里顺手对一遍，别让人自报完就忘了
+  const role = player.huntRole ? HUNT_ROLES[player.huntRole] : null;
+  if (role) lines.push(`你归${role.label}——${role.task}。`);
+  else lines.push('你还没领活计——可说：分工 滚石组 / 警戒组 / 刺击组 / 休息。');
+
+  return { ok: true, action: 'scout', title: '【下一步】', lines, ...observe(playerId) };
+}
+
 /** 歇着的人按真实时间把力气攒回来（由 index.js 的 5 秒循环调用，内部自行节流） */
 function tickHuntRest() {
   const now = Date.now();
@@ -6437,7 +6496,7 @@ module.exports = {
   // transport group handlers（供 commands/transport.js lazy require 委托）
   inspectTravoisCmd, loadTravoisFromCarcassCmd, loadTravoisFromBagCmd, unloadTravoisCmd, detachTravoisCmd, attachTravoisCmd,
   // hunt group handlers（供 commands/hunt.js lazy require 委托）
-  releaseBoulderCmd, huntRoleCmd, teamCmd, shoutCmd, confrontHerdCmd, checkPitCmd, spearKillCmd, throwSpearCmd,
+  releaseBoulderCmd, huntRoleCmd, teamCmd, huntNextStepCmd, shoutCmd, confrontHerdCmd, checkPitCmd, spearKillCmd, throwSpearCmd,
   huntBullCmd, huntModeFlavor,
   inspectCarcassCmd, butcherCmd, flayHideCmd, scrapeFatCmd, stripSinewCmd, scavengeCmd,
   // S5 狩猎侧（离合项）：搬运石球 / 战利品分配 + 托管 tick
