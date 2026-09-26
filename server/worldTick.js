@@ -272,6 +272,32 @@ function tickDecay(now = Date.now()) {
               (consensus.getConsensusSignals(null, { season }) || {}).consensusEcology || 0;
           } catch (e) { /* 降级 0：群体尚未形成生态共识 */ }
         }
+        // —— 中段弧（盯上猛犸/围猎/落坑）生态 kind 的错位信号补喂（2026-09-26 QQ 弧中段补全）——
+        // 下列 key 已被对应 schemes 的 weights/gates 引用，但原先只存活在 getPlayerSignals /
+        //   getHerdSignals 的少数分支，全局生态 kind 走本 feeder 时一律拿不到 ⇒ 中段 kind 整段静息。
+        //   这里把"月份/窗口/温度走向"这类**零新状态**的信号补进全局 feeder：
+        //   · SEASON_PHASE：月份连续化（春25/夏50/秋75/冬100），dendrite 内部归一化；
+        //   · MIGRATION_WINDOW / BREED_WINDOW：config.ecosystem.windows 月份命中→100（dendrite 内部 inWindow）；
+        //   · TEMP_TREND：未来 N 天气温走向（带符号 ℃，正=升温），与 getPlayerSignals 同源，normalize 翻成 变冷=100。
+        //   ⚠️ 不在此派生需 fauna 实时状态的量（PREY_DENSITY/HERD_FITNESS/BIRTH_RATE_CURRENT/
+        //     SCAVENGER_ATTRACT/CORPSE_EXPOSED/PREDATOR_NEAR）——那批见 docs/44 中段神经元接线分类总览。
+        const month = new Date(nowMs).getMonth() + 1;
+        const winOf = (name) =>
+          ((CONFIG.config.ecosystem && CONFIG.config.ecosystem.windows && CONFIG.config.ecosystem.windows[name] &&
+            CONFIG.config.ecosystem.windows[name].months) || []).includes(month) ? 100 : 0;
+        sig[neuron.DENDRITES.SEASON_PHASE] = month;
+        sig[neuron.DENDRITES.MIGRATION_WINDOW] = winOf('migration');
+        sig[neuron.DENDRITES.BREED_WINDOW] = winOf('breed');
+        // NIGHT：全局生态 kind（scavenger_attracted「腐食驻留」夜行调制项）也走本 feeder，
+        //   原先只在 getCampSignals / getPlayerSignals 里喂，global 分支拿不到 ⇒ 白天夜里一个样。
+        sig[neuron.DENDRITES.NIGHT] = isNightNow ? 100 : 0;
+        try {
+          const cli = CONFIG.config.climate || {};
+          const lookDays = cli.seasonalLookaheadDays || 30;
+          const tNow = life.ambientTempC(nowMs, 744);
+          const tLater = life.ambientTempC(nowMs + lookDays * 24 * 3600 * 1000, 744);
+          sig[neuron.DENDRITES.TEMP_TREND] = tLater - tNow;
+        } catch (e) { sig[neuron.DENDRITES.TEMP_TREND] = 0; }
         return sig;
       };
       // C3 · getHerdSignals：per-herd 信号 = 全局生态信号 + 本群知识（KNOWLEDGE_TRAP）。
@@ -280,6 +306,10 @@ function tickDecay(now = Date.now()) {
       //   【热路径容错】知识层缺失/查炸一律降级空数组（=不知道有坑），绝不阻塞 tick。
       deps.getHerdSignals = (herdId) => {
         const sig = deps.getGlobalSignals();
+        // NIGHT：兽群级 kind（prey_flight_stress「掠食逼近惊逃」的调制项）原先只活在
+        //   getCampSignals / getPlayerSignals，herd 分支拿不到 ⇒ 夜里也不慌。
+        //   isNightNow 在本 tick 闭包内已就绪（getPlayerSignals 上方 const），调用时必然已初始化。
+        sig[neuron.DENDRITES.NIGHT] = isNightNow ? 100 : 0;
         try {
           const known = knowledge.have({ kind: 'herd', id: String(herdId) },
             { kind: knowledge.KIND.TRAP_LOCATION });
@@ -460,6 +490,15 @@ function tickDecay(now = Date.now()) {
             { kind: knowledge.KIND.THREAT_WARNING });
           sig[D.KNOWLEDGE_THREAT] = require('./neuron/dendrites').normalize(D.KNOWLEDGE_THREAT, threats || []);
         } catch (e) { sig[D.KNOWLEDGE_THREAT] = 0; }
+        // —— C3 转广谱念头（forage_broaden）：大型兽不够 ⇒ 试试小的/植物 ——
+        //   ⚠️ 这两个键本来**只**在 getGlobalSignals 里产（deps.globalSignals.largePreyRatio /
+        //     smallPreyAvail），而 forage_broaden 是 player 级 kind ⇒ 走本分支 ⇒ 门控
+        //     LARGE_PREY_SCARCITY≥50 恒关 ⇒ 这条"大兽没了该换思路"的念头从写下起一次没生效过。
+        //   直接复用全局已算好的比值（零新派生），只把同一份事实送到对的 feeder。
+        try {
+          sig[D.LARGE_PREY_SCARCITY] = deps.globalSignals.largePreyRatio;
+          sig[D.SMALL_PREY_AVAIL] = deps.globalSignals.smallPreyAvail;
+        } catch (e) { /* 降级 0 */ }
         return sig;
       };
       // getCampSignals：给每个完整洞防御神经元喂信号（OBSTACLE_GAP / FIRE_OUT / MEAT_ATTRACT / NIGHT / RECENT_RAID / HOSTED_COUNT）
