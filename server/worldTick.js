@@ -441,6 +441,17 @@ function tickDecay(now = Date.now()) {
           sig[D.NAME_RECOGNIZED] = ns.NAME_RECOGNIZED;
           sig[D.NAME_SEMANTIC_MATCH] = ns.NAME_SEMANTIC_MATCH;
         } catch (e) {}
+        // —— N2 meat_process（**玩家级**）的 MEAT_ATTRACT ——
+        //   ⚠️ 这个键原先**只**在 getCampSignals 里喂，而 meat_process 是用
+        //      makeMeatProcessNeuron(neuronId, playerId) 建的（带 playerId）⇒ 走的是本分支 ⇒
+        //      它的门控 `meat_attract ≥ 1` 恒关 ⇒ 这条规则从写下起**一次也没生效过**
+        //      （2026-09-26 QQ-5 弧上排查查出：喂线错位，不是缺权重）。
+        //   与 camp 级**同源同函数**（defense.meatAttraction），免得两套口径各算各的；
+        //   取样点不同只在道理上：camp 问"要修的那个洞"、这里问"要动手的这个人身边"。
+        try {
+          const att = defense.meatAttraction(p.x, p.y);
+          sig[D.MEAT_ATTRACT] = (att && (att.stocked || att.carcass)) ? 100 : 0;
+        } catch (e) { sig[D.MEAT_ATTRACT] = 0; }
         // —— C3 部落戒备（tribe_vigilant）：本玩家手里是否攥着威胁/敌情预警知识 ——
         //   空数组（没听说过威胁）⇒ normalize=0 ⇒ gate 关 ⇒ 永不 firing。
         //   【热路径容错】知识层查炸降级空数组。production 暂无 threat_warning 发射点 ⇒ 恒静息。

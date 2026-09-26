@@ -118,6 +118,16 @@ function handle(axon, neuron, ctx) {
       return handleFoodRotGuard(neuron, ctx);
     }
 
+    // ============ N1/N2 托管照料（2026-09-26 补齐出口）============
+    //   这两个 kind 缺了出口 ⇒ firing 后连一声都不出。现在补上的**只是出口**，
+    //   动作仍是空的：设陷阱/加工肉要不要替玩家动手，是玩法决策，留待作者定夺。
+    case AXONS.TRAP_SET_SUGGEST: {
+      return handleTrapSetSuggest(neuron, ctx);
+    }
+    case AXONS.MEAT_PROCESS_NOW: {
+      return handleMeatProcessNow(neuron, ctx);
+    }
+
     // —— v0.7 P2：营地防御（绑定 shelterId）
     case AXONS.CAMP_BARRICATE: {
       return handleCampBarricate(neuron, ctx);
@@ -274,6 +284,52 @@ function handleFoodRotGuard(neuron, ctx) {
     action: () => { if (ctx.world.clearSpoiledFood) ctx.world.clearSpoiledFood(player, Date.now()); },
     notice: `托管的 ${player.name} 把已经发馊的吃食清了出来，免得回来时误食闹肚子。`,
   };
+}
+
+// ============ N1/N2 托管照料（2026-09-26 补齐出口）============
+//   ⚠️ 这两条 handler 刻意**只提点、不代劳**。原设计里它们本该"自动设坑 / 自动选保存方式"，
+//      但那两件事都会替玩家产生实际收益（挖坑占地方、加工白得存粮），属于玩法决策——
+//      在作者拍板前，先把"能发声"这条最低限度的接线补上，免得神经元继续哑着。
+//      铁律 4（知识不跨角色）+ "NPC 不代工"在这里同样生效：替他操作 ≈ 替他学会一门本事。
+
+/**
+ * trap_setter 的出口：附近有兽群 ⇒ 提一句这一带可以挖坑。
+ * ⛔ 不自动设坑：坑挖在哪、要不要挖，是玩家自己的判断。
+ */
+function handleTrapSetSuggest(neuron, ctx) {
+  const player = getHostedPlayer(neuron, ctx);
+  if (!player) {                       // 在线：只是"记下了"，动作归他自己
+    const p = ctx.world.state.players.get(neuron.playerId);
+    const name = p ? p.name : '族人';
+    return { ok: true, level: 'notice', action: null,
+      notice: `${name} 记下了这一带有兽群踩点的痕迹。坑要他自己挖。` };
+  }
+  if (policyFor(ctx, player) === 'harsh') {
+    return { ok: true, level: 'notice', action: null,
+      notice: `托管的 ${player.name} 盯着蹄印看了会儿：这一带常有兽群过来——坑得自己动手，谁也替不了。` };
+  }
+  return { ok: true, level: 'notice', action: null,
+    notice: `托管的 ${player.name} 蹲下量了量蹄印，抬头朝回指了指：坑挖在道上，往后省一场追。` };
+}
+
+/**
+ * meat_process 的出口：身边堆着鲜肉 ⇒ 提一句趁鲜处理。
+ * ⛔ 不自动熏/晾/冻：那门工艺要被教过才算会（知识私有），替他加工等于替他学会了。
+ */
+function handleMeatProcessNow(neuron, ctx) {
+  const player = getHostedPlayer(neuron, ctx);
+  if (!player) {
+    const p = ctx.world.state.players.get(neuron.playerId);
+    const name = p ? p.name : '族人';
+    return { ok: true, level: 'notice', action: null,
+      notice: `${name} 身边堆着几份还带着热的肉。趁鲜处理，别等它发味。` };
+  }
+  if (policyFor(ctx, player) === 'harsh') {
+    return { ok: true, level: 'notice', action: null,
+      notice: `托管的 ${player.name} 就没有动那几份肉：怎么存、存不成什么样，得他自己拿主意。` };
+  }
+  return { ok: true, level: 'notice', action: null,
+    notice: `托管的 ${player.name} 把那几份肉挨个翻了一遍，挑出背阴的地方码好——要干成什么样，回头得他自己议定。` };
 }
 
 // ============ 营地防御 handler（绑定 shelterId，不是 playerId） ============

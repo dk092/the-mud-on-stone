@@ -32,6 +32,14 @@ const AXONS = {
 
   // —— 坏食管理（kind: food_rot_guard，v0.7.21）
   FOOD_ROT_GUARD:     'food_rot_guard',     // 身边吃食要坏了：在线提醒处置 / 托管自动清掉坏食
+  // —— N1/N2 托管照料（kind: trap_setter / meat_process，2026-09-26 补齐出口）——
+  //   ⚠️ 这两个 kind 早在 v0.7 就注册、建实例、喂信号，但 KIND_TO_AXONS 里**从没登记过** ⇒
+  //      pickFor 返回 null ⇒ firing 完直接被丢掉，连一声都不出（"写了没接线"第三个实例，
+  //      QQ-5 弧上排查查出）。本轮只补**出口**，⛔ 不补自动动作：
+  //      "自动设陷阱 / 自动选保存方式"是设计意图，但要不要真替玩家动手、替谁动手，
+  //      属于玩法决策；这里先让它们把话说明白，等作者定夺再升级。
+  TRAP_SET_SUGGEST:  'trap_set_suggest',    // 这一带有兽群踩点 → 可以挖坑（只提点，⛔ 不代动手）
+  MEAT_PROCESS_NOW:  'meat_process_now',    // 腰间/脚边有鲜肉 → 趁鲜处理（只提点，⛔ 不代加工）
 
   // —— 命名系统（kind: name_observer）
   NAME_REMINDER:      'name_reminder',      // 附近有已命名的族人、场景与称呼语义吻合 → 想起他
@@ -78,6 +86,9 @@ const KIND_TO_AXONS = {
   camp_defense:   [AXONS.CAMP_BARRICATE],
   food_rot_guard: [AXONS.FOOD_ROT_GUARD],
   name_observer:  [AXONS.NAME_REMINDER],
+  // N1/N2：2026-09-26 补齐出口（此前缺登记 ⇒ pickFor=null ⇒ 静默失败）
+  trap_setter:    [AXONS.TRAP_SET_SUGGEST],
+  meat_process:   [AXONS.MEAT_PROCESS_NOW],
   // —— 生态神经元库（M0.4）——
   predator_follow_prey: [AXONS.PREDATOR_WANDER, AXONS.PREDATOR_MIGRATE],
   scavenger_attracted:  [AXONS.SCAVENGER_CIRCLE, AXONS.SCAVENGER_FEAST],
