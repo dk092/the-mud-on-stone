@@ -102,13 +102,90 @@ function fireAndHandle(kind, signals) {
      !/替你|帮你|已经.*挖好|自动设/.test(txt2), txt2);
 }
 
-// —— 全库扫描：除白名单外，每条 kind 都该有出口（防止再漏第三个） ——
+// —— 全库扫描：每条 kind 都该有出口（C3 已把 seed_curious/shelter_repair/medical_treat 补上 ⇒ 不应再有无出口）——
 {
-  const NO_OUTLET_WHITELIST = new Set(['seed_curious', 'shelter_repair', 'medical_treat']);
   const dead = registry.listKinds().filter(k => !audit.GLOBAL_KINDS.has(k) && !(KIND_TO_AXONS[k] || []).length);
-  const unknown = dead.filter(k => !NO_OUTLET_WHITELIST.has(k));
-  ok('无出口的 kind 只剩白名单那三个（seed_curious / shelter_repair / medical_treat）',
-     unknown.length === 0, unknown.join(', ') + '（现无出口：' + dead.join(', ') + '）');
+  ok('全库无出口的 kind 已清零（C3 补过 seed_curious / shelter_repair / medical_treat）',
+     dead.length === 0, '仍无出口：' + dead.join(', '));
+}
+
+// ======================================================================
+section('1.5. C3 无出口补全：seed_curious / shelter_repair / medical_treat');
+// ======================================================================
+// 这 3 个 kind 注册 / 建实例 / 喂信号都齐，唯独缺 axon ⇒ firing 静默失败。
+// 本轮补上出口（axon + 叙事 handler），并补上 medical_treat 缺失的 camp 喂线。
+// 纪律同 N1/N2：只提点、不代劳（action 恒 null）。
+const C3_FIXED = ['seed_curious', 'shelter_repair', 'medical_treat'];
+const C3_FACTORY = {
+  seed_curious: 'makeSeedCuriousNeuron',
+  shelter_repair: 'makeShelterRepairNeuron',
+  medical_treat: 'makeMedicalTreatNeuron',
+};
+for (const kind of C3_FIXED) {
+  const allowed = KIND_TO_AXONS[kind] || [];
+  ok(`C3 KIND_TO_AXONS 登记了 ${kind}（${allowed.length} 条）`, allowed.length > 0);
+  const axon = pickFor(kind, 90);
+  ok(`C3 ${kind} 的 pickFor 非空（不再返回 null 静默失败）`, typeof axon === 'string' && axon.length > 0, String(axon));
+}
+
+// 出口 handler：firing 后经约束外壳拿到一段叙事，且绝不代劳（action 必须为空）
+function c3Ctx(shelterId) {
+  const players = new Map();
+  players.set('p_c3', { id: 'p_c3', name: '阿石', online: false, life: { inShelter: true, wounded: true, illness: false, health: 40 } });
+  return {
+    world: { state: { players } },
+    hostingPolicy: 'sustain',
+    defense: { getShelters: () => [], fortFor: () => ({ branches: [], stones: [] }) },
+    hostedShelterPlayers: shelterId ? { [shelterId]: [] } : {},
+  };
+}
+function fireC3(kind, signals) {
+  const factory = require('../neuron/core');
+  const inst = factory[C3_FACTORY[kind]]('c3_' + kind, 'p_c3');
+  inst.membrane = 0; inst.lastFireAt = null;
+  inst.step(3600, signals);
+  const fired = inst.checkFire(Date.now() + 3600 * 1000);
+  if (!fired) return { fired: false };
+  const axon = pickFor(kind, fired.strength);
+  const res = axon ? constraints.handle(axon, inst, c3Ctx('shelter_x')) : null;
+  return { fired: true, axon, res };
+}
+for (const kind of C3_FIXED) {
+  const axon = pickFor(kind, 90);
+  const res = constraints.handle(axon, { kind, id: 'c3_' + kind, playerId: 'p_c3', shelterId: 'shelter_x' }, c3Ctx('shelter_x'));
+  ok(`C3 ${kind}：约束外壳返回 ok（念头能发声）`, !!(res && res.ok), res ? JSON.stringify(res).slice(0, 160) : 'no axon');
+  ok(`C3 ${kind}：handler 给出叙事文案`, !!(res && res.notice), res ? JSON.stringify(res).slice(0, 160) : 'no axon');
+  ok(`C3 ${kind}：文案不谎报"替你动手了"（⛔ 只提点、不代劳）`, !!(res && res.action === null), res ? 'action=' + String(res.action) : 'no axon');
+}
+
+// 端到端：喂足信号后，camp 级俩 kind 真 firing 且经约束外壳拿到文案
+{
+  const sr = fireC3('shelter_repair', {
+    [DENDRITES.OBSTACLE_GAP]: 100, [DENDRITES.FIRE_OUT]: 100,
+    [DENDRITES.HOSTED_COUNT]: 100, [DENDRITES.HOSTED]: 100,
+  });
+  ok('C3 shelter_repair：喂足信号后真 firing', sr.fired, JSON.stringify(sr).slice(0, 120));
+  ok('C3 shelter_repair：firing 后经约束外壳拿到文案（不再哑掉）', !!(sr.res && sr.res.ok && sr.res.notice),
+     sr.res ? JSON.stringify(sr.res).slice(0, 160) : 'no axon');
+
+  const mt = fireC3('medical_treat', {
+    [DENDRITES.WOUNDED]: 100, [DENDRITES.ILLNESS]: 100, [DENDRITES.HEALTH]: 100,
+    [DENDRITES.IN_SHELTER]: 100, [DENDRITES.HOSTED]: 100,
+  });
+  ok('C3 medical_treat：喂足信号后真 firing（此前因缺喂线永不 firing）', mt.fired, JSON.stringify(mt).slice(0, 120));
+  ok('C3 medical_treat：firing 后经约束外壳拿到文案', !!(mt.res && mt.res.ok && mt.res.notice),
+     mt.res ? JSON.stringify(mt.res).slice(0, 160) : 'no axon');
+}
+
+// 喂线线：C3 各 kind 的权重/门控键，在它实际会走到的 feeder 上必须全部有喂
+{
+  for (const kind of C3_FIXED) {
+    const s = SCHEMES[kind] || {};
+    const need = [...Object.keys(s.weights || {}), ...Object.keys(s.gates || {})];
+    const feeder = feederOf(kind, s);   // 审计的 KIND_SCOPE：seed_curious→player / 另俩→camp
+    const miss = need.filter(k => !FED[feeder].has(k));
+    ok(`C3 ${kind}（走 ${feeder}）的 ${need.length} 个键全部有喂`, miss.length === 0, '缺：' + miss.join(', '));
+  }
 }
 
 // ======================================================================

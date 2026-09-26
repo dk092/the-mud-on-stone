@@ -128,6 +128,17 @@ function handle(axon, neuron, ctx) {
       return handleMeatProcessNow(neuron, ctx);
     }
 
+    // ============ C3 · 无出口补全（2026-09-26 · 只提点、不代劳）============
+    //   这 3 个 kind 此前缺出口 ⇒ firing 后静默失败。现在补上的**只是出口**，
+    //   动作仍是空的：自动修墙 / 自动采药 / 想种地要不要替玩家动手，是玩法决策，留待作者定夺
+    //   （与 N1/N2 trap_setter/meat_process 同一纪律）。
+    case AXONS.SEED_CURIOUS_GO:
+      return handleSeedCurious(neuron, ctx);
+    case AXONS.SHELTER_REPAIR_SUGGEST:
+      return handleShelterRepair(neuron, ctx);
+    case AXONS.MEDICAL_TREAT_SUGGEST:
+      return handleMedicalTreat(neuron, ctx);
+
     // —— v0.7 P2：营地防御（绑定 shelterId）
     case AXONS.CAMP_BARRICATE: {
       return handleCampBarricate(neuron, ctx);
@@ -573,6 +584,62 @@ function handleTribeVigilant(neuron, ctx) {
   return {
     ok: true, level: 'notice', action: null,
     notice: `${name} 想起前阵子听来的动静，夜里把火拨亮了些，临睡前又往洞口多瞧了两眼。`,
+  };
+}
+
+// ============ C3 · 无出口补全（2026-09-26 · 只提点、不代劳）============
+//  ⚠️ 这 3 个 handler 刻意**只提点、不代劳**。原设计里它们本该"自动修墙 / 自动采药 / 想种地"，
+//    但那三件事都会替玩家产生实际收益，属于玩法决策——
+//    在作者拍板前，先把"能发声"这条最低限度的接线补上，免得神经元继续哑着。
+//    铁律 4（知识不跨角色）+ "NPC 不代工"在这里同样生效：替他操作 ≈ 替他学会一门本事。
+
+/** C3 seed_curious：脚边冒出从没见过的芽 → 想试试能不能种。eraGate:2 当前恒 dormant。
+ *  纯叙事念头——不代劳、不解锁种植（石器时代禁项 1.3 农业畜牧零解锁）。 */
+function handleSeedCurious(neuron, ctx) {
+  const self = ctx.world.state.players.get(neuron.playerId);
+  const name = self ? self.name : '族人';
+  return {
+    ok: true, level: 'notice', action: null,
+    notice: `${name} 蹲下身，盯着脚边那株从没见过的嫩芽看了好一会儿——这东西，能不能试着种种看？`,
+  };
+}
+
+/** C3 shelter_repair：洞口工事缺口大 → 该补了。纯叙事，⛔ 不代动手。
+ *  （托管自动加固是 camp_defense 的活；是否真替玩家搬枝搬石是玩法决策，先只把话说明白。） */
+function handleShelterRepair(neuron, ctx) {
+  const shelterId = neuron.shelterId || (neuron.id || '').replace('shelter_rep_', '');
+  let total = 0;
+  try {
+    const fort = ctx.defense && ctx.defense.fortFor ? ctx.defense.fortFor(shelterId) : null;
+    total = fort ? (fort.branches || []).length + (fort.stones || []).length : 0;
+  } catch (_) { /* 热路径：查不到洞就当 0 块工事，不阻塞 */ }
+  return {
+    ok: true, level: 'notice', action: null,
+    notice: `洞口空荡荡的——${total} 块工事撑着，风直往里灌，该找些枯枝石头补一补了。`,
+  };
+}
+
+/** C3 medical_treat：洞里有伤员/病人 → 该采药敷药了。纯叙事，⛔ 不代治。
+ *  只把"洞里有人撑不住了"说清楚，真动手采药敷药是玩家自己的事（知识私有，替他治≈替他学会）。 */
+function handleMedicalTreat(neuron, ctx) {
+  const shelterId = neuron.shelterId || (neuron.id || '').replace('medical_trt_', '');
+  let who = '族人';
+  try {
+    const sh = ctx.defense && ctx.defense.getShelters
+      ? ctx.defense.getShelters().find(s => s.id === shelterId) : null;
+    if (sh) {
+      const cx = sh.x + (sh.width || 16) / 2, cy = sh.y + (sh.height || 16) / 2;
+      for (const p of ctx.world.state.players.values()) {
+        if (p.life && p.life.dead) continue;
+        if (p.life && !p.life.inShelter) continue;
+        if (Math.hypot(p.x - cx, p.y - cy) > 120) continue;
+        if (p.life && (p.life.wounded || p.life.illness)) { who = p.name || '族人'; break; }
+      }
+    }
+  } catch (_) { /* 热路径：查不到洞就报"族人"，不阻塞 */ }
+  return {
+    ok: true, level: 'notice', action: null,
+    notice: `洞里有人撑不住了——${who} 脸色发白，得找些草药、替他敷一敷伤口了。`,
   };
 }
 

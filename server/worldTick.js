@@ -616,7 +616,9 @@ function tickDecay(now = Date.now()) {
         } catch (e) { /* 降级 0 */ }
         return sig;
       };
-      // getCampSignals：给每个完整洞防御神经元喂信号（OBSTACLE_GAP / FIRE_OUT / MEAT_ATTRACT / NIGHT / RECENT_RAID / HOSTED_COUNT）
+      // getCampSignals：给每个完整洞神经元喂信号（OBSTACLE_GAP / FIRE_OUT / MEAT_ATTRACT / NIGHT /
+      //   RECENT_RAID / HOSTED_COUNT 给 camp_defense；C3 补全再加 HOSTED / IN_SHELTER / WOUNDED /
+      //   ILLNESS / HEALTH 给 shelter_repair / medical_treat）
       const getCampSignals = (shelterId) => {
         const sh = defense.getShelters().find(s => s.id === shelterId);
         if (!sh) return {};
@@ -624,26 +626,45 @@ function tickDecay(now = Date.now()) {
         const totalObstacle = (fort.branches || []).length + (fort.stones || []).length;
         const cx = sh.x + (sh.width || 16) / 2;
         const cy = sh.y + (sh.height || 16) / 2;
+        const D = require('./neuron/dendrites').DENDRITES;
+        const norm = require('./neuron/dendrites').normalize;
         // 洞口火
         const fire = smoke.litFireNear(cx, cy, 40);
         // 肉吸引
         const att = defense.meatAttraction(cx, cy);
-        // 洞内托管族人数量
-        let hostedCount = 0;
+        // 洞内族人扫描：托管数量 + 伤员/病人/最差健康（给 shelter_repair / medical_treat 喂线）。
+        // ⚠️ 任一派生炸了降级为「洞里没人」，绝不阻塞 tick（与 feeder 整体 try/catch 同纪律）。
+        let hostedCount = 0, wounded = false, ill = false, worstHealth = null;
         for (const p of state.players.values()) {
-          if (p.online || (p.life && p.life.dead)) continue;
+          if (p.life && p.life.dead) continue;
           if (p.life && !p.life.inShelter) continue;
-          if (Math.hypot(p.x - cx, p.y - cy) < 120) hostedCount++;
+          if (Math.hypot(p.x - cx, p.y - cy) >= 120) continue;
+          if (!p.online) hostedCount++;   // 仅离线（托管）族人计入"人手"
+          if (p.life) {
+            if (p.life.wounded) wounded = true;
+            if (p.life.illness) ill = true;
+            const h = (typeof p.life.health === 'number') ? p.life.health : 100;
+            if (worstHealth === null || h < worstHealth) worstHealth = h;
+          }
         }
         // RECENT_RAID：距上次 raid < RAID_COOLDOWN（20h）
         const recentRaid = (nowMs - (fort.lastRaidAt || 0)) < 20 * 3600 * 1000;
         return {
-          [require('./neuron/dendrites').DENDRITES.OBSTACLE_GAP]: 100 - Math.min(totalObstacle * 20, 100),
-          [require('./neuron/dendrites').DENDRITES.FIRE_OUT]: fire ? 0 : 100,
-          [require('./neuron/dendrites').DENDRITES.MEAT_ATTRACT]: (att.stocked || att.carcass) ? 100 : 0,
-          [require('./neuron/dendrites').DENDRITES.NIGHT]: isNightNow ? 100 : 0,
-          [require('./neuron/dendrites').DENDRITES.RECENT_RAID]: recentRaid ? 100 : 0,
-          [require('./neuron/dendrites').DENDRITES.HOSTED_COUNT]: Math.min(hostedCount * 25, 100),
+          [D.OBSTACLE_GAP]: 100 - Math.min(totalObstacle * 20, 100),
+          [D.FIRE_OUT]: fire ? 0 : 100,
+          [D.MEAT_ATTRACT]: (att.stocked || att.carcass) ? 100 : 0,
+          [D.NIGHT]: isNightNow ? 100 : 0,
+          [D.RECENT_RAID]: recentRaid ? 100 : 0,
+          [D.HOSTED_COUNT]: Math.min(hostedCount * 25, 100),
+          // —— C3 · 无出口补全（2026-09-26）：给 shelter_repair / medical_treat 补喂线 ——
+          //   shelter_repair 的 HOSTED（"托管中自动修"调制项）此前恒 0；
+          //   medical_treat 的 WOUNDED/ILLNESS/HEALTH/IN_SHELTER 此前**整组从未被喂** ⇒ 永不 firing。
+          //   全部过 dendrite.normalize，洞内无人时降级 0（绝不阻塞 tick）。
+          [D.HOSTED]: hostedCount > 0 ? 100 : 0,        // shelter_repair 调制项
+          [D.IN_SHELTER]: 100,                          // camp 神经元本就绑洞，恒在洞内
+          [D.WOUNDED]: wounded ? 100 : 0,               // 洞里有濒死窗口族人
+          [D.ILLNESS]: ill ? 100 : 0,                   // 洞里有染病族人
+          [D.HEALTH]: norm(D.HEALTH, worstHealth == null ? 100 : worstHealth),  // 最差健康者的需求度（100−health）
         };
       };
       const notices = neuron.tick(nowMs, deps, getFireSignals, getPlayerSignals, getCampSignals);

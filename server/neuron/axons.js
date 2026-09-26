@@ -74,6 +74,15 @@ const AXONS = {
   // ============ C3 · 知识反哺行为族（2026-09-25）============
   HERD_DETOUR:        'herd_detour',        // 象群知道那处坑 → 远远绕开（叙事；实际换道走 fauna 既有管道）
   TRIBE_VIGILANT:     'tribe_vigilant',     // 部落手里有威胁预警 → 夜里多留个心眼（叙事）
+
+  // ============ C3 · 无出口补全（2026-09-26）============
+  //  这 3 个 kind 早在 v0.7 就注册、建实例、喂信号，但 KIND_TO_AXONS 里**从没登记过**
+  //    ⇒ pickFor 返回 null ⇒ firing 完直接被丢掉，连一声都不出（"写了没接线"的第三个实例）。
+  //  ⚠️ 与 N1/N2 同纪律：本轮只补**出口**，⛔ 不补自动动作——
+  //    "自动修墙 / 自动采药 / 想种地"是玩法决策，要不要在作者拍板后升级，先让它们把话说明白。
+  SEED_CURIOUS_GO:        'seed_curious_go',        // 脚边冒出没见过的芽 → 想试试能不能种（叙事；eraGate:2 当前 dormant）
+  SHELTER_REPAIR_SUGGEST: 'shelter_repair_suggest', // 洞口缺口大 → 该补了（只提点，⛔ 不代动手）
+  MEDICAL_TREAT_SUGGEST:  'medical_treat_suggest',  // 洞里有伤员/病人 → 该采药敷药了（只提点，⛔ 不代治）
 };
 
 const KIND_TO_AXONS = {
@@ -109,6 +118,10 @@ const KIND_TO_AXONS = {
   // —— C3 · 知识反哺行为族 ——
   herd_trap_avoid:      [AXONS.HERD_DETOUR],
   tribe_vigilant:       [AXONS.TRIBE_VIGILANT],
+  // —— C3 · 无出口补全（2026-09-26）——
+  seed_curious:         [AXONS.SEED_CURIOUS_GO],
+  shelter_repair:       [AXONS.SHELTER_REPAIR_SUGGEST],
+  medical_treat:        [AXONS.MEDICAL_TREAT_SUGGEST],
   // —— A2 · 战斗神经元族（eraGate:2，stage1 恒 dormant）——
   battle_scout:   [AXONS.BATTLE_SCOUT_GO],
   battle_alert:    [AXONS.BATTLE_ALERT_STAND, AXONS.BATTLE_ALERT_HIGH],
