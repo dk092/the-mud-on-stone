@@ -8,10 +8,11 @@
 //      其中 saveTrapped 反向注入给本模块（写盘入口仍然只有一处）。
 //
 // 【依赖注入】本模块**不 require fauna**（会成环）。explore 是叶子模块，直接 require；
-//   其余 9 件由 fauna.js 注入，全部声明在注入点之前：
+//   其余 11 件由 fauna.js 注入，全部声明在注入点之前：
 //   KINDS(78) / state(133) / recordDanger(479 fn) / onHerdLoss(984 fn) /
 //   TRAP_STAGE_DURATIONS(1657) / TRAP_STAGE_ORDER(1663) / TRAPPED_DESCRIPTIONS(1666) /
-//   trapped(1682，const 数组，只 push 不重新赋值 ⇒ 注入引用安全) / saveTrapped(1704 fn)。
+//   trapped(1682，const 数组，只 push 不重新赋值 ⇒ 注入引用安全) / saveTrapped(1704 fn) /
+//   sampleIndividual（落坑身份抽样 · C4 方案 A）/ exactLossOpts（精确减员口径，与 faunaSpear 共用一份）。
 //
 // 【纪律】AGENTS.md §2.1：一次只切一个域，切完跑全套 _verify 确认 0 FAIL。
 
@@ -25,7 +26,7 @@ const explore = require('./explore');
 module.exports = function createFaunaTrapped(deps) {
   const { KINDS, state, recordDanger, onHerdLoss,
           TRAP_STAGE_DURATIONS, TRAP_STAGE_ORDER, TRAPPED_DESCRIPTIONS,
-          trapped, saveTrapped } = deps;
+          trapped, saveTrapped, sampleIndividual, exactLossOpts } = deps;
 
 function trapFromHerd(herd, pit, impact) {
   const cfg = KINDS[herd.kind];
@@ -35,11 +36,19 @@ function trapFromHerd(herd, pit, impact) {
   // （猛犸：两天绕行，同地反复损失→永久弃水换道；鹿群：七日即忘。见 §三）
   try { recordDanger(herd, pit.x, pit.y); } catch (e) { /* 记忆失败不影响落坑主流程 */ }
 
+  // —— 身份抽样（C4 · 方案 A，2026-09-25）——
+  // 落坑的是群里**某一个具体个体**：按 ages[sex][band] 存量加权抽（"陷阱困谁是谁"）。
+  // ⚠️ 老档/非象群/空群抽不到 ⇒ null ⇒ 字段写 null，下游（isMotherWithCalves / 精确减员）
+  //    一律退回"没有身份"的老行为，**绝不猜、绝不默认成母兽**（猜了就是谎报）。
+  const who = (typeof sampleIndividual === 'function') ? sampleIndividual(herd) : null;
+
   const victim = {
     id: `trapped_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
     herdId: herd.id,
     herdName: herd.name,
     kind: herd.kind,
+    sex: who ? who.sex : null,      // 'female' | 'male' | null（null = 老档，未知）
+    band: who ? who.band : null,    // 'calf' | 'juvenile' | 'adolescent' | 'adult' | 'elder' | null
     description: desc,
     x: pit.x,
     y: pit.y,
@@ -100,7 +109,10 @@ function tickTrapped(now = Date.now()) {
         t.dead = true;
         t.diedAt = now;
         changed = true;
-        try { onHerdLoss(t.herdId, 1); } catch (e) {}   // 困死坑中 → 种群减员
+        // 困死坑中 → 种群减员。有身份（sex/band）就**精确减那一头**——
+        //   否则会出现"落坑的是母象、死在账上的却是成年公象"的错位（同一类"不许谎报"问题）。
+        //   老档无身份 ⇒ 退回 trap 口径（既有行为一字不变）。
+        try { onHerdLoss(t.herdId, 1, exactLossOpts(t)); } catch (e) {}
       }
     }
 

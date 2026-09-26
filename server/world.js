@@ -978,6 +978,10 @@ function savePlayer(player) {
     //    "人在跟前才走得动"的活计变成"离线还在跑"，与离合语义相抵。
     // 割肉时刻（v0.5.1）：分割按真实时间限速，故须跨重启保留
     carveAt: player.carveAt || 0,
+    // ⚠️ C4 判据（方案 A）：上一次猎杀"群里还有幼崽的育龄母兽"的时刻（0 = 从没犯过）。
+    //   神经元 selective_hunt_hint 靠它起克制念头——**不落盘 = 每次发版重启就忘干净**，
+    //   而这件事恰恰要跨若干天才有意义（窗口见 config.ecosystem.selectiveHuntWindowDays）。
+    selectiveKillAt: player.selectiveKillAt || 0,
     tutorial: player.tutorial || null,
     // 【这一趟 · 交代】上一次主动歇下时留下的那张卡片（「报告」靠它回看）。
     //   它是**角色**的记录（来源就是本文件的日志），不是玩家层的薄子——别混。
@@ -5841,6 +5845,13 @@ function spearKillCmd(playerId, target) {
 
     // 生态：狩猎成功 +1 压力
     try { ecology.onHuntSuccess(); } catch (e) {}
+
+    // —— C4 判据（方案 A）：这一头是不是"群里还有幼崽的育龄母兽" ——
+    //   是 ⇒ 在**角色**身上记一个时刻（跨重启保留，见 savePlayer 的 selectiveKillAt）。
+    //   ⛔ 只记事实、不做任何惩罚/限制：神经元 selective_hunt_hint 会据此起一句"克制"的念头，
+    //      纯叙事提示，玩家照样可以继续杀（可玩性优先，AGENTS.md §1.7）。
+    //   ⛔ 判据落在 fauna.isMotherWithCalves（与落坑抽样的 ages 同源）——别在这里另写一把尺子。
+    try { if (fauna.isMotherWithCalves(victim)) player.selectiveKillAt = Date.now(); } catch (e) {}
 
     // 全族公告
     const notice = {

@@ -1054,6 +1054,69 @@ function migrateAges(oldAges) {
   return initAges(agesTotal(oldAges));
 }
 
+// ===== 落坑个体的"身份"：从 ages[sex][band] 抽一个具体个体（C4 · 方案 A，2026-09-25）=====
+// 【为什么要有它】此前 trapFromHerd 造出的 victim 只有 id/herdId/stage/health/strength，
+//   **没有 sex / band** ⇒ "这头是不是带崽母兽"**根本判不出来** ⇒ 神经元 selective_hunt_hint
+//   的驱动 dendrite SELECTIVE_HUNT_RISK 全仓没人喂、gate(≥1) 永不满足 —— 这是本仓第三例
+//   "写了没接线"（前两例：buryNearbyCarcass、forage_broaden）。
+// 【口径】按 ages[sex][band] 的**存量加权**等概率抽一个个体 —— 正是"陷阱困谁是谁"的意思：
+//   群里成年母象多，落坑的自然多是成年母象。**不做任何档位偏好**（偏好是 HUNT_TAKE_ORDER /
+//   onHerdLoss 的 trap/primitive 口径的事，别在这里重复一把尺子）。
+// 【热路径】只读不写（除 ages 缺失时的自愈，与 onHerdLoss 同），抽不到返回 null ⇒ 调用方退回老行为。
+function sampleIndividual(h) {
+  if (!h) return null;
+  if (!h.ages) h.ages = initAges(h.count);
+  else if (h.ages.female === undefined) h.ages = migrateAges(h.ages);
+  let total = 0;
+  const cells = [];
+  for (const sex of ['female', 'male']) {
+    for (const b of AGE_BANDS) {
+      const n = (h.ages[sex] && h.ages[sex][b]) || 0;
+      if (n > 0) { cells.push({ sex, band: b, n }); total += n; }
+    }
+  }
+  if (total <= 0) return null;                  // 空群：理论上不会落坑，但别炸热路径
+  let r = Math.random() * total;
+  for (const c of cells) { r -= c.n; if (r < 0) return { sex: c.sex, band: c.band }; }
+  const last = cells[cells.length - 1];         // 浮点兜底
+  return { sex: last.sex, band: last.band };
+}
+
+/** 群里现存幼崽头数（结构口径，与 sampleIndividual 同源；兼容旧扁平 ages） */
+function calfCount(h) {
+  if (!h || !h.ages) return 0;
+  const a = h.ages;
+  if (a.female === undefined) return a.calf || 0;   // 旧扁平结构（升级期）
+  return ((a.female && a.female.calf) || 0) + ((a.male && a.male.calf) || 0);
+}
+
+/**
+ * 【C4 判据】这一头是不是"群里还有幼崽的育龄母兽"。
+ *  ⚠️ 刻意**不用** herdHasCalves —— 那是"产后约一季内"的**叙事窗口**口径（lastBirthAt 驱动，
+ *     用来决定要不要在观察里提一句"有小象"）。这里要的是"群里有幼崽"这个**结构事实**，
+ *     它比依靠期更长，而且与抽样用的 ages 同源，不会出现"按母兽记了风险、按 ages 却说没崽"
+ *     的自相矛盾（本仓"不许谎报"纪律）。
+ *  ⚠️ 老档 victim 没有 sex/band（undefined）⇒ 一律 false ⇒ 退回"不记风险"的老行为，不误报。
+ */
+function isMotherWithCalves(victim) {
+  if (!victim || victim.sex !== 'female') return false;
+  if (!BREEDER_BANDS.includes(victim.band)) return false;   // 幼/少/老不算育龄母兽
+  const h = state.herds.find(x => x.id === victim.herdId);
+  return !!h && calfCount(h) > 0;
+}
+
+/**
+ * 【减员口径 · 一把尺子】有身份（sex/band）就**精确减那一头**，否则退回默认 trap 口径。
+ *  ⚠️ 为什么要它：落坑抽到母象、死在账上的却是 trap 口径下的成年公象 ⇒ 同一个体两副身份，
+ *     与"不许谎报"直接冲突。faunaTrapped（困死）与 faunaSpear（刺杀）**共用这一份**，
+ *     不各写一把（AGENTS.md §2.1）。老档 victim 无 sex/band ⇒ {} ⇒ 既有行为一字不变。
+ */
+function exactLossOpts(victim) {
+  return (victim && victim.sex && victim.band)
+    ? { mode: 'target', sex: victim.sex, band: victim.band }
+    : {};
+}
+
 function deriveStatus(h) {
   if (h.count <= 0) return 'gone';
   if (structureBroken(h)) return 'dwindling';   // 断层：即便还有头数也算续不下去
@@ -1332,7 +1395,8 @@ function tickLifecycle(h, now) {
  *    - 'trap'（默认，物理捕猎）：按 band 优先顺序，但每个 band 内**按 AGE_SEX_RATIO 比例**随机抽 female/male
  *      → 自然产生考古 70%♀ 比例（因为 female.adult 本来就多，陷阱困谁是谁）
  *    - 'primitive'（托管原始人）：band 顺序**反转为 calf→juvenile→...**（原始人好猎小象），性别同 trap
- *    - 'target'（玩家自选）：精确指定 { band, sex }
+ *    - 'target'（精确目标）：指定 { band, sex } 减**那一头**（落坑抽到谁就死谁，C4 方案 A）。
+ *      ⚠️ 那一格已空 ⇒ **退化**到 trap 口径减一头（不静默减 0——那会让"死了一头"在账上消失）。
  *  @param {string} [opts.band] — target 模式下的目标年龄 band
  *  @param {'female'|'male'} [opts.sex] — target 模式下的目标性别
  *  @returns {object|null} { killed, breakdown: {female:{adult:2,...}, male:{...}} }
@@ -1347,10 +1411,14 @@ function onHerdLoss(herdId, n = 1, opts = {}) {
   const breakdown = { female: {}, male: {} };
   let killed = 0;
 
-  if (mode === 'target' && opts.band && opts.sex) {
+  // ⚠️【target 模式的退化】指定 sex/band 那一格已经空了（被岁月推到下一档 / 已被别人猎走）
+  //    ⇒ **不能**默默减 0（那会让"死了一头"在账上凭空消失），退化到 trap 口径减一头。
+  //    精确档位还在 ⇒ 减那一头（C4 方案 A：落坑抽到谁，死的就是谁）。
+  const exactAvail = (mode === 'target' && opts.band && opts.sex && h.ages[opts.sex])
+    ? (h.ages[opts.sex][opts.band] || 0) : 0;
+  if (exactAvail > 0) {
     // 精确目标：从指定 band + sex 里抽
-    const avail = h.ages[opts.sex][opts.band] || 0;
-    const take = Math.min(n, avail);
+    const take = Math.min(n, exactAvail);
     h.ages[opts.sex][opts.band] -= take;
     breakdown[opts.sex][opts.band] = take;
     killed = take;
@@ -2204,7 +2272,7 @@ const {
   trapFromHerd, tickTrapped, getTrappedNearby, herdThreatAt, approachRisk, stageName
 } = require('./faunaTrapped')({ KINDS, state, recordDanger, onHerdLoss,
                                TRAP_STAGE_DURATIONS, TRAP_STAGE_ORDER, TRAPPED_DESCRIPTIONS,
-                               trapped, saveTrapped });
+                               trapped, saveTrapped, sampleIndividual, exactLossOpts });
 
 // ============ 刺杀（近身弱点收尾）============
 // 三部位：腹 / 肌腱 / 腋下
@@ -2254,7 +2322,7 @@ const SPEAR_TARGETS = {
 // 实现已搬到 server/faunaSpear.js（fauna.js 切分 · 第 3 刀，2026-09-24；纪律见 AGENTS.md §2.1）。
 // 这 2 个函数在 fauna.js 内零内部调用者，调用方仍走 fauna.attemptSpear 这些，导出面一个字段都没变。
 // ⚠️ saveTrapped 是「被困个体」唯一写盘入口（faunaTrapped 也注入同一个）⇒ 不存在两份写盘逻辑。
-const { attemptSpear, estimateMeat } = require('./faunaSpear')({ onHerdLoss, saveTrapped, SPEAR_TARGETS });
+const { attemptSpear, estimateMeat } = require('./faunaSpear')({ onHerdLoss, saveTrapped, SPEAR_TARGETS, exactLossOpts });
 
 // ============ 象群对人的「姿态阶梯」（态度层，与 mode 行为层正交）============
 // 依据见 docs/02-玩法设计/象群对人的反应-情绪阶梯.md：
@@ -2509,6 +2577,10 @@ module.exports = {
   initAges,
   agesTotal,
   breedersOf,
+  // —— 落坑个体身份（C4 · 方案 A）——
+  sampleIndividual,
+  calfCount,
+  isMotherWithCalves,
   structureBroken,
   AGE_BANDS,
   AGE_LABEL,

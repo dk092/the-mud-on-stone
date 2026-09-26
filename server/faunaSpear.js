@@ -5,14 +5,15 @@
 // 【为什么切得动】attemptSpear / estimateMeat 在 fauna.js 内**零内部调用者**
 //   ——各只出现 2 次（定义 + 导出表）；调用方走 fauna.attemptSpear 这些，导出面一个字段都没变。
 //
-// 【依赖注入】本模块**不 require fauna**（会成环）。3 件由 fauna.js 注入，都在注入点之前声明：
-//   onHerdLoss(984 fn) / saveTrapped(1704 fn) / SPEAR_TARGETS(1737 const)。
+// 【依赖注入】本模块**不 require fauna**（会成环）。4 件由 fauna.js 注入，都在注入点之前声明：
+//   onHerdLoss(984 fn) / saveTrapped(1704 fn) / SPEAR_TARGETS(1737 const) /
+//   exactLossOpts（精确减员口径，与 faunaTrapped 共用一份——不各写一把尺子）。
 //   ⚠️ saveTrapped 是「被困个体」唯一的写盘入口（faunaTrapped 也注入了同一个）
 //      —— 注入的是同一个函数引用，不存在两份写盘逻辑。
 
 
 module.exports = function createFaunaSpear(deps) {
-  const { onHerdLoss, saveTrapped, SPEAR_TARGETS } = deps;
+  const { onHerdLoss, saveTrapped, SPEAR_TARGETS, exactLossOpts } = deps;
 function attemptSpear(victim, target, spearQuality) {
   const t = SPEAR_TARGETS[target];
   if (!t) return { hit: false, damage: 0, killed: false, counterAttack: false, counterDamage: 0, reason: '你不知道该往哪儿扎。', debuff: false };
@@ -65,7 +66,8 @@ function attemptSpear(victim, target, spearQuality) {
     victim.dead = true;
     victim.diedAt = Date.now();
     victim.killedBy = 'spear_' + target;
-    try { onHerdLoss(victim.herdId, 1); } catch (e) {}   // 真实个体死亡 → 种群减员
+    // 精确减员：死在账上的就是**这一头**（抽到母象不能记成公象）；老档无身份 ⇒ 退回 trap 口径。
+    try { onHerdLoss(victim.herdId, 1, exactLossOpts(victim)); } catch (e) {}
   }
 
   // 命中后反扑（未死才反扑；越愤怒反扑越猛）

@@ -423,6 +423,16 @@ function tickDecay(now = Date.now()) {
         //   eraGate:2 之前 ecology.getDomesticationProgress() 恒返回 0 ⇒ stage1 dormant。
         sig[D.DOMESTICATION_PROGRESS] = (ecology && typeof ecology.getDomesticationProgress === 'function')
           ? ecology.getDomesticationProgress() : 0;
+        // —— C4 selective_hunt_hint：近期是否猎杀过带崽母兽（bool → normalize 0/100）——
+        //   ⛔ **不在这里重算**"那头是不是母兽"：判据在刺杀那一刻就定了（world.spearKillCmd
+        //      写入 p.selectiveKillAt）。事后再算会因为群已散/幼崽已长大而把**已发生**的事抹掉，
+        //      也会让"同一件事、早晚查一次结论不同"——这里只判"还在窗口内吗"。
+        //   窗口天数读 config（运营可调）；算炸/老档无字段 ⇒ 0 ⇒ gate(≥1) 关 ⇒ 静息。
+        try {
+          const winDays = (CONFIG.config.ecosystem && CONFIG.config.ecosystem.selectiveHuntWindowDays) || 7;
+          sig[D.SELECTIVE_HUNT_RISK] =
+            (p.selectiveKillAt && (nowMs - p.selectiveKillAt) < winDays * 86400000) ? 1 : 0;
+        } catch (e) { sig[D.SELECTIVE_HUNT_RISK] = 0; }
         // SEASON_PHASE：raw=当前月份(1-12)，normalize 连续化（春25/夏50/秋75/冬100）
         sig[D.SEASON_PHASE] = new Date(nowMs).getMonth() + 1;
         // —— 命名观察（name_observer）：附近有没有已被命名的族人 + 场景语义匹配 ——
