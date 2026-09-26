@@ -989,6 +989,16 @@ function savePlayer(player) {
     //   神经元 selective_hunt_hint 靠它起克制念头——**不落盘 = 每次发版重启就忘干净**，
     //   而这件事恰恰要跨若干天才有意义（窗口见 config.ecosystem.selectiveHuntWindowDays）。
     selectiveKillAt: player.selectiveKillAt || 0,
+    // ⚠️⚠️ QQ-3 两个「首次保底」的记账（QQ-11 取证查出，2026-09-26）：
+    //   头一根石矛 / 第一次扎中 / 第一次放倒 三个时刻（0 = 还没有）。
+    //   `!player.firstSpearAt` 判的就是"还没打过 ⇒ 给保底"，所以**这三个必须落盘**——
+    //   不落盘的后果是：「首矛免崩裂」与「第一次扎中之前每矛必中」两个保底
+    //   **每重登一次就重新生效**（发版重启一次就白送一次），而且没有任何日志会告诉你。
+    //   取证实测：内存里赋了值、`savePlayer` 也调了，三个键从来没上过磁盘。
+    //   ⛔ 再加"首次/上次"类记账字段，先来过一遍这张白名单 —— 漏了不报编译错、不报错，只静默丢。
+    firstSpearAt: player.firstSpearAt || 0,
+    firstSpearHitAt: player.firstSpearHitAt || 0,
+    firstKillAt: player.firstKillAt || 0,
     // Q2 洞熊（原型 · 待作者确认）：上一次「驱熊」的时刻——协作窗按它数人头。
     //   漏了 = 发版重启人头清零，正在进行的协作散伙（写法沿 selectiveKillAt 的教训）
     lastDriveBearAt: player.lastDriveBearAt || 0,
@@ -5717,6 +5727,27 @@ function checkHerdPitCollisions() {
         timestamp: Date.now()
       };
       events.push(ev);
+      // 【QQ-11】落坑那一刻补一条留痕（2026-09-26 取证查出此处原本是空的）。
+      //   此前「一头象落进了坑里」**当场没有任何记录**：事后唯一的取证入口，是玩家恰好敲过
+      //   「查看陷坑」、并靠前后两次文本比对把它看出来——没敲过就什么都查不到。
+      //   可这是整条弧的枢纽：trapped.json / carcass.json / 史记那条胜利线都从这一刻长出来。
+      //   ⛔ 只入史，不做任何判定：不碰 chance / trapFromHerd / 下面的坑破损逻辑，
+      //      也不给任何一侧加数值（留痕不是玩法）。
+      //   ⛔ 也不在这里给玩家播报（QQ-8 已定案：落坑不做全族播报）——入史 ≠ 推送。
+      try {
+        chronicle.recordWorldEvent({
+          type: 'herd_pitfall',
+          text: `${ev.victimDescription || '一头巨兽'}踩空——整个身子跌进了那口地坑。` +
+                `坑口的土簌簌往下落，它在坑底晃了晃长鼻，暂时爬不上来。`,
+          ts: ev.timestamp,
+          meta: {
+            pitfallId: ev.id, victimId: ev.victimId, pitId: ev.pitId,
+            herdId: ev.herdId, herdName: ev.herdName,
+            pitOwnerId: ev.pitOwnerId, pitOwnerName: ev.pitOwnerName,
+            impact: ev.impact, victimDescription: ev.victimDescription
+          }
+        });
+      } catch (e) { console.warn('[world] 落坑入史失败：' + e.message); }
       // A3：把这头落坑巨兽挂到战役运行时上（开一场围困战役；失败不影响原流程）
       try { huntBattle.onPitfall(ev); } catch (e) { console.warn('[huntBattle] onPitfall 钩子异常：', e.message); }
       // 触发即破损（可修复复用，docs/trap-reuse-and-mammoth-memory.md §二）：

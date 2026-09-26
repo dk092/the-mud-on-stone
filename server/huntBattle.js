@@ -27,6 +27,14 @@
 
 const battleRuntime = require('./battleRuntime'); // A1 叶子模块，无环
 
+// QQ-11：战役过程落盘用的两根原语（铁律：落盘一律走 store.js，别直写 fs；路径口径同 chronicle）
+const fs = require('fs');
+const path = require('path');
+const { dataRoot } = require('./_dataRoot');
+const { writeJsonAtomic } = require('./store');
+// 与 trapped.json / carcass.json 同一个域：`<data>/world/`
+const BATTLES_DIR = path.join(dataRoot(), 'world', 'battles');
+
 // chronicle 是可选依赖（验证器沙箱里 ai.js 可能不可用）：与 fauna/worldTick 同一套惰性 require
 let chronicle = null;
 try { chronicle = require('./chronicle'); } catch (e) { /* 静默降级 */ }
@@ -308,7 +316,42 @@ function onAbort(battle, _result, _casualties) {
   writeChronicle('hunt_mammoth_abort', '围猎的人撤了——这事搁下，下回再说。', battle, null);
 }
 
+/**
+ * 战役过程落盘（QQ-11，2026-09-26）。
+ *   【它补的是什么】此前一场围猎的**过程**只活在 `battle.reports` 这个**进程内存数组**里 ——
+ *     `battleByVictim` 与 `battle.reports` 都随进程重启蒸发 ⇒ 重启后只知道"猎到了"，
+ *     不知道"怎么打的"（哪一句是落坑时说的、哪一句是它脱力时说的、谁下的手）。
+ *     现在结算时把整场连人带话落到 `world/battles/<battleId>.json`，**离线可回放**。
+ *   ⛔ 只记录、不干预：outcome / stage / reports 全是读出来的原值，一个字不改。
+ *   ⛔ 也不在这里给玩家播报（QQ-8 定案）——落盘 ≠ 推送。
+ */
+function persistBattle(battle, result) {
+  if (!battle || !battle.id) return;
+  try {
+    if (!fs.existsSync(BATTLES_DIR)) fs.mkdirSync(BATTLES_DIR, { recursive: true });
+    writeJsonAtomic(path.join(BATTLES_DIR, `${battle.id}.json`), {
+      battleId: battle.id,
+      kind: battle.kind,
+      outcome: battle.outcome || (result && result.outcome) || null,
+      reason: (result && result.reason) || null,
+      target: battle.target || null,
+      battlefield: battle.battlefield || null,
+      participants: battle.participants || null,
+      stages: Array.isArray(battle.stages) ? battle.stages.slice() : [],
+      startedAt: battle.startedAt || null,
+      endedAt: battle.endedAt || null,
+      // ★ 本轮要留的东西：整场战役的逐句战报
+      reports: Array.isArray(battle.reports) ? battle.reports.slice() : []
+    }, `[huntBattle] 战役过程 ${battle.id}`);
+  } catch (e) {
+    console.warn(`[huntBattle] 战役落盘失败：${e.message}`);
+  }
+}
+
 function writeChronicle(type, text, battle, result) {
+  // 入史与落盘是**一对**：只入史不落盘，重启后就只剩一个结论、没有过程（本轮之前就是这个样子）。
+  // 四个终局钩子（胜/败/平/撤）都会走到这里 ⇒ 落盘只有这一处写入点，⛔ 别在别处再写一份。
+  persistBattle(battle, result);
   // C2 · 战役结算自动产情报：这一仗打完，参战的人把"这猎物/这地方怎么对付"记成一条情报。
   //   ⛔ 铁律 8：payload 只放结构标识（battleId/outcome/猎物标签），不弹现代词、不下发玩家；
   //   载体 = 参战猎人（attacker），无人参战 ⇒ emit 返回 null（从未被发现=情报不存在）。

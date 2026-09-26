@@ -58,6 +58,17 @@ function newPlayer(role, name) {
   return P;
 }
 
+/** 从**磁盘**把角色存档读回来。
+ *  ⚠️ 2026-09-26（QQ-11 取证）立的规矩：`savePlayer`（world.js:956）是一张白名单，
+ *     没列进去的字段 —— 内存里赋了值、`savePlayer` 也调了，**照样一个字都没留下**。
+ *     只在内存对象上断言 ⇒ 字段丢了也绿。本验证器就是这么假绿过的：注释写着
+ *     「跨重启保留用」，断言打在 P1 上，而磁盘上压根没这个键。
+ *   ⇒ 凡"记下了 X"这类判据，一律改成从磁盘读回来再看。 */
+function onDisk(pid) {
+  const f = _qfPath.join(_qfSandbox, 'world', 'players', pid + '.json');
+  return JSON.parse(_qfFs.readFileSync(f, 'utf8'));
+}
+
 /** 把材料直接塞给取证角色（本验证器盯的是"第一次"的判定，不是经济循环）
  *  ⚠️ 这里只给**树皮纤维、不给皮绳**——刻意走 needEither 的 bark 分支，
  *     证明"手边有树皮纤维就够了"，皮绳不再被硬卡在门口。 */
@@ -114,7 +125,10 @@ ok('★ 首矛在"必定崩裂"的随机下依然一次过（旧行为：0.7^4�
 ok('首矛落成精装（failures=0 ⇒ fine，不再额外加成）',
   (() => { const s = invSpear(P1); return !!(s && s.quality === 'fine'); })(),
   JSON.stringify(invSpear(P1) || null));
-ok('记下了 firstSpearAt（跨重启保留用）', !!P1.firstSpearAt);
+const dSpear = onDisk(P1.id);
+ok('★ firstSpearAt 真落了盘（跨重启保留用）—— ⛔ 只验内存是假绿：白名单漏了也绿',
+  dSpear.firstSpearAt === P1.firstSpearAt && dSpear.firstSpearAt > 0,
+  JSON.stringify({ mem: P1.firstSpearAt, disk: dSpear.firstSpearAt }));
 ok('member 的落点在完工文案里（指向下一拍：有兽落了坑）',
   !!(r1 && /头一回把一件东西从头做到底/.test(allText(r1))), allText(r1).slice(0, 300));
 
@@ -190,7 +204,10 @@ ok('★ 第一次挥矛（运气差）依然扎中了', !!(k1 && k1.ok && k1.lin
   allText(k1).slice(0, 300));
 ok('member 的第一矛文案是直白结论口（不是原始观测）',
   !!(k1 && k1.lines.some(l => /手在抖/.test(l))));
-ok('记下了 firstSpearHitAt', !!P4.firstSpearHitAt);
+const dHit = onDisk(P4.id);
+ok('★ firstSpearHitAt 真落了盘（否则"第一次扎中之前每矛必中"每重登就刷新一次）',
+  dHit.firstSpearHitAt === P4.firstSpearHitAt && dHit.firstSpearHitAt > 0,
+  JSON.stringify({ mem: P4.firstSpearHitAt, disk: dHit.firstSpearHitAt }));
 
 // —— 3b 记账之后不再保底 ——
 freeze(0.99);                    // 同样差运气
@@ -210,7 +227,10 @@ const k3 = world.spearKillCmd(P5.id, 'tendon');
 thaw();
 ok('★ 第一次放倒有自己的那一声（firstKill 文案）',
   !!(k3 && k3.ok && k3.lines && k3.lines.some(l => /头一回放倒一头活的/.test(l))), allText(k3).slice(0, 400));
-ok('记下了 firstKillAt', !!P5.firstKillAt);
+const dKill = onDisk(P5.id);
+ok('★ firstKillAt 真落了盘（首杀那一声只在"头一回"给，重登不该重来）',
+  dKill.firstKillAt === P5.firstKillAt && dKill.firstKillAt > 0,
+  JSON.stringify({ mem: P5.firstKillAt, disk: dKill.firstKillAt }));
 
 // —— 3d scout 双档 ——
 const P6 = newPlayer('scout', '望');
@@ -233,6 +253,14 @@ ok('新增文案零裸数（不含阿拉伯数字）', digitLeak.length === 0, d
 const freshNoField = newPlayer('member', '档');
 ok('老档兼容：没有 firstSpearAt / firstSpearHitAt 的角色不报错、字段不乱码',
   freshNoField.firstSpearAt === undefined && freshNoField.firstSpearHitAt === undefined && freshNoField.firstKillAt === undefined);
+// 落盘侧也钉一遍：**0 而不是乱码** —— 判据是 `!player.firstSpearAt`，
+//   0 与老档的 undefined 同语义（"还没打过 ⇒ 给保底"），可如果落了个乱码值，
+//   老玩家一重登就被判成"已经打过首矛" ⇒ 保底永久作废且无人知晓。
+const dFresh = onDisk(freshNoField.id);
+ok('★ 老档落盘后三个首次都是 0（⛔ 不许是乱码 —— 否则一重登就被判成"已经打过"，保底永久作废）',
+  dFresh.firstSpearAt === 0 && dFresh.firstSpearHitAt === 0 && dFresh.firstKillAt === 0 &&
+  !dFresh.firstSpearAt && !dFresh.firstSpearHitAt && !dFresh.firstKillAt,
+  JSON.stringify({ firstSpearAt: dFresh.firstSpearAt, firstSpearHitAt: dFresh.firstSpearHitAt, firstKillAt: dFresh.firstKillAt }));
 
 ok('双档完备：每个"第一次"在 member 与 scout 两条线上都有且不同',
   /头一回把一件东西从头做到底/.test(allText(r1)) && /【成品观测】首件/.test(allText(r2)) &&
