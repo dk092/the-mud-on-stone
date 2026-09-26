@@ -16,11 +16,15 @@ function check(label, cond, detail) {
   else { fail++; console.log(`  ✗ ${label}  ${detail || ''}`); }
 }
 
-console.log('========== tutorial + 神经元集成验证 (v0.7.17 · 10 步) ==========\n');
+console.log('========== tutorial + 神经元集成验证 (v0.7.17 · 11 步) ==========\n');
+//   11 步 = 十步（v0.7.17 起） + 第十一步 `first_meat`（QQ-1，2026-09-26）。
+//   第十一步是"引导 → 狩猎"的桥：末步 carry_water 要求"打到猎物"，
+//   而前十步没一步指向狩猎。它刻意**不挂 neuronTrigger**，理由见 tutorial.js 该步注释
+//   与下方 [1b] 的映射断言。
 
-console.log('[1] TUTORIAL_STEPS 已扩到 10 步（不可跳过，纯系统引导）');
-check('10 步', tut.TUTORIAL_STEPS.length === 10, `实际 ${tut.TUTORIAL_STEPS.length}`);
-const expectedIds = ['observe', 'survey', 'track', 'lookout', 'find_water', 'self_state', 'find_food', 'make_fire', 'hosting_intro', 'carry_water'];
+console.log('[1] TUTORIAL_STEPS 已扩到 11 步（不可跳过，纯系统引导）');
+check('11 步', tut.TUTORIAL_STEPS.length === 11, `实际 ${tut.TUTORIAL_STEPS.length}`);
+const expectedIds = ['observe', 'survey', 'track', 'lookout', 'find_water', 'self_state', 'find_food', 'make_fire', 'hosting_intro', 'carry_water', 'first_meat'];
 check('步骤 id 正确', expectedIds.every((id, i) => tut.TUTORIAL_STEPS[i].id === id),
   `实际 [${tut.TUTORIAL_STEPS.map(s => s.id).join(', ')}]`);
 
@@ -32,6 +36,13 @@ check('find_food → food_gather', tut.TUTORIAL_STEPS[6].neuronTrigger === 'food
 check('make_fire → player_warmth', tut.TUTORIAL_STEPS[7].neuronTrigger === 'player_warmth');
 check('hosting_intro → player_sleep', tut.TUTORIAL_STEPS[8].neuronTrigger === 'player_sleep');
 check('carry_water 无 neuronTrigger', tut.TUTORIAL_STEPS[9].neuronTrigger === null);
+check('first_meat 无 neuronTrigger（挂了会顶掉 find_food 的 food_gather 映射）',
+  tut.TUTORIAL_STEPS[10].neuronTrigger === null);
+// ★ 这条是上面那条断言的**兑现**：映射必须仍指向 step7 的 find_food。
+//   若有人给 first_meat 挂了 food_gather，字典会被后写覆盖 ⇒ step7 的神经元提示静默失效，
+//   而且**没有任何验证器会因此报警**——所以钉在这里。
+check('NEURON_TO_STEP.food_gather 仍指向 find_food（step7），没被末步顶掉',
+  tut.TUTORIAL_STEPS[6].id === 'find_food');
 
 console.log('\n[1c] 授予（grants）分布：观察类 5 项 + 辨食（food_safety） + 托管（steward） + 末步工艺；状态/火不授予');
 check('step1 observe → skill:observe', tut.grantForStep('observe') && tut.grantForStep('observe').type === 'skill' && tut.grantForStep('observe').key === 'observe');
@@ -70,7 +81,7 @@ check('completedSteps=[]', t.completedSteps.length === 0);
 check('finished=false', t.finished === false);
 check('neuronHintsShown={}', Object.keys(t.neuronHintsShown).length === 0);
 
-console.log('\n[3] onCommand() 指令触发 — 线性推进 1→2→…→10（不可跳过）');
+console.log('\n[3] onCommand() 指令触发 — 线性推进 1→2→…→11（不可跳过）');
 const t2 = tut.initTutorial();
 let r;
 r = tut.onCommand(t2, '观察');       check('step1 "观察" → 推进', r.advanced === true && t2.currentStep === 1);
@@ -83,7 +94,8 @@ r = tut.onCommand(t2, '生命状态');    check('step6 "生命状态" → 推进
 r = tut.onCommand(t2, '采集浆果');    check('step7 "采集浆果" → 推进', r.advanced === true && t2.currentStep === 7);
 r = tut.onCommand(t2, '点火');       check('step8 "点火" → 推进', r.advanced === true && t2.currentStep === 8);
 r = tut.onCommand(t2, '托管');       check('step9 "托管" → 推进', r.advanced === true && t2.currentStep === 9);
-r = tut.onCommand(t2, '明白了');     check('step10 "明白了" → finished', r.advanced === true && t2.finished === true);
+r = tut.onCommand(t2, '明白了');     check('step10 "明白了" → 推进到末步', r.advanced === true && t2.currentStep === 10 && t2.finished === false);
+r = tut.onCommand(t2, '搜索 收着');   check('step11 "搜索 收着" → finished', r.advanced === true && t2.finished === true);
 check('完成后 onCommand 返回 advanced=false', tut.onCommand(t2, '观察').advanced === false);
 
 console.log('\n[4] onNeuronFiring() 神经元辅助触发 — 第一次 firing 推 hint，第二次完成');
@@ -122,10 +134,10 @@ check('初始有 step', tut.getCurrentStep(t5) !== null);
 t5.finished = true;
 check('finished 后返回 null', tut.getCurrentStep(t5) === null);
 
-console.log('\n[7] getAllSteps() — 返回 10 步元数据');
+console.log('\n[7] getAllSteps() — 返回 11 步元数据');
 const all = tut.getAllSteps();
-check('10 步', all.length === 10);
-check('有 step 数字', all[0].step === 1 && all[9].step === 10);
+check('11 步', all.length === 11);
+check('有 step 数字', all[0].step === 1 && all[10].step === 11);
 
 // ============ 收尾 ============
 console.log(`\n====== 结果: ${pass} 通过, ${fail} 失败 ${fail === 0 ? '🎉 ALL OK' : 'FAIL'} ======`);

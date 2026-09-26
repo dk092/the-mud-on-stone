@@ -122,6 +122,42 @@ const TUTORIAL_STEPS = [
     neuronTrigger: null,
     grants: { type: 'craft', key: 'water_skin' },
     rewardText: '好——皮囊的做法你已记下。往后有了生皮，便能自己缝一只随身的水囊。'
+  },
+
+  // ==== 第十一步（QQ-1 · 2026-09-26 补）：从"活下来"跨到"过日子" ====
+  // 【为什么必须有这一步】前面十步教的全是"看/找/吃/歇"，**没有一步指向狩猎**。
+  //   而引导末步 `carry_water` 的文案自己写着"等你打到猎物、得了生皮"——
+  //   它要求一个**引导从未教过、也从未指向过**的前置。新手走完十步，
+  //   手里是一点果子、一堆火和一个皮囊做法，**不知道下一步该往哪儿走**。
+  //
+  // 【这一步教什么】三件事，一次说清：
+  //   ① 光靠野果撑不久，得见血（把生存需求推进到"要吃肉"）；
+  //   ② 「搜索」多半扑空，多翻几处（预期管理，避免新手翻两次就以为这游戏是空的）；
+  //   ③ ★ 关键的那个隐性知识——**搜到猎物别当场吃掉**，要「搜索 收着」收进皮囊。
+  //      `world.twistRope`（搓皮绳）认的是皮囊里 `type==='food'` 的条目；
+  //      默认「搜索」走 `life.applyFood` 当场下肚，皮囊空空 ⇒ 搓不出皮绳 ⇒ 制不了矛。
+  //      这条规则在 HELP_TEXT 里有，但引导十步里一个字没提 —— 没人会猜到。
+  //
+  // 【triggers 为什么这么宽】只认「搜索 收着」会把打「搜索」的人永久卡死
+  //   （引导不可跳过 ⇒ 卡死等于退不出新手期）。所以默认形式也算通过，
+  //   靠 rewardText 的分支把"该怎么做"讲明白。
+  //
+  // ⛔ 这里**刻意不设 neuronTrigger**：
+  //   `NEURON_TO_STEP` 是「一个神经元 kind → 一个 step id」的字典，后写的覆盖先写的。
+  //   给本步挂 `food_gather` 会顶掉 step7（find_water 那一档的 find_food）的映射，
+  //   结果是 step7 的神经元辅助提示**静默失效**——没有验证器会报警。
+  //   这就是本项目吃过的"写了没接线"那一类缺陷，别顺手补上。
+  {
+    id: 'first_meat',
+    step: 11,
+    title: '第十一步：得一份肉',
+    hint: '长者看了看你腰间那点果子，摇了摇头。\n光靠野果撑不了多久——荒原上总得见点血。\n去翻几处灌木丛，敲「搜索」。扑空是常事，多翻几处就有着落。\n要紧的是一句：搜到了别当场吃掉——敲「搜索 收着」，把猎物先收进皮囊。皮带这东西，留着才算数。',
+    triggers: ['搜索', '搜灌木', '拾荒', '找尸体', '搜寻尸骸', '捕鱼'],
+    neuronTrigger: null,   // ⛔ 见上面那段说明：挂了会顶掉 food_gather 的映射
+    grants: null,
+    rewardText: (via) => /收着|收起来|带着|带上|存一份|存着|鱼/.test(via)
+      ? '好。你把它按住，捆了收进皮囊——族里的话没错：荒原上的东西，收拾好了才算你的。\n往回走，找个背静处把皮筋搓成绳：皮绳成了，才谈得上别的家伙。'
+      : '你把它吃了。皮子进了肚子，皮带就没了——搓绳、缝囊，都得先留住它。\n这回试着重来：敲「搜索 收着」，别当场吃，收进皮囊的才算你的。'
   }
 ];
 
@@ -172,7 +208,9 @@ function onCommand(tutorial, command) {
   if (!hit) {
     return { advanced: false, completed: false, step, rewardText: '' };
   }
-  return completeStep(tutorial, step);
+  // ★ 把**触发指令**一并带下去：末步的回报文案要看玩家是怎么做成的
+  //   （当场吃掉 vs 收进皮囊 —— 这两种结果教的东西不一样）。
+  return completeStep(tutorial, step, raw);
 }
 
 function onNeuronFiring(tutorial, neuronKind) {
@@ -196,7 +234,16 @@ function onNeuronFiring(tutorial, neuronKind) {
   return { hintText: null, stepId: null, completedStep: false };
 }
 
-function completeStep(tutorial, step) {
+/**
+ * 取这一步的回报文案。
+ * `rewardText` 可以是字符串，也可以是 `(viaCommand) => string` —— 少数步骤要看
+ * **玩家是怎么做成的**（同一件事做对了和做砸了，教的东西不一样）。
+ */
+function rewardTextFor(step, viaCommand) {
+  return typeof step.rewardText === 'function' ? step.rewardText(viaCommand || '') : step.rewardText;
+}
+
+function completeStep(tutorial, step, viaCommand) {
   tutorial.completedSteps.push(step.id);
   tutorial.currentStep += 1;
   const isLast = tutorial.currentStep >= TUTORIAL_STEPS.length;
@@ -206,7 +253,7 @@ function completeStep(tutorial, step) {
     advanced: true,
     completed: tutorial.finished,
     step: nextStep,
-    rewardText: step.rewardText
+    rewardText: rewardTextFor(step, viaCommand)
   };
 }
 
