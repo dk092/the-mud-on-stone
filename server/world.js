@@ -3646,6 +3646,14 @@ function postureLines(player, isScout) {
   if (nearest.posture === 'charging' && nearest.chargeWhy && nearest.chargeWhy.length) {
     lines.push(`> 它冲你来的由头：${nearest.chargeWhy[0]}。`);
   }
+  // QQ-4「被侵入」四场景：你闯进了它的哪一样东西里（姿态说的是它对你什么态度，这是另一件事）。
+  //   只在真命中时给一行——没命中就一句都不说，免得每次看象群都灌一通正确的废话。
+  try {
+    const inv = fauna.invasionScene(nearest, player, Date.now());
+    if (inv && inv.keys && inv.keys.length) {
+      lines.push(...fauna.describeInvasion(inv.keys, isScout ? 'scout' : 'member').lines);
+    }
+  } catch (e) { /* 呈现层不许把一次异常喂给玩家：看不到就算了，别打断观察 */ }
   return lines;
 }
 
@@ -6416,6 +6424,11 @@ module.exports = {
   // scout group handlers（供 commands/scout.js lazy require 委托）
   scoutSurvey, scoutTrack, scoutTrail, scoutWind, scoutStealth, scoutLook, scoutWater, scoutEcology,
   recordNearby, drink, drinkWater,
+  // ⚠️ 2026-09-26 QQ-4：导出 `postureLines` 是为了让验证器能对"玩家到底看得到什么"做端到端断言。
+  //   QQ-4 的验收标准之一是"四类场景各有双档文本"，若只验 fauna.describeInvasion 是否返回文本，
+  //   接线被人删掉也照样绿——这正是本项目最贵的缺陷类（写了没接线）。所以这里宁可多露一个
+  //   纯呈现函数（无副作用、不改状态），也要把那道口子堵上。
+  postureLines,
   // larder group handlers（供 commands/larder.js lazy require 委托）
   //   `storeAt` 一并导出：验证器要断言"人站在洞口也够得着洞里那摊"（旧版 20px 半径的坑）
   storeToLarderCmd, takeFromLarderCmd, inspectLarderCmd, storeAt,

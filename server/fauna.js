@@ -21,6 +21,10 @@ const lut = require('./lut'); // H10 离散度查表（惊扰声学衰减预计�
 // Q2 洞熊玩法化（原型）：驱离窗的目标点计算住在 bearCave（config.bearCave 单一来源）。
 //   bearCave 顶层只 require config，本模块 lazy 与否皆无环；这里顶层拿，跟 lut 同待遇。
 const bearCave = require('./bearCave');
+// QQ-4 血腥味判据（"这一带留着没掩埋的肉"）。**无环**：carcass 顶层 require 的是
+//   store / life / config / smoke / quant / chronicle / _dataRoot，其中**没有 fauna**
+//   （fauna 的反向引用者都是 world / index / construction 这类上层，见各自注释）。
+const carcass = require('./carcass');
 // Level D-1: 编年史集成（ai.js 不可用时降级为 null）
 let chronicle = null;
 try { chronicle = require('./chronicle'); } catch (e) { /* chronicle 依赖 ai.js，ai 不可用时跳过 */ }
@@ -2360,6 +2364,14 @@ const CROSSWIND_PX = 34;                 // 侧风
 const UPWIND_PX = 48;                    // 上风处：气味送过去，这个距离就被闻到（≈240m）
 const KIN_CALF_PX = 12;                  // 「离幼象太近」：象群身位半径（≈60m），不是目击距离
 const RETREAT_MIN_HUMANS = 3;            // 几人成伙算「人多势众」
+// —— QQ-4 血腥味（第 7 条真冲红线）——
+//   ① CARCASS_SMELL_PX：腥味传得到 **这么远**（≈200m）。它们还不会真冲，但会往这边聚、升级更快。
+//   ② CARCASS_CHARGE_PX：腥味 **就在跟前**（≈100m）——这个距离上，血不是"味"，是"它们眼前的东西"。
+//   两级是刻意的：让"留了肉"有个**可读的后果梯度**，而不是一个非黑即白的开关。
+const CARCASS_SMELL_PX = 40;             // 血腥味的传导半径（≈200m）
+const CARCASS_CHARGE_PX = 20;            // 血腥味在跟前 → 真冲（≈100m）
+const CARCASS_DWELL_MUL = 0.5;           // 有血腥味时，姿态升级所需时间乘这个数（快一半）
+const TRAIL_PX = 6;                      // 「压在兽道上」：离象群当天要走的那条折线多近算压住
 const CROWD_NOTICE_BONUS = 0.85;         // 每多一人，被发现距离放大比例（气味+声压叠加）
 
 /** 世界级的风：按小时确定性变化（同一时刻全服一致）。返回风的「来向」 */
@@ -2409,6 +2421,26 @@ function noticeRange(h, humans, now = Date.now()) {
   return Math.min(cfg.sign, best * (1 + CROWD_NOTICE_BONUS * (humans.length - 1)));
 }
 
+/** 象群此刻是不是正「朝着水边」走——用来把"挡道"说成人听得懂的那一条道（QQ-4） */
+function headingToWater(h, now = Date.now()) {
+  if (!h.circuit || !h.circuit.water) return false;
+  const lp = legPoints(h.circuit, new Date(now).getHours());
+  return !!(lp.anchor && lp.anchor.x === h.circuit.water.x && lp.anchor.y === h.circuit.water.y);
+}
+
+/** 人是不是正压在象群当天要走的那条兽道上（QQ-4「兽道」场景的判据） */
+function onKnownTrail(h, p) {
+  if (!h.circuit || !h.circuit.trail || h.circuit.trail.length < 2) return false;
+  if (!h.circuitTravel) return false;                 // 只有出发/返回这两条"赶路"腿才算
+  const t = h.circuit.trail;
+  let best = Infinity;
+  for (let i = 0; i < t.length - 1; i++) {
+    const d = explore.pointToSegmentDistance(p.x, p.y, t[i].x, t[i].y, t[i + 1].x, t[i + 1].y);
+    if (d < best) best = d;
+  }
+  return best <= TRAIL_PX;
+}
+
 /** 人是不是挡在象群要去的方向上（含去水源的路）——真冲红线之一 */
 function blockingPath(h, humans) {
   const tx = h.targetX, ty = h.targetY;
@@ -2424,17 +2456,25 @@ function blockingPath(h, humans) {
 }
 
 /**
- * 真冲红线（六条，全部可读可避，不做随机数）
+ * 真冲红线（七条，全部可读可避，不做随机数）
+ *   ⚠️ 第 7 条（血腥味）是 QQ-4 补的：此前六条里没有一条管"人在这群象的地界上开了肠剖肚"。
+ * @param {object} blood 【QQ-4】h.scent 已在调用方算好传进来，本函数**不写状态**（只读）
  * @returns {string[]} 命中的红线说明
  */
-function chargeRedlines(h, humans, nearest, dist, now) {
+function chargeRedlines(h, humans, nearest, dist, now, blood) {
   const why = [];
   if (!nearest) return why;
   // 1) 靠近幼崽：猛犸是母系群，恒有幼象护在队伍中央。这是"身位"红线（≈60m），
   //    比目击距离近得多——远远看见不算，贴到跟前才算。
   if (h.kind === 'mammoth' && dist <= KIN_CALF_PX) why.push('你离幼象太近了');
   // 2) 挡住去路（含去水源的路）
-  if (blockingPath(h, humans)) why.push('你挡在它们要走的那条道上');
+  //   ⚠️ 2026-09-26 QQ-4 修正：这句原先不分青红皂白都说"那条道"，而 detailCards 的 herd 卡
+  //      白纸黑字承诺过"挡**水路**会惹它跳级"——文案许了、代码没给。现在把水边那条道说出来。
+  if (blockingPath(h, humans)) {
+    why.push(headingToWater(h, now)
+      ? '你挡在它们每天去喝水要走的那条道上'
+      : '你挡在它们要走的那条道上');
+  }
   // 3) 无视佯攻继续进逼：警告之后仍朝象群靠近
   if (h.posture === 'warning' && h.lastDist != null && dist < h.lastDist - 1) why.push('它已经警告过，你还在往前走');
   // 4) 刚被刺激过（滚石/呐喊）人还在近处 → 阈值降低
@@ -2448,7 +2488,38 @@ function chargeRedlines(h, humans, nearest, dist, now) {
   if ((mood === 'resisting' || mood === 'fleeing') && dist <= (KINDS[h.kind] || KINDS.mammoth).sight * 1.5) {
     why.push('这一带的人把它们猎狠了，见着人就往前顶');
   }
+  // 7) 【QQ-4】血腥味：这一带留着没掩埋的肉。
+  //    不是"有肉就冲"——腥味传到（CARCASS_SMELL_PX）只是让它们更警觉（见 updateAwareness 的
+  //    scent 加速）；得腥味就在跟前（CARCASS_CHARGE_PX）才当你是来抢的。
+  if (blood && blood.length && dist <= CARCASS_CHARGE_PX) {
+    why.push('这一带留着血腥气，它们把你当来抢肉的');
+  }
   return why;
+}
+
+/**
+ * 「人闯进来了」——QQ-4 的四个场景，判定层。
+ *   只判**发生了什么**（返回命中的键），不写任何文本；文本在 `faunaPosture.describeInvasion`。
+ *   刻意与姿态阶梯（describePosture）分开：姿态说的是"它对你什么态度"，这里说的是
+ *   "你闯进了它的哪一样东西里"——两件事，别混。
+ * @returns {{keys: string[], scent: boolean}}
+ */
+function invasionScene(h, player, now = Date.now()) {
+  const keys = [];
+  if (!player || !h) return { keys, scent: false };
+  const dist = explore.distancePx(h.x, h.y, player.x, player.y);
+  // 1) 幼崽：贴到群中央的身位半径里（跟真冲红线同一把尺）
+  if (h.kind === 'mammoth' && dist <= KIN_CALF_PX) keys.push('calf');
+  // 2) 水源：挡住那条"每天去喝水要走"的道
+  if (blockingPath(h, [player])) {
+    keys.push(headingToWater(h, now) ? 'water' : 'trail');
+  }
+  // 3) 兽道：正压在它们当天赶路的那条折线上
+  if (!keys.includes('trail') && onKnownTrail(h, player)) keys.push('trail');
+  // 4) 尸体：这一带有带肉的没掩埋死物
+  const scent = CONFIG.config.hunt.carcassScent && carcass.nearbyWithMeat(h.x, h.y, CARCASS_SMELL_PX).length > 0;
+  if (scent) keys.push('carcass');
+  return { keys, scent };
 }
 
 /** 推进所有猛犸象群对人的姿态（由 tick 调用） */
@@ -2492,7 +2563,12 @@ function updateAwareness(now = Date.now(), players = []) {
       continue;
     }
 
-    const redlines = chargeRedlines(h, humans, nearest, dist, now);
+    // 【QQ-4 血腥味】这一带有没掩埋的肉 → 它们更警觉（升级快一半），腥味在跟前则真冲。
+    //   放在这里写 h.scent 而不是塞进 chargeRedlines：后者是被"问"的（只读），这里才是"算状态"的地方。
+    const blood = CONFIG.config.hunt.carcassScent ? carcass.nearbyWithMeat(h.x, h.y, CARCASS_SMELL_PX) : [];
+    h.scent = blood.length > 0;
+
+    const redlines = chargeRedlines(h, humans, nearest, dist, now, blood);
     if (redlines.length) {
       h.posture = 'charging';
       h.postureAt = now;
@@ -2501,9 +2577,11 @@ function updateAwareness(now = Date.now(), players = []) {
     } else if (h.posture !== 'charging' && h.posture !== POSTURE_RETREAT) {
       const i = POSTURE_ORDER.indexOf(h.posture);
       const next = POSTURE_ORDER[Math.min(POSTURE_ORDER.length - 1, i + 1)];
-      // 升级需要「人在近处滞留」够久；生态情绪越高升得越快
+      // 升级需要「人在近处滞留」够久；生态情绪越高升得越快；
+      // 【QQ-4】这一带有血腥味 ⇒ 它们本来就绷着，升级快一半（这是 scent 唯一的作用，别的地方不读它）
       const moodFactor = (ecology.getMood() === 'calm') ? 1 : 0.6;
-      const need = (POSTURE_DWELL_MS[h.posture] || 60000) * moodFactor;
+      const scentFactor = h.scent ? CARCASS_DWELL_MUL : 1;
+      const need = (POSTURE_DWELL_MS[h.posture] || 60000) * moodFactor * scentFactor;
       if (next !== h.posture && now - (h.postureAt || now) >= need) {
         h.posture = next;
         h.postureAt = now;
@@ -2528,7 +2606,7 @@ function updateAwareness(now = Date.now(), players = []) {
 // 所以**对外导出面一个字段都没变**，_verify 不受影响。
 // ⚠️ 姿态的**内部机制**（windFrom / noticeRange / chargeRedlines / updateAwareness …）互相咬得很紧，
 //    全部留在上面，本刀一块没动。
-const { probeHerd, describePosture, resolveCharge } = require('./faunaPosture')({ state, save,
+const { probeHerd, describePosture, describeInvasion, resolveCharge } = require('./faunaPosture')({ state, save,
                                                                               POSTURE_ORDER, POSTURE_RETREAT, POSTURE_NAMES });
 
 module.exports = {
@@ -2559,6 +2637,9 @@ module.exports = {
   probeHerd,
   describePosture,
   resolveCharge,
+  // —— QQ-4「被侵入」四场景（判定层）——
+  invasionScene,
+  describeInvasion,
   noticeRange,
   windFrom,
   windVector,

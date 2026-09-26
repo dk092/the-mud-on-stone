@@ -52,6 +52,41 @@ function describePosture(h, role = 'member') {
   return { posture: p, name: POSTURE_NAMES[p] || p, lines: role === 'scout' ? scout : member };
 }
 
+// —— QQ-4「被侵入」四场景的双档文本（幼崽 / 水源 / 尸体 / 兽道）——
+// 【与 describePosture 的分工】那里说"它对你**什么态度**"（unaware→charging 那条阶梯）；
+//   这里说"你闯进了它的**哪一样东西**里"。两件事，别混，也别互相覆盖。
+// 【口径】scout 只给**可复核的现场**（鼻子转向哪儿、蹄印亮不亮、血土干没干）；
+//    member 只给**直白的后果**（"退开最稳" / "它们要打这儿过"）。⛔ 都不许出现裸数。
+// 【为什么判据只落在这一层】这四个场景原始人**都看得见**（看得见幼象、看得见水、看得见血、
+//   看得见被踩亮的道），所以给的是"看见了什么"与"该避开什么"，不去拦结算、不改姿态。
+const INVASION_SCOUT = {
+  // 1) 近幼崽：贴到群中央的身位半径里（判据与真冲红线同一把尺）
+  calf:    '象群把幼象护在队伍正中央；你贴到这份上，母象的长鼻已经横过来挡在崽前面——那是挡人的姿势，不是打招呼。',
+  // 2) 水源：挡住那条"每天去喝水要走"的道
+  water:   '它们要去的方向通着水边，你正好横在这段道上；象群在原地来回挪蹄，绕不开你，也没掉头。',
+  // 3) 兽道：正压在它们当天赶路的那条折线上
+  trail:   '你脚下这条路被蹄子踩得发亮，一路通到远处——这是它们今天要走的那条，正对着你过来。',
+  // 4) 血腥：这一带有带肉的死物没掩埋
+  carcass: '风里裹着血腥气，附近的血还没渗干；有象正朝这边走，走得不快——它们是来看这是什么东西的。'
+};
+const INVASION_MEMBER = {
+  calf:    '你凑到幼象跟前了。母象把你挡在身后——它们护崽，现在退开最稳。',
+  water:   '你站在它们每天去喝水要过的那条道上，横着挡住了，它们过不来。',
+  trail:   '你正踩在象群每天来回走的那条道上，它们要打这儿过——趁早挪开。',
+  carcass: '这一带有肉没掩埋，血腥味传得远。象群正往这边凑，它们当你是来抢的。'
+};
+
+/**
+ * 「被侵入」四场景的双档呈现（QQ-4）。**只读**，不碰状态、不判姿态。
+ * @param {string[]} keys 已在判定层（fauna.invasionScene）算好的命中键
+ * @param {'member'|'scout'} [role]
+ */
+function describeInvasion(keys, role = 'member') {
+  const src = role === 'scout' ? INVASION_SCOUT : INVASION_MEMBER;
+  const hit = (keys || []).filter(k => Object.prototype.hasOwnProperty.call(src, k));
+  return { keys: hit, lines: hit.map(k => src[k]) };
+}
+
 /**
  * 玩家面对 warning / charging 的应对结算（依据：转身逃跑＝屈服信号，会招来穷追；
  * 站定正对并发出巨响宣告不怕，反倒可能逼退佯攻）
@@ -128,5 +163,5 @@ function resolveCharge(herdId, choice, now = Date.now()) {
   save();
   return { ok: true, posture, postureName: POSTURE_NAMES[posture], wasCharging, damage, title, lines };
 }
-  return { probeHerd, describePosture, resolveCharge };
+  return { probeHerd, describePosture, describeInvasion, resolveCharge };
 };
