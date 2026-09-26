@@ -30,7 +30,10 @@ const constraints = require('../neuron/constraints');
 const { AXONS, KIND_TO_AXONS, pickFor } = require('../neuron/axons');
 const { DENDRITES } = require('../neuron/dendrites');
 const audit = require('../../tools/qq_neuron_wiring_audit');
-const { SCHEMES, registry, FED, ARC_KINDS, KIND_SCOPE, feederOf } = audit;
+const { SCHEMES, registry, FED, KIND_SCOPE, feederOf } = audit;
+// QQ-10：弧的 kind 清单唯一口径在 `server/neuron/arc.js`。
+// ⚠️ 不从 audit.ARC_KINDS 取中转 —— 那样又多一层"导出面改了就静默失联"的死链。
+const ARC_KINDS = require('../neuron/arc').KINDS;
 
 // ★ 弧上的两个 neuron：喂线 + 出口，本轮一起补齐（详见各自注释）
 const ARC_FIXED = ['trap_setter', 'meat_process'];

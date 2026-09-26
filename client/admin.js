@@ -246,9 +246,39 @@ VIEWS.neuron = (d) => {
       <td><b class="tag green">${esc(u.active)}</b> / <span class="tag red">${esc(u.dormant)}</span></td>
       <td class="zh">${(u.kinds || []).map(k => esc(k.kind) + (k.dormant ? '(休)' : '')).join('、')}</td>
     </tr>`).join('');
+  // —— QQ-10 · 这条弧的视角 ——
+  //   运营打开面板，第一个要答的问题是「第一次狩猎这条弧涉及的念头，现在响不响？」
+  //   ⚠️ 2026-09-26 之前答不了：弧的 kind 清单只活在 tools/ 的一个常量里，server/ 与 client/ 零引用。
+  const arcData = d.arc || null;
+  const arcCheck = d.arcCheck || null;
+  const arcSegRows = [];
+  if (arcData) {
+    for (const seg of (arcData.segments || [])) {
+      for (const k of (seg.kinds || [])) {
+        arcSegRows.push(`<tr class="${k.dormant ? 'dead' : ''}">
+          <td>${esc(seg.name)}</td>
+          <td class="zh">${esc(k.kind)}</td>
+          <td class="num">${esc(k.instances)}</td>
+          <td class="num">${esc(k.totalFired)}</td>
+          <td>${k.hot ? '<span class="tag green">已响应</span>' : '<span class="tag">未响应</span>'}${k.dormant ? ' <span class="tag red">门禁休眠</span>' : ''}</td>
+          <td class="zh">${esc(k.blurb)}</td>
+        </tr>`);
+      }
+    }
+  }
+  const arcCard = arcData ? `
+    <div class="card wide"><h3>这条弧（${esc(arcData.title)}）—— ${esc(arcData.fired)} / ${esc(arcData.totalKinds)} 个念头已响应</h3>
+      ${(arcCheck && !arcCheck.ok) ? `<p class="hint">弧清单里的 <b class="tag red">${esc((arcCheck.ghosts || []).join('、'))}</b> 不在注册表里 —— 面板会列幽灵 kind。</p>` : ''}
+      ${(arcData.silent || []).length ? `<p class="hint">${esc(arcData.silent.length)} 个 kind 有实例却从未触发（恒静息）：${esc(arcData.silent.map(s => s.kind).join('、'))}</p>` : ''}
+      <div class="table-scroll"><table>
+        <thead><tr><th>弧段</th><th>念头</th><th>实例</th><th>累计触发</th><th>状态</th><th>作用</th></tr></thead>
+        <tbody>${arcSegRows.join('') || '<tr><td colspan="6" class="empty">无。</td></tr>'}</tbody>
+      </table></div>
+      <p class="hint">只读呈现 —— 每个实例的权重（驱动力）与门控（前提条件）见运行实例表；受限调节只有休眠/唤醒，不动 eraGate。</p>
+    </div>` : '';
   const instRows = (d.instances || []).map(n => `
     <tr class="${n.dormant ? 'dead' : ''}">
-      <td>${esc(n.id)}<div class="sub">${esc(n.kind)} · ${esc(n.domain)}</div></td>
+      <td>${esc(n.id)}<div class="sub">${esc(n.kind)}${n.blurb ? ' · ' + esc(n.blurb) : ''}</div><div class="sub">${esc(n.domain)}</div></td>
       <td><span class="tag">${esc(n.family)}</span></td>
       <td>${n.unitId ? esc('单元 ' + n.unitId) : (n.playerId ? esc('玩家 ' + n.playerId) : (n.shelterId ? esc('洞 ' + n.shelterId) : '全局'))}</td>
       <td class="num">${esc(n.membrane)} / ${esc(n.threshold)}</td>
@@ -272,6 +302,7 @@ VIEWS.neuron = (d) => {
         <p class="hint">dormant kind 永不 firing、永不推 notice（铁律 8）。</p>
       </div>
     </div>
+    ${arcCard}
     <div class="card wide"><h3>注册目录（${(d.catalog || []).length} kind）</h3>
       <div class="table-scroll"><table>
         <thead><tr><th>kind</th><th>族</th><th>域</th><th>scope</th><th>eraGate</th><th>门控</th><th>作用</th></tr></thead>

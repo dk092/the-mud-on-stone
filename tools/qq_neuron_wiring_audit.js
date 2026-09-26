@@ -31,6 +31,8 @@ const SCHEMES = require(path.join(REPO, 'server/neuron/schemes')).SCHEMES;
 const registry = require(path.join(REPO, 'server/neuron/registry'));
 const { KIND_TO_AXONS } = require(path.join(REPO, 'server/neuron/axons'));
 const { DENDRITES } = require(path.join(REPO, 'server/neuron/dendrites'));
+// QQ-10：弧的 kind 清单唯一口径（本文件与 _verify 都从这里取，别另抄一份）
+const arcModule = require(path.join(REPO, 'server/neuron/arc'));
 
 // —— 剥注释（块注释 + 行注释；字符串里的 // 不管，本项目没那种写法）——
 function stripComments(src) {
@@ -150,29 +152,31 @@ const KIND_SCOPE = {
   overhunt_warn: 'global', ecology_consensus: 'global',
   // herd 级
   seasonal_breeder: 'herd', prey_flight_stress: 'herd', hibernation_seek: 'herd', herd_trap_avoid: 'herd',
+  // fire 级 —— ⚠️ 2026-09-26（QQ-10）补：fire_guard 的 scheme 里**没写 scope**，
+  //   看上去该落默认 player；但生产里 `neuron/index.js:264` 是按 `kind === 'fire_guard'`
+  //   **硬分支**喂线的，走的是 getFireSignals（wood_left / burn_urgency 都在那里）。
+  //   这张表是"预测 feeder"的口径，⛔ 漏了这条硬分支就会报假红 ——
+  //   而假红的代价是**有人去"修"本来正确的生产代码**。
+  fire_guard: 'fire',
 };
 const SCOPE_FEEDER = {
   player: 'getPlayerSignals',
   camp: 'getCampSignals',
   global: 'getGlobalSignals',
   herd: 'getHerdSignals',
+  fire: 'getFireSignals',
 };
 function feederOf(kind, scheme) {
   const scope = KIND_SCOPE[kind] || scheme.scope || 'player';
   return SCOPE_FEEDER[scope] || 'getPlayerSignals';
 }
 
-// —— QQ 弧相关 kind（QQ 阶段关注面；可随时增删）——
-const ARC_KINDS = [
-  // 第一次得手这条线
-  'food_gather', 'trap_setter', 'meat_process', 'food_rot_guard',
-  'forage_broaden', 'selective_hunt_hint',
-  // 盯上猛犸 / 生态反馈
-  'hunter_pressure', 'overhunt_warn', 'ecology_consensus', 'herd_migrate_pressure',
-  'winter_scarcity', 'predator_follow_prey', 'scavenger_attracted', 'ecosystem_cascade',
-  'prey_flight_stress', 'seasonal_breeder', 'hibernation_seek', 'herd_trap_avoid',
-  'tribe_vigilant', 'knowledge_seek_ecology', 'corpse_hygiene', 'name_observer',
-];
+// —— QQ 弧相关 kind（QQ 阶段关注面）——
+// ⚠️ 2026-09-26（QQ-10）：这段清单原先写死在**这个文件里**，于是 server/ 与 client/ 各说各话 ——
+//    面板看得见全量 39 条 kind，答不出"这条弧涉及的念头在响吗"。
+//    现在唯一口径搬到了 `server/neuron/arc.js`（本文件 require 它，单向依赖，无循环）。
+//    本文件与 `_verify_qq_neuron_wiring.js` 都从这里取，⛔ 别在本文件里另抄一份。
+const ARC_KINDS = arcModule.KINDS;
 
 // —— 本文件既能直接跑（人读的取证报告），也能被验证器 require 复用同一套扫描逻辑
 //    （断言的唯一口径必须是这里，否则"修没修好"会按两份不同算法各说各话）——

@@ -21,6 +21,8 @@
 // ======================================================================
 
 const { SCHEMES } = require('./schemes');
+// QQ-10：弧视角（纯数据模块，单向依赖 —— arc.js 不 require 本文件 ⇒ 无循环依赖）
+const arc = require('./arc');
 
 // —— 四族元数据（docs/15 §2.1）——
 const FAMILIES = {
@@ -177,6 +179,12 @@ function instanceRow(n) {
     hibernated: !!n.hibernated,
     dormant,          // 文明门禁语义休眠（铁律 8：dormant 永不 firing、永不推 notice）
     totalFired: n.totalFired || 0,
+    // —— 只读呈现（QQ-10 · 作者定案「受限调节 = 只读呈现」）——
+    //   运营面板要看懂"这念头为什么在响"，得看见它的驱动力（weights）与前提条件（gates）。
+    //   ⛔ 这里是**原样拷贝、零计算**：本文件是只读目录，不参与动力学，
+    //      任何新判据都必须留在 core.js（否则面板与 checkFire 会分叉成两套口径）。
+    weights: Object.assign({}, n.weights || {}),
+    gates: Object.assign({}, n.gates || {}),
   };
 }
 
@@ -215,6 +223,13 @@ function snapshot(graphNeurons, opts = {}) {
     units,
     instances: rows,
     audit: audit(),
+    // —— QQ-10 · 这条弧的视角（admin 面板直接渲染 `d.arc`）——
+    //   ⚠️ 数据就在这里；**前端不渲染就等于没做**（本轮踩过的坑：`instanceRow` 早就备好了
+    //      blurb，实例表却没取，见 client/admin.js:249-260）——所以 `_verify_neuron_arc.js`
+    //      有一条断言专门盯"面板源码里真的引用了 d.arc / n.blurb"。
+    arc: arc.arcSnapshot(rows),
+    // 弧清单 ↔ KIND_REGISTRY 交叉核对。ok=false ⇒ 弧里混进了注册表里没有的幽灵 kind。
+    arcCheck: arc.crossCheck(Object.keys(KIND_REGISTRY)),
   };
 }
 

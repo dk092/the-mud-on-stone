@@ -789,6 +789,11 @@ function mount(app, io, opts) {
 
 module.exports = {
   mount, audit, readAudit, allow, overview, players,
+  // 神经元只读快照入口（= VIEWS.neuron 的同一实现）。
+  // ⚠️ 2026-09-26（QQ-10）补进导出面：`overview` / `players` 这些只读视图都在导出面里，
+  //   只有 neuronView 漏了 —— 于是「管理面板这条链路」无法被验证器直接调用，
+  //   只能靠 grep 源码猜（而 grep 源码盯不住"改了没接线"）。⛔ 别再让它只活在 VIEWS 表里。
+  neuronView,
   // 鉴权内部件（供 _verify_admin_auth.js 做确定性测；勿在业务代码里依赖）
   decideAuth, peerAddress, isLoopbackHost
 };

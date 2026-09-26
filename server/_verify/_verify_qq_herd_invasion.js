@@ -146,8 +146,19 @@ assert(/没掩埋的肉/.test(herdBody), '帮助卡许了"没掩埋的肉"这一
 // 反过来钉：代码里叫得出的两种"挡道"，都得是人看得懂的说法
 resetAwareness();
 m.targetX = 460; m.targetY = 240; m.circuitTravel = true;
-fauna.updateAwareness(Date.now(), [{ x: m.x + 14, y: m.y, online: true }], );
+// ⚠️ 时刻**必须钉死**，不许用 Date.now()：
+//   `fauna.headingToWater()` 按 new Date(now).getHours() 判断象群这一腿的锚点是不是水源
+//   ——用当前钟点的话，这条断言会**随跑的时刻翻转**（清晨绿、傍晚红）。
+//   2026-09-26 傍晚 17:36 跑全套时它就红了，看着像新引入的回归，其实是断言没钉死。
+//   【教训】凡判据依赖一天中的时刻，一律 atHour()，⛔ 别偷懒 Date.now()。
+fauna.updateAwareness(atHour(6, 30), [{ x: m.x + 14, y: m.y, online: true }], );
 assert((m.chargeWhy || []).some(w => /喝水/.test(w)), `挡在去水边的道上 → 由头说"喝水"（${JSON.stringify(m.chargeWhy)}）`);
+// 反面对照：同一群象，**黄昏**（回巢那条腿，锚点是夜宿地）就**不该**提"喝水"——
+//   否则上面那条断言会变成"无论什么时刻都说喝水"的假绿。
+resetAwareness();
+m.targetX = 400; m.targetY = 240; m.circuitTravel = true;
+fauna.updateAwareness(atHour(18, 0), [{ x: m.x + 14, y: m.y, online: true }], );
+assert(!(m.chargeWhy || []).some(w => /喝水/.test(w)), `黄昏挡道 → 由头不该提"喝水"（${JSON.stringify(m.chargeWhy)}）`);
 
 console.log('\n== 线六：呈现真的接进了玩家看得到的输出（防「写了没接线」复发）==');
 // ⚠️ 这条是整套验证器的命门。线一到线五验的都是 fauna 侧，**验不到接线**：
