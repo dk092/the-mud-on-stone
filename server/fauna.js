@@ -18,6 +18,9 @@ const explore = require('./explore');
 const CONFIG = require('./config');   // 运营调控（围猎人数曲线等）
 const { dataRoot } = require('./_dataRoot');
 const lut = require('./lut'); // H10 离散度查表（惊扰声学衰减预计算网格；lut 无环）
+// Q2 洞熊玩法化（原型）：驱离窗的目标点计算住在 bearCave（config.bearCave 单一来源）。
+//   bearCave 顶层只 require config，本模块 lazy 与否皆无环；这里顶层拿，跟 lut 同待遇。
+const bearCave = require('./bearCave');
 // Level D-1: 编年史集成（ai.js 不可用时降级为 null）
 let chronicle = null;
 try { chronicle = require('./chronicle'); } catch (e) { /* chronicle 依赖 ai.js，ai 不可用时跳过 */ }
@@ -538,10 +541,12 @@ function restore() {
         status: s.status || 'stable',
         lifeCheckedAt: s.lifeCheckedAt || Date.now(),
         stressedUntil: s.stressedUntil || 0,
+        drivenUntil: s.drivenUntil || 0,   // Q2 洞熊驱离窗（原型）：漏回填 = 发版重启熊立刻回洞
         goneAt: s.goneAt || 0,
         lastBirthAt: s.lastBirthAt || 0,
         lastDeathAt: s.lastDeathAt || 0,
         // 危险记忆持久化（重启后象群仍记得哪里折过同伴）
+        // Q2 洞熊驱离窗（原型）：漏回填 = 发版重启熊立刻回洞，「驱熊」白赶
         memory: s.memory ? {
           dangers: Array.isArray(s.memory.dangers)
             ? s.memory.dangers.map(d => ({ x: d.x, y: d.y, weight: d.weight || 1, lastSeenAt: d.lastSeenAt || 0, permanent: !!d.permanent }))
@@ -1703,12 +1708,21 @@ function tick(now = Date.now(), onlinePlayers = []) {
         stepToward(h, cfg.grazeSpeedPxMin * 0.2, dtMin);   // 两成活动量：缓缓爬回洞口就蜷住
       } else {
         if (h.mode === 'hibernating') { h.mode = 'grazing'; changed = true; }
-        const arrived = stepToward(h, cfg.grazeSpeedPxMin, dtMin);
-        if (arrived || now >= h.nextMoveAt) {
-          const t = grazeTarget(h, now);
+        if (h.drivenUntil && now < h.drivenUntil) {
+          // —— Q2 驱离窗（原型 · 待作者确认）：被「驱熊」赶出洞的熊不回窝，活动目标压在
+          //      离窝 driveOutPx 之外（覆盖 grazeTarget 的近洞偏好）；窗满走 else 分支，
+          //      熊自己溜达回来——不写死"永不回来"（可玩事件不是一次性开关）。
+          const t = bearCave.drivenAwayTarget(h);
           h.targetX = t.x; h.targetY = t.y;
-          h.nextMoveAt = now + grazingWait();
-          changed = true;
+          stepToward(h, cfg.grazeSpeedPxMin, dtMin);
+        } else {
+          const arrived = stepToward(h, cfg.grazeSpeedPxMin, dtMin);
+          if (arrived || now >= h.nextMoveAt) {
+            const t = grazeTarget(h, now);
+            h.targetX = t.x; h.targetY = t.y;
+            h.nextMoveAt = now + grazingWait();
+            changed = true;
+          }
         }
       }
     }

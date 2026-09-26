@@ -982,6 +982,9 @@ function savePlayer(player) {
     //   神经元 selective_hunt_hint 靠它起克制念头——**不落盘 = 每次发版重启就忘干净**，
     //   而这件事恰恰要跨若干天才有意义（窗口见 config.ecosystem.selectiveHuntWindowDays）。
     selectiveKillAt: player.selectiveKillAt || 0,
+    // Q2 洞熊（原型 · 待作者确认）：上一次「驱熊」的时刻——协作窗按它数人头。
+    //   漏了 = 发版重启人头清零，正在进行的协作散伙（写法沿 selectiveKillAt 的教训）
+    lastDriveBearAt: player.lastDriveBearAt || 0,
     tutorial: player.tutorial || null,
     // 【这一趟 · 交代】上一次主动歇下时留下的那张卡片（「报告」靠它回看）。
     //   它是**角色**的记录（来源就是本文件的日志），不是玩家层的薄子——别混。
@@ -1810,6 +1813,13 @@ function observe(playerId) {
     }
   }
 
+  // 追加：洞熊占洞处境（Q2 · 原型待评审）——身处熊洞时的那份"同住"体感。
+  //   lazy require + try：洞熊模块缺席/报错都不得挡住观察主流程（与 chronicle 同待遇）。
+  try {
+    const bearCave = require('./bearCave');
+    report.tactical.push(...bearCave.observeExtraLines(player));
+  } catch (err) { console.warn(`[world] 洞熊处境追加失败：${err.message}`); }
+
   // 追加：族中长者（v0.7.19 · 用户定案 b 案：**有位置、不可杀**）
   //   ⚠️ 他是**布景**，不是角色 ⇒ 在这里"补一句"就够了，⛔ 别把他塞进 state.players。
   //      塞进去会同时引发四件事、且一件都不报错：名册多一个人 / tickLife 把他饿死并走 finalizeDeath /
@@ -2581,6 +2591,7 @@ const HELP_TEXT = [
   '搬石上坡 → 搭支台（需石斧）→ 设触发绳 → 验收 —— 猎象滚石工序链',
   '投放滚石 —— 拉绳放石，轰隆隆巨响惊赶兽群（全族都听得见）',
   '呐喊 —— 大声吼叫惊赶兽群（单人弱，多人齐喊效果强，全族都听得见是哪边在喊）',
+  '驱熊 —— 结伴把占着岩洞的洞熊赶出洞（单人吼不走一头护窝的熊；冬眠季的熊叫不醒，那洞反能借住）',
   '分工 滚石组 / 警戒组 / 刺击组 / 休息 —— 自报在围猎里干什么：滚石出坡更急 / 更早察觉象群 / 补矛手上更稳 / 退下攒力气',
   '分工 退出 —— 从围猎活计里退出来',
   '队伍 / 分工情况 —— 看看现场有谁、各自领了什么活',

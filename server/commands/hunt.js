@@ -59,6 +59,11 @@ const HANDLERS = [
       return w.spearKillCmd(pid, target);
     } },
 
+  // === 驱熊（Q2 · 原型待评审）：多人协作把占洞的洞熊赶出洞（逻辑住 bearCave.js）===
+  { test: (raw) =>
+      raw === '驱熊' || raw === '赶熊' || raw === '驱赶洞熊' || raw === '赶洞熊',
+    run: (w, pid) => require('../bearCave').driveBearCmd(pid) },
+
   // === 正面捕猎成年雄象（A3 · D3：玩家自选目标）===
   { test: (raw) =>
       raw === '猎雄' || raw === '猎公象' || raw === '猎成年雄象' || raw === '正面捕猎' ||
