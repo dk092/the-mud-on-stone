@@ -240,6 +240,97 @@ function tickDecay(now = Date.now()) {
           ? ecology.getDomesticationProgress() : 0,
       };
 
+      // —— 中段弧（盯上猛犸/围猎/落坑）C2 派生信号：从 fauna/ecology/carcass 实时算（2026-09-26 QQ 弧中段补全）——
+      // 纪律：① 全部经 dendrite.normalize 翻成 [0,100]，feeder 只报原始事实、不写口径；
+      //       ② 任一派生炸一律降级 0，绝不阻塞 tick；③ 派生只解决「有没有信号」，权重/门控维持 schemes 现状。
+      const PREDATOR_KINDS = ['wolf', 'hyena', 'lynx', 'cave_bear'];   // 文档 44 §4.5：狼/鬣狗/猞猁/洞熊
+      const c01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
+      const allHerds = () => (fauna.state && fauna.state.herds) || [];
+      const isPreyHerd = (h) => {
+        const c = fauna.GENERATION_CARDS && fauna.GENERATION_CARDS[h.kind];
+        return !!c && c.danger !== '🔴';                 // 红牌（狼/鬣狗/洞熊）视为掠食者，不算猎物
+      };
+      // 兽群健康度 [0,1]：未断层 + 育龄母兽占比 + 近期有崽（透明复合，口径收敛在 dendrite，feeder 只给事实）
+      const herdFitnessOf = (h, now) => {
+        if (!h || h.count <= 0) return 0;
+        const breeders = (typeof fauna.breedersOf === 'function') ? fauna.breedersOf(h) : 0;
+        const breederRatio = breeders / Math.max(1, h.count);
+        const notBroken = (typeof fauna.structureBroken === 'function' && fauna.structureBroken(h)) ? 0 : 1;
+        const hasCalves = (typeof fauna.herdHasCalves === 'function') ? (fauna.herdHasCalves(h, now) ? 1 : 0) : 0;
+        return c01(0.5 * notBroken + 0.3 * c01(breederRatio * 2) + 0.2 * hasCalves);
+      };
+      // 当前出生率 [0,1]：距上次产崽越近越高，若当前有崽抬到强档（透明代理）
+      const herdBirthRateOf = (h, now) => {
+        if (!h || h.count <= 0 || !h.lastBirthAt) return 0;
+        const daysSince = (now - h.lastBirthAt) / 86400000;
+        if (!(daysSince >= 0)) return 0;
+        const recency = c01(1 - daysSince / 365);
+        const hasCalves = (typeof fauna.herdHasCalves === 'function') ? (fauna.herdHasCalves(h, now) ? 1 : 0) : 0;
+        return c01(Math.max(recency * 0.85, hasCalves * 0.6));
+      };
+      // 猎物密度比 [0,1]：食草可猎种 count/capacity 之和；缺省满密度（不制造虚假紧张）
+      const preyDensityRatio = () => {
+        let cnt = 0, cap = 0;
+        for (const h of allHerds()) {
+          if (!h || h.status === 'gone' || !isPreyHerd(h)) continue;
+          cnt += h.count || 0;
+          cap += (h.capacity || (typeof fauna.effectiveCapacity === 'function' ? fauna.effectiveCapacity(h.kind) : 1) || 1);
+        }
+        if (cap <= 0) return 1;
+        return c01(cnt / cap);
+      };
+      // 指定坐标 rangePx 内的「暴露」尸体（已烂透/剔光的不算）
+      const exposedCarcassesNear = (x, y, rangePx) => {
+        const all = (carcass.list && carcass.list()) || [];
+        return all.filter((cc) => {
+          if (!cc || (cc.remaining <= 0 && cc.rotten)) return false;
+          if (typeof x === 'number') {
+            const dx = cc.x - x, dy = cc.y - y;
+            if (dx * dx + dy * dy > rangePx * rangePx) return false;
+          }
+          return true;
+        });
+      };
+      // 暴露尸体聚合 → {count, freshness}（freshness = 平均 剩余/总量）
+      const aggrExposed = (list) => {
+        if (!list.length) return { count: 0, freshness: 0 };
+        let fr = 0;
+        for (const cc of list) fr += c01((cc.remaining || 0) / (cc.totalPortions || 1));
+        return { count: list.length, freshness: fr / list.length };
+      };
+      // 本群 500px 内掠食者威胁度 [0,1]：距离×数量
+      const predatorThreatNear = (h) => {
+        if (!h || typeof h.x !== 'number') return 0;
+        let threat = 0;
+        for (const ph of allHerds()) {
+          if (!ph || typeof ph.x !== 'number' || ph.status === 'gone') continue;
+          if (!PREDATOR_KINDS.includes(ph.kind)) continue;
+          const d = Math.hypot(ph.x - h.x, ph.y - h.y);
+          const R = 500;
+          if (d < R) threat += (1 - d / R) * Math.min(3, ph.count || 1) * 0.34;
+        }
+        return c01(threat);
+      };
+      const nearestHerd = (x, y) => {
+        let best = null, bd = Infinity;
+        for (const h of allHerds()) {
+          if (!h || typeof h.x !== 'number' || h.status === 'gone') continue;
+          const d = Math.hypot(h.x - x, h.y - y);
+          if (d < bd) { bd = d; best = h; }
+        }
+        return best;
+      };
+      const globalHerdFitness = (now) => {
+        const hs = allHerds().filter(h => h && h.status !== 'gone');
+        if (!hs.length) return 0;
+        return c01(hs.reduce((s, h) => s + herdFitnessOf(h, now), 0) / hs.length);
+      };
+      const globalBirthRate = (now) => {
+        const hs = allHerds().filter(h => h && h.status !== 'gone');
+        if (!hs.length) return 0;
+        return c01(hs.reduce((s, h) => s + herdBirthRateOf(h, now), 0) / hs.length);
+      };
+
       // getGlobalSignals：喂给全局神经元（hunter_pressure + 生态库 A/B/C1/D1 族）的 dendrite 原始值
       deps.getGlobalSignals = () => {
         const sig = {
@@ -298,6 +389,14 @@ function tickDecay(now = Date.now()) {
           const tLater = life.ambientTempC(nowMs + lookDays * 24 * 3600 * 1000, 744);
           sig[neuron.DENDRITES.TEMP_TREND] = tLater - tNow;
         } catch (e) { sig[neuron.DENDRITES.TEMP_TREND] = 0; }
+        // —— 中段弧 C2 派生（2026-09-26）：全局生态 kind 缺喂的 5 个键 ——
+        // raw 直接喂（标量 [0,1] / 对象 {count,freshness}），统一由 dendrite.normalize 翻成 [0,100]。
+        sig[neuron.DENDRITES.PREY_DENSITY] = preyDensityRatio();
+        sig[neuron.DENDRITES.HERD_FITNESS] = globalHerdFitness(nowMs);
+        sig[neuron.DENDRITES.BIRTH_RATE_CURRENT] = globalBirthRate(nowMs);
+        const __allCarc = (carcass.list && carcass.list()) || [];
+        sig[neuron.DENDRITES.SCAVENGER_ATTRACT] = aggrExposed(__allCarc);   // 全图暴露尸体聚合（掠食/腐食侧）
+        sig[neuron.DENDRITES.CORPSE_EXPOSED] = aggrExposed(__allCarc);      // 全图弃尸暴露度（global 口径）
         return sig;
       };
       // C3 · getHerdSignals：per-herd 信号 = 全局生态信号 + 本群知识（KNOWLEDGE_TRAP）。
@@ -315,6 +414,11 @@ function tickDecay(now = Date.now()) {
             { kind: knowledge.KIND.TRAP_LOCATION });
           sig[neuron.DENDRITES.KNOWLEDGE_TRAP] = known || [];
         } catch (e) { sig[neuron.DENDRITES.KNOWLEDGE_TRAP] = []; }
+        // —— 中段弧 C2 派生（2026-09-26）：本群附近掠食者威胁（prey_flight_stress 主驱动）——
+        try {
+          const h = allHerds().find(x => String(x.id) === String(herdId));
+          sig[neuron.DENDRITES.PREDATOR_NEAR] = predatorThreatNear(h);
+        } catch (e) { sig[neuron.DENDRITES.PREDATOR_NEAR] = 0; }
         return sig;
       };
       // getFireSignals：给每个火塘守卫神经元喂信号
@@ -498,6 +602,17 @@ function tickDecay(now = Date.now()) {
         try {
           sig[D.LARGE_PREY_SCARCITY] = deps.globalSignals.largePreyRatio;
           sig[D.SMALL_PREY_AVAIL] = deps.globalSignals.smallPreyAvail;
+        } catch (e) { /* 降级 0 */ }
+        // —— 中段弧 C2 派生（2026-09-26）：player 级缺喂的 2 个键 ——
+        // herd_fitness（selective_hunt_hint）：玩家最近一群的健康度；corpse_exposed（corpse_hygiene）：身边 120px 弃尸。
+        // 全局 feeder 已喂过这两个键，但 player feeder 不继承全局集，须本分支显式喂（审计按各 feeder 独立判定）。
+        try {
+          const nearH = nearestHerd(p.x, p.y);
+          sig[D.HERD_FITNESS] = nearH ? herdFitnessOf(nearH, nowMs) : 0;
+        } catch (e) { /* 降级 0 */ }
+        try {
+          const localCarc = exposedCarcassesNear(p.x, p.y, 120);
+          sig[D.CORPSE_EXPOSED] = aggrExposed(localCarc);
         } catch (e) { /* 降级 0 */ }
         return sig;
       };
