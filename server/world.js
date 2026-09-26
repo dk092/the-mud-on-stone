@@ -5531,9 +5531,9 @@ function shoutCmd(playerId, direction) {
   // 生态少量加压（呐喊比滚石弱）
   try { ecology.onStampede('shout'); } catch (e) {}
 
-  // 检查落坑
-  let pitEvents = [];
-  try { pitEvents = checkHerdPitCollisions(); } catch (e) {}
+  // 检查落坑（⛔ 副作用照旧：生成困兽 / 开围困战役 / 坑转破损。
+  //   返回值不再向外传 —— 落坑不做全族播报，见 index.js command() 里的说明。）
+  try { checkHerdPitCollisions(); } catch (e) {}
 
   savePlayer(player);
 
@@ -5581,7 +5581,6 @@ function shoutCmd(playerId, direction) {
     title,
     lines,
     stampede: stampedeResult,
-    pitEvents: pitEvents.length ? pitEvents : undefined,
     worldNotice: { type: 'shout', text: noticeText, ts: Date.now() },
     ...observe(playerId)
   };
@@ -5730,10 +5729,16 @@ function checkPitCmd(playerId) {
       explore.distancePx(player.x, player.y, m.x, m.y) <= 20
     );
     if (closePit) {
+      // QQ-8 双档：member 说清"这坑废了、下一步怎么办"，scout 只报"刚才还有东西在这儿挣过"。
+      //   先验一条：spearKillCmd 的击杀半径也是 20（world.js 5865 处），
+      //   "亲手了结一头 → 走开一步再回来看"是这条弧上必撞的路径 ——
+      //   所以这句话**不能**说成"不知道是逃了还是已经被拖走了"：那等于玩家亲手做的事，他不认得。
       return {
         ok: true, action: 'scout',
         title: '【空坑】',
-        lines: ['你走到坑边往下看——坑里空荡荡的，壁上留着几道长鼻刮过的深痕，不知道是逃了还是已经被拖走了。'],
+        lines: [player.role === 'scout'
+          ? '坑底有一道新鲜的刮痕，边上散着几撮粗糙的毛和一块带泥的蹄甲。刚才还有东西在这儿挣过——它没死在这儿。'
+          : '坑里空了，壁上留着几道长鼻刮过的深痕。这坑废了——要么填回去换个地方挖，要么先留着看还有没有别的挨着掉下来的。'],
         ...observe(playerId)
       };
     }
@@ -5758,12 +5763,13 @@ function checkPitCmd(playerId) {
   savePlayer(player);
 
   let lines = [];
-  // 风险结果
+  // 风险结果（QQ-8 双档：member 给"能不能靠"，scout 给"你看见了什么"；同一判定，口径不打架）
+  const riskLine = isScout ? (risk.reasonScout || risk.reason) : risk.reason;
   if (!risk.safe) {
-    lines.push(risk.reason);
+    lines.push(riskLine);
     lines.push(`你受了伤，退了回来。`);
-  } else if (risk.reason) {
-    lines.push(risk.reason);
+  } else if (riskLine) {
+    lines.push(riskLine);
   }
 
   // 如果受伤了，不给完整观察（只看到一眼）
@@ -5802,7 +5808,7 @@ function checkPitCmd(playerId) {
     }
     if (victim.deterUntil > Date.now()) {
       const remainMin = Math.ceil((victim.deterUntil - Date.now()) / 60000);
-      lines.push(`逼退状态：象群被惊走，约 ${remainMin} 分钟后可能回来`);
+      lines.push(`逼退状态：象群被惊走，约 ${remainMin} 分钟后可能回来`); // digit-ok: scout 原始观测里的倒计时（铁律 3；_verify_digit_leak 出口体检暂不覆盖本指令）
     } else if (herd && herd.mode === 'rescuing') {
       lines.push('> 象群正在救援！需先驱赶（呐喊/滚石）逼退再动手。');
     }
@@ -5824,7 +5830,7 @@ function checkPitCmd(playerId) {
       ...(watchNote ? [watchNote] : []),
       `坑里困着${victim.description}。`,
       stageDesc[victim.stage] || '',
-      `已经困了大约 ${hoursTrapped} 个时辰。`
+      `已经困了大约 ${hoursTrapped} 个时辰。` // digit-ok: member 档的困兽时长（铁律 3；同上，出口体检暂不覆盖本指令）
     ];
     // 象群救援提示（member 视角只给直白警告）
     const herdM = fauna.state.herds.find(h => h.id === victim.herdId);
@@ -5891,15 +5897,18 @@ function spearKillCmd(playerId, target) {
   const tInfo = fauna.SPEAR_TARGETS[target];
   if (!tInfo) return { ok: false, error: '你不知道该往哪儿扎。' };
 
-  // 先做靠近风险（愤怒期靠近就可能被抽）
+  // 先做靠近风险（愤怒期靠近就可能被抽）—— 双档口径与 checkPitCmd 保持一致（QQ-8）
   let preLines = [];
   const approachRisk = fauna.approachRisk(victim, player.life);
+  const riskLine = player.role === 'scout'
+    ? (approachRisk.reasonScout || approachRisk.reason)
+    : approachRisk.reason;
   if (!approachRisk.safe) {
     // 靠近受伤了，但玩家坚持要刺 → 扣血 + 降低命中
-    preLines.push(approachRisk.reason);
+    preLines.push(riskLine);
     preLines.push('你咬着牙，攥紧石矛，硬着头皮凑上去。');
-  } else if (approachRisk.reason) {
-    preLines.push(approachRisk.reason);
+  } else if (riskLine) {
+    preLines.push(riskLine);
   }
 
   // 【QQ-3 拍②保底】"第一次得手"——在**第一次扎中**之前，每一矛都必中
@@ -5907,7 +5916,8 @@ function spearKillCmd(playerId, target) {
   //   ⚠️ 记账口径是"扎中"而不是"挥矛"：旧口径下第一次被反扑打飞就把保底烧掉了，
   //      玩家反而永远等不到那声"扎中了"。改成"扎中之前一直有效"，保底才有意义。
   //   ⛔ 同样只保命中、不保放倒（一次放倒成年象会掀翻平衡）。
-  const isScout = player.role === 'scout';  // ↑提前到这儿与下面三处首击文案共用同一把口径
+  // isScout 提到这儿，与下面三处首击/首杀文案共用同一把口径（QQ-8 起，靠近风险那句也用这把尺）
+  const isScout = player.role === 'scout';
   const guardOn = CONFIG.config.hunt.firstSpearGuarantee && !player.firstSpearHitAt;
   // 执行刺杀
   const result = fauna.attemptSpear(victim, target, spearQ, { guaranteedHit: guardOn });

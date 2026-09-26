@@ -184,12 +184,18 @@ function herdThreatAt(x, y, rangePx = 25) {
 
 /**
  * 靠近被困个体的风险判定（愤怒期可能被甩伤）
+ *
+ * 【双档（QQ-8 · 铁律 3）】`reason` 给 member —— 直白的"能不能靠"；
+ *   `reasonScout` 给 scout —— 原始现象，让认路的人自己判断。
+ *   两者**同源同一次判定**（同一个 Math.random 分支），绝不允许出现
+ *   "member 说安全、scout 却看到它在甩鼻子"这种口径打架。
+ *
  * @param {Object} victim - 被困个体
  * @param {Object} playerLife - 玩家生命对象（会扣健康）
- * @returns {{ safe: boolean, damage: number, reason: string }}
+ * @returns {{ safe: boolean, damage: number, reason: string, reasonScout: string }}
  */
 function approachRisk(victim, playerLife) {
-  if (victim.dead || victim.escaped) return { safe: true, damage: 0, reason: '' };
+  if (victim.dead || victim.escaped) return { safe: true, damage: 0, reason: '', reasonScout: '' };
 
   // 愤怒期：高风险
   if (victim.stage === 'angry') {
@@ -203,10 +209,15 @@ function approachRisk(victim, playerLife) {
       return {
         safe: false,
         damage: dmg,
-        reason: `你刚探出头，象鼻子猛地甩过来——正抽在肩膀上，一阵剧痛。你连滚带爬退了回来。`
+        reason: `它还在狂性子上——这时候凑过去，八成要挨一鼻子。你退了回来。`,
+        reasonScout: `长鼻子在坑口来回甩，鼻尖卷着一团土，肩膀一起一落。你刚探出头，那团土就扫了过来。`
       };
     }
-    return { safe: true, damage: 0, reason: '你小心翼翼探出头，那头象正用长鼻子卷着坑壁的土乱甩，没注意到你。你赶紧缩了回来。' };
+    return {
+      safe: true, damage: 0,
+      reason: '眼下它还没注意到你——趁这个空当别出声。',
+      reasonScout: `它正低头卷着坑壁的土，耳朵扑棱着，没往你这边扫。`
+    };
   }
 
   // 疲惫期：低风险
@@ -219,14 +230,23 @@ function approachRisk(victim, playerLife) {
       return {
         safe: false,
         damage: dmg,
-        reason: '你凑近了些，那头象突然抬起头，长鼻一扫——你躲开了大半，但肩还是被蹭了一下，火辣辣的。'
+        reason: `它抬了下头——靠太近了，退回来一步。这个阶段还有余力，别贪。`,
+        reasonScout: `它忽然抬起头，长鼻在你和坑壁之间扫了一道，你侧身让开，衣角还是被刮了一下。`
       };
     }
-    return { safe: true, damage: 0, reason: '你探出头去，那头象正趴在坑底喘粗气，只抬了抬眼皮，没力气动弹。' };
+    return {
+      safe: true, damage: 0,
+      reason: '它只是喘着——可以再靠近些，动手也得趁现在。',
+      reasonScout: `它趴在坑底，眼皮只抬了抬，鼻子里全是粗气。`
+    };
   }
 
   // 绝望期：安全
-  return { safe: true, damage: 0, reason: '你走到坑边往下看——它躺在坑底，一动不动，只有腹部还在微微起伏。' };
+  return {
+    safe: true, damage: 0,
+    reason: '它快不行了——这是收尾的时辰。',
+    reasonScout: `它躺在坑底一动不动，只有腹部还在很浅地起伏。`
+  };
 }
 
 /** 被困个体阶段名（中文） */

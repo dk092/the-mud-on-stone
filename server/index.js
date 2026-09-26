@@ -653,19 +653,11 @@ io.on('connection', (socket) => {
     if (result.action === 'chat') io.emit('world:chat', result.chat);
     // 世界级公告（如投放滚石的轰鸣）：全体在线族人都能听到
     if (result.worldNotice) io.emit('world:notice', result.worldNotice);
-    // 落坑事件（兽群踩进陷坑）：全族广播 + 编年史接入
-    if (result.pitEvents && result.pitEvents.length) {
-      for (const pe of result.pitEvents) {
-        const notice = {
-          type: 'pitfall',
-          text: `【轰隆巨响】${pe.herdName}中${pe.victimDescription || '一头'}${pe.impact === 'direct' ? '直直踩进了' : '脚下一滑，跌进了'}${pe.pitOwnerName}挖的陷坑！挣扎着、嘶吼着，却越陷越深。${pe.flavor || ''}`,
-          pitId: pe.pitId,
-          herdId: pe.herdId,
-          ts: pe.timestamp
-        };
-        io.emit('world:notice', notice);
-      }
-    }
+    // ⛔ 落坑事件**不做**全族播报（作者定案 2026-09-26，QQ-8）：
+    //    "我们对游戏内的各种资源的控制，都源自玩家自己的侦查"——一头巨兽掉进谁挖的坑，
+    //    是**世界内部发生的事**，不是全族都该知道的新闻。知道了却走不过去，等于凭空送信息。
+    //    玩家的自有途径：走到坑边敲「查看陷坑」（world.checkPitCmd 读困兽），或「下一步」要一句下一步。
+    //    ⚠️ 仍在跑的副作用不能跟着删：checkHerdPitCollisions 负责生成困兽 / 开围困战役 / 坑转破损。
     if (result.action === 'harvest' || result.action === 'drink' || result.action === 'record' || result.action === 'fish' || result.action === 'search' || result.huntRoleChanged) {
       io.emit('world:roster', roster());
     }
@@ -942,17 +934,10 @@ let fullFlushCountdownSec = (_cfg_pers.fullFlushIntervalSec > 0) ? _cfg_pers.ful
 let keyframeCountdownSec = (_cfg_pers.keyframeIntervalSec > 0) ? _cfg_pers.keyframeIntervalSec : 0;
 tickDispatcher.start('60s:world+flush', 60000, () => {
   world.advanceResources(Date.now(), false);
-  // 被动大陷坑周期检测：兽群路过才可能踩中（不路过永不触发）；落坑事件全族广播
-  try {
-    const pitEvts = (world.checkHerdPitCollisions && world.checkHerdPitCollisions()) || [];
-    for (const pe of pitEvts) {
-      io.emit('world:notice', {
-        type: 'pitfall',
-        text: `【轰隆巨响】${pe.herdName}中${pe.victimDescription || '一头'}${pe.impact === 'direct' ? '直直踩进了' : '脚下一滑，跌进了'}${pe.pitOwnerName}挖的陷坑！挣扎着、嘶吼着，却越陷越深。`,
-        pitId: pe.pitId, herdId: pe.herdId, ts: pe.timestamp
-      });
-    }
-  } catch (e) {}
+  // 被动大陷坑周期检测：兽群路过才可能踩中（不路过永不触发）。
+  //   ⛔ 这里**只取副作用**、不播报（作者定案 2026-09-26 QQ-8，见 command() 里那处说明）：
+  //   落坑是"世界内部发生的事"，玩家要靠自己的侦查知道，不能全族广播。
+  try { world.checkHerdPitCollisions(); } catch (e) {}
   // 玩家增长统计（Level B-2：netPlayerGrowth 联动）→ 喂给 ecology 历史
   const onlinePlayers = [...world.state.players.values()].filter(p => p.online);
   try { ecology.recordPlayerCount(world.state.players.size, onlinePlayers.length, Date.now()); } catch (e) {}

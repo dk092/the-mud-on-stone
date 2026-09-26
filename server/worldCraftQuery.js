@@ -209,9 +209,7 @@ function releaseBoulderCmd(playerId) {
       sourceName: player.name
     });
   } catch (e) { /* 兽群驱赶失败不影响投放 */ }
-  // 检查落坑：兽群被惊逃后可能踩进陷坑
-  let pitEvents = [];
-  try { pitEvents = checkHerdPitCollisions(); } catch (e) {}
+  // 检查落坑：兽群被惊逃后可能踩进陷坑（⛔ 只取副作用，落坑不做全族播报，见 index.js 的说明）
   // 保存玩家（marks 已被 construction 改掉）
   savePlayer(player);
   // P2-2/P2-4：释放事件广播给全体族人（不再仅建造者可见）；滚石路径下方若有人，
@@ -229,7 +227,6 @@ function releaseBoulderCmd(playerId) {
     worldNotice: { type: 'boulder', text: noticeText, ts: Date.now() },
     released: r.released,
     stampede: stampedeResult,
-    pitEvents: pitEvents.length ? pitEvents : undefined,
     ...observe(playerId)
   };
 }
