@@ -69,7 +69,13 @@ function needKeysOf(cfg) {
 /** 全仓工艺合起来会消耗哪些物料 */
 function allConsumedKeys() {
   const out = new Set();
-  for (const k of LIVE) { const c = CRAFTS[k]; needKeysOf(c).forEach(x => out.add(x)); redoKeysOf(c).forEach(x => out.add(x)); }
+  for (const k of LIVE) {
+    const c = CRAFTS[k];
+    needKeysOf(c).forEach(x => out.add(x));
+    redoKeysOf(c).forEach(x => out.add(x));
+    // needEither：任选其一，列在表里的几样**都算有人要**
+    if (c.needEither) Object.keys(c.needEither).forEach(x => out.add(x));
+  }
   return out;
 }
 /** 某条工艺的产出物料：它的 label 或分步结果文案里点了哪个物料名 */
@@ -100,16 +106,19 @@ console.log('\n[2] 用料闭环：做完要有地方用（不许出现死工种�
 
   // ⚠️ 白名单：已知"产出来没人用"的物料。修好一条就要从这里删一条 ——
   //    本验证器会在它不再是死料时报红，逼你把白名单清干净。
-  const KNOWN_ORPHAN = new Set(['bark']);   // docs/42 §五之六 A：树皮纤维无处可用
+  //    QQ-13 起已清空：bark 接上了 needEither，石矛的捆绑料二选一。
+  const KNOWN_ORPHAN = new Set();
   const real = orphans.filter(o => !KNOWN_ORPHAN.has(o.mat));
-  ok('没有"产出来没人用"的死物料（bark 已白名单）', real.length === 0,
+  ok('没有"产出来没人用"的死物料', real.length === 0,
     real.map(o => `${o.from} → ${o.mat}`).join(' / '));
-  ok('★ 白名单不变式：bark 目前确实是零消耗（真死路，修好要删白名单）',
-    !consumed.has('bark'), 'bark 已被某条工艺消耗，白名单应删除');
+  ok('★ 白名单不变式：bark 现在确实有人要（退回零消耗这里会红）', consumed.has('bark'),
+    'bark 成了没人要的死料，白名单该恢复登记');
   ok('捆扎类工艺（bark_fiber）存在且自称"捆扎"',
     !!CRAFTS.bark_fiber && /捆扎/.test(CRAFTS.bark_fiber.label || ''));
-  ok('石矛确实用皮绳（rope），没有改用树皮纤维',
-    Number(CRAFTS.stone_spear.ropeNeed) > 0 || redoKeysOf(CRAFTS.stone_spear).has('rope'));
+  ok('★ 石矛的捆绑料是"任选其一"：树皮纤维或皮绳，各一条',
+    !!CRAFTS.stone_spear.needEither &&
+    CRAFTS.stone_spear.needEither.bark === 1 && CRAFTS.stone_spear.needEither.rope === 1);
+  ok('石矛不再硬卡 ropeNeed（不再逼玩家先猎一只小兽）', !CRAFTS.stone_spear.ropeNeed);
 }
 
 // =====================================================================
@@ -126,15 +135,18 @@ console.log('\n[3] 分步文案与真扣料一致（玩家按文案备料，别�
       if (!used.has(named)) mismatches.push(`${k}：「${st.cmd}」点了 ${named}，但该工艺不扣 ${named}`);
     }
   }
-  // 石矛绑固步 known-bad（docs/42 §五之六 B）
-  const KNOWN_OSS = new Set(['bark']);
+  // QQ-13 起白名单已清空：石矛绑固步两种捆绑料都收，错配消失（docs/42 §五之六 B）
+  const KNOWN_OSS = new Set();
   const real = mismatches.filter(m => {
     const g = m.match(/点了 (\w+)/);
     return !(g && KNOWN_OSS.has(g[1]));
   });
   ok('分步指令点名的物料，是该工艺真会扣的料', real.length === 0, real.join(' / '));
-  ok('★ 白名单不变式：石矛绑固步的树皮纤维错配仍在（修好要删白名单）',
-    mismatches.some(m => /stone_spear/.test(m) && /bark/.test(m)), mismatches.join(' / '));
+  const bindStep = CRAFTS.stone_spear.manualSteps.find(s => /捆绑料/.test(s.cmd || ''));
+  ok('石矛绑固步的指令名只说"捆绑料"，不替玩家指定用哪一样',
+    !!bindStep && !/树皮纤维|皮绳/.test(bindStep.cmd), bindStep ? bindStep.cmd : '找不到绑固步');
+  ok('石矛绑固步不再既点树皮纤维又点皮绳（一条文案一个口径）',
+    !/树皮纤维/.test(bindStep ? bindStep.cmd : '') && !/皮绳/.test(bindStep ? bindStep.cmd : ''));
 }
 
 // =====================================================================
@@ -173,35 +185,84 @@ console.log('\n[5] 离线冻结覆盖面：白名单不许过期');
   const m = SRC.match(/function\s+freezeWorkDuringOffline[\s\S]*?\n\}/);
   ok('找得到 freezeWorkDuringOffline（离线冻结）', !!m);
   const body = m ? m[0] : '';
-  ok('冻结仍只顺延施工与打制两处', /stageStartedAt/.test(body) && /saved\.craft/.test(body));
+  ok('冻结仍顺延施工（building.stageStartedAt）与打制（craft.startedAt）两处',
+    /stageStartedAt/.test(body) && /saved\.craft/.test(body));
   ok('冻结没把玩家自身状态一起冻住（只动时间戳字段）', !/saved\.life|saved\.online/.test(body));
 
-  // ⚠️ 已登记在案的漏网项（docs/42 §五之六 §五）：
-  //    player.task（托管赶路）与 player.fireTask（生火）都不在冻结范围内。
+  // 补齐项：player.task（赶路/分步工序）与 player.fireTask（生火）同样按绝对墙钟推进，
+  // 早前漏在冻结范围外 —— 停机几天的角色一登录就把远路"顺路走完"、柴堆自己烧起来。
+  // 反向验证：退回空白名单这两条必红（已在开发过程中实测过）。
   const GAPS = ['task', 'fireTask'];
   for (const g of GAPS) {
-    // 不变式一：freeze 体内没有它 ⇒ 它确实是漏网的；将来补上了这里会红
-    ok(`白名单有效：freeze 体内还没有「${g}」`, !new RegExp(`saved\\.${g}\\b`).test(body));
-    // 不变式二：它确实是带绝对时间戳的活计（"漏网"不是空话）。
+    ok(`离线冻结已覆盖「${g}」（${g === 'task' ? '赶路/分步工序' : '生火工序'}）`,
+      new RegExp(`saved\\.${g}\\b[\\s\\S]{0,120}?\\.startedAt\\s*\\+=`).test(body));
+    // 它确实是带绝对时间戳的活计（补得有意义，不是凑数）。
     //   注意源码里没有 `player.fireTask.startedAt` 这种连写 —— 是 `player.fireTask = { startedAt: … }`，
     //   所以只能按"近距离共现"查，按连写查会永远红（已踩过）。
-    ok(`白名单有效：确有「${g}」按绝对时间戳推进`,
+    ok(`确有「${g}」按绝对时间戳推进`,
       g === 'task' ? /task\.startedAt/.test(SRC) : /player\.fireTask\s*=\s*\{[\s\S]{0,240}?startedAt/.test(SRC));
   }
+
+  // 反向排除：剥兽皮的 allocTask **有意不落盘**，不该出现在这里（落了就成了活锁状态）
+  ok('冻结范围没把不落盘的 allocTask 也圈进来', !/allocTask/.test(body));
 }
 
 // =====================================================================
 console.log('\n[6] 石矛链的真实物料起点：一份肉');
 {
-  // 石矛要 rope 1 条；rope 全仓只有一条来源（twistRope，world.js:4391）——
-  // 而它要一份肉。这条链把"工艺线"焊在"狩猎线"上，不能悄悄断。
+  // 石矛的捆绑料二选一，不再硬要 rope；但 rope 另有一条来源 twistRope（world.js:4391）——
+  // 而它要一份肉。这条"吃一份肉换一根绳"的支线不能悄悄断。
   const m = SRC.match(/function\s+twistRope[\s\S]*?\n\}/);
   ok('搓绳指令还在，且是 rope 的唯一来源', !!m);
   const body = m ? m[0] : '';
   ok('搓绳消耗一份肉（MEAT_FOOD）', /MEAT_FOOD\.has/.test(body));
   ok('搓绳产出 rope 1 条', /materials\.rope\s*=/.test(body) && /\+ 1/.test(body));
   ok('搓绳不是凭空来的（吃一份肉换一条绳，经济闭环）', /portions -= 1/.test(body));
-  ok('石矛的 rope 需求就是 1 条', Number(CRAFTS.stone_spear.ropeNeed) === 1);
+  ok('rope 仍在水囊与雪橇上有人要（搓绳这条线没被砍死）',
+    needKeysOf(CRAFTS.water_skin).has('rope') && needKeysOf(CRAFTS.travois).has('rope'));
+}
+
+// =====================================================================
+console.log('\n[7] 行为：捆绑料任选其一，且只扣先满足的那一样');
+{
+  const axe = { type: 'stone_axe', label: '石斧', quality: 'fine', craftedAt: Date.now(), wear: 0 };
+  const boot = (mat) => {
+    const P = world.enterWorld({ emit() {} }, { name: '绑料' + Math.random().toString(36).slice(2, 6), role: 'member' });
+    const P2 = world.state.players.get(P.player.id);
+    P2.materials = Object.assign({ pebble: 0, flint: 0, wood: 0, rope: 0, bark: 0, fat: 0, sinew: 0 }, mat);
+    P2.inventory = [Object.assign({}, axe)];
+    return P2;
+  };
+  const r = (P) => world.startCraft(P.id, 'stone_spear');
+
+  // 两条分支都**顺手塞满另一种料** —— 否则"另一种一分没动"是恒绿的弱断言
+  // （旧版 rope 给 0，即便实现写成两种都扣也照样绿；这条坑是反向验证逼出来的）
+  const a = boot({ flint: 2, wood: 1, bark: 1, rope: 2 });
+  const ra = r(a);
+  ok('有树皮纤维、无皮绳 ⇒ 照样开工（不再卡在门口）', ra && ra.ok === true, ra && ra.error);
+  ok('扣掉的正是树皮纤维（bark 1→0）', (a.materials.bark || 0) === 0, 'bark=' + a.materials.bark);
+  ok('皮绳一分没动（另一种料有余量也不许顺手扣）', (a.materials.rope || 0) === 2, 'rope=' + a.materials.rope);
+
+  const b = boot({ flint: 2, wood: 1, bark: 0, rope: 1 });
+  const rb = r(b);
+  ok('有皮绳、无树皮纤维 ⇒ 照样开工', rb && rb.ok === true, rb && rb.error);
+  ok('扣掉的正是皮绳（rope 1→0）', (b.materials.rope || 0) === 0, 'rope=' + b.materials.rope);
+  ok('树皮纤维一分没动（没给就不扣）', (b.materials.bark || 0) === 0, 'bark=' + b.materials.bark);
+
+  // 两种都备足时：只扣先满足的那一样（needEither 的键序就是"先满足"的口径），绝不能双扣
+  const d = boot({ flint: 2, wood: 1, bark: 3, rope: 3 });
+  const rd = r(d);
+  ok('两种都备足 ⇒ 照样开工', rd && rd.ok === true, rd && rd.error);
+  ok('两种都备足 ⇒ 只扣一种，不双扣（先满足的 bark 3→2，rope 原封不动）',
+    (d.materials.bark || 0) === 2 && (d.materials.rope || 0) === 3,
+    'bark=' + d.materials.bark + ', rope=' + d.materials.rope);
+
+  const c = boot({ flint: 2, wood: 1, bark: 0, rope: 0 });
+  const rc = r(c);
+  ok('两样都没有 ⇒ 拒开工（没有白嫖的路子）', rc && rc.ok === false, rc && rc.error);
+  ok('拒绝文案给出二选一、且零裸数',
+    !!rc && /树皮纤维/.test(rc.error || '') && /皮绳/.test(rc.error || '') && !/[0-9]/.test(rc.error || ''),
+    rc && rc.error);
 }
 
 console.log(`\nRESULT: ${pass} 通过 / ${fail} 失败`);

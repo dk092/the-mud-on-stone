@@ -65,6 +65,10 @@
 - [ ] **认知边界（铁律 8）**：新增的"真实状态"默认**不推送、不用现代词、无 Markdown 粗体**；
       新增的"分时代念头/行为"**挂了 `eraGate`** 且在当前阶段 dormant
       （判据：这个时代的人**能感知到吗** / **会想到去做吗**——两个都不是就别给）
+- [ ] **神经元台账（QQ-13）**：新增 kind ⇒ 要么有**生产调用点**、要么在 `registry.js` 标
+      `dormant: true` + `dormantReason`，两者缺一 `_verify_neuron_registered` 会红；
+      反过来，**给 dormant 的 kind 接线时必须在同一处删掉 `dormant`** —— 光接线不改台账，
+      神经元就"悄悄活过来"了（比没接线更隐蔽）；`dormant` 占比超 20% 也会红（防拿 dormant 躲接线）
 - [ ] **神经元纪律（§1.5）**：动过 neuron/schemes →
       ① 分清 `weights`（驱动力）与 `gates`（前提条件），"许可"不许写成正权重；
       ② 需求度类 dendrite（HUNGER/THIRST/SLEEP/HEALTH）用**正权**；
@@ -83,3 +87,13 @@
       **没在别处另写一份"现在关着"的判据**；关闭态下也**没**把 `malicious` / `judgedAs` 写进 `identities.json`（"不统计"= 一个键都不写）
 - [ ] **文档防漂移（docs/38 G3）**：改过 `docs/30`–`docs/38` / README / `docs/README` 的状态或内容 ⇒ `node tools/check_doc_sync.js` **0 FAIL**（头部四要素 / 标题编号 / 无滞后词 / README §二 与 docs/README 索引双源一致）
 - [ ] **发版纪律**：`git status` 干净；**清理未知改动前先看 diff**（别无脑 `checkout --`）——验证留档已归零时间戳，正常不会脏树；上线以 tag 为准，**只在低活跃时段发版**
+
+---
+
+> **2026-09-26（QQ-13）**：`docs/42` 新增 §五之七。① **树皮纤维接上真实用途** —— 石矛改 `needEither: { bark: 1, rope: 1 }`
+> 「两种捆绑料都收、只扣先满足的那一样」，bark 不再是死料、rope 保住水囊/雪橇那条线；② **离线冻结补漏** ——
+> `freezeWorkDuringOffline` 补 `task` / `fireTask`（`allocTask` 不落盘故不在此列，否则造活锁）；
+> ③ **神经元"写了没接线"新增第三层** —— 全 39 个 kind 只有 6 个 `battle_*` 从未被生产代码调用
+> （对抗层仍在纸面，接线=造死神经元），但"整族没接线"此前只写在注释里 ⇒ 升级为机器可读的
+> `dormant: true` + `dormantReason`，由新验证器 `_verify_neuron_registered`（11 断言）双向盯住。
+> 全套 153 个验证器回归。**新增纪律见收工自检第 8 条（神经元台账）。**

@@ -44,7 +44,7 @@ const SPEAR_STEPS = [
   '挑选砾石，制作矛尖毛坯',
   '修形，修整矛尖两侧刃缘',
   '削木杆头部，开出嵌槽',
-  '嵌入石矛尖，使用树皮纤维捆扎固定',
+  '嵌入石矛尖，用捆绑料捆扎固定',
   '拢火慢烤矛尖硬化'
 ];
 
@@ -58,12 +58,15 @@ function newPlayer(role, name) {
   return P;
 }
 
-/** 把材料直接塞给取证角色（本验证器盯的是"第一次"的判定，不是经济循环） */
+/** 把材料直接塞给取证角色（本验证器盯的是"第一次"的判定，不是经济循环）
+ *  ⚠️ 这里只给**树皮纤维、不给皮绳**——刻意走 needEither 的 bark 分支，
+ *     证明"手边有树皮纤维就够了"，皮绳不再被硬卡在门口。 */
 function grantSpearMaterials(P) {
   P.materials = P.materials || {};
   P.materials.flint = 6;
   P.materials.wood = 3;
-  P.materials.rope = 3;
+  P.materials.bark = 3;
+  P.materials.rope = 0;
   // 石矛的 requiresAxe：背包里得真有一把石斧（否则第一步就被"你得先有石斧"挡回来）
   P.inventory = P.inventory || [];
   if (!P.inventory.some(i => i && i.type === 'stone_axe')) {

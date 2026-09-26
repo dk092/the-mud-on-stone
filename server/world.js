@@ -419,7 +419,9 @@ const CRAFTS = {
     label: '石矛',
     flintNeed: 2,      // 燧石片：一片打矛尖，一片备崩
     woodNeed: 1,       // 直木柄一根（需先有石斧才削得动）
-    ropeNeed: 1,       // 皮绳一条（绑石片用）
+    // 捆绑料任选其一：树皮纤维（灌木林现剥，bark_fiber）或皮绳（搓绳得，rope）。
+    // 手边有哪种算哪种 —— 不再强制"必须先猎一只小兽换皮绳"。
+    needEither: { bark: 1, rope: 1 },
     requiresAxe: true,
     craftMs: 4.5 * 3600 * 1000,
     failChance: 0.30,
@@ -428,13 +430,14 @@ const CRAFTS = {
     stages: [
       { at: 0.25, name: '剥燧石片', redo: { flint: 1 } },
       { at: 0.50, name: '削直木柄',  redo: { wood: 1 } },
-      { at: 0.75, name: '皮绳绑固',  redo: { rope: 1 } },
+      // 捆绑料在开工时已扣过一份，这里不再设 redo：崩了就是白损失，不重复要料
+      { at: 0.75, name: '捆扎固定' },
       { at: 0.92, name: '火烤硬化', redo: { flint: 1 } }
     ],
     fail: {
       '剥燧石片': { title: '【崩了】', member: '咔——一锤落点重了，石片顺着纹裂整片崩脱。另剥一片重来。', scout: '【废品记录】剥片：锤角走陡，一石片整片崩脱。另剥一片。' },
       '削直木柄': { title: '【削歪了】', member: '你削得太急，一斧子走偏，把直木劈出一道斜岔——换一根直木。', scout: '【废品记录】削柄：斧刃沿木纹走偏，木理打弯。另取一根。' },
-      '皮绳绑固': { title: '【绑松了】', member: '绑松了——一抬手石片就滑了出来。你解开重缠，这回勒得更死。', scout: '【废品记录】绑固：皮绳打滑，重绑。' },
+      '捆扎固定': { title: '【绑松了】', member: '绑松了——一抬手石片就滑了出来。你解开重缠，这回勒得更死。', scout: '【废品记录】绑固：缠绑层打滑，重缠。' },
       '火烤硬化': { title: '【烤焦了】', member: '烤焦了——尖端烤得发乌发脆。拢新火，换片石尖再烤。', scout: '【废品记录】火烤：受热过久碳化发脆。重烤。' }
     },
     edge: {
@@ -461,27 +464,27 @@ const CRAFTS = {
     ],
     startScout: [
       '【打制工艺记录·石矛】',
-      '用料：燧石片两枚，直木柄一根（以石斧削成），皮绳一条。',
+      '用料：燧石片两枚，直木柄一根（以石斧削成），捆绑料一条——树皮纤维或皮绳，手边有哪种算哪种。',
       '工序：剥片 → 削柄 → 缠绑 → 火烤硬化。——开工。'
     ],
     stageScout: {
       '剥燧石片': '【工序】剥燧石片。沿脊线交替下打，剥下两片薄而平直的石片。',
       '削直木柄': '【工序】削柄。以石斧削去侧枝，修直木纹——顺直、趁手。',
-      '皮绳绑固': '【工序】缠绑。皮绳交叉咬住柄槽，缠绑松紧适当，受力不滑。',
+      '捆扎固定': '【工序】缠绑。捆绑料交叉咬住柄槽，缠绑松紧适当，受力不滑。',
       '火烤硬化': '【工序】火烤硬化。拢小火，矛尖尖端慢慢烤透——火急则焦。'
     },
     stageMember: {
       '剥燧石片': '几下重锤，剥下两片薄而平直的石片毛坯——一片打矛尖，一片备崩。',
       '削直木柄': '你拎起石斧，把枯木削去侧枝、修直木纹——握在手里趁手。',
-      '皮绳绑固': '你把石片插在柄头，皮绳交叉缠绑，勒得死死的——扯两下，不动。',
+      '捆扎固定': '你把石片插在柄头，捆绑料交叉缠绑，勒得死死的——扯两下，不动。',
       '火烤硬化': '你拢起一小堆火，把矛尖慢慢凑近——火急了就焦，慢烤半天会乌亮。'
     },
     manualSteps: [
       { cmd: '挑选砾石，制作矛尖毛坯', prereq: null, hint: '剥下两片薄燧石片，一片打矛尖一片备崩', done: '几下重锤，剥下两片薄燧石片毛坯——一片留着当矛尖。', redo: { flint: 1 } },
       { cmd: '修形，修整矛尖两侧刃缘', prereq: '挑选砾石，制作矛尖毛坯', hint: '修整刃缘角度三四十度', done: '你沿两侧刃缘轻敲细琢，角度正好三四十度——刃口锋利。' },
       { cmd: '削木杆头部，开出嵌槽', prereq: '修形，修整矛尖两侧刃缘', hint: '需要石斧削根直木', done: '你拎起石斧，把直木柄削去侧枝、头部开出一个嵌槽。', redo: { wood: 1 } },
-      { cmd: '嵌入石矛尖，使用树皮纤维捆扎固定', prereq: '削木杆头部，开出嵌槽', hint: '皮绳交叉咬槽，勒得死死的', done: '你把石矛尖嵌进槽，纤维交叉缠绑勒得死死的——扯两下不动。', redo: { rope: 1 } },
-      { cmd: '拢火慢烤矛尖硬化', prereq: '嵌入石矛尖，使用树皮纤维捆扎固定', hint: '火要慢，急了就焦', done: '你拢起一小堆火，把矛尖慢慢凑近烤透——烤了好一会儿，矛尖乌黑发亮。', redo: { flint: 1 }, finalStage: true }
+      { cmd: '嵌入石矛尖，用捆绑料捆扎固定', prereq: '削木杆头部，开出嵌槽', hint: '树皮纤维或皮绳交叉咬槽，勒得死死的', done: '你把石矛尖嵌进槽，捆绑料交叉缠绑勒得死死的——扯两下不动。' },
+      { cmd: '拢火慢烤矛尖硬化', prereq: '嵌入石矛尖，用捆绑料捆扎固定', hint: '火要慢，急了就焦', done: '你拢起一小堆火，把矛尖慢慢凑近烤透——烤了好一会儿，矛尖乌黑发亮。', redo: { flint: 1 }, finalStage: true }
     ]
   },
 
@@ -1017,6 +1020,16 @@ function freezeWorkDuringOffline(saved, offlineMs) {
   }
   if (saved.craft && typeof saved.craft.startedAt === 'number') {
     saved.craft.startedAt += offlineMs;
+  }
+  // 分步工序（task，赶路/施工）与生火工序（fireTask）同样是绝对墙钟：
+  // `elapsed = now - startedAt`，漏掉这两处就等于把停机时长算成工期——
+  // 离线五天的角色一登录就"顺路走完"了一段远路、柴堆自己烧起来了。
+  // （allocTask 不在此列：剥兽皮的活计**有意不落盘**，见 savePlayer 的字段过滤。）
+  if (saved.task && typeof saved.task.startedAt === 'number') {
+    saved.task.startedAt += offlineMs;
+  }
+  if (saved.fireTask && typeof saved.fireTask.startedAt === 'number') {
+    saved.fireTask.startedAt += offlineMs;
   }
 }
 
@@ -4672,12 +4685,19 @@ function startCraft(playerId, craftType) {
     }
   }
   const needOf = (k) => cfg[k + 'Need'] || 0;
-  const needStr = NEED_KEYS.filter(k => needOf(k) > 0).map(k => `${quant.cnNum(needOf(k))} ${NEED_LABEL[k]}`).join('、');
+  // needEither：捆扎料这类"任选其一"——凑齐任一份即可开工，扣的是先满足的那一样
+  const eitherOpt = cfg.needEither
+    ? Object.keys(cfg.needEither).map(k => `${quant.cnNum(cfg.needEither[k])} ${NEED_LABEL[k]}`).join('或')
+    : null;
+  const needStr = NEED_KEYS.filter(k => needOf(k) > 0).map(k => `${quant.cnNum(needOf(k))} ${NEED_LABEL[k]}`).join('、')
+    + (eitherOpt ? '、' + eitherOpt : '');
   const miss = [];
   for (const k of NEED_KEYS) {
     const need = needOf(k);
     if (need > 0 && (m[k] || 0) < need) miss.push(`还差 ${quant.cnNum(need - (m[k] || 0))} ${NEED_LABEL[k]}——${NEED_HINT[k]}。`);
   }
+  const eitherKey = (eitherOpt && Object.keys(cfg.needEither).find(k => (m[k] || 0) >= cfg.needEither[k])) || null;
+  if (cfg.needEither && !eitherKey) miss.push(`${eitherOpt}（任挑一种）`);
   // inventoryNeed：从 inventory 拿原料（如 raw_hide / tanned_hide），开工时扣
   if (cfg.inventoryNeed) {
     const inv = player.inventory || [];
@@ -4706,6 +4726,7 @@ function startCraft(playerId, craftType) {
   }
   // 开工：先扣所用材料，再扣体力
   for (const k of NEED_KEYS) { const need = needOf(k); if (need > 0) m[k] -= need; }
+  if (eitherKey) m[eitherKey] -= cfg.needEither[eitherKey];   // 任选其一：只扣先满足的那一样
   // 扣 inventoryNeed 原料（生皮/鞣皮等，consumeOn:'firstStep' → 托管开工即扣）
   if (cfg.inventoryNeed) {
     for (const req of cfg.inventoryNeed) {
@@ -5006,6 +5027,14 @@ function dispatchManualCraft(playerId, raw) {
         const need = cfg[k + 'Need'] || 0;
         if (need > 0 && (m[k] || 0) < need) miss.push(`${quant.cnNum(need)} ${NEED_LABEL[k] || k}`);
       }
+      // 任选其一：捆绑料这类，凑齐任一份即可开工
+      if (cfg.needEither) {
+        const ok = Object.keys(cfg.needEither).find(k => (m[k] || 0) >= cfg.needEither[k]);
+        if (!ok) {
+          const opt = Object.keys(cfg.needEither).map(k => `${quant.cnNum(cfg.needEither[k])} ${NEED_LABEL[k] || k}`).join('或');
+          miss.push(`${opt}（任挑一种）`);
+        }
+      }
       // inventoryNeed 检查（生皮/鞣皮等）
       if (cfg.inventoryNeed) {
         const inv = player.inventory || [];
@@ -5028,6 +5057,11 @@ function dispatchManualCraft(playerId, raw) {
       for (const k of NEED_KEYS) {
         const need = cfg[k + 'Need'] || 0;
         if (need > 0) m[k] -= need;
+      }
+      // 任选其一的捆绑料：只扣先满足的那一样
+      if (cfg.needEither) {
+        const pick = Object.keys(cfg.needEither).find(k => (m[k] || 0) >= cfg.needEither[k]);
+        if (pick) m[pick] -= cfg.needEither[pick];
       }
       // inventoryNeed 扣减
       if (cfg.inventoryNeed) {

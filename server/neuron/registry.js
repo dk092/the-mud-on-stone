@@ -83,13 +83,24 @@ const KIND_REGISTRY = {
   seasonal_breeder:  { family: 'A', domain: '兽群',     blurb: '到繁殖季 → 兽群产仔' },
   prey_flight_stress:{ family: 'A', domain: '兽群',     blurb: '掠食者贴近 → 兽群抬头警觉/惊逃' },
   hibernation_seek:  { family: 'A', domain: '兽群',     blurb: '冬眠季到 → 洞熊找洞蛰伏' },
-  // —— 战斗（绑文明单元 unitId，整族 eraGate:2）——
-  battle_scout:      { family: 'A', domain: '战斗',     blurb: '邻接有未探明群体 → 派人探（新石器解锁）' },
-  battle_alert:      { family: 'A', domain: '战斗',     blurb: '敌群接近 → 留人放哨/高度戒备（新石器解锁）' },
-  battle_attack:     { family: 'A', domain: '战斗',     blurb: '敌弱我强+有可图 → 动手（新石器解锁）' },
-  battle_pursue:     { family: 'A', domain: '战斗',     blurb: '敌已溃 → 追（新石器解锁）' },
-  battle_retreat:    { family: 'A', domain: '战斗',     blurb: '战局明显不利 → 脱战（新石器解锁）' },
-  battle_rally:      { family: 'A', domain: '战斗',     blurb: '听到集结号 → 散人聚拢（新石器解锁）' },
+  // —— 战斗（绑文明单元 unitId，整族 eraGate:2 · 整族当前 dormant）——
+  // 【★ 为什么要显式写 dormant（2026-09-26 补）】过去"不注册"这件事只存在于 schemes.js 的注释里，
+  //   注释不是契约 —— 既没人拦得住手滑去接，也没人证明它确实没接。
+  //   现在把"整族无生产调用点"写成机器可读字段，并由 `_verify_neuron_registered.js` 盯住双向：
+  //     ① 这 6 条必须仍是 dormant；
+  //     ② 一旦真有人给它们接线，验证器会红 —— 提醒你回来改这里、而不是让神经元悄悄活过来。
+  // 【为什么不现在就接线】对抗层（交战窗口时限 / 恶名是否衰减 / 致死判定）整体仍停在纸面，
+  //   死因管理也整体关闭（config.death.enforce=false）。在没有对手、没有战果结算的情况下接线，
+  //   只会造出一组"喂什么信号都不会响"的死神经元 —— 那比显式 dormant 更糟：它占着注册位，
+  //   还让人误以为这套玩法能玩。接线的前置条件见 docs/42。
+  // 【接线前置】① 对抗层机制落地（交战窗口/恶名/战果结算）；② eraGate:2 在 stage1 真的可解锁；
+  //            ③ 给这 6 条各自补上生产侧调用点；④ 回头把这里的 dormant 字段删掉。
+  battle_scout:      { family: 'A', domain: '战斗', blurb: '邻接有未探明群体 → 派人探（新石器解锁）', dormant: true, dormantReason: '对抗层（交战窗口/恶名/战果结算）未落地' },
+  battle_alert:      { family: 'A', domain: '战斗', blurb: '敌群接近 → 留人放哨/高度戒备（新石器解锁）', dormant: true, dormantReason: '对抗层（交战窗口/恶名/战果结算）未落地' },
+  battle_attack:     { family: 'A', domain: '战斗', blurb: '敌弱我强+有可图 → 动手（新石器解锁）', dormant: true, dormantReason: '对抗层（交战窗口/恶名/战果结算）未落地' },
+  battle_pursue:     { family: 'A', domain: '战斗', blurb: '敌已溃 → 追（新石器解锁）', dormant: true, dormantReason: '对抗层（交战窗口/恶名/战果结算）未落地' },
+  battle_retreat:    { family: 'A', domain: '战斗', blurb: '战局明显不利 → 脱战（新石器解锁）', dormant: true, dormantReason: '对抗层（交战窗口/恶名/战果结算）未落地' },
+  battle_rally:      { family: 'A', domain: '战斗', blurb: '听到集结号 → 散人聚拢（新石器解锁）', dormant: true, dormantReason: '对抗层（交战窗口/恶名/战果结算）未落地' },
   // —— C3 · 知识反哺行为（知识项作为神经元输入；无知识永不 firing）——
   herd_trap_avoid:   { family: 'A', domain: '知识反哺', blurb: '本群知道那处陷阱 → 远远绕开（叙事，换道走 fauna 既有管道）' },
   tribe_vigilant:    { family: 'A', domain: '知识反哺', blurb: '手里攥着威胁预警 → 夜里多留个心眼（叙事）' },
