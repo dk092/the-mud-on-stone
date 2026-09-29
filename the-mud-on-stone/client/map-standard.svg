@@ -1,0 +1,139 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2400 1488" width="2400" height="1488" font-family="'PingFang SC','Microsoft YaHei',sans-serif">
+  <defs>
+    <marker id="arrowN" markerWidth="10" markerHeight="10" refX="5" refY="2.5" orient="auto"><path d="M0,0 L5,5 L10,0 L5,2 L0,0" fill="#333"/></marker>
+  </defs>
+
+  <!-- 背景 -->
+  <rect x="0" y="0" width="2400" height="1488" fill="#F5F1E6"/>
+
+  <!-- 四带海拔渐变 -->
+  <rect x="0" y="0" width="2400" height="480" fill="#DCD3C2"/>
+  <rect x="0" y="480" width="2400" height="264" fill="#E0DAC6"/>
+  <rect x="0" y="744" width="2400" height="248" fill="#E6E0C8"/>
+  <rect x="0" y="992" width="2400" height="496" fill="#EAE5CD"/>
+
+  <!-- 带间等高线 -->
+  <line x1="0" y1="480" x2="2400" y2="480" stroke="#B9AE94" stroke-width="2"/>
+  <line x1="0" y1="744" x2="2400" y2="744" stroke="#B9AE94" stroke-width="2"/>
+  <line x1="0" y1="992" x2="2400" y2="992" stroke="#B9AE94" stroke-width="2"/>
+
+  <!-- 方格网格 -->
+  <g stroke="#CFC8B4" stroke-width="1">
+    <line x1="240" y1="0" x2="240" y2="1488"/>
+    <line x1="480" y1="0" x2="480" y2="1488"/>
+    <line x1="720" y1="0" x2="720" y2="1488"/>
+    <line x1="960" y1="0" x2="960" y2="1488"/>
+    <line x1="1200" y1="0" x2="1200" y2="1488"/>
+    <line x1="1440" y1="0" x2="1440" y2="1488"/>
+    <line x1="1680" y1="0" x2="1680" y2="1488"/>
+    <line x1="1920" y1="0" x2="1920" y2="1488"/>
+    <line x1="2160" y1="0" x2="2160" y2="1488"/>
+    <line x1="0" y1="186" x2="2400" y2="186"/>
+    <line x1="0" y1="372" x2="2400" y2="372"/>
+    <line x1="0" y1="558" x2="2400" y2="558"/>
+    <line x1="0" y1="744" x2="2400" y2="744"/>
+    <line x1="0" y1="930" x2="2400" y2="930"/>
+    <line x1="0" y1="1116" x2="2400" y2="1116"/>
+    <line x1="0" y1="1302" x2="2400" y2="1302"/>
+  </g>
+
+  <!-- 带名标注 -->
+  <text x="14" y="40" font-size="26" fill="#6B624E" font-weight="bold">北境·蒙古冻土高原</text>
+  <text x="14" y="524" font-size="26" fill="#6B624E" font-weight="bold">中北·古河谷带</text>
+  <text x="14" y="788" font-size="26" fill="#6B624E" font-weight="bold">中南·疏林草原带</text>
+  <text x="14" y="1036" font-size="26" fill="#6B624E" font-weight="bold">南境·白山黑水</text>
+
+  <!-- 主河（南境） -->
+  <path d="M120,1370 Q500,1330 850,1370 T1600,1350 T2280,1370" stroke="#5B8DB8" stroke-width="7" fill="none" stroke-linecap="round"/>
+  <text x="860" y="1340" font-size="20" fill="#4A7FA8">主河·鱼汛</text>
+
+  <!-- 古河谷（中北）干涸 -->
+  <path d="M200,560 Q700,600 1100,540 T2200,470" stroke="#9DBAD0" stroke-width="5" fill="none" stroke-dasharray="14 10" stroke-linecap="round"/>
+  <text x="1130" y="520" font-size="18" fill="#7C9AB5">古河谷（干）</text>
+
+  <!-- ============ 泉水（蓝色圆点） ============ -->
+  <g fill="#3E7BB6">
+    <circle cx="200" cy="150" r="9"/><circle cx="2100" cy="200" r="9"/><circle cx="900" cy="600" r="9"/>
+    <circle cx="600" cy="860" r="9"/><circle cx="1800" cy="880" r="9"/><circle cx="300" cy="1250" r="9"/><circle cx="2000" cy="1150" r="9"/>
+  </g>
+
+  <!-- ============ 洞穴（黑色三角） ============ -->
+  <g fill="#333" stroke="#333">
+    <polygon points="1100,1230 1112,1250 1088,1250"/><polygon points="480,270 492,290 468,290"/><polygon points="1000,530 1012,550 988,550"/>
+    <polygon points="1500,1070 1512,1090 1488,1090"/><polygon points="2000,790 2012,810 1988,810"/><polygon points="180,490 192,510 168,510"/><polygon points="2100,1270 2112,1290 2088,1290"/>
+  </g>
+
+  <!-- ============ 兽群（彩色圆点 + 物种字符） ============ -->
+  <g font-size="18" font-weight="bold" text-anchor="middle" dy=".35em">
+    <!-- 猛犸：深褐 -->
+    <g fill="#5C4632"><circle cx="300" cy="150" r="13"/><circle cx="1000" cy="550" r="13"/><circle cx="1800" cy="850" r="13"/></g>
+    <g fill="#FFF"><text x="300" y="150">猛</text><text x="1000" y="550">猛</text><text x="1800" y="850">猛</text></g>
+    <!-- 鹿：棕 -->
+    <g fill="#8A5A33"><circle cx="1400" cy="900" r="13"/><circle cx="2100" cy="700" r="13"/></g>
+    <g fill="#FFF"><text x="1400" y="900">鹿</text><text x="2100" y="700">鹿</text></g>
+    <!-- 披毛犀：灰 -->
+    <g fill="#6E6E6E"><circle cx="1500" cy="1200" r="13"/></g>
+    <g fill="#FFF"><text x="1500" y="1200">犀</text></g>
+  </g>
+
+  <!-- ============ 六大命名地标（星形 + 名称） ============ -->
+  <g stroke="#B03A2E" fill="#B03A2E">
+    <path d="M1000,525 l5,11 12,0 -9,8 3,12 -11,-6 -11,6 3,-12 -9,-8 12,0z"/>
+    <path d="M1200,765 l5,11 12,0 -9,8 3,12 -11,-6 -11,6 3,-12 -9,-8 12,0z"/>
+    <path d="M200,545 l5,11 12,0 -9,8 3,12 -11,-6 -11,6 3,-12 -9,-8 12,0z"/>
+    <path d="M2100,765 l5,11 12,0 -9,8 3,12 -11,-6 -11,6 3,-12 -9,-8 12,0z"/>
+    <path d="M700,605 l5,11 12,0 -9,8 3,12 -11,-6 -11,6 3,-12 -9,-8 12,0z"/>
+    <path d="M300,1185 l5,11 12,0 -9,8 3,12 -11,-6 -11,6 3,-12 -9,-8 12,0z"/>
+  </g>
+  <g font-size="24" fill="#8E2B20" text-anchor="start">
+    <text x="1020" y="540">白骨河谷</text>
+    <text x="1220" y="780">双乳丘</text>
+    <text x="100" y="600" text-anchor="end">西风岩画</text>
+    <text x="2120" y="780">东坡松林</text>
+    <text x="720" y="640">古战场</text>
+    <text x="320" y="1220">长白余脉</text>
+  </g>
+
+  <!-- 燧石主矿脉 -->
+  <g stroke="#7A5C1E" fill="none" stroke-width="3">
+    <path d="M1560,1150 l10,-8 10,8 10,-8 10,8"/>
+  </g>
+  <text x="1610" y="1150" font-size="17" fill="#7A5C1E">燧石矿脉</text>
+
+  <!-- ============ 图例（右下） ============ -->
+  <g transform="translate(2140,1290)">
+    <rect x="0" y="0" width="240" height="188" fill="#FFFDF4" stroke="#B9AE94" stroke-width="2"/>
+    <text x="12" y="26" font-size="20" fill="#333" font-weight="bold">图例</text>
+    <polygon points="12,44 22,60 2,60" fill="#333"/><text x="30" y="60" font-size="16" fill="#333">洞穴</text>
+    <circle cx="18" cy="90" r="7" fill="#3E7BB6"/><text x="30" y="95" font-size="16" fill="#333">泉水</text>
+    <path d="M8,124 l5,11 12,0 -9,8 3,12 -11,-6 -11,6 3,-12 -9,-8 12,0z" stroke="#B03A2E" fill="#B03A2E"/><text x="30" y="133" font-size="16" fill="#333">命名地标</text>
+    <path d="M12,160 Q45,175 80,160" stroke="#5B8DB8" stroke-width="4" fill="none"/><text x="30" y="170" font-size="16" fill="#333">河流</text>
+    <text x="12" y="200" font-size="14" fill="#5C4632">兽群：深褐=猛犸 棕=鹿 灰=犀</text>
+  </g>
+
+  <!-- ============ 比例尺（左下） ============ -->
+  <g transform="translate(40,1430)">
+    <text x="0" y="-10" font-size="17" fill="#6B624E">比例尺 1px=5m · 全图约 12×7.4km</text>
+    <g stroke="#333" stroke-width="2">
+      <line x1="0" y1="0" x2="1800" y2="0"/>
+      <line x1="0" y1="-6" x2="0" y2="6"/>
+      <line x1="600" y1="-6" x2="600" y2="6"/>
+      <line x1="1200" y1="-6" x2="1200" y2="6"/>
+      <line x1="1800" y1="-6" x2="1800" y2="6"/>
+    </g>
+    <g font-size="16" fill="#333" text-anchor="middle">
+      <text x="0" y="24">0</text><text x="600" y="24">3</text><text x="1200" y="24">6</text><text x="1800" y="24">9km</text>
+    </g>
+    <text x="0" y="46" font-size="14" fill="#8C846F">全图宽 12km（此尺每 3km = 600px）</text>
+  </g>
+
+  <!-- ============ 指北箭头（右上） ============ -->
+  <g transform="translate(2260,40)">
+    <line x1="0" y1="0" x2="0" y2="56" stroke="#333" stroke-width="2" marker-end="url(#arrowN)"/>
+    <text x="0" y="72" font-size="20" fill="#333" text-anchor="middle" font-weight="bold">北</text>
+  </g>
+
+  <!-- 标题 -->
+  <text x="1200" y="44" font-size="40" fill="#4A3F2E" text-anchor="middle" font-weight="bold">石上泥痕 · 荒原标准图</text>
+  <text x="1200" y="76" font-size="18" fill="#7A6E58" text-anchor="middle">蒙古高原南缘—内蒙古草原过渡—吉林白山黑水 · 全图 2400×1488px</text>
+</svg>
