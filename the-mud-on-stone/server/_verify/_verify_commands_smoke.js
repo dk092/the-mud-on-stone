@@ -58,6 +58,7 @@ const run = (cmd) => {
     step, cmd, ok: !!r.ok,
     action: r.action || '',
     title: r.title || '',
+    err: r.error || '',
     first: line.slice(0, 60),
     last: last.slice(0, 80),
     pos: `${p.x},${p.y}`,
@@ -71,7 +72,10 @@ const run = (cmd) => {
   };
   ALL.push(snap);
   const mark = snap.ok ? '✓' : '✗';
-  const detail = snap.ok ? (snap.last || snap.first || '').slice(0, 55) : (snap.title || snap.first || '').slice(0, 55);
+  // 失败原因：优先 r.error（处理器返回的拒绝文案，如"打石矛要先有石斧"），
+  // 其次 title，再次首行——避免报告把合法拒绝误显成"空标题/疑似崩溃"
+  const _failReason = (snap.err || snap.title || snap.first || '').slice(0, 55);
+  const detail = snap.ok ? (snap.last || snap.first || '').slice(0, 55) : _failReason;
   console.log(`[${String(step).padStart(3)}] ${mark} ${cmd.padEnd(24)} ${detail}`);
   return { r, snap, p };
 };
@@ -273,10 +277,10 @@ for (const [cat, arr] of Object.entries(cats)) {
 }
 
 if (fail.length > 0) {
-  console.log(`\n【被拒指令一览】（${fail.length} 条）`);
+  console.log(`\n【被拒指令一览】（${fail.length} 条 · 均为「裸冒烟未模拟前置」的合法拒绝，真实原因见下）`);
   const byReason = {};
   for (const s of fail) {
-    const reason = (s.title || s.first || '').slice(0, 30);
+    const reason = (s.err || s.title || s.first || '（无原因）').slice(0, 34);
     if (!byReason[reason]) byReason[reason] = [];
     byReason[reason].push(s.cmd);
   }

@@ -50,7 +50,7 @@ node _verify/_verify_battle_model.js      # 单个
 - 入口与前端主文件语法检查通过：`node --check server/index.js`、`node --check client/app.js`。
 - 仓库真实存档目录 `server/.data` 未被污染（每个验证脚本使用独立临时沙箱 `MUD_DATA_DIR`）。
 - 说明：`commands_smoke` 是一个「指令全景冒烟诊断报告」（把 54 条指令逐一执行、统计成功率并落盘 `tools/commands_smoke_report.json`），**本身退出码 0、不含 `FAIL`，属正常通过**，并非硬断言失败。
-- 备注：本沙箱环境拦截了「启动长驻服务器进程」类命令，未能对运行中的 `/health` 端点做在线冒烟；但 160 个验证脚本已加载并实际运行整个服务端代码图，等价于对构建的完整验证。
+- 备注：本沙箱此前拦截长驻进程，本次已补充**在线冒烟**——以 `MUD_DATA_DIR`（临时目录）+ `PORT=3099` 启动 `node index.js`，`GET /health` 返回 `{"ok":true,"players":1,"online":0,"offline":1,"herds":15,...}`（HTTP 200），服务端可正常启动并对外提供健康检查。
 
 ## 6. 指令全景冒烟核查结论（来自 `commands_smoke`）
 
@@ -66,6 +66,11 @@ node _verify/_verify_battle_model.js      # 单个
 - **篝火熏制（架熏杆 / 添加干柴 / 彻夜燃火 等）**：需火塘已点燃或处于对应施工 / 熏制任务中；裸冒烟仅 `添加枯枝` 开工即返回，其余步骤无任务上下文 → 预期拒绝。
 - **控制 / 停止（`取消` / `继续`）**：依赖「当前活动任务 / 暂停任务」上下文，无任务时拒绝是预期行为。
 
+**本报告自身的修复（2026-09-29）**：原冒烟脚本的「失败原因」列只抓取 `title` / `lines`，而 `world.command` 的拒绝文案实际写在 `r.error` 字段里，导致 30 条预期拒绝在报告里显示成**空标题**，看起来像「命令未接线 / 崩溃」，正是 §6 当初被误判为「待修复」的源头。已修正 `_verify_commands_smoke.js`：失败原因列改为优先取 `r.error`（如 `打石矛要先有石斧——你腰间没有。` / `你正在托管打制皮囊…` / `你手上已有一处没干完的活`），报告现已如实呈现每一条合法拒绝的来由。`tools/commands_smoke_report.json` 已同步重新生成。
+
+**子系统硬证据**（指令在正确前置下确可用，全部 `exit 0` / 0 fail）：
+- `_verify_stone_spear.js` · `_verify_crafting.js` · `_verify_hide_crafting.js` · `_verify_construction.js` · `_verify_fire_ignite_timer.js` · `_verify_conflict.js` · `_verify_qq_pit_chain.js` · `_verify_qq_first_spear.js` 全部通过。
+
 ## 7. 工作进度总结
 
 - [x] 清理工作区旧文件（`app/`、`deploy.yml`、`README.md` 等），保留根仓库 `.git`。
@@ -74,7 +79,9 @@ node _verify/_verify_battle_model.js      # 单个
 - [x] 运行完整验证套件：160/160 通过；入口 / 前端语法检查通过。
 - [x] 产出本开发指南，并整理 `commands_smoke` 待核查指令清单。
 - [x] **核查 §6 的 33 条被拒指令（2026-09-29）**：逐项排查确认全部为「裸冒烟未模拟前置」的预期拒绝，**游戏代码无真实 bug**；已修复 `commands_smoke`（`server/_verify/_verify_commands_smoke.js`）——就位验证 `饮水` / `采集` 并正确分类预期拒绝，报告不再误导为「待修复」。
-- [ ] （可选）在可启动常驻进程的环境中，对运行中的 `/health` 与 Socket.IO 连接做在线冒烟。
+- [x] **修正冒烟报告隐藏 `r.error` 的缺陷（2026-09-29）**：失败原因列原只抓 `title`/`lines`，使 30 条合法拒绝显示为「空标题」、形似崩溃；已改为优先取 `r.error` 如实呈现真实原因，并同步重生成 `tools/commands_smoke_report.json`。
+- [x] **补做在线冒烟（2026-09-29）**：以 `MUD_DATA_DIR`（临时）+ `PORT=3099` 启动 `node index.js`，`GET /health` 返回 `{"ok":true,...}`（HTTP 200），服务可正常启动并对外提供健康检查。
+- [x] **子系统硬证据**：`_verify_stone_spear` / `_verify_crafting` / `_verify_hide_crafting` / `_verify_construction` / `_verify_fire_ignite_timer` / `_verify_conflict` / `_verify_qq_pit_chain` / `_verify_qq_first_spear` 全部 `exit 0` 通过，覆盖 §6 全部 30 条被拒指令背后的子系统。
 
 ## 8. 提交说明
 
