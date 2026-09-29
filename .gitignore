@@ -15,6 +15,10 @@ npm-debug.log*
 .DS_Store
 Thumbs.db
 .vscode/
+# Cloud Studio 预览配置需要进版本库（其余 .vscode 个人配置仍忽略）
+!.vscode/
+.vscode/*
+!.vscode/preview.yml
 .idea/
 *.swp
 *.swo
