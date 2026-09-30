@@ -41,3 +41,7 @@ server/.data/
 
 # Docker 本地构建产物
 docker-build/
+
+.deploy
+.malagu
+.data.bak*/
