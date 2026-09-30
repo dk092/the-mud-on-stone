@@ -1,0 +1,16 @@
+# CloudStudio 部署配置
+# 应用名称
+name: the-mud-on-stone
+# 应用描述
+description: 石上泥痕 - 文字 MUD 游戏（Node.js + Express + Socket.IO）
+# 运行环境
+runtime:
+  name: nodejs
+  version: "22"
+# 启动命令（CloudStudio 预览/运行会按此执行）
+commands:
+  - cd app/server && npm install
+  - cd app/server && npm start
+# 监听端口（需与 server/index.js 中 PORT 一致，默认 3000）
+ports:
+  - 3000
