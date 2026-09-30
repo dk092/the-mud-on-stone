@@ -885,6 +885,13 @@ tickDispatcher.start('5s:tasks+caretaker', 5000, () => {
     }
     if (ev.player.socket) ev.player.socket.emit('world:scout', { title: ev.title || '', lines: ev.lines || [ev.text] });
   }
+  // 半成品工地风化 / 遗弃：独立 pass（对离线玩家也生效，按真实时钟结算）
+  {
+    const conCtx = { resources: world.state.resources, shelter: world.state.shelter, shelters: world.state.shelters.filter(s => !s.halfBuilt), halfBuiltShelters: world.state.shelters.filter(s => s.halfBuilt) };
+    for (const ev of world.tickSiteDecay([...world.state.players.values()], conCtx)) {
+      if (ev.player && ev.player.socket) ev.player.socket.emit('world:scout', { title: ev.title || '', lines: ev.lines || [] });
+    }
+  }
   // 半成品洞施工完成的全服广播（新据点开放）
   for (const n of world.drainShelterNotices()) {
     io.emit('world:notice', n);

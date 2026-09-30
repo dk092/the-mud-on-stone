@@ -29,6 +29,14 @@
 //     paused, pausedAt // 【QQ-6】歇手中（停建一次＝歇手，可续；再发一次＝填平）。
 //                      //   歇手期间 tick 不走任何推进；续接就是把 paused 翻回 false，
 //                      //   工序下标/失败数/里程碑全部照旧。
+//     // —— P1 半成品状态机（见 tickSiteDecay）——
+//     siteState,      // 'working' | 'stored' | 'deteriorating' | 'abandoned'
+//                     //   working=施工中；stored=歇手且靠存储(洞/窖/堆料点)→封存保值；
+//                     //   deteriorating=歇手且野地无存储→按真实时间风化；
+//                     //   abandoned=残值跌破 ABANDON_VALUE→原始人遗弃（料子散，不续）。
+//     siteValue,      // 残值 [0,1]：刚歇手=1，deteriorating 随时间掉，stored 不掉。
+//     lastDecayAt,    // 上次风化结算的真实时钟（tickSiteDecay 用，离线也走）。
+//     investedEffort, // 投入深读 [0,1]（=已完成工序占比）；越深风化越慢。
 //   }
 // ============================================================================
 
@@ -50,6 +58,10 @@ const FATIGUE_START = 6;          // 每道工序开工一次性耗疲劳（疲�
 const FATIGUE_TICK = 0.05;        // 施工中每 5s tick 缓积疲劳
 const CAVE_NEAR_PX = 20;          // 距庇护区矩形多远算"在洞旁"（0 = 洞内；见 nearCave）
 const DEFAULT_NEAR_PX = 30;       // needs.nearPx 缺省
+// —— P1 半成品状态机：风化 / 封存 / 遗弃（按真实时间，对离线玩家也生效）——
+const STORAGE_PX = 30;            // 距储藏点/洞窖多远算"有地方收着料子"
+const SITE_DECAY_DAYS = 14;      // 远离存储的半成品从满值风化到 0 的真实天数（投资越深越慢）
+const ABANDON_VALUE = 0.2;       // 残值跌破此线 → 原始人遗弃（料子散了，不值当续）
 
 // ---------------------------------------------------------------------------
 // M2 建造工时物理化（docs/13 §四 M2）
@@ -1037,6 +1049,25 @@ function nearCave(player, ctx) {
   }
   return false;
 }
+
+// 投入深读：已完成工序占比 [0,1]。stage0=instant 选址，不计入；完工≈1。
+// 越深 → 残值越"值当留住" → 风化越慢（见 tickSiteDecay 的 decayPerDay）。
+function siteInvestedEffort(b, T) {
+  const total = (T && T.stages && T.stages.length) || 1;
+  const done = Math.max(0, (b.stageIndex || 0) - 1); // 已完成的工序数
+  return Math.max(0, Math.min(1, total > 1 ? done / (total - 1) : 0));
+}
+
+// 某坐标是否"有存储处"：洞里/洞旁（nearCave）或 30px 内有 larder 储藏点（洞窖/堆料点）。
+// 这是 P1「半成品能否保值」的唯一判据——靠存储＝stored，野地＝deteriorating。
+function nearStorage(x, y, ctx) {
+  if (nearCave({ x, y }, ctx)) return true;
+  try {
+    const L = require('./larder');
+    if (L.nearby(x, y, STORAGE_PX).length > 0) return true;
+  } catch (e) { /* larder 不可用则只认洞 */ }
+  return false;
+}
 // big_pit 用：读真实地形高程坡度（siteRules.slopeAt，同坐标复测一致）
 function pitSlope(player) {
   return siteRules.slopeAt(player.x, player.y);
@@ -1229,17 +1260,26 @@ function finishBuilding(player, T, lines) {
 //   ⛔ 别在这里 `player.building = null` 再重建：那样等于从头再来，跨日的挖掘进度白丢。
 function resumeSite(player, T) {
   const b = player.building;
+  // P1：遗弃的工地不能续——料子早散了，只能填平重来。
+  if (b.siteState === 'abandoned') {
+    return { ok: false, error: '这处早塌废了——料子散了一地，你绕着看了眼，摇摇头把它填平吧（「停建陷阱」）。' };
+  }
+  const wasStored = b.siteState === 'stored';
+  const wasDeter = b.siteState === 'deteriorating';
   b.paused = false;
+  b.siteState = 'working';   // 续接后回到施工中（tickConstruction 接管推进）
   const stage = T.stages[b.stageIndex];
   const nextName = stage ? stage.name : '接着干';
   // ⚠️ `linesFor` 的 member/scout 两个实参**必须是数组**（它内部写的是 `scout.slice()`）——
   //    递字符串会静默退化成字符串，`lines.push` 当场抛（这个坑刚踩过一次）。
   //   ⛔ 双档照旧：scout 只给"还敞着、土堆在旁边"这种原始观测，不替玩家下"没被谁动过"的结论。
-  const lines = linesFor(
-    player,
-    ['你顺着来路折回那处工地：坑口还敞着，土堆搁在旁边，工具没被谁动过——歇的那阵子它就晾在那儿。'],
-    ['你折回上回撂下的那处：坑口还敞着，土堆搁在旁边。']
-  );
+  //   P1：按歇手时的状态给不同叙事——靠存储的料子没走样，野地风化过的得先重新夯。
+  const pre = wasDeter
+    ? ['你顺着来路折回那处工地：坑口还敞着，只是坑壁被日头晒得有些酥，几处土棱塌下来过了——得先把它重新夯一遍，再往下干。']
+    : wasStored
+      ? ['你回到洞口那处工地：坑口还敞着，料子一直收在背风处，齐整着没怎么走样。']
+      : ['你顺着来路折回那处工地：坑口还敞着，土堆搁在旁边，工具没被谁动过——歇的那阵子它就晾在那儿。'];
+  const lines = linesFor(player, pre, pre);
   lines.push(`接着干：敲「${nextName}」。`);
   return { ok: true, title: '【续接】', lines };
 }
@@ -1339,7 +1379,7 @@ function hostHandler(player) {
 //   而且**玩家没有任何一条路能回去**（重发选址＝在原址重开一道，进度归零）。
 //   现在：**第一次 = 歇手**（工地留在原处，`paused` 一翻，回头敲工序名就能续）；
 //         **再发一次 = 填平**（真作废，另择址重起）。两条出口都在，不再有死胡同。
-function stopHandler(player) {
+function stopHandler(player, raw, ctx) {
   const b = player.building;
   if (!b) return { ok: false, error: '你这会儿没在建东西。' };
   const T = TYPES[b.type];
@@ -1355,14 +1395,27 @@ function stopHandler(player) {
   b.paused = true;      // ★ 不再删状态
   b.pausedAt = Date.now();
   b.auto = false;       // 歇手即退出托管：回来得自己发一道工序的指令
+  // —— P1 半成品状态机：按"是否靠存储"分两类歇手 ——
+  const effort = siteInvestedEffort(b, T);
+  b.investedEffort = effort;
+  b.siteValue = 1;                 // 刚歇手：料子齐整
+  b.lastDecayAt = Date.now();
+  const stored = nearStorage(b.siteX, b.siteY, ctx);
+  b.siteState = stored ? 'stored' : 'deteriorating';
   const stage = T && T.stages[b.stageIndex];
-  return {
-    ok: true, title: '【停建】', lines: [
-      `你停下手里的活，把工具往土边一放。这处${what}还留在原地——没挪，也没塌。`,
-      `回到那片坡地，敲「${stage ? stage.name : '接着干'}」就能接着干。`,
-      `（再敲一次「停建陷阱」＝把这处填平作废，另择址重起。）`
-    ]
-  };
+  const lines = [
+    `你停下手里的活，把工具往土边一放。这处${what}还留在原地——没挪，也没塌。`,
+    `回到那片坡地，敲「${stage ? stage.name : '接着干'}」就能接着干。`
+  ];
+  if (stored) {
+    // 靠存储：封存保值，回来原样能接
+    lines.push('（这处靠着洞口收着，料子不散，回来原样能接。）');
+  } else {
+    // 野地无存储：开始风化，搁久了可能弃
+    lines.push('（这处孤零零撇在野地，日头雨水一泡，料子会慢慢松——能挪到洞边或堆料点旁最好；搁久了，原始人可能就把它弃了。）');
+  }
+  lines.push('（再敲一次「停建陷阱」＝把这处填平作废，另择址重起。）');
+  return { ok: true, title: '【停建】', lines };
 }
 
 // ---------------------------------------------------------------------------
@@ -1452,6 +1505,55 @@ function tickConstruction(players) {
     const mark = p.__pendingMark || null;
     if (p.__pendingMark) p.__pendingMark = null;
     out.push({ player: p, title: failed ? '【出了岔子】' : `【${st.name}】`, lines, mark, cls: b ? b.type : 'done' });
+  }
+  return out;
+}
+
+// 半成品状态机：独立风化 / 封存 / 遗弃 pass（对**所有**玩家生效，含离线）
+//   ★ 必须独立于 tickConstruction：tickConstruction 在开头把 `b.paused` 整段跳过
+//     （construction.js tickConstruction 的 `if (b.paused) continue;`），而半成品恰好活在
+//     paused 态。若把风化塞进 tickConstruction，离线 / 歇手的工地永远跑不到——
+//     语义上也对：你离开三天回来，半截坑本来就该塌。
+//   逻辑：stored→残值不动；deteriorating→按真实时间掉残值（投资越深掉越慢）；
+//         value ≤ ABANDON_VALUE→abandoned（料子散了，原始人弃之；续接被拦，只能填平重来）。
+//   注意：本函数**不依赖 p.online**——离线玩家也按真实时钟结算，这正是"跨日工时"语义。
+//   ctx 提供 shelters/resources（nearStorage 判洞用），结构同 world 指令派发的 ctx。
+function tickSiteDecay(players, ctx, now = Date.now()) {
+  const out = [];
+  const n = typeof now === 'number' ? now : Date.now();
+  const cx = ctx || {};
+  for (const p of players) {
+    const b = p.building;
+    if (!b || !b.paused) continue;     // 只在歇手的半成品上跑
+    const T = TYPES[b.type];
+    if (!T) continue;
+    // 老存档兼容：没记过 siteState 就按位置补判一次（近存储＝stored，否则 deteriorating）
+    if (!b.siteState) {
+      b.siteState = nearStorage(b.siteX, b.siteY, cx) ? 'stored' : 'deteriorating';
+      b.lastDecayAt = b.pausedAt || n;
+      b.siteValue = 1;
+      b.investedEffort = siteInvestedEffort(b, T);
+    }
+    if (b.siteState === 'stored' || b.siteState === 'abandoned') {
+      b.lastDecayAt = n;               // 封存 / 已弃：状态不再变
+      continue;
+    }
+    // deteriorating：按真实流逝时间掉残值
+    const last = (typeof b.lastDecayAt === 'number') ? b.lastDecayAt : n;
+    const dtDays = (n - last) / 86400000;
+    if (dtDays <= 0) { b.lastDecayAt = n; continue; }
+    const effort = (typeof b.investedEffort === 'number') ? b.investedEffort : siteInvestedEffort(b, T);
+    const decayPerDay = 1 / (SITE_DECAY_DAYS * (1 + 3 * effort)); // 越深越慢（×4 起步）
+    b.siteValue = Math.max(0, (typeof b.siteValue === 'number' ? b.siteValue : 1) - decayPerDay * dtDays);
+    b.lastDecayAt = n;
+    if (b.siteValue <= ABANDON_VALUE) {
+      b.siteState = 'abandoned';
+      if (p.online) out.push({
+        player: p, title: '【遗弃】', lines: [
+          `你撂下的那处${T.label || '工程'}在野地里风吹日晒太久，料子散了、土棱塌了——原始人看它不值当续，早把它弃了。要重来就「停建陷阱」填平另起。`
+        ]
+      });
+    }
   }
   return out;
 }
@@ -1570,5 +1672,5 @@ function releaseBoulder(player, ctx) {
   };
 }
 
-module.exports = { COMMANDS, tickConstruction, applyConstructionEvent, TYPES, releaseBoulder, hostBuilding: hostHandler,
-  WORK_AMOUNT, workHoursFor, durOf };
+module.exports = { COMMANDS, tickConstruction, tickSiteDecay, applyConstructionEvent, TYPES, releaseBoulder, hostBuilding: hostHandler,
+  WORK_AMOUNT, workHoursFor, durOf, nearStorage, siteInvestedEffort };
