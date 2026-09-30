@@ -48,6 +48,21 @@
     <button class="pb-item" id="map-btn" type="button" title="打开标准地图（坐标 1:1，1px=5m）">查看地图</button>
   </div>
 
+  <!-- 接通荒原：默认显示。连上服务器、身份认领完成后才让位给登录/创建遮罩；
+       连不上则在这里显示失败原因与「重新接通」，避免把"连接失败"误当成"登录界面已出现"。 -->
+  <div class="login-overlay" id="connecting-overlay">
+    <div class="login-card">
+      <h2>接通荒原</h2>
+      <p class="muted" id="connecting-text">正在接通荒原……</p>
+      <p class="login-error" id="connecting-error" hidden></p>
+      <button id="btn-reconnect" type="button" hidden>重新接通</button>
+      <details class="conn-diag" id="conn-diag">
+        <summary>连接诊断（点开看详细）</summary>
+        <pre class="conn-diag-log" id="conn-diag-log"></pre>
+      </details>
+    </div>
+  </div>
+
   <!-- 身份遮罩一：续用活角色（登录）。活角色存在时显示，点"回到荒原"续进世界 -->
   <div class="login-overlay hidden" id="login-overlay">
     <div class="login-card">
@@ -77,8 +92,8 @@
     </div>
   </div>
 
-  <!-- 身份遮罩二：角色创建（睁眼）。无活角色或角色死后显示 -->
-  <div class="login-overlay" id="create-overlay">
+  <!-- 身份遮罩二：角色创建（睁眼）。无活角色或角色死后显示（默认隐藏，连上后由认领结果唤起） -->
+  <div class="login-overlay hidden" id="create-overlay">
     <div class="login-card">
       <h2>睁眼</h2>
       <p class="open-scene">风从冻土上刮过，草叶伏倒，天压得很低。<br/>你独自站在这里，两手空空——身后没有部落，眼前没有路，<br/>只有一具还活着的身体，和整片荒原。</p>
@@ -121,6 +136,7 @@
       <button id="btn-enter" type="button">睁眼入世</button>
       <button id="btn-forget-key-create" class="ghost-btn forget-key-btn" type="button">忘了这串密钥（换一个人）</button>
       <p class="login-error" id="create-error" hidden></p>
+      <p class="muted" id="create-status" hidden></p>
     </div>
   </div>
 

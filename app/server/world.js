@@ -1199,6 +1199,16 @@ function globalDedupeName(name) {
 //   但 enterWorld 仍可选接 `name`——给种子/老档/验证器手搓角色用：显式给名即视为"已有称呼"，
 //   跳过社会命名流程。线上真实玩家不传 name，行为与命名系统定案一致（name=null）。
 function enterWorld(socket, { playerId, avatar, gender, token, name } = {}) {
+  // 0) 【令牌为准】带 token 时，只有"本令牌绑定的活角色"才允许按 playerId 回归。
+  //    ⚠️ 客户端换身份 / 清档后可能残留陈旧的 localStorage.mud_player_id（上一条命或别的身份留下的）。
+  //    若不纠正：step 1 会命中那个旧角色并 return，`bindCharacter` 永远走不到 ⇒ 新身份指针一直为空，
+  //    玩家点了「睁眼入世」却没反应/又冒出旧角色。这里把"无主 / 异主"的 playerId 一律作废，
+  //    交给下方"一人一活"校验或新建流程（它们各自会正确处理捆绑）。
+  if (token && playerId) {
+    const rec = identities.peekIdentity(String(token).trim());
+    const boundToMe = rec && rec.livingCharacterId === playerId;
+    if (!boundToMe) playerId = null;
+  }
   // 1) 世界中已有该角色：在线重连（顶替旧连接）或离线托管中（回归）
   if (playerId && state.players.has(playerId)) {
     const exist = state.players.get(playerId);

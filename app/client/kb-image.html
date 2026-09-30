@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>学科配图 · 文档图片查看 · 石上泥痕</title>
+  <link rel="stylesheet" href="workshop.css" />
+  <style>
+    .kbv-wrap { max-width: 1100px; margin: 0 auto; padding: 18px 16px 40px; }
+    .kbv-bar {
+      display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+      padding: 12px 16px; margin-bottom: 16px;
+      background: linear-gradient(180deg, var(--ws-panel-2), var(--ws-panel));
+      border: 1px solid var(--ws-border); border-radius: 8px;
+    }
+    .kbv-bar .kbv-title { font-size: 18px; font-weight: 800; letter-spacing: 1px; color: var(--ws-amber); flex: 1; min-width: 180px; text-shadow: 0 0 8px rgba(217,164,65,.3); }
+    .kbv-nav { display: flex; gap: 8px; }
+    .kbv-btn {
+      font-family: inherit; background: transparent; color: var(--ws-neon);
+      border: 1px solid rgba(94,234,212,.4); border-radius: 6px;
+      padding: 7px 14px; cursor: pointer; font-size: 13px; letter-spacing: 1px;
+    }
+    .kbv-btn:hover { box-shadow: 0 0 10px rgba(94,234,212,.3); }
+    .kbv-btn:disabled { opacity: .35; cursor: not-allowed; box-shadow: none; }
+    .kbv-back { color: var(--ws-amber); border-color: rgba(217,164,65,.45); }
+    .kbv-stage {
+      border: 1px solid var(--ws-border); border-radius: 10px; padding: 18px;
+      background: var(--ws-panel); text-align: center;
+    }
+    .kbv-stage img {
+      max-width: 100%; height: auto; border-radius: 6px;
+      box-shadow: 0 0 22px rgba(0,0,0,.5);
+      background: #0d0b09;
+    }
+    .kbv-cap { margin: 14px 0 0; color: var(--ws-dim); font-size: 13px; letter-spacing: 1px; }
+    .kbv-idx { color: var(--ws-moss); }
+    .kbv-empty { color: var(--ws-amber); text-align: center; padding: 60px 0; letter-spacing: 1px; }
+  </style>
+</head>
+<body>
+  <div class="kbv-wrap">
+    <div class="kbv-bar">
+      <span class="kbv-title" id="kbv-title">学科配图</span>
+      <div class="kbv-nav">
+        <button class="kbv-btn" id="kbv-prev" type="button">← 上一张</button>
+        <button class="kbv-btn" id="kbv-next" type="button">下一张 →</button>
+        <a class="kbv-btn kbv-back" href="workshop.html?tab=knowledge" rel="noopener">回到知识库</a>
+      </div>
+    </div>
+    <div class="kbv-stage" id="kbv-stage">
+      <p class="kbv-empty">这张图还没刻上石——稍后再来。</p>
+    </div>
+  </div>
+
+  <script>
+    // 学科配图清单（与 docs/14-知识库 的 KB 配图同源；顺序即上/下一张顺序）
+    var KB_IMAGES = [
+      { img: '/docs-images/14-KB-Physics.png',        title: '零一 · 物理学' },
+      { img: '/docs-images/14-KB-Math-Geometry.png',  title: '零二 · 数学·几何与测量' },
+      { img: '/docs-images/14-KB-Astronomy.png',      title: '零三 · 天文学·观星与节气' },
+      { img: '/docs-images/14-KB-Calendar.png',       title: '零四 · 历法·纪时与置闰' },
+      { img: '/docs-images/14-KB-Ecology.png',        title: '零五 · 生态学·动物行为' },
+      { img: '/docs-images/14-KB-Archaeology.png',    title: '零六 · 考古学·人类演化' },
+      { img: '/docs-images/14-KB-Geology.png',        title: '零七 · 地质学·地貌与河道' },
+      { img: '/docs-images/14-KB-Botany.png',         title: '零八 · 植物学·粟作与物候' },
+      { img: '/docs-images/14-KB-Material-Craft.png', title: '零九 · 材料工艺·石器与用火' },
+      { img: '/docs-images/14-KB-Climate.png',        title: '一零 · 气候气象·冰期与过冬' },
+      { img: '/docs-images/14-KB-Medicine.png',       title: '一一 · 医学·草药与伤病' }
+    ];
+
+    function esc(s) {
+      return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) {
+        return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]);
+      });
+    }
+    function parseQS() {
+      var out = { img: '', title: '' };
+      try {
+        var q = new URLSearchParams(location.search || '');
+        out.img = q.get('img') || '';
+        out.title = q.get('title') || '';
+      } catch (e) {}
+      return out;
+    }
+    function findIndex(img) {
+      for (var i = 0; i < KB_IMAGES.length; i++) if (KB_IMAGES[i].img === img) return i;
+      return -1;
+    }
+    function render() {
+      var qs = parseQS();
+      var idx = findIndex(qs.img);
+      var item = idx >= 0 ? KB_IMAGES[idx] : null;
+      var titleEl = document.getElementById('kbv-title');
+      var stage = document.getElementById('kbv-stage');
+      var prevBtn = document.getElementById('kbv-prev');
+      var nextBtn = document.getElementById('kbv-next');
+      if (!item) {
+        titleEl.textContent = qs.title || '学科配图';
+        stage.innerHTML = '<p class="kbv-empty">' + esc(qs.title || '这张图') + ' 还没刻上石——稍后再来。</p>';
+        prevBtn.disabled = true; nextBtn.disabled = true;
+        return;
+      }
+      var label = qs.title || item.title;
+      titleEl.textContent = label;
+      stage.innerHTML =
+        '<img src="' + esc(item.img) + '" alt="' + esc(label) + '">' +
+        '<p class="kbv-cap">第 <span class="kbv-idx">' + (idx + 1) + '</span> / ' + KB_IMAGES.length + ' 张 · ' + esc(item.title) + '</p>';
+      prevBtn.disabled = idx <= 0;
+      nextBtn.disabled = idx >= KB_IMAGES.length - 1;
+      prevBtn.onclick = function () { if (idx > 0) go(idx - 1); };
+      nextBtn.onclick = function () { if (idx < KB_IMAGES.length - 1) go(idx + 1); };
+    }
+    function go(i) {
+      var item = KB_IMAGES[i];
+      // 改 URL 但不刷新整页，保持查看页内导航
+      history.replaceState(null, '', 'kb-image.html?img=' + encodeURIComponent(item.img) + '&title=' + encodeURIComponent(item.title));
+      render();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+    render();
+  </script>
+</body>
+</html>

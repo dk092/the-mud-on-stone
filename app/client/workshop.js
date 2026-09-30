@@ -1,4 +1,4 @@
-// workshop.js —— 工作室 = 主登录界面（B 方案：身份区新建/归来密钥，头像即游戏入口）
+// workshop.js —— 工作室 = 知识橱窗 + 单一游戏入口（不再承担密钥/登录；身份由游戏页自理）
 // + 知识中心（7 模块：物理教学 / 族群图鉴 / 地图地标 / 材料工具 / 私有手艺 / 研究台 / 报告记事）
 // 走唯一数据层 REST /api/workshop/* 与 /api/identity/*；本页纯 REST，不建 Socket.IO、
 // 不 enterWorld，与游戏页互不顶替（PC 可双开）。
@@ -124,139 +124,29 @@ function copyText(t, btn) {
 }
 function needAuth() {
   if (!token) {
-    main.innerHTML = '<div class="ws-col"><p class="ws-empty">还没认出身份——先在左上角身份区新建一把密钥，或贴回你存下的那串密钥。</p></div>';
+    main.innerHTML = '<div class="ws-col"><p class="ws-empty">还没认出身份——先点左上角「进入 MUD 世界」去荒原上立契；回来这页，私有手艺 / 研究台 / 报告记事 / 知识库才会亮。</p></div>';
     return false;
   }
   return true;
 }
 
-// ============ 身份区（B 方案：工作室 = 主登录界面）============
-// 登录走 REST：probe 只读（对不上明说），claim 认领/新建。
-const CLAIM_URL = '/api/identity/claim';
-const PROBE_URL = '/api/identity/probe';
-let testKeyCache = '';
-let goSel = null;   // 进游戏二选菜单（新开 / 跳转）
+// ============ 入口区：直接进 MUD 世界 ============
+// 工作室只做知识橱窗 + 单一入口，身份与密钥交由游戏页（index.html）自理。
 
-function postJSON(url, body) {
-  return fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body || {}),
-    credentials: 'same-origin'
-  }).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); });
-}
-
-function renderIdentityGuest(msg) {
+// ============ 入口区：直接进 MUD 世界 ============
+// 只给一枚入口印信：点一下，在新页面打开游戏；本页保留，可继续翻知识橱窗。
+// 去掉旧的二选菜单，不让用户选择——直接新页面打开。
+function renderEnterWorld() {
   identityEl.textContent = '';
-  identityEl.appendChild(el('p', 'ws-id-note', msg || '这里是身份门槛：没有密钥，就没有你这个人。密钥即身份，丢了就没了。'));
-  const btnNew = el('button', 'ws-btn', '新建密钥');
-  btnNew.type = 'button';
-  btnNew.addEventListener('click', function () {
-    postJSON(CLAIM_URL, { token: null }).then(function (j) {
-      if (!j.ok) { renderIdentityGuest('认领失败，稍后再试。'); return; }
-      testKeyCache = j.testKey || '';
-      setToken(j.token);
-      renderIdentityHome(j);
-    }).catch(function () { renderIdentityGuest('认领失败，稍后再试。'); });
-  });
-  identityEl.appendChild(btnNew);
-  const row = el('div', 'ws-id-row');
-  const input = el('input', 'ws-key-input');
-  input.type = 'text';
-  input.placeholder = '凭密钥归来：贴进那串密钥';
-  const btnGo = el('button', 'ws-btn', '归来');
-  btnGo.type = 'button';
-  function go() { resumeKey(input.value); }
-  btnGo.addEventListener('click', go);
-  input.addEventListener('keydown', function (e) { if (e.key === 'Enter') go(); });
-  row.appendChild(input); row.appendChild(btnGo);
-  identityEl.appendChild(row);
-  const tb = el('button', 'ws-btn ws-btn-ghost', '载入测试密钥（内部）');
-  tb.type = 'button';
-  tb.hidden = !testKeyCache;
-  tb.addEventListener('click', function () { if (testKeyCache) resumeKey(testKeyCache); });
-  identityEl.appendChild(tb);
-}
-
-function resumeKey(k) {
-  k = (k || '').trim();
-  if (!k) { renderIdentityGuest('把你存下的那串密钥贴进来。'); return; }
-  postJSON(PROBE_URL, { token: k }).then(function (j) {
-    if (!j.ok || !j.exists) { renderIdentityGuest((j && j.message) || '这串密钥对不上任何已知身份——是不是记岔了？'); return; }
-    return postJSON(CLAIM_URL, { token: j.token }).then(function (c) {
-      if (!c.ok) throw new Error('claim fail');
-      testKeyCache = c.testKey || '';
-      setToken(c.token);
-      renderIdentityHome(c);
-    });
-  }).catch(function () { renderIdentityGuest('归来失败，稍后再试。'); });
-}
-
-function renderIdentityHome(sum) {
-  identityEl.textContent = '';
-  // 头像 = 游戏入口（B 方案核心：点头像回荒原；新开 / 跳转二选）
-  const avatar = el('button', 'ws-avatar', '');
-  avatar.type = 'button';
-  avatar.title = '游戏入口：点这里回荒原';
-  avatar.addEventListener('click', goGame);
-  avatar.appendChild(el('div', 'ws-avatar-face', sum.living ? (sum.living.name || '族').slice(0, 1) : '新'));
-  identityEl.appendChild(avatar);
-  const info = el('div', 'ws-id-info');
-  if (sum.living) {
-    info.appendChild(el('p', 'ws-id-name', sum.living.name));
-    info.appendChild(el('p', 'ws-id-sub', '分工：' + roleLabel(sum.living.role) + ' · ' + (sum.living.note || '')));
-  } else {
-    info.appendChild(el('p', 'ws-id-name', '还没有角色'));
-    info.appendChild(el('p', 'ws-id-sub', '点开头像，去荒原上睁眼立契。'));
-  }
-  info.appendChild(el('p', 'ws-id-key', '密钥已定，抄下留好——丢了就是没了：'));
-  const keyline = el('div', 'ws-key-line');
-  keyline.appendChild(el('code', 'ws-key-code', sum.token));
-  const btnCopy = el('button', 'ws-btn ws-btn-ghost', '抄下');
-  btnCopy.type = 'button';
-  btnCopy.addEventListener('click', function () { copyText(sum.token, btnCopy); });
-  keyline.appendChild(btnCopy);
-  info.appendChild(keyline);
-  const enter = el('button', 'ws-btn ws-btn-enter', sum.living ? '进入荒原 →' : '去荒原立契 →');
-  enter.type = 'button';
-  enter.addEventListener('click', goGame);
-  info.appendChild(enter);
-  identityEl.appendChild(info);
-  // 换一个人：抹掉本机密钥（角色还在，但没了密钥就回不来）
-  const forget = el('button', 'ws-btn ws-btn-ghost', '换一个人（忘掉这把密钥）');
-  forget.type = 'button';
-  forget.addEventListener('click', function () {
-    if (!confirm('把这串密钥从这台机器上抹掉？角色还在，但没了密钥就回不来了。')) return;
-    try { localStorage.removeItem(TOKEN_KEY); } catch (e) {}
-    token = '';
-    renderIdentityGuest();
-  });
-  identityEl.appendChild(forget);
-}
-
-// 进游戏二选：新开一页（PC 双开：一边游戏一边查知识）或当前页跳转
-function goGame() {
-  if (goSel) { goSel.remove(); goSel = null; return; }
-  goSel = el('div', 'ws-go-sel');
-  goSel.appendChild(el('p', 'ws-go-hint', '游戏入口，选个打开方式：'));
-  const a1 = el('button', 'ws-btn', '新开一页（可一边游戏一边查知识）');
-  a1.type = 'button';
-  a1.addEventListener('click', function () { window.open('index.html', '_blank'); });
-  const a2 = el('button', 'ws-btn', '就在这一页进入');
-  a2.type = 'button';
-  a2.addEventListener('click', function () { window.location.href = 'index.html'; });
-  goSel.appendChild(a1); goSel.appendChild(a2);
-  identityEl.appendChild(goSel);
-}
-
-function initIdentity() {
-  const t = token;
-  if (!t) { renderIdentityGuest(); return; }
-  postJSON(CLAIM_URL, { token: t }).then(function (j) {
-    if (!j.ok) { renderIdentityGuest('身份确认失败，稍后再试。'); return; }
-    testKeyCache = j.testKey || '';
-    renderIdentityHome(j);
-  }).catch(function () { renderIdentityGuest('身份确认失败，稍后再试。'); });
+  identityEl.appendChild(el('p', 'ws-id-note',
+    '石上泥痕 · 文字生存 MUD。点下面这枚印信，去荒原上睁眼立契——新开一页，不耽误这页翻知识。'));
+  // 用真正的 <a target="_blank"> 而非 window.open：锚点属用户主动导航，不会被浏览器弹窗拦截
+  // （window.open 被拦截时只会"闪一下"却不开页，正是"没跳转"的常见成因）。
+  const enter = el('a', 'ws-btn ws-btn-enter ws-enter-link', '进入 MUD 世界 →');
+  enter.href = 'index.html';
+  enter.target = '_blank';
+  enter.rel = 'noopener';
+  identityEl.appendChild(enter);
 }
 
 // ---------- Tab 切换 ----------
@@ -622,10 +512,48 @@ function renderMarkdown(md) {
     inTable = false; tableBuf = [];
   }
   function inline(s) {
-    return esc(s)
+    return mdLink(mdImage(esc(s)
       .replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')
-      .replace(/`([^`]+)`/g, '<code>$1</code>');
+      .replace(/`([^`]+)`/g, '<code>$1</code>')));
   }
+  // Markdown 图片 ![alt](url) → <img>（行内 + 独立行均走此转换；url 仅接受同源 /docs-images/ 路径）
+  function mdImage(s) {
+    return s.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, function (_m, alt, url) {
+      const safe = /^\/docs-images\//.test(url) ? url : '';
+      if (!safe) return '';
+      return '<img class="kb-img" src="' + esc(url) + '" alt="' + esc(alt) + '" loading="lazy">';
+    });
+  }
+  // Markdown 超链接 [text](url) → <a>（考古主题链接；仅允许同源 / 锚点 / http(s)，其它协议按纯文本，防 javascript: 注入）
+  function mdLink(s) {
+    return s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, function (_m, text, url) {
+      if (/^https?:\/\//i.test(url)) {
+        return '<a class="kb-link" href="' + url + '" target="_blank" rel="noopener">' + text + '</a>';
+      }
+      if (/^[/#]/.test(url)) {
+        return '<a class="kb-link" href="' + url + '">' + text + '</a>';
+      }
+      if (/\.md$/i.test(url)) {
+        // 知识库内部文档链接：点一下跳到对应学科卷（避免真的跳到 404 的 .md 路径）
+        return '<a class="kb-link kb-link-doc" href="#" data-md="' + esc(url) + '">' + text + '</a>';
+      }
+      return text; // javascript: 等危险协议 → 只留文字，丢链接
+    });
+  }
+  // 知识库 .md 文档链接 → 学科 id 映射（与 server/workshop.js KNOWLEDGE_SUBJECTS 同源；用于文档内超链接跳转）
+  var KB_DOC_FILE_TO_ID = {
+    '学科-01-物理学-引路入门.md': 'physics',
+    '学科-02-数学几何与测量-引路入门.md': 'math',
+    '学科-03-天文学-引路入门.md': 'astronomy',
+    '学科-04-历法纪时与置闰-引路入门.md': 'calendar',
+    '学科-05-生态学动物行为-引路入门.md': 'ecology',
+    '学科-06-考古学人类演化-引路入门.md': 'archaeology',
+    '学科-07-地质学地貌与河道-引路入门.md': 'geology',
+    '学科-08-植物学粟作与物候-引路入门.md': 'botany',
+    '学科-09-材料工艺石器与用火-引路入门.md': 'craft',
+    '学科-10-气候气象冰期与过冬-引路入门.md': 'climate',
+    '学科-11-医学草药与伤病-引路入门.md': 'medicine'
+  };
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     // 代码块
@@ -645,6 +573,9 @@ function renderMarkdown(md) {
       tableBuf.push(line.trim());
       continue;
     } else { closeTable(); }
+    // 独立图片行（整行即 ![alt](url)）→ figure 图册块
+    const imgLine = line.trim().match(/^!\[([^\]]*)\]\(([^)\s]+)\)$/);
+    if (imgLine) { closeList(); const safe = /^\/docs-images\//.test(imgLine[2]) ? imgLine[2] : ''; if (safe) { html += '<figure class="kb-fig"><img class="kb-img" src="' + esc(safe) + '" alt="' + esc(imgLine[1]) + '" loading="lazy">' + (imgLine[1] ? '<figcaption>' + esc(imgLine[1]) + '</figcaption>' : '') + '</figure>'; } continue; }
     // 标题
     const h = line.match(/^(#{1,4})\s+(.*)$/);
     if (h) { closeList(); const level = h[1].length; html += '<h' + level + '>' + inline(h[2]) + '</h' + level + '>'; continue; }
@@ -709,6 +640,17 @@ async function renderKnowledge() {
   }
   floatHTML += '</div></div>';
 
+  // 图册（文档配图）：docs/images 下十一门学科的 KB 配图，点击即跳到对应学科卷
+  let galleryHTML = '<div class="kb-gallery" id="kb-gallery">';
+  for (const sub of data.subjects) {
+    if (!sub.image) continue;
+    galleryHTML += '<button class="kb-thumb" type="button" data-id="' + esc(sub.id) + '" title="' + esc(sub.num + ' · ' + sub.title) + '">' +
+      '<img class="kb-thumb-img" src="' + esc(sub.image) + '" alt="' + esc(sub.title) + '" loading="lazy">' +
+      '<span class="kb-thumb-cap">' + esc(sub.num) + ' ' + esc(sub.title) + '</span>' +
+      '</button>';
+  }
+  galleryHTML += '</div>';
+
   // 十一学科卡片网格
   let gridHTML = '<div class="kb-grid" id="kb-grid">';
   for (const sub of data.subjects) {
@@ -729,6 +671,8 @@ async function renderKnowledge() {
   gridHTML += '</div>';
 
   main.innerHTML = '<div class="kb-wrap">' + floatHTML +
+    '<h3 class="kb-section-title">学科配图 · 文档图册</h3>' +
+    galleryHTML +
     '<h3 class="kb-section-title">十一门学科 · 引路入门</h3>' +
     gridHTML +
     '<section class="kb-doc" id="kb-doc" hidden></section>' +
@@ -744,6 +688,24 @@ async function renderKnowledge() {
     card.addEventListener('click', open);
     card.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } });
   });
+  // 绑定图册缩略图点击：跳到对应学科文档
+  document.querySelectorAll('.kb-thumb').forEach(thumb => {
+    const jump = function () { openKnowledgeDoc(thumb.dataset.id); };
+    thumb.addEventListener('click', jump);
+    thumb.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); jump(); } });
+  });
+  // 文档正文内 .md 超链接（README 等）→ 跳转对应学科卷（委托一次，随 tab 复渲染不重复绑定）
+  if (!main._kbLinkBound) {
+    main.addEventListener('click', function (e) {
+      const a = e.target.closest && e.target.closest('.kb-link-doc');
+      if (a) {
+        e.preventDefault();
+        const id = KB_DOC_FILE_TO_ID[a.getAttribute('data-md')];
+        if (id) openKnowledgeDoc(id);
+      }
+    });
+    main._kbLinkBound = true;
+  }
 }
 
 // 打开单篇学科文档：POST 记录查阅 → GET 文档内容 → 渲染 markdown
@@ -763,10 +725,21 @@ async function openKnowledgeDoc(subjectId) {
     const res = await getJSON('/api/workshop/knowledge/' + encodeURIComponent(subjectId) + '/doc?token=' + encodeURIComponent(token));
     if (!res.ok || !res.data) { docEl.innerHTML = '<p class="ws-error">这卷典籍拉不出来——' + esc((res && res.error) || '稍后再试') + '</p>'; return; }
     const sub = res.data.subject || {};
+    const cover = sub.image
+      ? '<figure class="kb-cover">' +
+        '<a class="kb-cover-link" href="kb-image.html?img=' + encodeURIComponent(sub.image) +
+          '&title=' + encodeURIComponent(sub.num ? sub.num + ' · ' + sub.title : sub.title) + '" target="_blank" rel="noopener">' +
+          '<img class="kb-cover-img" src="' + esc(sub.image) + '" alt="' + esc(sub.title || '') + '" loading="lazy">' +
+        '</a>' +
+        '<figcaption class="kb-cover-cap">本门学科配图 · <a href="kb-image.html?img=' + encodeURIComponent(sub.image) +
+          '&title=' + encodeURIComponent(sub.num ? sub.num + ' · ' + sub.title : sub.title) + '" target="_blank" rel="noopener">查看大图 →</a></figcaption>' +
+        '</figure>'
+      : '';
     docEl.innerHTML = '<div class="kb-doc-head">' +
       '<button class="ws-btn ws-btn-ghost kb-doc-back" type="button">← 回到学科目录</button>' +
       '<h2 class="kb-doc-title">' + esc(sub.num ? sub.num + ' · ' : '') + esc(sub.title || '') + '</h2>' +
       '</div>' +
+      cover +
       '<div class="kb-doc-body">' + renderMarkdown(res.data.content) + '</div>';
     docEl.querySelector('.kb-doc-back').addEventListener('click', () => {
       docEl.hidden = true;
@@ -779,6 +752,6 @@ async function openKnowledgeDoc(subjectId) {
 }
 
 // ---------- 启动 ----------
-initIdentity();   // B 方案：工作室打开即确认身份（未登录 → 身份门槛；已登录 → 头像游戏入口）
+renderEnterWorld();  // 单一入口：点「进入 MUD 世界」新页面打开游戏（身份/密钥由游戏页自理）
 initTabs();
 render();

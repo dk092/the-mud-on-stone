@@ -1,3 +1,5 @@
 .deploy
 .malagu
 .DS_Store
+node_modules/
+.data.bak*/

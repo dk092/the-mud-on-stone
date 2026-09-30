@@ -544,18 +544,23 @@ const KNOWLEDGE_VIEW_CAP = 5000; // 查阅记录上限，防无限增长
 // 十一门学科清单（与 docs/14-知识库/README.md 同源；id 为英文键，title/desc 为玩家可见中文）
 // digit-ok: 以下 file 字段为 docs/14-知识库/ 下的文件路径标识符，含结构性序号，非玩家可见叙事文案
 const KNOWLEDGE_SUBJECTS = [
-  { id: 'physics',     num: '零一', title: '物理学',                 file: '学科-01-物理学-引路入门.md',               desc: '掷矛、滚石、声学、坡度场——世界背后的底层规矩' }, // digit-ok: 文件路径
-  { id: 'math',        num: '零二', title: '数学·几何与测量',        file: '学科-02-数学几何与测量-引路入门.md',        desc: '坡度角、仰角、勾股、查表——读懂地图的眼睛' }, // digit-ok: 文件路径
-  { id: 'astronomy',   num: '零三', title: '天文学·观星与节气',      file: '学科-03-天文学-引路入门.md',                 desc: '日影、月相、亮星、节气——天上的规矩' }, // digit-ok: 文件路径
-  { id: 'calendar',    num: '零四', title: '历法·纪时与置闰',        file: '学科-04-历法纪时与置闰-引路入门.md',         desc: '阴阳合历、十九年七闰、绳表记数——日子怎么数' }, // digit-ok: 文件路径
-  { id: 'ecology',     num: '零五', title: '生态学·动物行为',        file: '学科-05-生态学动物行为-引路入门.md',         desc: '迁徙、觅食、饮水、惊逃——兽群的活法' }, // digit-ok: 文件路径
-  { id: 'archaeology', num: '零六', title: '考古学·人类演化',        file: '学科-06-考古学人类演化-引路入门.md',         desc: '旧石器、工具演进、狩猎采集——人是怎么来的' }, // digit-ok: 文件路径
-  { id: 'geology',     num: '零七', title: '地质学·地貌与河道',      file: '学科-07-地质学地貌与河道-引路入门.md',       desc: '高原、河谷、阶地、河道——脚下的大地' }, // digit-ok: 文件路径
-  { id: 'botany',      num: '零八', title: '植物学·粟作与物候',      file: '学科-08-植物学粟作与物候-引路入门.md',       desc: '粟作、物候、采集、纤维——草木的学问' }, // digit-ok: 文件路径
-  { id: 'craft',       num: '零九', title: '材料工艺·石器与用火',    file: '学科-09-材料工艺石器与用火-引路入门.md',     desc: '打制石器、用火、骨器、编织——手边的工艺' }, // digit-ok: 文件路径
-  { id: 'climate',     num: '一零', title: '气候气象·冰期与过冬',    file: '学科-10-气候气象冰期与过冬-引路入门.md',     desc: '冰期间冰期、坝上小气候、过冬——天候的学问' }, // digit-ok: 文件路径
-  { id: 'medicine',    num: '一一', title: '医学·草药与伤病',        file: '学科-11-医学草药与伤病-引路入门.md',         desc: '草药、外伤、冻伤、预防——身上的伤病' } // digit-ok: 文件路径
+  { id: 'physics',     num: '零一', title: '物理学',                 file: '学科-01-物理学-引路入门.md',               desc: '掷矛、滚石、声学、坡度场——世界背后的底层规矩', image: '14-KB-Physics.png' }, // digit-ok: 文件路径
+  { id: 'math',        num: '零二', title: '数学·几何与测量',        file: '学科-02-数学几何与测量-引路入门.md',        desc: '坡度角、仰角、勾股、查表——读懂地图的眼睛',         image: '14-KB-Math-Geometry.png' }, // digit-ok: 文件路径
+  { id: 'astronomy',   num: '零三', title: '天文学·观星与节气',      file: '学科-03-天文学-引路入门.md',                 desc: '日影、月相、亮星、节气——天上的规矩',               image: '14-KB-Astronomy.png' }, // digit-ok: 文件路径
+  { id: 'calendar',    num: '零四', title: '历法·纪时与置闰',        file: '学科-04-历法纪时与置闰-引路入门.md',         desc: '阴阳合历、十九年七闰、绳表记数——日子怎么数',       image: '14-KB-Calendar.png' }, // digit-ok: 文件路径
+  { id: 'ecology',     num: '零五', title: '生态学·动物行为',        file: '学科-05-生态学动物行为-引路入门.md',         desc: '迁徙、觅食、饮水、惊逃——兽群的活法',               image: '14-KB-Ecology.png' }, // digit-ok: 文件路径
+  { id: 'archaeology', num: '零六', title: '考古学·人类演化',        file: '学科-06-考古学人类演化-引路入门.md',         desc: '旧石器、工具演进、狩猎采集——人是怎么来的',         image: '14-KB-Archaeology.png' }, // digit-ok: 文件路径
+  { id: 'geology',     num: '零七', title: '地质学·地貌与河道',      file: '学科-07-地质学地貌与河道-引路入门.md',       desc: '高原、河谷、阶地、河道——脚下的大地',               image: '14-KB-Geology.png' }, // digit-ok: 文件路径
+  { id: 'botany',      num: '零八', title: '植物学·粟作与物候',      file: '学科-08-植物学粟作与物候-引路入门.md',       desc: '粟作、物候、采集、纤维——草木的学问',               image: '14-KB-Botany.png' }, // digit-ok: 文件路径
+  { id: 'craft',       num: '零九', title: '材料工艺·石器与用火',    file: '学科-09-材料工艺石器与用火-引路入门.md',     desc: '打制石器、用火、骨器、编织——手边的工艺',           image: '14-KB-Material-Craft.png' }, // digit-ok: 文件路径
+  { id: 'climate',     num: '一零', title: '气候气象·冰期与过冬',    file: '学科-10-气候气象冰期与过冬-引路入门.md',     desc: '冰期间冰期、坝上小气候、过冬——天候的学问',         image: '14-KB-Climate.png' }, // digit-ok: 文件路径
+  { id: 'medicine',    num: '一一', title: '医学·草药与伤病',        file: '学科-11-医学草药与伤病-引路入门.md',         desc: '草药、外伤、冻伤、预防——身上的伤病',               image: '14-KB-Medicine.png' } // digit-ok: 文件路径
 ];
+// 文档配图静态基址（server/index.js 已挂 /docs-images -> docs/images）
+const KNOWLEDGE_IMAGE_BASE = '/docs-images/';
+function knowledgeImageUrl(sub) {
+  return sub && sub.image ? KNOWLEDGE_IMAGE_BASE + encodeURI(sub.image) : '';
+}
 
 // 生态学科映射（D2 knowledge_seek_ecology 神经元的 L0 数据源）：
 //   玩家查阅下列任一学科时，除记通用 knowledge_view 外，另记一条 L0 事件
@@ -605,6 +610,7 @@ function knowledgeList(player) {
   return {
     subjects: KNOWLEDGE_SUBJECTS.map(sub => ({
       id: sub.id, num: sub.num, title: sub.title, desc: sub.desc,
+      image: knowledgeImageUrl(sub),
       viewCount: perSubject[sub.id].count,
       lastViewedAt: perSubject[sub.id].lastAt
     })),
@@ -663,7 +669,7 @@ function knowledgeDoc(subjectId) {
   } catch {
     return { ok: false, error: '这卷典籍还没刻到石上——稍后再来。', status: 404 };
   }
-  return { ok: true, subject: { id: sub.id, num: sub.num, title: sub.title }, content };
+  return { ok: true, subject: { id: sub.id, num: sub.num, title: sub.title, image: knowledgeImageUrl(sub) }, content };
 }
 
 module.exports = {

@@ -22,6 +22,11 @@
   --color-bot: #B89770;
   --font-cn: 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', serif;
   --font-en: 'Cinzel', 'Times New Roman', serif;
+
+  /* 考古主题纹理（AI 生成于 app/client/assets/，512² 低码率，约 270–410 KB） */
+  --bg-stone-page: url("assets/stone_age_cave_wall_rock_textu_2026-09-30T04-55-33.png");
+  --bg-stone-panel: url("assets/polished_basalt_stone_slab_tex_2026-09-30T04-55-35.png");
+  --bg-stone-btn: url("assets/flat_smooth_sandstone_texture__2026-09-30T04-56-06.png");
 }
 
 * {
@@ -31,7 +36,15 @@
 html, body {
   margin: 0;
   padding: 0;
-  background: var(--color-bg);
+  /* 考古主题：暗色岩壁纹理作整页底，叠一层半透明深岩灰保证文字可读 */
+  background-color: var(--color-bg);
+  background-image:
+    linear-gradient(rgba(43, 38, 34, 0.55), rgba(43, 38, 34, 0.55)),
+    var(--bg-stone-page);
+  background-size: cover;
+  background-position: center top;
+  background-attachment: fixed;
+  background-repeat: no-repeat;
   color: var(--color-text);
   font-family: var(--font-cn);
   font-size: 14px;
@@ -175,7 +188,11 @@ body.device-tablet .main-grid {
 }
 .side-panel[hidden] { display: none; }   /* 类选择器会盖掉 UA 的 [hidden]，必须显式补一条 */
 .side-card {
-  background: rgba(0, 0, 0, 0.28);
+  background-color: rgba(0, 0, 0, 0.28);
+  background-image: var(--bg-stone-panel);
+  background-size: cover;
+  background-position: center;
+  background-blend-mode: multiply;
   border: 1px solid rgba(184, 151, 112, 0.22);
   border-radius: 5px;
   padding: 10px 12px;
@@ -347,7 +364,11 @@ span.keys-clear { display: inline-block; border: none; }
 }
 
 .panel {
-  background: var(--color-bg-panel);
+  background-color: var(--color-bg-panel);
+  background-image: var(--bg-stone-panel);
+  background-size: cover;
+  background-position: center;
+  background-blend-mode: multiply;
   border: 1px solid #5A4F3E;
   border-radius: 6px;
   padding: 12px;
@@ -408,7 +429,11 @@ input[type="text"]:disabled {
 
 button {
   flex: 1;
-  background: var(--color-accent);
+  background-color: var(--color-accent);
+  background-image: var(--bg-stone-btn);
+  background-size: cover;
+  background-position: center;
+  background-blend-mode: overlay;
   color: #1F1B17;
   border: none;
   padding: 6px 12px;
@@ -747,7 +772,14 @@ select {
 .login-overlay {
   position: fixed;
   inset: 0;
-  background: rgba(15, 12, 9, 0.92);
+  /* 考古主题：整页岩壁纹理打底，上叠暗色蒙版保证卡片文字可读 */
+  background-color: #0f0c09;
+  background-image:
+    linear-gradient(rgba(15, 12, 9, 0.6), rgba(15, 12, 9, 0.72)),
+    var(--bg-stone-page);
+  background-size: cover;
+  background-position: center;
+  background-attachment: fixed;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -762,7 +794,13 @@ select {
   width: 380px;
   max-width: 90vw;
   padding: 28px;
-  background: #241f1a;
+  /* 考古主题：暗色蒙版压在面板纹理之上，石板质感可见且文字清晰 */
+  background-color: #1c1813;
+  background-image:
+    linear-gradient(rgba(20, 17, 13, 0.55), rgba(20, 17, 13, 0.64)),
+    var(--bg-stone-panel);
+  background-size: cover;
+  background-position: center;
   border: 1px solid var(--color-border);
   border-radius: 6px;
   box-shadow: 0 10px 40px rgba(0, 0, 0, 0.6);
@@ -779,6 +817,31 @@ select {
   margin-top: 12px;
   padding: 10px;
   font-size: 15px;
+}
+
+/* 接通荒原 · 连接诊断面板（不开 F12 也能看报告） */
+.conn-diag {
+  margin-top: 14px;
+  font-size: 12px;
+  color: var(--color-muted, #9a8c74);
+  text-align: left;
+}
+.conn-diag summary {
+  cursor: pointer;
+  opacity: 0.85;
+}
+.conn-diag-log {
+  margin: 8px 0 0;
+  max-height: 180px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-all;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 6px;
+  padding: 8px 10px;
+  line-height: 1.5;
 }
 
 /* 「睁眼」开场白：先让玩家站进荒原（无数字、纯处境白描） */
@@ -1338,6 +1401,9 @@ select {
 @media (max-width: 768px) {
   html, body {
     font-size: 15px;
+    /* 移动端：固定背景附着会卡顿，改为随内容滚动并只铺满视口高度 */
+    background-attachment: scroll;
+    background-size: auto 100%;
   }
   body {
     max-width: 100%;
@@ -1763,7 +1829,11 @@ select {
 }
 
 .studio-card {
-  background: rgba(0, 0, 0, 0.18);
+  background-color: rgba(0, 0, 0, 0.18);
+  background-image: var(--bg-stone-panel);
+  background-size: cover;
+  background-position: center;
+  background-blend-mode: multiply;
   border-left: 2px solid var(--color-border);
   border-radius: 0 4px 4px 0;
   padding: 8px 10px;

@@ -23,6 +23,11 @@ const els = {
   statusLed: $('status-led'),
   statusText: $('status-text'),
   reconnectBtn: $('reconnect-btn'),
+  connectingOverlay: $('connecting-overlay'),
+  connectingText: $('connecting-text'),
+  connectingError: $('connecting-error'),
+  btnReconnect: $('btn-reconnect'),
+  connDiagLog: $('conn-diag-log'),
   ecologyMood: $('ecology-mood'),
   loginOverlay: $('login-overlay'),
   createOverlay: $('create-overlay'),
@@ -45,6 +50,7 @@ const els = {
   btnResume: $('btn-resume'),
   loginError: $('login-error'),
   createError: $('create-error'),
+  createStatus: $('create-status'),
   loginName: $('login-name'),
   loginRole: $('login-role'),
   loginNote: $('login-note'),
@@ -674,14 +680,72 @@ const mapBtn = $('map-btn');
 if (mapBtn) mapBtn.addEventListener('click', () => window.open('/map-standard.svg', '_blank'));
 
 // ============ Socket ============
+// 接通荒原遮罩：默认显示，连上后让位给登录/创建；连不上则摆出原因 + 重连按钮
+function showConnecting(msg, errMsg) {
+  if (els.connectingOverlay) els.connectingOverlay.classList.remove('hidden');
+  if (els.connectingText) els.connectingText.textContent = msg || '正在接通荒原……';
+  if (errMsg != null) {
+    if (els.connectingError) { els.connectingError.textContent = errMsg; els.connectingError.hidden = false; }
+    if (els.btnReconnect) els.btnReconnect.hidden = false;
+  } else {
+    if (els.connectingError) els.connectingError.hidden = true;
+    if (els.btnReconnect) els.btnReconnect.hidden = true;
+  }
+}
+function hideConnecting() {
+  if (els.connectingOverlay) els.connectingOverlay.classList.add('hidden');
+}
+// 连接诊断：把每次尝试/失败堆进页面上的「连接诊断」面板（免去开 F12）。也在控制台留一份。
+function connLog(line) {
+  const ts = new Date().toLocaleTimeString();
+  const text = '[' + ts + '] ' + line;
+  if (window.console) console.log('[MUD] ' + line);
+  if (els.connDiagLog) els.connDiagLog.textContent += text + '\n';
+}
+
 function connect() {
-  socket = io({ reconnection: true, reconnectionAttempts: 10, reconnectionDelay: 1500 });
+  // Socket.IO 基址：
+  //  - 默认连"当前页面所在目录"。CloudStudio / 容器预览常把应用挂在子路径反向代理后，
+  //    io() 只认同源根 /socket.io/ 会被代理漏掉；连页面所在目录可自动带上子路径，兼容根部署与子路径部署。
+  //  - 仍可用 window.MUD_SERVER_URL 强制覆盖（如代理转发到别的域名/端口）。
+  let SERVER_URL;
+  if (typeof window !== 'undefined' && window.MUD_SERVER_URL) {
+    SERVER_URL = window.MUD_SERVER_URL;
+  } else if (typeof window !== 'undefined' && window.location) {
+    const dir = window.location.pathname.replace(/\/[^\/]*$/, '/'); // 当前页面所在目录，含尾斜杠
+    SERVER_URL = (window.location.origin + dir).replace(/\/$/, '');  // 去掉尾斜杠，io 会再拼 /socket.io/
+  } else {
+    SERVER_URL = undefined; // 退化为同源根
+  }
+  if (typeof io === 'undefined') {
+    els.statusLed.className = 'status-led';
+    els.statusText.textContent = '通信库缺失';
+    showConnecting('通信库未能加载',
+      '页面没能载到 /socket.io/socket.io.js（可能被代理拦截或路径不对）。请确认部署会转发该静态资源，' +
+      '或在页面注入 window.MUD_SERVER_URL 指向正确的 Socket.IO 服务地址。');
+    return;
+  }
+  showConnecting('正在接通荒原……（' + SERVER_URL + '/socket.io/）');
+  connLog('页面地址 ' + (window.location && window.location.href) + ' → 连接基址 ' + SERVER_URL + '/socket.io/');
+  try {
+    socket = io(SERVER_URL, {
+      reconnection: true, reconnectionAttempts: 10, reconnectionDelay: 1500,
+      transports: ['polling', 'websocket']
+    });
+  } catch (e) {
+    connLog('建立 Socket.IO 连接抛出异常：' + (e && e.message));
+    showConnecting('接通初始化失败',
+      '建立连接时抛出异常：' + (e && e.message) + '。多半是 Socket.IO 客户端（/socket.io/socket.io.js）未加载或版本不兼容。');
+    return;
+  }
+  if (window.console) console.log('[MUD] 尝试连接 Socket.IO 基址：', SERVER_URL, 'path=/socket.io/');
 
   socket.on('connect', () => {
     // ⚠️ CSS 里绿灯的类名是 .status-led.connected（不是 .online）
     els.statusLed.className = 'status-led connected';
     els.statusText.textContent = '已连接';
     els.reconnectBtn.hidden = true;
+    hideConnecting();   // 让位给登录/创建遮罩（由下方的 claimIdentity 唤起）
     // 断线重连且已在世：静默续接，不重新弹遮罩
     if (me) {
       if (playerId) socket.emit('player:enter', { playerId });
@@ -704,9 +768,25 @@ function connect() {
     }
   });
 
+  // 每次握手失败都会触发：把真实原因摆出来，而不是让创建页"假死"。
+  // 常见原因：xhr poll error ⇒ 代理没把 /socket.io/ 长轮询转进来；websocket error ⇒ 代理不支持升级。
+  socket.on('connect_error', (err) => {
+    const reason = (err && err.message) ? err.message : '未知原因';
+    connLog('连接失败：' + reason);
+    if (window.console) console.error('[MUD] Socket.IO 连接失败：', reason, err);
+    els.statusLed.className = 'status-led';
+    els.statusText.textContent = '接通失败';
+    if (!me) {
+      showConnecting('没能接通荒原',
+        '连接失败：' + reason + '。\n基址=' + SERVER_URL + '/socket.io/ 。' +
+        '若部署在子路径代理之后，请在页面注入 window.MUD_SERVER_URL 指向正确的 Socket.IO 地址（去掉尾斜杠）。');
+    }
+  });
+
   socket.on('disconnect', () => {
     els.statusLed.className = 'status-led';
     els.statusText.textContent = '重连中……';
+    if (!me) showConnecting('与荒原失去联系，正在重连……');
   });
 
   // 重连用尽（默认 10 次）后 Socket.IO 不再自动重试：给一个手动入口，
@@ -715,7 +795,16 @@ function connect() {
     els.statusLed.className = 'status-led';
     els.statusText.textContent = '连接中断';
     els.reconnectBtn.hidden = false;
+    if (!me) {
+      showConnecting('与荒原失联，已停止自动重连',
+        '点击「重新接通」再试一次。若反复失败，多半是部署的代理没有把 Socket.IO 的 /socket.io/ 长轮询或 WebSocket 转进来。');
+    }
   });
+
+  if (els.btnReconnect) els.btnReconnect.onclick = () => {
+    if (socket && typeof socket.connect === 'function') socket.connect();
+    else connect();
+  };
 
   // 角色信息
   socket.on('player:you', (player) => {
@@ -726,6 +815,11 @@ function connect() {
     }
     els.loginOverlay.classList.add('hidden');
     els.createOverlay.classList.add('hidden');
+    // 【登录门禁 · 兜底】真正睁眼这一刻，无论如何把门禁遮罩收掉——
+    //   正常流程里它由 report:read 的 done 回调 closeReportGate() 关闭；但若中途掉线重连等边缘，
+    //   门禁遮罩会残留卡在 MUD 之上（按钮文案恰是"读完了，睁眼入世"，极易被当成"创建页没关"）。
+    if (typeof closeReportGate === 'function') closeReportGate();
+    els.roleOverlay.classList.add('hidden'); // 回归玩家已选过分工；新玩家稍后由 role:prompt 重新弹出
     els.commandText.disabled = false;
     els.btnCommand.disabled = false;
     els.playerBar.hidden = false;
@@ -984,6 +1078,9 @@ function renderReportGate(g) {
   }
   els.gateBody.innerHTML = body;
   els.gateOverlay.classList.remove('hidden');
+  // 门禁是"回归前"的拦截层，必须盖住底层登录/创建页，否则两层叠一起、视觉与点击都错乱
+  els.loginOverlay.classList.add('hidden');
+  els.createOverlay.classList.add('hidden');
 }
 function closeReportGate() {
   els.gateOverlay.classList.add('hidden');
@@ -1107,6 +1204,8 @@ function closeReportGate() {
     termAdd(`<b class="death">【长眠】</b>${esc(epitaph || '你的角色已长眠于荒原。')}`, 'death');
     me = null;
     playerId = null;
+    // 同 showCreate：角色已死，本机存着的 mud_player_id 已失效，一并清掉
+    try { localStorage.removeItem('mud_player_id'); } catch (e) {}
     els.playerBar.hidden = true;
     els.commandText.disabled = true;
     els.btnCommand.disabled = true;
@@ -1178,6 +1277,9 @@ function showLogin(living, deceased) {
   els.loginError.hidden = true;
   els.createOverlay.classList.add('hidden');
   els.loginOverlay.classList.remove('hidden');
+  // 【登录门禁 · 重连兜底】若上次停留在门禁里时掉线，重连走 showLogin 不会触发 closeReportGate，
+  //   这里顺手把可能残留的门禁遮罩收掉（player:you 也会再兜底一次）。
+  if (typeof closeReportGate === 'function') closeReportGate();
   const lk = document.getElementById('login-key');
   if (lk) lk.textContent = identityToken || '';
 }
@@ -1187,6 +1289,10 @@ function showCreate(/* deceased */) {
   // TODO 后续接入场 CG 背景与图标动画
   els.loginOverlay.classList.add('hidden');
   els.createOverlay.classList.remove('hidden');
+  // 【密钥 / 身份 id 流程】走到创建遮罩 = 这个身份没有活角色 ⇒ 本机残留的 mud_player_id
+  //   一定是陈旧的（上一个身份 / 上一条命留下的）。不清掉的话，"睁眼入世"会把它带给服务端，
+  //   旧角色会劫持新建流程、新身份永远绑不上。清干净，让服务端按令牌新建并 bindCharacter。
+  if (playerId) { playerId = null; try { localStorage.removeItem('mud_player_id'); } catch (e) {} }
   els.createError.hidden = true;
   const ck = document.getElementById('create-key');
   if (ck) ck.textContent = identityToken || '';
@@ -1566,19 +1672,63 @@ els.btnChooseRole.addEventListener('click', chooseRole);
   r.addEventListener('keydown', (e) => { if (e.key === 'Enter') chooseRole(); }));
 
 function enterWorld() {
+  // 收掉旧提示
+  els.createError.hidden = true;
+  if (els.createStatus) els.createStatus.hidden = true;
+  // ① 先确认连接：socket 没连上就 emit，回调不会触发，按钮会"毫无反应"——这是测试时最常见的"没反应"
+  if (!socket || !socket.connected) {
+    if (socket && typeof socket.connect === 'function') {
+      // 连接还在重连中：主动推一把，并提示用户等绿灯
+      socket.connect();
+      if (els.createStatus) {
+        els.createStatus.textContent = '还没连上荒原——正在重新接通，等顶上那盏灯变绿（已连接）再睁眼；若一直不亮，刷新页面重试。';
+        els.createStatus.hidden = false;
+      }
+    } else if (els.createStatus) {
+      els.createStatus.textContent = '还没连上荒原——等顶上那盏灯变绿（已连接）再睁眼；若一直不亮，刷新页面重试。';
+      els.createStatus.hidden = false;
+    } else {
+      els.createError.textContent = '还没连上荒原，稍等片刻或刷新页面再试。';
+      els.createError.hidden = false;
+    }
+    return;
+  }
   // 创建角色不再输入名字：选头像 + 性别即可（名字由族人日后称呼）
   const avatarEl = document.querySelector('input[name="avatar"]:checked');
   const genderEl = document.querySelector('input[name="gender"]:checked');
   const avatar = avatarEl ? avatarEl.value : 'walker';
   const gender = genderEl ? genderEl.value : 'male';
-  els.createError.hidden = true;
   const payload = { token: identityToken, avatar, gender };
   if (playerId) payload.playerId = playerId;   // 重连/换身份回来时带上
-  socket.emit('player:enter', payload, (res) => {
-    if (res && !res.ok) {
+  if (els.createStatus) {
+    els.createStatus.textContent = '正在睁眼立契……';
+    els.createStatus.hidden = false;
+  }
+  let settled = false;
+  // ③ 兜底：若服务端迟迟不回（网络打绊），明确给提示，而不是静默
+  const timer = setTimeout(function () {
+    if (settled) return;
+    if (els.createStatus) {
+      els.createStatus.textContent = '荒原迟迟没有回音——网络可能打了个绊，再点一次「睁眼入世」试试，或刷新页面。';
+      els.createStatus.hidden = false;
+    }
+  }, 8000);
+  socket.emit('player:enter', payload, function (res) {
+    settled = true;
+    clearTimeout(timer);
+    if (els.createStatus) els.createStatus.hidden = true;
+    // ④ 回调拿到空（无确认）：也可能是连接中途掉了
+    if (!res) {
+      els.createError.textContent = '荒原没有回音（没拿到确认）——再点一次试试，或刷新页面。';
+      els.createError.hidden = false;
+      return;
+    }
+    if (!res.ok) {
       els.createError.textContent = res.error || '进入失败';
       els.createError.hidden = false;
+      return;
     }
+    // 成功：服务端会推 player:you，前端自动收起遮罩、切进荒原（见 socket.on('player:you')）
   });
 }
 
@@ -1921,5 +2071,6 @@ function initKeys() {
 // 启动
 setupLayout();
 initKeys();
+if (typeof connLog === 'function') connLog('app.js 已加载，准备连接（若此行都没有，说明脚本未执行到末尾，可能是旧缓存）。');
 connect();
 

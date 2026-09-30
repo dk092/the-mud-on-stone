@@ -66,6 +66,8 @@ app.get('/workshop', (_req, res) => {
 });
 // 静态托管 AI 生成的四格漫画图片：.data/chronicles/images/<chronicleId>/panel-N.ext
 app.use('/chronicle-assets', express.static(chronicle.IMAGES_DIR));
+// 静态托管 docs 文档配图（docs/images/*.png）：知识库学科配图、文档图片跳转页共用
+app.use('/docs-images', express.static(path.join(__dirname, '..', 'docs', 'images')));
 // 解析 JSON body
 app.use(express.json({ limit: '2mb' }));
 
