@@ -139,6 +139,15 @@ const ctx = els.canvas.getContext('2d');
 // ============ 世界元数据（启动时从 /api/map-meta 拉取） ============
 const worldMeta = { width: 800, height: 496, regions: [], shelters: [], landmarks: [] };
 
+// ============ 子路径部署基址（与 connect() 同口径）============
+// CloudStudio / 容器预览常把应用挂在子路径反向代理后（如 /pre/）。
+// 静态脚本与 /api REST 不能写死根路径，否则子路径下会 404（同 connect() 已修的连接基址问题）。
+// 这里取"页面所在目录"作为基址，根部署下等价于同源根。
+const API_BASE = (() => {
+  const dir = window.location.pathname.replace(/\/[^\/]*$/, ''); // 当前页面所在目录，无尾斜杠
+  return (window.location.origin + dir).replace(/\/$/, '');
+})();
+
 // ============ 相机系统：大地图可平移/缩放/定位到我 ============
 const camera = {
   x: 0, y: 0,       // 世界坐标的左上角
@@ -210,7 +219,7 @@ const camera = {
 // ============ 地图元数据加载（启动时一次拉全） ============
 async function loadMapMeta() {
   try {
-    const res = await fetch('/api/map-meta');
+    const res = await fetch(API_BASE + '/api/map-meta');
     const data = await res.json();
     if (!data.ok) return;
     worldMeta.width = data.world.width;
@@ -725,18 +734,26 @@ function connLog(line) {
 }
 
 function connect() {
-  // Socket.IO 基址：
-  //  - 默认连"当前页面所在目录"。CloudStudio / 容器预览常把应用挂在子路径反向代理后，
-  //    io() 只认同源根 /socket.io/ 会被代理漏掉；连页面所在目录可自动带上子路径，兼容根部署与子路径部署。
-  //  - 仍可用 window.MUD_SERVER_URL 强制覆盖（如代理转发到别的域名/端口）。
-  let SERVER_URL;
+  // Socket.IO 连接基址与端点路径：
+  //  ⚠️⚠️ 真正的坑（P0 根因）：socket.io-client 把 io(url) 里 url 的【路径部分当成命名空间】，
+  //     端点前缀只认 `path` 选项。所以 `io('https://host/pre')` 实际是「连 host 的命名空间 /pre」，
+  //     而不是「端点前缀 /pre + 命名空间 /」。服务端没有 /pre 这个命名空间 → 回 "Invalid namespace"。
+  //  → 因此：url 必须是【纯 origin】（不带 /pre），子路径前缀只能拼进 `path` 选项：path = 页面目录 + '/socket.io/'。
+  //     这样实际请求落在 origin + path = host/pre/socket.io/，再由反向代理剥离 /pre 转发到应用根。
+  //  - 仍可用 window.MUD_SERVER_URL 强制覆盖（如代理转发到别的域名/端口）；此时取该 URL 的 origin 作基址，
+  //    其路径前缀并入 path 选项（同样不能让 url 带路径，否则又会被当命名空间）。
+  let SERVER_URL, ioPath;
   if (typeof window !== 'undefined' && window.MUD_SERVER_URL) {
-    SERVER_URL = window.MUD_SERVER_URL;
+    const u = new URL(window.MUD_SERVER_URL, window.location.href);
+    SERVER_URL = u.origin; // 只取 origin，路径前缀并入下面的 path
+    ioPath = (u.pathname.replace(/\/$/, '') + '/socket.io/').replace(/\/+/g, '/');
   } else if (typeof window !== 'undefined' && window.location) {
-    const dir = window.location.pathname.replace(/\/[^\/]*$/, '/'); // 当前页面所在目录，含尾斜杠
-    SERVER_URL = (window.location.origin + dir).replace(/\/$/, '');  // 去掉尾斜杠，io 会再拼 /socket.io/
+    const pageDir = window.location.pathname.replace(/\/[^\/]*$/, ''); // 当前页面所在目录（无尾斜杠），根部署为 ''，子路径为 '/pre'
+    SERVER_URL = window.location.origin; // 纯 origin，不带前缀（否则会被当命名空间）
+    ioPath = (pageDir + '/socket.io/').replace(/\/+/g, '/'); // 根：/socket.io/ ；子路径：/pre/socket.io/
   } else {
     SERVER_URL = undefined; // 退化为同源根
+    ioPath = '/socket.io/';
   }
   if (typeof io === 'undefined') {
     els.statusLed.className = 'status-led';
@@ -746,10 +763,12 @@ function connect() {
       '或在页面注入 window.MUD_SERVER_URL 指向正确的 Socket.IO 服务地址。');
     return;
   }
-  showConnecting('正在接通荒原……（' + SERVER_URL + '/socket.io/）');
-  connLog('页面地址 ' + (window.location && window.location.href) + ' → 连接基址 ' + SERVER_URL + '/socket.io/');
+  const endpoint = (window.location && window.location.origin ? window.location.origin : '') + ioPath;
+  showConnecting('正在接通荒原……（' + endpoint + '）');
+  connLog('页面地址 ' + (window.location && window.location.href) + ' → 连接端点 ' + endpoint + '（path=' + ioPath + '）');
   try {
     socket = io(SERVER_URL, {
+      path: ioPath,
       reconnection: true, reconnectionAttempts: 10, reconnectionDelay: 1500,
       transports: ['polling', 'websocket']
     });
@@ -759,7 +778,7 @@ function connect() {
       '建立连接时抛出异常：' + (e && e.message) + '。多半是 Socket.IO 客户端（/socket.io/socket.io.js）未加载或版本不兼容。');
     return;
   }
-  if (window.console) console.log('[MUD] 尝试连接 Socket.IO 基址：', SERVER_URL, 'path=/socket.io/');
+  if (window.console) console.log('[MUD] 尝试连接 Socket.IO 基址：', SERVER_URL, 'path=' + ioPath);
 
   socket.on('connect', () => {
     // ⚠️ CSS 里绿灯的类名是 .status-led.connected（不是 .online）
@@ -799,8 +818,9 @@ function connect() {
     els.statusText.textContent = '接通失败';
     if (!me) {
       showConnecting('没能接通荒原',
-        '连接失败：' + reason + '。\n基址=' + SERVER_URL + '/socket.io/ 。' +
-        '若部署在子路径代理之后，请在页面注入 window.MUD_SERVER_URL 指向正确的 Socket.IO 地址（去掉尾斜杠）。');
+        '连接失败：' + reason + '。\n连接端点=' + endpoint + '（path=' + ioPath + '）。' +
+        '若部署在子路径代理之后，请确认代理把该子路径下的 /socket.io/ 转发到应用，' +
+        '或注入 window.MUD_SERVER_URL 指向正确的 Socket.IO 服务地址（去掉尾斜杠）。');
     }
   });
 
@@ -871,8 +891,8 @@ function connect() {
     els.pbDay.textContent = '天色：' + (night ? '夜色浓稠' : '天光大亮');
     if (me) {
       if (data.shelter) me.shelter = data.shelter;
-      els.logOnline.href = `/api/logs/${me.id}/online.txt`;
-      els.logOffline.href = `/api/logs/${me.id}/offline.txt`;
+      els.logOnline.href = API_BASE + `/api/logs/${me.id}/online.txt`;
+      els.logOffline.href = API_BASE + `/api/logs/${me.id}/offline.txt`;
       if (data.marks) { me.marks = data.marks; if (!els.mapOverlay.hidden) drawMapWithCamera(); }
     }
   });
@@ -1888,7 +1908,7 @@ document.querySelectorAll('.quick-commands button[data-cmd]').forEach(btn => {
 // ============ 象群情绪 ============
 // 象群情绪随狩猎压力变化，只拉一次会让它一整天停在"平静"，故每分钟刷新
 function refreshEcology() {
-  fetch('/api/ecology').then(r => r.json()).then(d => {
+  fetch(API_BASE + '/api/ecology').then(r => r.json()).then(d => {
     if (d.ok && d.ecology) {
       ecologyMood = d.ecology.moodName || '平静';
       els.ecologyMood.textContent = ecologyMood;

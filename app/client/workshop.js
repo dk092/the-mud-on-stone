@@ -32,12 +32,19 @@ const DEEP = (function () {
 })();
 if (DEEP.tab) currentTab = DEEP.tab;
 
+// 子路径部署（反向代理 /pre 之类）时，所有 /api/* 请求必须带上页面所在目录前缀，
+// 否则会被代理 404。根部署时 pageDir 为空，API_BASE 即 origin，行为不变。
+const API_BASE = (function () {
+  const dir = window.location.pathname.replace(/\/[^\/]*$/, '');
+  return (window.location.origin + dir).replace(/\/$/, '');
+})();
+
 const main = $('#ws-main');
 const identityEl = $('#ws-identity');
 
 // ---------- 工具 ----------
 async function getJSON(url) {
-  const r = await fetch(url);
+  const r = await fetch(API_BASE + url);
   return r.json();
 }
 // 铁律 1：玩家可见文案零裸阿拉伯数字。整数转汉字。
@@ -379,7 +386,7 @@ function renderDiscovery() {
 }
 
 async function startResearch(topic, elBox) {
-  const r = await fetch('/api/workshop/research/start?token=' + encodeURIComponent(token), {
+  const r = await fetch(API_BASE + '/api/workshop/research/start?token=' + encodeURIComponent(token), {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ topicId: topic.id })
   });
@@ -460,7 +467,7 @@ function reportHTML(r) {
 }
 
 async function collect(id) {
-  const r = await fetch('/api/workshop/research/' + encodeURIComponent(id) + '/collect?token=' + encodeURIComponent(token), { method: 'POST' });
+  const r = await fetch(API_BASE + '/api/workshop/research/' + encodeURIComponent(id) + '/collect?token=' + encodeURIComponent(token), { method: 'POST' });
   await r.json();
   await refreshResearch();
 }
@@ -716,7 +723,7 @@ async function openKnowledgeDoc(subjectId) {
   docEl.innerHTML = '<p class="ws-loading">正在拂开石尘、展开这卷典籍……</p>';
   docEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
   // 记录查阅（有副作用；失败不阻塞阅读）
-  fetch('/api/workshop/knowledge/view?token=' + encodeURIComponent(token), {
+  fetch(API_BASE + '/api/workshop/knowledge/view?token=' + encodeURIComponent(token), {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ subjectId: subjectId })
   }).catch(() => {});

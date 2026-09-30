@@ -232,6 +232,11 @@
 
   <script>
     'use strict';
+    // 子路径部署时，/api/* 请求需带上页面所在目录前缀，否则被代理 404；根部署时为空。
+    const API_BASE = (function () {
+      const dir = window.location.pathname.replace(/\/[^\/]*$/, '');
+      return (window.location.origin + dir).replace(/\/$/, '');
+    })();
     // 前置远古前传编年史（静态，固定展示，动态远征与之无缝时序衔接）
     const PRELUDE = [
       {
@@ -363,7 +368,7 @@
     async function loadChronicles() {
       try {
         const qs = currentType ? '?type=' + encodeURIComponent(currentType) : '';
-        const resp = await fetch('/api/chronicle' + qs);
+        const resp = await fetch(API_BASE + '/api/chronicle' + qs);
         const data = await resp.json();
         // 服务端返回 { ok, entries }；兼容早期写成 chronicles 的口径
         const list = data.entries || data.chronicles || [];

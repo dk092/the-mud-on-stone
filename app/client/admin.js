@@ -12,6 +12,12 @@ let view = 'overview';
 let timer = null;
 let DATA = {};
 
+// 子路径部署时，/api/admin/* 请求需带上页面所在目录前缀，否则被代理 404；根部署时为空。
+const API_BASE = (function () {
+  const dir = window.location.pathname.replace(/\/[^\/]*$/, '');
+  return (window.location.origin + dir).replace(/\/$/, '');
+})();
+
 function esc(s) {
   return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
@@ -37,7 +43,7 @@ function fmtBytes(bytes) {
 }
 
 async function api(path, opts) {
-  const res = await fetch('/api/admin/' + path, Object.assign({
+  const res = await fetch(API_BASE + '/api/admin/' + path, Object.assign({
     headers: token ? { 'x-admin-token': token } : {}
   }, opts || {}));
   if (res.status === 403) {
@@ -51,7 +57,7 @@ async function api(path, opts) {
 }
 
 async function doOp(op, args) {
-  const res = await fetch('/api/admin/op', {
+  const res = await fetch(API_BASE + '/api/admin/op', {
     method: 'POST',
     headers: Object.assign({ 'Content-Type': 'application/json' }, token ? { 'x-admin-token': token } : {}),
     body: JSON.stringify(Object.assign({ op }, args || {}))
