@@ -1,0 +1,1950 @@
+/* style.css - 岩画/荒原低饱和度色板 + grid 布局
+   色板：
+   - 背景主 #2B2622（深岩灰），副 #4A4137（赭石暗）
+   - 文字   #C8B89E（岩画米黄）
+   - 高亮   #8A9A7B（苔藓）
+   - 警示   #6E3B2E（干血红）
+   - 状态灰 #5C5448 / 绿 #6A8F5E
+*/
+
+:root {
+  --color-bg: #2B2622;
+  --color-bg-alt: #4A4137;
+  --color-bg-panel: #36302A;
+  --color-text: #C8B89E;
+  --color-text-dim: #8B8170;
+  --color-accent: #8A9A7B;
+  --color-warn: #6E3B2E;
+  --color-status-off: #5C5448;
+  --color-status-on: #6A8F5E;
+  --color-ok: #6A8F5E;       /* 达成 / 成功。原文件多处 `var(--color-ok)` 却从未定义 ⇒ 浏览器整条声明丢弃 */
+  --color-border: #5A4F3E;   /* 通用描边。同上：补上定义，卡片 / 输入框 / 引导进度点才画得出来 */
+  --color-bot: #B89770;
+  --font-cn: 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', serif;
+  --font-en: 'Cinzel', 'Times New Roman', serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  background: var(--color-bg);
+  color: var(--color-text);
+  font-family: var(--font-cn);
+  font-size: 14px;
+  line-height: 1.5;
+  min-height: 100vh;
+}
+
+body {
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 12px;
+}
+
+/* ============ 顶部 Slogan 区 ============ */
+.slogan-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  padding: 16px 20px;
+  background: linear-gradient(180deg, var(--color-bg-alt) 0%, var(--color-bg) 100%);
+  border: 1px solid #5A4F3E;
+  border-radius: 6px;
+  margin-bottom: 12px;
+}
+
+.slogan-block {
+  flex: 1;
+}
+
+.title-cn {
+  margin: 0;
+  font-size: 28px;
+  letter-spacing: 4px;
+  color: var(--color-text);
+}
+
+.title-en {
+  margin: 0 0 12px 0;
+  font-family: var(--font-en);
+  font-size: 16px;
+  color: var(--color-text-dim);
+  font-weight: normal;
+  letter-spacing: 1px;
+}
+
+.slogan-cn {
+  margin: 4px 0;
+  font-size: 16px;
+  color: var(--color-text);
+}
+
+.slogan-en {
+  margin: 4px 0;
+  font-family: var(--font-en);
+  font-size: 13px;
+  color: var(--color-text-dim);
+  font-style: italic;
+}
+
+.compliance {
+  margin: 12px 0 0 0;
+  font-size: 11px;
+  color: var(--color-text-dim);
+  line-height: 1.4;
+  max-width: 760px;
+}
+
+/* 状态灯 */
+.status-area {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  background: rgba(0, 0, 0, 0.25);
+  border-radius: 4px;
+  white-space: nowrap;
+}
+
+.status-led {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--color-status-off);
+  box-shadow: 0 0 4px rgba(0, 0, 0, 0.4);
+  transition: background 0.3s;
+}
+
+.status-led.connected {
+  background: var(--color-status-on);
+  box-shadow: 0 0 6px var(--color-status-on);
+}
+
+.status-text {
+  font-size: 12px;
+  color: var(--color-text-dim);
+}
+
+/* 重连用尽后的手动重连入口 */
+.status-reconnect {
+  font-size: 11px;
+  padding: 2px 8px;
+  color: var(--color-text-dim);
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid rgba(184, 151, 112, 0.45);
+  border-radius: 3px;
+  cursor: pointer;
+  font-family: inherit;
+}
+.status-reconnect:hover { color: #E8D9BC; border-color: rgba(184, 151, 112, 0.8); }
+
+/* ============ 主区 grid 布局：终端为主界面 ============ */
+.main-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  max-width: 980px;
+  margin: 0 auto;
+}
+
+/* ============ 设备适配（device.js 写在 body 上的 .device-phone / .device-tablet / .device-desktop） ============ */
+/* 桌面：双栏（终端 + 常驻侧栏） */
+body.device-desktop .main-grid {
+  grid-template-columns: minmax(0, 1fr) 252px;
+  gap: 14px;
+  max-width: 1240px;
+  align-items: start;
+}
+/* 手机 / 平板：单栏，侧栏功能由底部 tab bar + 抽屉承担 */
+body.device-phone .main-grid,
+body.device-tablet .main-grid {
+  grid-template-columns: 1fr;
+  max-width: 980px;
+}
+
+.side-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  position: sticky;
+  top: 12px;
+}
+.side-panel[hidden] { display: none; }   /* 类选择器会盖掉 UA 的 [hidden]，必须显式补一条 */
+.side-card {
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid rgba(184, 151, 112, 0.22);
+  border-radius: 5px;
+  padding: 10px 12px;
+}
+.side-title {
+  margin: 0 0 8px;
+  font-size: 12px;
+  letter-spacing: 2px;
+  color: #8B8170;
+  font-weight: normal;
+}
+.side-roster { list-style: none; margin: 0; padding: 0; }
+.side-empty { font-size: 12px; color: #6E6555; }
+.side-roster-item {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  padding: 3px 0;
+  color: #C8B89E;
+  border-bottom: 1px dashed rgba(184, 151, 112, 0.12);
+}
+.side-roster-item:last-child { border-bottom: none; }
+.side-roster-item.offline { opacity: 0.5; }
+.sr-dot {
+  width: 6px; height: 6px; border-radius: 50%;
+  background: var(--color-status-on, #6b8f4e);
+  flex: none;
+}
+.side-roster-item.offline .sr-dot { background: #5A5040; }
+.sr-name { font-weight: bold; }
+.sr-role { color: #8B8170; font-size: 11px; }
+.sr-state { margin-left: auto; font-size: 11px; color: #8B8170; }
+.side-cmds { display: flex; flex-wrap: wrap; gap: 6px; }
+.side-cmd {
+  font-family: inherit;
+  font-size: 12px;
+  padding: 4px 9px;
+  color: #C8B89E;
+  background: rgba(0, 0, 0, 0.3);
+  border: 1px solid rgba(184, 151, 112, 0.3);
+  border-radius: 3px;
+  cursor: pointer;
+}
+.side-cmd:hover { color: #E8D9BC; border-color: rgba(184, 151, 112, 0.7); }
+.side-keys { margin: 0; font-size: 11px; line-height: 1.9; color: #8B8170; }
+.side-keys kbd,
+kbd {
+  font-family: inherit;
+  font-size: 11px;
+  padding: 1px 5px;
+  border: 1px solid rgba(184, 151, 112, 0.35);
+  border-radius: 3px;
+  background: rgba(0, 0, 0, 0.35);
+  color: #C8B89E;
+}
+/* 手机：输入框字号 ≥16px，否则 iOS 聚焦时会自动放大整页 */
+body.device-phone .command-input input { font-size: 16px; }
+body.device-phone .terminal { font-size: 15px; }
+
+/* ============ 键位设置 / 快捷键（client/keys.js） ============ */
+/* 按钮上的键位角标：键位由玩家自定，只能运行时渲染 */
+.keycap {
+  margin-left: 5px;
+  font-size: 10px;
+  padding: 0 4px;
+  opacity: 0.8;
+  vertical-align: middle;
+}
+.keys-overlay {
+  position: fixed; inset: 0; z-index: 120;
+  background: rgba(0, 0, 0, 0.72);
+  display: flex; align-items: flex-start; justify-content: center;
+  padding: 24px 12px; overflow: auto;
+}
+.keys-overlay[hidden] { display: none; }
+.keys-modal {
+  width: min(760px, 96vw);
+  background: #14110D;
+  border: 1px solid rgba(184, 151, 112, 0.3);
+  border-radius: 6px;
+  padding: 14px 16px 18px;
+}
+.keys-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding-bottom: 10px; border-bottom: 1px dashed rgba(184, 151, 112, 0.2); }
+.keys-head h3 { margin: 0; font-size: 14px; letter-spacing: 2px; color: #E8D9BC; font-weight: normal; }
+.keys-head .hint { flex: 1 1 100%; }
+.keys-capture {
+  margin: 10px 0; padding: 8px 10px; font-size: 13px; color: #E8B860;
+  background: rgba(200, 118, 62, 0.12);
+  border: 1px dashed rgba(200, 118, 62, 0.5); border-radius: 4px;
+}
+.keys-body { margin-top: 10px; display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 8px 18px; }
+.keys-group h4 { margin: 0 0 6px; font-size: 12px; letter-spacing: 2px; color: #8B8170; font-weight: normal; }
+.keys-row { display: flex; align-items: center; gap: 6px; padding: 3px 0; }
+.keys-name { flex: 1; font-size: 12px; color: #C8B89E; }
+.keys-slot {
+  min-width: 104px; font-family: inherit; font-size: 11px; padding: 3px 8px; cursor: pointer;
+  color: #C8B89E; background: rgba(0, 0, 0, 0.4);
+  border: 1px solid rgba(184, 151, 112, 0.35); border-radius: 3px;
+}
+.keys-slot i { color: #6E6555; font-style: normal; }
+.keys-slot.waiting { color: #E8B860; border-color: #C8763E; animation: keys-blink 1s infinite; }
+@keyframes keys-blink { 50% { opacity: 0.4; } }
+.keys-clear {
+  width: 22px; height: 22px; font-family: inherit; font-size: 13px; line-height: 1;
+  cursor: pointer; color: #8B8170; background: transparent;
+  border: 1px solid rgba(184, 151, 112, 0.25); border-radius: 3px;
+}
+.keys-clear:hover { color: #C46A5A; border-color: rgba(196, 106, 90, 0.5); }
+span.keys-clear { display: inline-block; border: none; }
+.keys-foot { display: flex; gap: 14px; flex-wrap: wrap; align-items: center; margin-top: 14px; padding-top: 10px; border-top: 1px dashed rgba(184, 151, 112, 0.2); }
+/* 上下文高亮：脚下有浆果/泉眼/鱼汛时，对应的指令按钮亮起来（键位角标也跟着亮） */
+.ctx-hot {
+  color: #E8B860 !important;
+  border-color: rgba(200, 118, 62, 0.75) !important;
+  background: rgba(200, 118, 62, 0.14) !important;
+  animation: ctx-pulse 2.4s ease-in-out infinite;
+}
+.ctx-hot .keycap { opacity: 1; color: #E8B860; border-color: rgba(200, 118, 62, 0.6); }
+@keyframes ctx-pulse { 50% { background: rgba(200, 118, 62, 0.28); } }
+
+.keys-toast {
+  position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%);
+  max-width: 92vw; padding: 8px 16px; font-size: 13px; border-radius: 4px; z-index: 130;
+  color: #E8D9BC; background: rgba(20, 16, 12, 0.95); border: 1px solid rgba(184, 151, 112, 0.5);
+}
+.keys-toast[hidden] { display: none; }
+
+.main-terminal {
+  height: calc(100vh - 170px);
+  min-height: 520px;
+}
+
+.section-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-bottom: 8px;
+}
+
+.section-header h3 {
+  margin: 0;
+  font-size: 14px;
+  color: var(--color-accent);
+  letter-spacing: 2px;
+}
+
+.hint {
+  font-size: 11px;
+  color: var(--color-text-dim);
+}
+
+/* 终端头部：标题 + 族人状态 */
+.terminal-header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.terminal-header .panel-title { margin: 0; }
+.terminal-header .life-status { margin-bottom: 0; flex: 1; min-width: 280px; }
+
+/* 右侧面板 */
+.side-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.panel {
+  background: var(--color-bg-panel);
+  border: 1px solid #5A4F3E;
+  border-radius: 6px;
+  padding: 12px;
+}
+
+.panel-title {
+  margin: 0 0 8px 0;
+  font-size: 13px;
+  color: var(--color-accent);
+  letter-spacing: 2px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.count {
+  font-size: 11px;
+  color: var(--color-text-dim);
+}
+
+.form-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+
+.form-row label {
+  font-size: 11px;
+  color: var(--color-text-dim);
+}
+
+input[type="text"] {
+  background: #1F1B17;
+  border: 1px solid #5A4F3E;
+  color: var(--color-text);
+  padding: 6px 8px;
+  border-radius: 3px;
+  font-family: var(--font-cn);
+  font-size: 13px;
+}
+
+input[type="text"]:focus {
+  outline: none;
+  border-color: var(--color-accent);
+}
+
+input[type="text"]:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.button-group {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+button {
+  flex: 1;
+  background: var(--color-accent);
+  color: #1F1B17;
+  border: none;
+  padding: 6px 12px;
+  border-radius: 3px;
+  font-family: var(--font-cn);
+  font-size: 13px;
+  cursor: pointer;
+  transition: opacity 0.2s;
+}
+
+button:hover:not(:disabled) {
+  opacity: 0.85;
+}
+
+button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+button.secondary {
+  background: var(--color-bg-alt);
+  color: var(--color-text);
+}
+
+button.danger {
+  background: #6E3B2E;
+  color: #E6D8C4;
+}
+
+select {
+  flex: 1;
+  background: rgba(0, 0, 0, 0.25);
+  color: var(--color-text);
+  border: 1px solid rgba(184, 151, 112, 0.35);
+  border-radius: 3px;
+  padding: 6px 8px;
+  font-family: var(--font-cn);
+  font-size: 13px;
+}
+
+/* 顶部史册入口 */
+.chronicle-link {
+  color: var(--color-text-dim, #C8B89E);
+  text-decoration: none;
+  font-size: 13px;
+  border: 1px solid rgba(184, 151, 112, 0.4);
+  padding: 4px 10px;
+  border-radius: 3px;
+  margin-right: 12px;
+}
+.chronicle-link:hover {
+  border-color: var(--color-accent, #B89770);
+  color: #fff;
+}
+.ecology-indicator {
+  font-size: 12px;
+  color: rgba(200, 184, 158, 0.7);
+  margin-right: 12px;
+}
+.ecology-indicator b {
+  font-weight: bold;
+  transition: color 0.3s;
+}
+
+/* ============ 围猎 HUD ============ */
+.hunt-hud {
+  background: rgba(0, 0, 0, 0.3);
+  border: 1px solid rgba(184, 151, 112, 0.25);
+  border-radius: 4px;
+  padding: 8px 10px;
+  margin-bottom: 8px;
+}
+.hunt-phases {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  font-size: 12px;
+}
+.hunt-phases .phase {
+  color: rgba(200, 184, 158, 0.45);
+  border-bottom: 2px solid transparent;
+  padding-bottom: 2px;
+  white-space: nowrap;
+}
+.hunt-phases .phase.active {
+  color: #E6D8C4;
+  border-bottom-color: #C8763E;
+  font-weight: bold;
+}
+.hunt-phases .phase.done {
+  color: #A8C490;
+  border-bottom-color: #8A9A7B;
+}
+.hunt-phases .phase-arrow {
+  color: rgba(200, 184, 158, 0.4);
+}
+.hunt-detail {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--color-text-dim, #C8B89E);
+}
+/* 自身生存状态（托管系统给出感受描述，无数值） */
+.life-status {
+  background: rgba(0, 0, 0, 0.25);
+  border: 1px solid rgba(184, 151, 112, 0.2);
+  border-radius: 4px;
+  padding: 6px 10px;
+  margin-bottom: 8px;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.life-label {
+  color: rgba(200, 184, 158, 0.6);
+  margin-right: 8px;
+}
+.life-shelter {
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 3px;
+  margin-right: 6px;
+  background: rgba(200, 62, 62, 0.15);
+  color: #C8763E;
+  border: 1px solid rgba(200, 118, 62, 0.3);
+}
+.life-shelter.in-cave {
+  background: rgba(138, 154, 122, 0.2);
+  color: #8A9A7A;
+  border-color: rgba(138, 154, 122, 0.4);
+}
+.life-overall {
+  color: #E6D8C4;
+  font-weight: bold;
+}
+.life-overall.life-warn {
+  color: #C8763E;
+}
+.life-tags {
+  margin-left: 8px;
+  display: inline-flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.life-tags span {
+  color: rgba(200, 184, 158, 0.7);
+  padding: 1px 6px;
+  border: 1px solid rgba(184, 151, 112, 0.2);
+  border-radius: 3px;
+  font-size: 11px;
+}
+/* 生存简报（育婴日志卡片） */
+.life-briefing {
+  background: rgba(184, 151, 112, 0.08);
+  border: 1px solid rgba(184, 151, 112, 0.3);
+  border-left: 3px solid #C8763E;
+  border-radius: 4px;
+  padding: 8px 10px;
+  margin-bottom: 6px;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.life-briefing-title {
+  font-weight: bold;
+  color: #E6D8C4;
+  margin-bottom: 2px;
+}
+.life-briefing-duration {
+  color: rgba(200, 184, 158, 0.6);
+  font-size: 11px;
+  margin-bottom: 4px;
+}
+.life-briefing-summary {
+  color: #C8B89E;
+  margin-bottom: 6px;
+}
+.life-briefing-timeline {
+  border-top: 1px dashed rgba(184, 151, 112, 0.2);
+  padding-top: 4px;
+  margin-bottom: 4px;
+}
+.life-log-item {
+  font-size: 11px;
+  color: rgba(200, 184, 158, 0.75);
+  margin: 1px 0;
+}
+.life-log-time {
+  color: rgba(200, 184, 158, 0.45);
+  margin-right: 6px;
+}
+.life-briefing-suggestion {
+  color: #A8C490;
+  font-size: 11px;
+  border-top: 1px dashed rgba(184, 151, 112, 0.2);
+  padding-top: 4px;
+}
+.hunt-guide {
+  margin: 8px 0 0;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.hunt-buttons {
+  margin-bottom: 6px;
+}
+
+/* ⚠️ 以下「房间时代」遗留样式已于 v0.7.16（前端审计 C 项）整段删除，勿再补回：
+   .room-info / .actor-list（房内成员）/ .messages-panel / .message-list（消息面板）
+   / .chat-input（面板内聊天框）/ .explore-*（探索侧栏）/ .mini-map。
+   本作是**单一共享世界、无房间**，这些类名在 client/ 下已无任何引用。
+   聊天走终端 `.chat-from`；名册走 `.side-roster` / 抽屉。 */
+
+.muted {
+  color: var(--color-text-dim);
+}
+
+
+/* 世界频道说话人：终端里 `<b class="chat-from">` 用的类名，之前一直没落样式，
+   于是「谁说的」和「说了什么」视觉上分不开（v0.7.14 前端审计 D 项） */
+.chat-from {
+  color: var(--color-accent);
+  font-weight: 600;
+}
+
+/* 滚动条样式 */
+::-webkit-scrollbar {
+  width: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: rgba(0, 0, 0, 0.2);
+}
+
+::-webkit-scrollbar-thumb {
+  background: #5A4F3E;
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--color-accent);
+}
+
+/* 响应式 */
+@media (max-width: 900px) {
+  .main-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .slogan-bar {
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .status-area {
+    align-self: flex-end;
+  }
+}
+
+/* ============ 顶部角色状态栏 ============ */
+.player-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 20px;
+  background: rgba(31, 27, 23, 0.9);
+  border-bottom: 1px solid #3A3328;
+  font-size: 12px;
+  color: var(--color-text-dim);
+  max-width: 1280px;
+  margin: 0 auto;
+  overflow-x: auto;
+  white-space: nowrap;
+}
+.player-bar .pb-item { color: var(--color-text); }
+.player-bar .pb-day { color: var(--color-accent); font-weight: bold; }
+.player-bar .pb-loc { color: #B89770; }
+.player-bar .pb-sep { color: #5A4F3E; }
+@media (max-width: 600px) {
+  .player-bar { padding: 5px 10px; gap: 6px; font-size: 11px; }
+}
+
+/* ============ 底部地图按钮栏 ============ */
+.bottom-bar {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 0;
+  background: rgba(31, 27, 23, 0.6);
+}
+.map-btn {
+  padding: 6px 18px;
+  background: rgba(58, 51, 40, 0.8);
+  border: 1px solid #5A4F3E;
+  border-radius: 6px;
+  color: var(--color-accent);
+  font-size: 13px;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+.map-btn:hover {
+  border-color: var(--color-accent);
+  background: rgba(58, 51, 40, 1);
+}
+.map-btn-icon { font-size: 14px; }
+.roster-count {
+  font-size: 11px;
+  color: var(--color-text-dim);
+}
+
+.explore-confirm {
+  padding: 10px;
+  background: rgba(232, 184, 96, 0.15);
+  border: 1px solid var(--color-accent);
+  border-radius: 4px;
+  margin-bottom: 8px;
+}
+
+.explore-confirm p {
+  font-size: 13px;
+  margin: 0 0 8px 0;
+  color: var(--color-text);
+}
+
+.confirm-buttons {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.confirm-buttons button {
+  padding: 4px 10px;
+  font-size: 11px;
+}
+
+
+/* ============ 共享世界版：登录遮罩 + 文字终端 ============ */
+.login-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 12, 9, 0.92);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 100;
+}
+
+.login-overlay.hidden {
+  display: none;
+}
+
+.login-card {
+  width: 380px;
+  max-width: 90vw;
+  padding: 28px;
+  background: #241f1a;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.6);
+}
+
+.login-card h2 {
+  margin: 0 0 8px;
+  color: var(--color-accent);
+  font-family: serif;
+}
+
+.login-card button {
+  width: 100%;
+  margin-top: 12px;
+  padding: 10px;
+  font-size: 15px;
+}
+
+/* 「睁眼」开场白：先让玩家站进荒原（无数字、纯处境白描） */
+.open-scene {
+  margin: 10px 0 12px;
+  font-size: 14px;
+  line-height: 1.95;
+  color: #D6C6AC;
+}
+
+/* 「你的活计」：族中长者的发问（引导收尾 / 转职） */
+.role-elder {
+  margin: 8px 0 10px;
+  padding: 7px 11px;
+  font-size: 13px;
+  line-height: 1.8;
+  color: #E6D8C4;
+  background: rgba(184, 151, 112, 0.12);
+  border-left: 2px solid #B89770;
+  border-radius: 0 3px 3px 0;
+}
+
+/* 日志下载弹窗：复用 login-overlay / login-card，仅补下载按钮样式 */
+.log-modal { width: 400px; max-width: 92vw; }
+.dl-link {
+  display: block;
+  text-align: center;
+  margin-top: 14px;
+  padding: 12px;
+  background: var(--color-accent);
+  color: #1a1611;
+  text-decoration: none;
+  border-radius: 4px;
+  font-size: 15px;
+  font-weight: bold;
+}
+.dl-link:hover { filter: brightness(1.12); }
+
+.login-error {
+  color: #C8763E;
+  font-size: 12px;
+  margin: 8px 0 0;
+}
+
+/* 归来（续用活角色）文案 */
+.living-line {
+  font-size: 14px;
+  line-height: 1.9;
+  margin: 10px 0 4px;
+  color: var(--color-text);
+}
+.living-line b { color: #E6D8C4; }
+
+/* 看看逝者折叠 */
+.deceased-fold { margin-top: 10px; font-size: 12px; }
+.deceased-fold summary { cursor: pointer; color: var(--color-text-dim); }
+.deceased-fold summary:hover { color: var(--color-accent); }
+.deceased-list { margin-top: 6px; }
+.deceased-item {
+  padding: 5px 8px;
+  border-left: 2px solid #6E3B2E;
+  margin-bottom: 4px;
+  color: var(--color-text-dim);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.deceased-item .d-name { color: #C8763E; font-weight: bold; }
+
+/* 创建遮罩：五角色文字单选（无数值） */
+.role-options { display: flex; flex-direction: column; gap: 6px; }
+.role-option {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid #5A4F3E;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.2);
+  cursor: pointer;
+}
+.role-option:hover { border-color: var(--color-accent); }
+.role-option input { accent-color: var(--color-accent); }
+.role-option .role-name { color: var(--color-text); font-weight: bold; min-width: 48px; }
+.role-option .role-note { color: var(--color-text-dim); font-size: 12px; }
+.role-option:has(input:checked) {
+  border-color: var(--color-accent);
+  background: rgba(138, 154, 123, 0.12);
+}
+
+/* 文字终端 */
+.terminal-panel {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 480px;
+}
+
+.main-terminal .terminal {
+  flex: 1;
+  min-height: 300px;
+  max-height: none;
+}
+
+.terminal {
+  flex: 1;
+  min-height: 320px;
+  max-height: 46vh;
+  overflow-y: auto;
+  padding: 10px;
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid rgba(90, 79, 62, 0.3);
+  border-radius: 4px;
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.term-line {
+  margin-bottom: 6px;
+  color: var(--color-text);
+  word-wrap: break-word;
+}
+
+.term-time {
+  color: var(--color-text-dim);
+  font-size: 10px;
+  margin-right: 4px;
+  font-family: monospace;
+}
+
+.term-line.enter b { color: var(--color-accent); font-size: 14px; }
+.term-line.travel { color: #9a8d76; font-style: italic; }
+.term-line.arrived { color: var(--color-ok); }
+.term-line.notice { color: #D9A441; }
+.term-line.discovery { color: #E8B860; }
+.term-line.action { color: var(--color-text); }
+.term-line.echo .cmd-echo { color: var(--color-ok); font-family: monospace; }
+.term-line.error .cmd-error { color: #C8763E; }
+.term-line.death { color: #C8763E; border-left: 2px solid #6E3B2E; padding-left: 6px; }
+.term-line.death .death { color: #E6B8A0; font-weight: bold; }
+/* 系统 / 长者之口（定下活计、世界规则提示）：暖琥珀，与玩家动作行区分 */
+.term-line.system { color: #D9A441; }
+
+/* 叙事面板：观察事实 + 环境提醒 */
+.term-narrative {
+  margin: 4px 0;
+  padding: 8px 10px;
+  background: rgba(232, 184, 96, 0.04);
+  border-left: 2px solid rgba(232, 184, 96, 0.3);
+  border-radius: 0 4px 4px 0;
+  line-height: 1.7;
+}
+.narr-title {
+  color: var(--color-accent);
+  font-weight: bold;
+  font-size: 12px;
+  margin-bottom: 4px;
+}
+.narr-observe {
+  margin: 2px 0 4px;
+  color: var(--color-text);
+  font-style: normal;
+}
+.narr-warn {
+  margin: 2px 0 0;
+  color: #a89882;
+  font-style: italic;
+  font-size: 12px;
+}
+.narr-empty { color: var(--color-text-dim); font-style: italic; margin: 0; }
+
+/* 裸数字视觉弱化 */
+.dim-num {
+  color: var(--color-text-dim);
+  font-size: 0.9em;
+  font-variant-numeric: tabular-nums;
+}
+
+.help-text {
+  white-space: pre-wrap;
+  font-family: inherit;
+  margin: 0;
+  color: var(--color-text-dim);
+  font-size: 12px;
+}
+
+/* 侦查面板：追踪者详细测绘信息 */
+.scout-panel {
+  white-space: pre-wrap;
+  font-family: inherit;
+  margin: 4px 0;
+  padding: 8px 10px;
+  font-size: 12px;
+  color: var(--color-text);
+  background: rgba(184, 151, 112, 0.08);
+  border-left: 2px solid #B89770;
+  border-radius: 0 4px 4px 0;
+}
+.scout-title { color: #E8B860; font-weight: bold; }
+
+/* F5 视频导出（docs/11）：导出提示词一键复制 */
+.video-export { margin: 8px 0; padding: 10px 12px; border: 1px solid rgba(184, 151, 112, 0.35); border-radius: 6px; background: rgba(30, 26, 20, 0.72); }
+.video-export .detail-title { font-size: 12px; letter-spacing: 2px; color: #D8C8AC; margin-bottom: 6px; }
+.video-export .scout-panel { margin: 0 0 8px; white-space: pre-wrap; word-break: break-word; color: #C8B89E; font-size: 13px; line-height: 1.7; }
+.video-export .pb-item { padding: 4px 14px; cursor: pointer; }
+
+/* F1 状态机详情卡（docs/06）：key → 文本块，不弹数字 */
+.detail-card {
+  margin: 6px 0;
+  padding: 10px 12px;
+  font-size: 12px;
+  color: var(--color-text);
+  background: rgba(184, 151, 112, 0.10);
+  border: 1px solid rgba(184, 151, 112, 0.35);
+  border-radius: 6px;
+}
+.detail-title { color: #E8B860; font-weight: bold; font-size: 13px; margin-bottom: 6px; }
+.detail-body { line-height: 1.55; margin-bottom: 4px; }
+.detail-sec { color: #E8B860; font-weight: bold; margin-top: 8px; margin-bottom: 4px; font-size: 11px; }
+.detail-material { display: flex; gap: 8px; line-height: 1.5; }
+.detail-mname { color: var(--color-accent); white-space: nowrap; }
+.detail-msrc { color: var(--color-text); }
+.detail-steps { display: flex; flex-wrap: wrap; gap: 4px; }
+.detail-step {
+  padding: 2px 8px;
+  background: rgba(184, 151, 112, 0.15);
+  border: 1px solid rgba(184, 151, 112, 0.3);
+  border-radius: 10px;
+  font-size: 11px;
+}
+.detail-hint { margin-top: 8px; color: #C8A87C; font-size: 11px; line-height: 1.5; }
+
+.briefing-card {
+  padding: 8px 10px;
+  background: rgba(106, 143, 94, 0.08);
+  border-left: 2px solid var(--color-ok);
+  border-radius: 0 4px 4px 0;
+}
+.briefing-title { color: var(--color-ok); font-weight: bold; }
+.briefing-duration { font-size: 11px; color: var(--color-text-dim); }
+.briefing-timeline { margin: 4px 0; font-size: 12px; }
+.briefing-tip { color: var(--color-accent); font-size: 12px; }
+
+/* 引导=族长（系统代讲，不出角色，见 server/tutorial.js）——
+   卡片 / 气泡统一带「族中长者」署名，让"有人在身旁教你"看得见。署名用暖琥珀，与终端叙事色区分。 */
+.tutorial-voice {
+  display: inline-block;
+  margin-bottom: 6px;
+  padding: 1px 8px;
+  font-size: 11px;
+  letter-spacing: 2px;
+  color: #1A1611;
+  background: #B89770;
+  border-radius: 2px;
+}
+.tutorial-voice-inline {
+  color: #D9A441;
+  font-weight: bold;
+}
+
+/* 新手引导卡片 */
+.tutorial-card {
+  padding: 10px 12px;
+  background: rgba(212, 164, 84, 0.08);
+  border-left: 2px solid var(--color-accent);
+  border-radius: 0 4px 4px 0;
+  margin-bottom: 8px;
+  animation: tutorialFadeIn 0.4s ease-out;
+}
+@keyframes tutorialFadeIn {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.tutorial-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 6px;
+}
+.tutorial-title {
+  color: var(--color-accent);
+  font-weight: bold;
+  font-size: 13px;
+}
+.tutorial-step-indicator {
+  font-size: 11px;
+  color: var(--color-text-dim);
+}
+.tutorial-hint {
+  font-size: 12px;
+  color: var(--color-text);
+  line-height: 1.6;
+  white-space: pre-line;
+}
+.tutorial-reward {
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--color-border);
+  color: var(--color-ok);
+  font-size: 12px;
+  animation: tutorialFadeIn 0.3s ease-out;
+}
+.tutorial-progress {
+  display: flex;
+  gap: 4px;
+  margin-top: 8px;
+}
+.tutorial-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--color-border);
+}
+.tutorial-dot.done {
+  background: var(--color-ok);
+}
+.tutorial-dot.current {
+  background: var(--color-accent);
+  box-shadow: 0 0 4px var(--color-accent);
+}
+.tutorial-finish {
+  color: var(--color-ok);
+  font-size: 12px;
+  font-weight: bold;
+}
+
+/* v2 神经元辅助引导气泡（比 card 轻量，自动淡出）——
+   与卡片同为"长者之言"，故去掉现代聊天蓝，改用暖沙色，像是长者递来的一张字条 */
+.tutorial-bubble {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 12px;
+  background: rgba(200, 184, 158, 0.10);
+  border: 1px solid rgba(200, 184, 158, 0.28);
+  border-radius: 8px;
+  margin-bottom: 8px;
+  animation: tutorialBubbleIn 0.5s ease-out;
+}
+@keyframes tutorialBubbleIn {
+  from { opacity: 0; transform: scale(0.95); }
+  to { opacity: 1; transform: scale(1); }
+}
+.tutorial-bubble-icon {
+  font-size: 16px;
+  flex-shrink: 0;
+  filter: drop-shadow(0 0 3px rgba(255, 200, 80, 0.6));
+}
+.tutorial-bubble-body {
+  font-size: 12px;
+  color: #E0D2B8;
+  line-height: 1.5;
+  white-space: pre-line;
+}
+.tutorial-finish-card {
+  border-left-color: var(--color-ok) !important;
+  background: rgba(80, 200, 120, 0.08) !important;
+}
+
+
+/* 指令输入 */
+.command-input {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+  align-items: center;
+}
+.command-input .prompt-mark {
+  color: var(--color-accent);
+  font-family: monospace;
+  font-weight: bold;
+}
+.command-input input {
+  flex: 1;
+  padding: 8px;
+  font-size: 13px;
+  background: rgba(0, 0, 0, 0.3);
+  border: 1px solid var(--color-border);
+  border-radius: 3px;
+  color: var(--color-text);
+}
+
+.quick-commands {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
+.quick-commands button {
+  padding: 4px 10px;
+  font-size: 11px;
+  flex: 1;
+  min-width: 56px;
+}
+/* 地图图例 */
+.map-legend {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--color-text-dim);
+  flex-wrap: wrap;
+}
+.map-legend i.dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  margin-right: 3px;
+  vertical-align: middle;
+}
+.dot-self { background: #C8763E; }
+.dot-confirmed { background: #E8B860; }
+.dot-suspected {
+  background: transparent;
+  border: 1px dashed rgba(255, 200, 100, 0.8);
+  border-radius: 50%;
+}
+
+/* ============ 展开的大地图遮罩 ============ */
+.map-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 12, 9, 0.9);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 90;
+}
+.map-overlay[hidden] { display: none; }
+.map-modal {
+  background: var(--color-bg-panel);
+  border: 1px solid #5A4F3E;
+  border-radius: 6px;
+  padding: 16px;
+  width: 840px;
+  max-width: 94vw;
+  max-height: 92vh;
+  overflow-y: auto;
+  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.6);
+}
+.map-canvas-holder canvas {
+  width: 100%;
+  height: auto;
+  display: block;
+  background: #15120e;
+  border: 1px solid #5A4F3E;
+  border-radius: 4px;
+}
+
+/* === 相机化大地图 === */
+.map-modal {
+  width: min(1200px, 96vw);
+  max-width: 96vw;
+  max-height: 94vh;
+}
+.map-canvas-holder {
+  cursor: grab;
+  user-select: none;
+  overflow: hidden;
+  background: #0a0807;
+  border-radius: 4px;
+  border: 1px solid #5A4F3E;
+  touch-action: none; /* 交给 JS 处理单指平移 / 双指缩放，否则浏览器先吃掉手势 */
+}
+.map-canvas-holder:active { cursor: grabbing; }
+.map-canvas-holder canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  background: #15120e;
+  border: none;
+  border-radius: 0;
+}
+
+/* === help 折叠菜单 === */
+.help-menu {
+  font-family: 'Segoe UI', system-ui, sans-serif;
+  font-size: 13px;
+  color: #d4c8b6;
+  margin: 4px 0;
+}
+.help-menu-title {
+  font-weight: 600;
+  font-size: 14px;
+  margin-bottom: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid #3a322a;
+  color: #E8B860;
+}
+.help-group {
+  border: 1px solid #3a322a;
+  border-radius: 4px;
+  margin-bottom: 6px;
+  background: #1e1a16;
+}
+.help-group > summary {
+  cursor: pointer;
+  padding: 8px 12px;
+  font-weight: 600;
+  color: #B89770;
+  user-select: none;
+  font-size: 13px;
+}
+.help-group[open] > summary {
+  border-bottom: 1px solid #3a322a;
+  color: #E8B860;
+  background: rgba(232, 184, 96, 0.06);
+}
+.help-cmd {
+  display: flex;
+  gap: 10px;
+  padding: 5px 12px;
+  border-bottom: 1px solid #2a241e;
+}
+.help-cmd:last-child { border-bottom: none; }
+.help-keys {
+  flex-shrink: 0;
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+.help-cmd kbd {
+  background: #2a241e;
+  border: 1px solid #5A4F3E;
+  border-radius: 3px;
+  padding: 1px 6px;
+  font-family: inherit;
+  font-size: 11px;
+  color: #E8B860;
+  white-space: nowrap;
+}
+.help-desc {
+  color: #a89882;
+  line-height: 1.4;
+}
+
+/* === 地图提示 === */
+.map-tip {
+  position: absolute;
+  bottom: 8px;
+  right: 12px;
+  font-size: 11px;
+  color: #5a4f3e;
+  font-family: sans-serif;
+  pointer-events: none;
+}
+
+/* ============ 手机端适配（≤768px） ============ */
+
+/* ============ 手机端组件默认隐藏（>768px） ============ */
+.tab-bar { display: none; }
+.slogan-toggle { display: none; }
+.drawer-mask { display: none; }
+.drawer { display: none; }
+
+@media (max-width: 768px) {
+  html, body {
+    font-size: 15px;
+  }
+  body {
+    max-width: 100%;
+    margin: 0;
+    padding: 0;
+    min-height: 100dvh;
+    overflow-x: hidden;
+  }
+
+  /* --- slogan 区收缩 --- */
+  .slogan-bar {
+    display: none; /* 手机端默认隐藏完整 slogan，用 toggle 按钮代替 */
+  }
+  .slogan-toggle {
+    display: flex;
+    width: 100%;
+    justify-content: space-between;
+    align-items: center;
+    padding: 10px 16px;
+    background: linear-gradient(180deg, var(--color-bg-alt) 0%, var(--color-bg) 100%);
+    border: none;
+    border-radius: 0;
+    color: var(--color-accent);
+    font-family: var(--font-cn);
+    cursor: pointer;
+  }
+  .slogan-toggle-title {
+    font-size: 18px;
+    font-weight: bold;
+    letter-spacing: 4px;
+  }
+  .slogan-toggle-arrow {
+    font-size: 14px;
+    transition: transform 0.2s;
+  }
+  .slogan-toggle.open .slogan-toggle-arrow {
+    transform: rotate(180deg);
+  }
+  /* slogan 展开时覆盖显示完整 */
+  .slogan-bar.mobile-open {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px 16px;
+    border-radius: 0 0 6px 6px;
+    border-width: 0 0 1px 0;
+    margin-bottom: 8px;
+  }
+  .slogan-bar.mobile-open .title-en { display: none; }
+  .slogan-bar.mobile-open .compliance { display: none; }
+
+  /* --- player-bar 折叠 --- */
+  .player-bar {
+    padding: 6px 10px;
+    gap: 6px;
+    font-size: 11px;
+    flex-wrap: wrap;
+    white-space: normal;
+    overflow-x: visible;
+  }
+  .player-bar .pb-sep { display: none; }
+  /* 次要状态折到第二行 */
+  .player-bar .pb-item {
+    flex-shrink: 0;
+  }
+  /* 下载记录按钮隐藏（放到更多抽屉里） */
+  .player-bar #log-btn { display: none; }
+
+  /* --- main-grid + terminal 全高 --- */
+  .main-grid {
+    max-width: 100%;
+    height: calc(100dvh - var(--pb-h, 38px) - 1px);
+    display: flex;
+    flex-direction: column;
+    margin: 0;
+  }
+  .main-terminal {
+    height: 100%;
+    min-height: 0;
+    border-radius: 0;
+    border-width: 0;
+    display: flex;
+    flex-direction: column;
+    padding: 8px;
+    padding-bottom: 0;
+  }
+  .terminal-header {
+    flex-shrink: 0;
+    padding-bottom: 6px;
+    border-bottom: 1px solid #3A3328;
+    position: sticky;
+    top: 0;
+    background: var(--color-bg-panel);
+    z-index: 2;
+  }
+  .terminal {
+    flex: 1;
+    overflow-y: auto;
+    min-height: 0;
+    padding: 8px 0;
+    -webkit-overflow-scrolling: touch;
+  }
+  .command-input {
+    flex-shrink: 0;
+    padding-top: 6px;
+    border-top: 1px solid #3A3328;
+    position: sticky;
+    bottom: 0;
+    background: var(--color-bg-panel);
+    padding-bottom: calc(6px + env(safe-area-inset-bottom));
+  }
+  .command-input input {
+    font-size: 16px; /* 防止 iOS 自动 zoom */
+    padding: 10px;
+  }
+  .command-input button {
+    padding: 10px 14px;
+    font-size: 15px;
+  }
+
+  /* --- quick-commands：只显示主要 5 个，次要的 JS 动态隐藏 --- */
+  .quick-commands {
+    flex-shrink: 0;
+    padding-bottom: 6px;
+  }
+  .quick-commands.second-row {
+    display: none; /* 第二行默认隐藏 */
+  }
+  .quick-commands button {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: 6px 8px;
+    font-size: 13px;
+  }
+
+  /* --- bottom-bar（桌面地图按钮栏）隐藏 --- */
+  .bottom-bar { display: none; }
+
+  /* --- 底部 tab bar --- */
+  .tab-bar {
+    display: flex;
+    position: fixed;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    background: rgba(31, 27, 23, 0.97);
+    border-top: 1px solid #3A3328;
+    padding-bottom: env(safe-area-inset-bottom);
+    z-index: 100;
+  }
+  .tab-item {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    padding: 8px 0;
+    background: none;
+    border: none;
+    color: var(--color-text-dim);
+    cursor: pointer;
+    font-family: var(--font-cn);
+    -webkit-tap-highlight-color: transparent;
+  }
+  .tab-item.tab-active {
+    color: var(--color-accent);
+  }
+  .tab-icon { font-size: 20px; line-height: 1; }
+  .tab-label { font-size: 11px; }
+
+  /* terminal-panel 留 tab bar 空间 */
+  .main-terminal {
+    padding-bottom: calc(60px + env(safe-area-inset-bottom));
+  }
+
+  /* --- 更多抽屉 --- */
+  /* 抽屉默认 display:none；JS 设 hidden=false 时 :not([hidden]) 匹配 → 显示 */
+  .drawer-mask:not([hidden]) {
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.5);
+    z-index: 200;
+    display: block !important;
+  }
+  .drawer:not([hidden]) {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    background: var(--color-bg-panel);
+    border-radius: 16px 16px 0 0;
+    padding: 8px 16px calc(20px + env(safe-area-inset-bottom));
+    z-index: 201;
+    display: block !important; /* 覆盖默认 display:none */
+    max-height: 70dvh;
+    overflow-y: auto;
+    animation: slideUp 0.25s ease;
+  }
+  @keyframes slideUp {
+    from { transform: translateY(100%); }
+    to { transform: translateY(0); }
+  }
+  .drawer-handle {
+    width: 36px;
+    height: 4px;
+    background: var(--color-text-dim);
+    border-radius: 2px;
+    margin: 0 auto 12px;
+  }
+  .drawer-title {
+    margin: 0 0 12px;
+    font-size: 16px;
+    color: var(--color-accent);
+    text-align: center;
+    letter-spacing: 4px;
+  }
+  .drawer-section {
+    margin-bottom: 16px;
+  }
+  .drawer-section-title {
+    font-size: 11px;
+    color: var(--color-text-dim);
+    margin-bottom: 6px;
+    padding-left: 4px;
+  }
+  .drawer-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .drawer-btn {
+    display: inline-block;
+    padding: 10px 16px;
+    background: rgba(58, 51, 40, 0.8);
+    border: 1px solid #5A4F3E;
+    border-radius: 6px;
+    color: var(--color-text);
+    font-size: 14px;
+    text-decoration: none;
+    cursor: pointer;
+    font-family: var(--font-cn);
+    -webkit-tap-highlight-color: transparent;
+  }
+  .drawer-btn:active {
+    border-color: var(--color-accent);
+    background: rgba(58, 51, 40, 1);
+  }
+
+  /* --- map overlay 手机适配 --- */
+  .map-modal {
+    width: 100vw;
+    max-width: 100vw;
+    height: calc(100dvh - 50px);
+    max-height: none;
+    border-radius: 0;
+  }
+  .map-canvas-holder {
+    flex: 1;
+    min-height: 0;
+  }
+
+  /* --- login-overlay 适配 --- */
+  .login-card {
+    width: 92vw;
+    max-height: 85dvh;
+    overflow-y: auto;
+    padding: 20px 16px;
+  }
+  .role-options {
+    max-height: 40dvh;
+    overflow-y: auto;
+  }
+}
+
+/* 小屏手机（≤380px）进一步紧缩 */
+@media (max-width: 380px) {
+  .slogan-toggle-title { font-size: 16px; letter-spacing: 3px; }
+  .player-bar { font-size: 10px; gap: 4px; padding: 4px 8px; }
+  .quick-commands button { font-size: 12px; padding: 5px 6px; min-width: 0; }
+}
+
+
+
+/* ============ 玩家层 · 记事簿（报告 §四）============ */
+/* 复用 login-overlay / login-card 的遮罩骨架（与「归来」「睁眼」同一层），仅补内部样式。
+   ⚠️ 颜色一律走 :root 变量——本项目有过"变量漏定义 ⇒ 浏览器静默丢弃整条声明"的前科
+      （见 --color-ok / --color-border 的注释），所以这里不引入任何新变量。 */
+.notebook-card { width: 420px; max-width: 92vw; }
+
+/* 次级按钮（薄子入口 / 擦掉）：不做成一整条实心主按钮，避免与"回到荒原"抢注意力 */
+.login-card button.ghost-btn {
+  background: transparent;
+  color: var(--color-text-dim);
+  border: 1px solid var(--color-border);
+  font-size: 13px;
+  margin-top: 8px;
+  padding: 8px;
+}
+.login-card button.ghost-btn:hover { color: var(--color-accent); border-color: var(--color-accent); }
+
+.notebook-write { display: flex; gap: 6px; margin: 12px 0 10px; }
+.notebook-write input {
+  flex: 1 1 auto; min-width: 0;
+  padding: 8px 10px;
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid var(--color-border);
+  border-radius: 4px;
+  color: var(--color-text);
+  font-family: var(--font-cn);
+  font-size: 13px;
+}
+.notebook-write input:focus { outline: none; border-color: var(--color-accent); }
+.notebook-write button { width: auto; flex: 0 0 auto; margin-top: 0; padding: 8px 14px; font-size: 13px; }
+
+.notebook-list { max-height: 40dvh; overflow-y: auto; margin: 4px 0; }
+.notebook-item {
+  display: flex; align-items: baseline; gap: 8px;
+  padding: 6px 8px;
+  margin-bottom: 4px;
+  border-left: 2px solid var(--color-border);
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--color-text);
+}
+.notebook-item .nb-no { color: var(--color-text-dim); flex: 0 0 auto; }
+.notebook-item .nb-text { flex: 1 1 auto; word-break: break-word; }
+.notebook-item .nb-del {
+  flex: 0 0 auto;
+  background: transparent;
+  border: none;
+  color: var(--color-text-dim);
+  cursor: pointer;
+  font-size: 12px;
+  padding: 0 4px;
+}
+.notebook-item .nb-del:hover { color: var(--color-warn); }
+.notebook-empty { color: var(--color-text-dim); font-size: 13px; line-height: 1.8; margin: 8px 0; }
+.notebook-legend { color: var(--color-text-dim); font-size: 12px; margin: 6px 0 0; line-height: 1.7; }
+
+@media (max-width: 640px) {
+  .notebook-list { max-height: 32dvh; }
+}
+
+/* 薄子的开场白 / 回归简报上那句「你走之前留下过一段话」 */
+.notebook-intro { line-height: 1.8; margin: 4px 0 0; }
+.briefing-notebook {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--color-border);
+  color: var(--color-text-dim);
+  font-size: 12px;
+}
+
+/* ============ 这一趟 · 交代（主动下线「托付族里」+「报告」回看）============ */
+/* 同样复用 login-overlay / login-card 的遮罩骨架，只补内部样式。
+   颜色一律走 :root 变量——本项目有过"变量漏定义 ⇒ 整条声明被浏览器静默丢弃"的前科，
+   所以这里**不引入任何新变量**（`--color-ok` / `--color-border` 的教训，见 :root 注释）。 */
+.rest-card { width: 460px; max-width: 92vw; }
+
+.rest-lines {
+  max-height: 46dvh;
+  overflow-y: auto;
+  margin: 10px 0 4px;
+  padding: 8px 10px;
+  border-left: 2px solid var(--color-border);
+  background: rgba(0, 0, 0, 0.18);
+}
+.rest-line {
+  font-size: 13px;
+  line-height: 1.9;
+  color: var(--color-text);
+  word-break: break-word;
+}
+
+/* 「报告」回看：落在文字终端里的一栏（不盖屏，与歇下卡片共用同一份 lines） */
+.report-card {
+  margin: 8px 0;
+  padding: 8px 10px;
+  border-left: 2px solid var(--color-accent);
+  background: rgba(0, 0, 0, 0.18);
+}
+.report-title { color: var(--color-accent); font-size: 13px; margin-bottom: 6px; }
+.report-line { font-size: 13px; line-height: 1.9; color: var(--color-text); word-break: break-word; }
+.report-note { font-size: 13px; line-height: 1.9; color: var(--color-text-dim); }
+
+@media (max-width: 640px) {
+  .rest-lines { max-height: 38dvh; }
+}
+
+/* ============ 工作室 · 只读知识橱窗 ============ */
+/* 复用 login-overlay / login-card 遮罩骨架；颜色一律走 :root 变量（不引入新变量）。
+   石器主题：暗褐底 + 羊皮纸文字 + 苔绿点缀；不用 heavy indigo / purple。 */
+.studio-card { width: 520px; max-width: 92vw; }
+
+.studio-intro { line-height: 1.8; margin: 4px 0 10px; }
+
+.studio-tabs { display: flex; gap: 6px; margin: 6px 0 12px; }
+.studio-tab {
+  flex: 1 1 0;
+  background: transparent;
+  border: 1px solid var(--color-border);
+  color: var(--color-text-dim);
+  font-family: var(--font-cn);
+  font-size: 13px;
+  padding: 7px 4px;
+  cursor: pointer;
+  border-radius: 4px;
+}
+.studio-tab:hover { color: var(--color-accent); border-color: var(--color-accent); }
+.studio-tab.active {
+  background: rgba(0, 0, 0, 0.28);
+  color: var(--color-accent);
+  border-color: var(--color-accent);
+}
+
+.studio-body { max-height: 56dvh; overflow-y: auto; margin: 4px 0; }
+.studio-group {
+  color: var(--color-accent);
+  font-size: 13px;
+  margin: 12px 0 6px;
+  padding-bottom: 3px;
+  border-bottom: 1px dashed var(--color-border);
+}
+
+.studio-card {
+  background: rgba(0, 0, 0, 0.18);
+  border-left: 2px solid var(--color-border);
+  border-radius: 0 4px 4px 0;
+  padding: 8px 10px;
+  margin-bottom: 8px;
+}
+.studio-card-physics { border-left-color: var(--color-bot); }
+.studio-card-head { color: var(--color-text); font-size: 13px; font-weight: bold; margin-bottom: 3px; }
+.studio-card-line { color: var(--color-text-dim); font-size: 12px; line-height: 1.8; }
+.studio-card-body { color: var(--color-text); font-size: 13px; line-height: 1.8; margin: 3px 0; word-break: break-word; }
+.studio-card-foot { color: var(--color-text-dim); font-size: 12px; line-height: 1.8; margin-top: 3px; }
+
+.studio-empty { color: var(--color-text-dim); font-size: 13px; line-height: 1.9; margin: 6px 0; }
+
+@media (max-width: 640px) {
+  .studio-body { max-height: 44dvh; }
+}
+
+
+/* ---- 密钥制登录（无账号、无找回：密钥即身份） ---- */
+.key-box { border: 1px solid rgba(255,179,71,0.35); border-radius: 4px; padding: 10px 12px; margin: 10px 0 6px; background: rgba(255,179,71,0.05); }
+.key-line { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
+.key-code {
+  font-family: ui-monospace, "SFMono-Regular", Consolas, monospace;
+  font-size: 12px; letter-spacing: .5px; color: var(--amber, #ffb347);
+  background: rgba(0,0,0,0.25); border: 1px dashed rgba(255,179,71,0.4);
+  padding: 3px 8px; border-radius: 3px; word-break: break-all; user-select: all;
+}
+.key-copy { font-size: 12px; padding: 2px 8px; white-space: nowrap; }
+.key-resume summary { cursor: pointer; color: #d8c9a8; font-size: 13px; margin: 6px 0 2px; }
+.resume-row { display: flex; gap: 8px; align-items: center; margin-top: 4px; flex-wrap: wrap; }
+.resume-row input { flex: 1 1 200px; }
+.muted.warn { color: #ffb347; }
+@media (max-width: 480px) { .key-line { flex-wrap: wrap; } .key-code { width: 100%; } }
+
+/* 测试固定密钥入口（内部开发；由服务端 testKey 下发才显示） */
+.test-key-btn { margin-top: 6px; font-size: 12px; padding: 3px 10px; }
+
+/* 换身份 / 忘密钥 */
+.forget-key-btn { margin-top: 10px; }
+
+/* 登录门禁：报告阅读（v0.7.20） */
+.gate-card { max-height: 84dvh; display: flex; flex-direction: column; }
+.gate-progress { font-size: 12px; color: var(--bone-dim, #b8a98e); margin-bottom: 8px; letter-spacing: 1px; }
+#gate-body { overflow-y: auto; }
+#gate-next { margin-top: 12px; }
+
+/* ============ 称呼系统：头像/性别选择 + 提议遮罩 + 通知条 + 观察列表 ============ */
+/* 创建遮罩：头像六选（图标临时用 emoji，后续可换 SVG） */
+.avatar-select { margin: 10px 0; }
+.avatar-options {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  margin-top: 6px;
+}
+.avatar-option {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 8px 4px;
+  border: 1px solid #5A4F3E;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.2);
+  cursor: pointer;
+  text-align: center;
+}
+.avatar-option:hover { border-color: var(--color-accent); }
+.avatar-option input { position: absolute; opacity: 0; pointer-events: none; }
+.avatar-option:has(input:checked) {
+  border-color: var(--color-accent);
+  background: rgba(138, 154, 123, 0.14);
+}
+.avatar-icon { font-size: 22px; line-height: 1.2; }
+.avatar-label { font-size: 11px; color: var(--color-text-dim); }
+.avatar-option:has(input:checked) .avatar-label { color: var(--color-text); }
+
+/* 性别二选：横向并排 */
+.gender-select { margin: 8px 0 4px; }
+.gender-options { display: flex; gap: 8px; }
+.gender-option {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 7px;
+  border: 1px solid #5A4F3E;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.2);
+  cursor: pointer;
+  font-size: 13px;
+}
+.gender-option:hover { border-color: var(--color-accent); }
+.gender-option input { accent-color: var(--color-accent); }
+.gender-option:has(input:checked) {
+  border-color: var(--color-accent);
+  background: rgba(138, 154, 123, 0.14);
+}
+
+/* 称呼提议遮罩 */
+.naming-card { width: 380px; max-width: 90vw; }
+.naming-recommend { margin: 10px 0; }
+.recommend-list { display: flex; flex-direction: column; gap: 5px; margin-top: 6px; }
+.recommend-item {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 6px 9px;
+  border: 1px dashed #5A4F3E;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.18);
+  cursor: pointer;
+}
+.recommend-item:hover { border-color: var(--color-accent); background: rgba(138, 154, 123, 0.10); }
+.rec-name { color: var(--color-text); font-weight: bold; }
+.rec-reason { color: var(--color-text-dim); font-size: 12px; }
+
+/* 观察报告里的"附近的族人"可点击列表 */
+.others-block { margin-top: 6px; }
+.other-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 5px 8px;
+  margin: 3px 0;
+  border: 1px solid #4a4238;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.22);
+  cursor: pointer;
+}
+.other-row:hover { border-color: var(--color-accent); background: rgba(138, 154, 123, 0.10); }
+.other-avatar { font-size: 16px; flex: none; }
+.other-desc { color: var(--color-text); flex: 1 1 auto; }
+.other-name { color: #D9A441; font-size: 12px; white-space: nowrap; }
+.other-unknown { color: var(--color-text-dim); }
+.other-pending { color: var(--color-text-dim); font-size: 11px; }
+
+/* 顶部认领/否认通知条（terminal 上方） */
+.name-notify {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  margin-bottom: 6px;
+  background: rgba(110, 59, 46, 0.28);
+  border: 1px solid #8a5a44;
+  border-left: 3px solid #C8763E;
+  border-radius: 4px;
+  font-size: 13px;
+}
+.name-notify[hidden] { display: none; }
+.name-notify p { margin: 0; flex: 1 1 auto; color: #E6D8C4; }
+.name-notify-buttons { display: flex; gap: 6px; flex: none; }
+.name-notify-buttons button {
+  padding: 5px 14px;
+  font-size: 13px;
+  border-radius: 3px;
+  border: 1px solid var(--color-border);
+  background: var(--color-accent);
+  color: #1a1611;
+  cursor: pointer;
+}
+.name-notify-buttons button.ghost-btn {
+  background: transparent;
+  color: var(--color-text-dim);
+}
+.name-notify-buttons button.ghost-btn:hover { color: var(--color-text); border-color: var(--color-accent); }
+
+/* 侧栏名册：头像 emoji 一格 */
+.sr-avatar { font-size: 13px; flex: none; }
+
+/* 手机端适配 */
+@media (max-width: 768px) {
+  .avatar-options { grid-template-columns: repeat(2, 1fr); }
+  .other-row { flex-wrap: wrap; }
+  .name-notify { flex-direction: column; align-items: stretch; }
+  .name-notify-buttons { justify-content: flex-end; }
+}
+@media (max-width: 380px) {
+  .avatar-options { grid-template-columns: repeat(2, 1fr); }
+  .rec-reason { display: none; }
+}

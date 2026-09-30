@@ -1,0 +1,2821 @@
+{
+  "_comment": "The Mud on Stone｜石上泥痕 - 荒原世界地图（Tiled 兼容 JSON）",
+  "_geography": "场景设定于蒙古高原南缘 → 内蒙古草原过渡 → 吉林白山黑水（南-北冻土荒原带）",
+  "_topology": "全局唯一共享世界：elements（资源，含食物生命周期）与 fauna（兽群）都在此地图上，所有玩家同处一图，状态全局唯一",
+  "version": "2.00",
+  "type": "map",
+  "orientation": "orthogonal",
+  "renderorder": "right-down",
+  "width": 150,
+  "height": 93,
+  "tilewidth": 16,
+  "tileheight": 16,
+  "pixelwidth": 2400,
+  "pixelheight": 1488,
+  "backgroundcolor": "#2B2622",
+  "properties": [
+    {
+      "name": "world_name",
+      "type": "string",
+      "value": "蒙古至吉林远古冻土荒原"
+    },
+    {
+      "name": "world_slogan_zh",
+      "type": "string",
+      "value": "凛冬荒原，无食无衣。一个原始人，向你求助。"
+    },
+    {
+      "name": "world_slogan_en",
+      "type": "string",
+      "value": "Winter wastes all warmth and food. A primitive soul begs for survival."
+    }
+  ],
+  "layers": [
+    {
+      "type": "objectgroup",
+      "name": "regions",
+      "_desc": "地理分区定义（四带梯度：气温+资源骨架）",
+      "objects": [
+        {
+          "id": 101,
+          "name": "北境·蒙古冻土高原",
+          "type": "region_north",
+          "x": 0,
+          "y": 0,
+          "width": 2400,
+          "height": 480,
+          "properties": [
+            {
+              "name": "color",
+              "type": "string",
+              "value": "#1F1B17"
+            },
+            {
+              "name": "tag",
+              "type": "string",
+              "value": "北境"
+            },
+            {
+              "name": "elevation",
+              "type": "string",
+              "value": "high"
+            },
+            {
+              "name": "water",
+              "type": "string",
+              "value": "sparse"
+            },
+            {
+              "name": "landmark_density",
+              "type": "string",
+              "value": "low"
+            },
+            {
+              "name": "elev_m_min",
+              "type": "int",
+              "value": 1400
+            },
+            {
+              "name": "elev_m_max",
+              "type": "int",
+              "value": 1650
+            }
+          ]
+        },
+        {
+          "id": 102,
+          "name": "中北·古河谷带",
+          "type": "region_midN",
+          "x": 0,
+          "y": 480,
+          "width": 2400,
+          "height": 264,
+          "properties": [
+            {
+              "name": "color",
+              "type": "string",
+              "value": "#241F1B"
+            },
+            {
+              "name": "tag",
+              "type": "string",
+              "value": "中北"
+            },
+            {
+              "name": "elevation",
+              "type": "string",
+              "value": "mid-high"
+            },
+            {
+              "name": "water",
+              "type": "string",
+              "value": "mid"
+            },
+            {
+              "name": "landmark_density",
+              "type": "string",
+              "value": "mid"
+            },
+            {
+              "name": "elev_m_min",
+              "type": "int",
+              "value": 1100
+            },
+            {
+              "name": "elev_m_max",
+              "type": "int",
+              "value": 1400
+            }
+          ]
+        },
+        {
+          "id": 103,
+          "name": "中南·荒原过渡",
+          "type": "region_midS",
+          "x": 0,
+          "y": 744,
+          "width": 2400,
+          "height": 248,
+          "properties": [
+            {
+              "name": "color",
+              "type": "string",
+              "value": "#2B2622"
+            },
+            {
+              "name": "tag",
+              "type": "string",
+              "value": "中南"
+            },
+            {
+              "name": "elevation",
+              "type": "string",
+              "value": "mid"
+            },
+            {
+              "name": "water",
+              "type": "string",
+              "value": "mid"
+            },
+            {
+              "name": "landmark_density",
+              "type": "string",
+              "value": "mid"
+            },
+            {
+              "name": "elev_m_min",
+              "type": "int",
+              "value": 800
+            },
+            {
+              "name": "elev_m_max",
+              "type": "int",
+              "value": 1100
+            }
+          ]
+        },
+        {
+          "id": 104,
+          "name": "南境·白山黑水",
+          "type": "region_south",
+          "x": 0,
+          "y": 992,
+          "width": 2400,
+          "height": 496,
+          "properties": [
+            {
+              "name": "color",
+              "type": "string",
+              "value": "#3A2F23"
+            },
+            {
+              "name": "tag",
+              "type": "string",
+              "value": "南境"
+            },
+            {
+              "name": "elevation",
+              "type": "string",
+              "value": "low"
+            },
+            {
+              "name": "water",
+              "type": "string",
+              "value": "rich"
+            },
+            {
+              "name": "landmark_density",
+              "type": "string",
+              "value": "high"
+            },
+            {
+              "name": "elev_m_min",
+              "type": "int",
+              "value": 400
+            },
+            {
+              "name": "elev_m_max",
+              "type": "int",
+              "value": 800
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "objectgroup",
+      "name": "elements",
+      "_desc": "全局共享场景元素：资源库存与食物生命周期全局唯一，所有玩家共享",
+      "objects": [
+        {
+          "id": 1001,
+          "name": "南境主洞·族群之家",
+          "type": "cave",
+          "x": 1100,
+          "y": 1240,
+          "width": 130,
+          "height": 150,
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "shelter"
+            },
+            {
+              "name": "fragment",
+              "type": "string",
+              "value": "南边一座大洞穴"
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "背风的天然岩洞，族群之家。洞内火塘长明、无风、无失温。粮仓与熏房都挂在这里，是所有族人认知里的终极归处。"
+            },
+            {
+              "name": "shelter",
+              "type": "bool",
+              "value": true
+            },
+            {
+              "name": "no_wind",
+              "type": "bool",
+              "value": true
+            },
+            {
+              "name": "constant_temp",
+              "type": "bool",
+              "value": true
+            },
+            {
+              "name": "has_hearth",
+              "type": "bool",
+              "value": true
+            },
+            {
+              "name": "is_primary",
+              "type": "bool",
+              "value": true
+            }
+          ]
+        },
+        {
+          "id": 1002,
+          "name": "北境猎营洞",
+          "type": "cave",
+          "x": 480,
+          "y": 280,
+          "width": 80,
+          "height": 100,
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "shelter"
+            },
+            {
+              "name": "fragment",
+              "type": "string",
+              "value": "北边冻原上的一处岩洞"
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "冻原边缘被风沙磨出的岩洞，背风、半阴。猎人们冬季围猎的前哨据点，洞内无火但遮风。"
+            },
+            {
+              "name": "shelter",
+              "type": "bool",
+              "value": true
+            },
+            {
+              "name": "no_wind",
+              "type": "bool",
+              "value": true
+            },
+            {
+              "name": "constant_temp",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "name": "has_hearth",
+              "type": "bool",
+              "value": false
+            }
+          ]
+        },
+        {
+          "id": 1003,
+          "name": "白骨河谷洞",
+          "type": "cave",
+          "x": 1000,
+          "y": 540,
+          "width": 80,
+          "height": 100,
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "shelter"
+            },
+            {
+              "name": "fragment",
+              "type": "string",
+              "value": "古河谷边一处小洞"
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "白骨河谷西壁上的岩洞，紧邻熏沟推荐选址。狩猎中转化的中转补给站，洞内潮湿但遮风。"
+            },
+            {
+              "name": "shelter",
+              "type": "bool",
+              "value": true
+            },
+            {
+              "name": "no_wind",
+              "type": "bool",
+              "value": true
+            },
+            {
+              "name": "constant_temp",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "name": "has_hearth",
+              "type": "bool",
+              "value": false
+            }
+          ]
+        },
+        {
+          "id": 1004,
+          "name": "燧石原洞",
+          "type": "cave",
+          "x": 1500,
+          "y": 1080,
+          "width": 80,
+          "height": 100,
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "shelter"
+            },
+            {
+              "name": "fragment",
+              "type": "string",
+              "value": "燧石矿脉旁一处山洞"
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "燧石露头上方的天然洞。石器加工站、燧石开采锚点，洞内干燥。"
+            },
+            {
+              "name": "shelter",
+              "type": "bool",
+              "value": true
+            },
+            {
+              "name": "no_wind",
+              "type": "bool",
+              "value": true
+            },
+            {
+              "name": "constant_temp",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "name": "has_hearth",
+              "type": "bool",
+              "value": false
+            }
+          ]
+        },
+        {
+          "id": 1005,
+          "name": "东坡野洞",
+          "type": "cave",
+          "x": 2000,
+          "y": 800,
+          "width": 60,
+          "height": 80,
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "shelter"
+            },
+            {
+              "name": "fragment",
+              "type": "string",
+              "value": "东边山丘间一处野洞"
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "东坡丘陵间的野洞，鹿群猎场最近的落脚点。洞口低矮，仅能容一两人挤下。"
+            },
+            {
+              "name": "shelter",
+              "type": "bool",
+              "value": true
+            },
+            {
+              "name": "no_wind",
+              "type": "bool",
+              "value": true
+            },
+            {
+              "name": "constant_temp",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "name": "has_hearth",
+              "type": "bool",
+              "value": false
+            }
+          ]
+        },
+        {
+          "id": 1006,
+          "name": "西风荒洞（半成品）",
+          "type": "cave",
+          "x": 180,
+          "y": 500,
+          "width": 40,
+          "height": 50,
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "shelter"
+            },
+            {
+              "name": "fragment",
+              "type": "string",
+              "value": "西边一处半塌的山洞"
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "西境土丘间的一个半塌洞口，勉强能遮半身，但风从四面灌进来。若有人愿意花时间修整，或许能成为一处真正的落脚点。"
+            },
+            {
+              "name": "shelter",
+              "type": "bool",
+              "value": true
+            },
+            {
+              "name": "no_wind",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "name": "constant_temp",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "name": "has_hearth",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "name": "half_built",
+              "type": "bool",
+              "value": true
+            }
+          ]
+        },
+        {
+          "id": 1007,
+          "name": "东南谷洞（半成品）",
+          "type": "cave",
+          "x": 2100,
+          "y": 1280,
+          "width": 40,
+          "height": 50,
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "shelter"
+            },
+            {
+              "name": "fragment",
+              "type": "string",
+              "value": "东南河谷里一处矮洞"
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "东南河谷岩壁间的矮洞，洞口被碎石堵住一半，得有人清开才能进。洞内有潮气，但背风。修整后可作独立离群者的小据点。"
+            },
+            {
+              "name": "shelter",
+              "type": "bool",
+              "value": true
+            },
+            {
+              "name": "no_wind",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "name": "constant_temp",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "name": "has_hearth",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "name": "half_built",
+              "type": "bool",
+              "value": true
+            }
+          ]
+        },
+        {
+          "id": 201,
+          "name": "北境冰泉",
+          "type": "spring",
+          "x": 200,
+          "y": 150,
+          "width": 16,
+          "height": 16,
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "terrain"
+            },
+            {
+              "name": "fragment",
+              "type": "string",
+              "value": "北边冻土上冒水的地方"
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "冻土缝隙渗出的冰凉泉水，北境唯一水源之一。冬季会结薄冰。"
+            }
+          ]
+        },
+        {
+          "id": 202,
+          "name": "北境岩泉",
+          "type": "spring",
+          "x": 2100,
+          "y": 200,
+          "width": 16,
+          "height": 16,
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "terrain"
+            },
+            {
+              "name": "fragment",
+              "type": "string",
+              "value": "东北边岩缝的泉水"
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "东北境巨岩下渗的泉水，水清冽，是猛犸北境兽道的饮水点。"
+            }
+          ]
+        },
+        {
+          "id": 203,
+          "name": "古河谷泉",
+          "type": "spring",
+          "x": 900,
+          "y": 600,
+          "width": 16,
+          "height": 16,
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "terrain"
+            },
+            {
+              "name": "fragment",
+              "type": "string",
+              "value": "古河谷里冒水的地方"
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "白骨河谷谷底渗出的小泉，古河道冲刷出的洼地积水而成。"
+            }
+          ]
+        },
+        {
+          "id": 204,
+          "name": "中南残泉",
+          "type": "spring",
+          "x": 600,
+          "y": 860,
+          "width": 16,
+          "height": 16,
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "terrain"
+            },
+            {
+              "name": "fragment",
+              "type": "string",
+              "value": "荒原过渡带的一处小泉"
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "荒原过渡带的一处小泉眼，水少但终年不干，是中南段唯一稳定的饮水点。"
+            }
+          ]
+        },
+        {
+          "id": 205,
+          "name": "中南溪泉",
+          "type": "spring",
+          "x": 1800,
+          "y": 880,
+          "width": 16,
+          "height": 16,
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "terrain"
+            },
+            {
+              "name": "fragment",
+              "type": "string",
+              "value": "中南段东侧的一处泉水"
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "中南段东侧丘陵下的泉水，是鹿群猎场的主要饮水点。"
+            }
+          ]
+        },
+        {
+          "id": 206,
+          "name": "白山温泉",
+          "type": "spring",
+          "x": 300,
+          "y": 1250,
+          "width": 16,
+          "height": 16,
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "terrain"
+            },
+            {
+              "name": "fragment",
+              "type": "string",
+              "value": "南边山脚下冒热水的地方"
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "长白山麓的温泉眼，水汽蒸腾，是南境救命水源。冬季周围地面不冻。"
+            }
+          ]
+        },
+        {
+          "id": 207,
+          "name": "南境河滩泉",
+          "type": "spring",
+          "x": 2000,
+          "y": 1150,
+          "width": 16,
+          "height": 16,
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "terrain"
+            },
+            {
+              "name": "fragment",
+              "type": "string",
+              "value": "南边河滩的一处泉眼"
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "南境大河滩南岸的泉眼，水量大，周围有鱼汛。"
+            }
+          ]
+        },
+        {
+          "id": 301,
+          "name": "冻原浆果",
+          "type": "berry",
+          "x": 150,
+          "y": 380,
+          "width": 16,
+          "height": 16,
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "resource"
+            },
+            {
+              "name": "stock",
+              "type": "int",
+              "value": 4
+            },
+            {
+              "name": "max_stock",
+              "type": "int",
+              "value": 4
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "冻原低矮处的红色浆果丛，覆着薄霜。"
+            }
+          ]
+        },
+        {
+          "id": 302,
+          "name": "北境酸果",
+          "type": "berry",
+          "x": 1700,
+          "y": 400,
+          "width": 16,
+          "height": 16,
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "resource"
+            },
+            {
+              "name": "stock",
+              "type": "int",
+              "value": 5
+            },
+            {
+              "name": "max_stock",
+              "type": "int",
+              "value": 5
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "北境东边缓坡上的酸果丛，色深红、味酸涩。"
+            }
+          ]
+        },
+        {
+          "id": 303,
+          "name": "河谷浆果",
+          "type": "berry",
+          "x": 1100,
+          "y": 640,
+          "width": 16,
+          "height": 16,
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "resource"
+            },
+            {
+              "name": "stock",
+              "type": "int",
+              "value": 5
+            },
+            {
+              "name": "max_stock",
+              "type": "int",
+              "value": 5
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "白骨河谷背风处的浆果丛，果大味甜。"
+            }
+          ]
+        },
+        {
+          "id": 304,
+          "name": "中北苔莓",
+          "type": "berry",
+          "x": 500,
+          "y": 700,
+          "width": 16,
+          "height": 16,
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "resource"
+            },
+            {
+              "name": "stock",
+              "type": "int",
+              "value": 4
+            },
+            {
+              "name": "max_stock",
+              "type": "int",
+              "value": 4
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "中北苔原上的矮小浆果，紧贴地面生长。"
+            }
+          ]
+        },
+        {
+          "id": 305,
+          "name": "中南野莓",
+          "type": "berry",
+          "x": 400,
+          "y": 900,
+          "width": 16,
+          "height": 16,
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "resource"
+            },
+            {
+              "name": "stock",
+              "type": "int",
+              "value": 5
+            },
+            {
+              "name": "max_stock",
+              "type": "int",
+              "value": 5
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "中南荒原过渡带的野莓丛。"
+            }
+          ]
+        },
+        {
+          "id": 306,
+          "name": "中南灌木莓",
+          "type": "berry",
+          "x": 1200,
+          "y": 950,
+          "width": 16,
+          "height": 16,
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "resource"
+            },
+            {
+              "name": "stock",
+              "type": "int",
+              "value": 4
+            },
+            {
+              "name": "max_stock",
+              "type": "int",
+              "value": 4
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "中南段灌木间的浆果丛。"
+            }
+          ]
+        },
+        {
+          "id": 307,
+          "name": "东坡浆果",
+          "type": "berry",
+          "x": 2100,
+          "y": 950,
+          "width": 16,
+          "height": 16,
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "resource"
+            },
+            {
+              "name": "stock",
+              "type": "int",
+              "value": 5
+            },
+            {
+              "name": "max_stock",
+              "type": "int",
+              "value": 5
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "东坡丘陵向阳处的浆果丛，长势好。"
+            }
+          ]
+        },
+        {
+          "id": 308,
+          "name": "南境北莓",
+          "type": "berry",
+          "x": 250,
+          "y": 1100,
+          "width": 16,
+          "height": 16,
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "resource"
+            },
+            {
+              "name": "stock",
+              "type": "int",
+              "value": 6
+            },
+            {
+              "name": "max_stock",
+              "type": "int",
+              "value": 6
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "南境北段近山处的高浆果丛。"
+            }
+          ]
+        },
+        {
+          "id": 309,
+          "name": "南境低地莓",
+          "type": "berry",
+          "x": 600,
+          "y": 1280,
+          "width": 16,
+          "height": 16,
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "resource"
+            },
+            {
+              "name": "stock",
+              "type": "int",
+              "value": 6
+            },
+            {
+              "name": "max_stock",
+              "type": "int",
+              "value": 6
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "南境低地洼处的浆果丛，果饱满多汁。"
+            }
+          ]
+        },
+        {
+          "id": 310,
+          "name": "河滩浆果",
+          "type": "berry",
+          "x": 950,
+          "y": 1350,
+          "width": 16,
+          "height": 16,
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "resource"
+            },
+            {
+              "name": "stock",
+              "type": "int",
+              "value": 6
+            },
+            {
+              "name": "max_stock",
+              "type": "int",
+              "value": 6
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "主河南岸河滩的浆果丛。"
+            }
+          ]
+        },
+        {
+          "id": 311,
+          "name": "东境浆果",
+          "type": "berry",
+          "x": 1700,
+          "y": 1300,
+          "width": 16,
+          "height": 16,
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "resource"
+            },
+            {
+              "name": "stock",
+              "type": "int",
+              "value": 5
+            },
+            {
+              "name": "max_stock",
+              "type": "int",
+              "value": 5
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "东境靠近东坡的浆果丛。"
+            }
+          ]
+        },
+        {
+          "id": 312,
+          "name": "东南谷莓",
+          "type": "berry",
+          "x": 2200,
+          "y": 1400,
+          "width": 16,
+          "height": 16,
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "resource"
+            },
+            {
+              "name": "stock",
+              "type": "int",
+              "value": 5
+            },
+            {
+              "name": "max_stock",
+              "type": "int",
+              "value": 5
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "东南河谷的浆果丛。"
+            }
+          ]
+        },
+        {
+          "id": 401,
+          "name": "主燧石矿脉",
+          "type": "flint",
+          "x": 1580,
+          "y": 1150,
+          "width": 16,
+          "height": 16,
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "resource"
+            },
+            {
+              "name": "stock",
+              "type": "int",
+              "value": 3
+            },
+            {
+              "name": "max_stock",
+              "type": "int",
+              "value": 6
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "灰白色燧石主矿脉，是石器打制的主要来源。距燧石原洞约 700m。"
+            }
+          ]
+        },
+        {
+          "id": 402,
+          "name": "北境燧石露头",
+          "type": "flint",
+          "x": 800,
+          "y": 160,
+          "width": 16,
+          "height": 16,
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "resource"
+            },
+            {
+              "name": "stock",
+              "type": "int",
+              "value": 2
+            },
+            {
+              "name": "max_stock",
+              "type": "int",
+              "value": 4
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "北境高原上的燧石露头，被风吹出地表。"
+            }
+          ]
+        },
+        {
+          "id": 403,
+          "name": "中南燧石点",
+          "type": "flint",
+          "x": 800,
+          "y": 880,
+          "width": 16,
+          "height": 16,
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "resource"
+            },
+            {
+              "name": "stock",
+              "type": "int",
+              "value": 2
+            },
+            {
+              "name": "max_stock",
+              "type": "int",
+              "value": 4
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "中南荒原过渡带的燧石散布点。"
+            }
+          ]
+        },
+        {
+          "id": 404,
+          "name": "南境燧石滩",
+          "type": "flint",
+          "x": 450,
+          "y": 1380,
+          "width": 16,
+          "height": 16,
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "resource"
+            },
+            {
+              "name": "stock",
+              "type": "int",
+              "value": 2
+            },
+            {
+              "name": "max_stock",
+              "type": "int",
+              "value": 4
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "南境河滩的燧石滩，卵石间散布。"
+            }
+          ]
+        },
+        {
+          "id": 501,
+          "name": "北境残木",
+          "type": "wood",
+          "x": 300,
+          "y": 420,
+          "width": 16,
+          "height": 16,
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "resource"
+            },
+            {
+              "name": "stock",
+              "type": "int",
+              "value": 3
+            },
+            {
+              "name": "max_stock",
+              "type": "int",
+              "value": 3
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "北境冻木残堆，冻得邦硬。"
+            }
+          ]
+        },
+        {
+          "id": 502,
+          "name": "北境猎营柴",
+          "type": "wood",
+          "x": 540,
+          "y": 340,
+          "width": 16,
+          "height": 16,
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "resource"
+            },
+            {
+              "name": "stock",
+              "type": "int",
+              "value": 4
+            },
+            {
+              "name": "max_stock",
+              "type": "int",
+              "value": 4
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "北境猎营洞旁的枯木堆。"
+            }
+          ]
+        },
+        {
+          "id": 503,
+          "name": "东境枯木堆",
+          "type": "wood",
+          "x": 1900,
+          "y": 450,
+          "width": 16,
+          "height": 16,
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "resource"
+            },
+            {
+              "name": "stock",
+              "type": "int",
+              "value": 3
+            },
+            {
+              "name": "max_stock",
+              "type": "int",
+              "value": 3
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "东境丘陵间的枯木堆。"
+            }
+          ]
+        },
+        {
+          "id": 504,
+          "name": "河谷枯木",
+          "type": "wood",
+          "x": 1070,
+          "y": 610,
+          "width": 16,
+          "height": 16,
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "resource"
+            },
+            {
+              "name": "stock",
+              "type": "int",
+              "value": 4
+            },
+            {
+              "name": "max_stock",
+              "type": "int",
+              "value": 4
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "白骨河谷洞旁的枯木堆，熏沟推荐燃料来源。"
+            }
+          ]
+        },
+        {
+          "id": 505,
+          "name": "中南枯木",
+          "type": "wood",
+          "x": 900,
+          "y": 780,
+          "width": 16,
+          "height": 16,
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "resource"
+            },
+            {
+              "name": "stock",
+              "type": "int",
+              "value": 3
+            },
+            {
+              "name": "max_stock",
+              "type": "int",
+              "value": 3
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "中南荒原的枯木堆。"
+            }
+          ]
+        },
+        {
+          "id": 506,
+          "name": "中南柴堆",
+          "type": "wood",
+          "x": 1600,
+          "y": 940,
+          "width": 16,
+          "height": 16,
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "resource"
+            },
+            {
+              "name": "stock",
+              "type": "int",
+              "value": 4
+            },
+            {
+              "name": "max_stock",
+              "type": "int",
+              "value": 4
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "中南段的大柴堆，可供应熏房。"
+            }
+          ]
+        },
+        {
+          "id": 507,
+          "name": "东坡野洞柴",
+          "type": "wood",
+          "x": 1960,
+          "y": 860,
+          "width": 16,
+          "height": 16,
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "resource"
+            },
+            {
+              "name": "stock",
+              "type": "int",
+              "value": 3
+            },
+            {
+              "name": "max_stock",
+              "type": "int",
+              "value": 3
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "东坡野洞旁的枯木堆。"
+            }
+          ]
+        },
+        {
+          "id": 508,
+          "name": "南境柴堆",
+          "type": "wood",
+          "x": 1200,
+          "y": 1160,
+          "width": 16,
+          "height": 16,
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "resource"
+            },
+            {
+              "name": "stock",
+              "type": "int",
+              "value": 4
+            },
+            {
+              "name": "max_stock",
+              "type": "int",
+              "value": 4
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "南境主洞附近的柴堆。"
+            }
+          ]
+        },
+        {
+          "id": 509,
+          "name": "南境大柴",
+          "type": "wood",
+          "x": 1060,
+          "y": 1310,
+          "width": 16,
+          "height": 16,
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "resource"
+            },
+            {
+              "name": "stock",
+              "type": "int",
+              "value": 5
+            },
+            {
+              "name": "max_stock",
+              "type": "int",
+              "value": 5
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "南境主洞旁的大柴堆，熏房主要燃料。"
+            }
+          ]
+        },
+        {
+          "id": 510,
+          "name": "东南谷柴堆",
+          "type": "wood",
+          "x": 2200,
+          "y": 1310,
+          "width": 16,
+          "height": 16,
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "resource"
+            },
+            {
+              "name": "stock",
+              "type": "int",
+              "value": 3
+            },
+            {
+              "name": "max_stock",
+              "type": "int",
+              "value": 3
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "东南河谷的枯木堆。"
+            }
+          ]
+        },
+        {
+          "id": 601,
+          "name": "北境融水潭",
+          "type": "fish",
+          "x": 600,
+          "y": 450,
+          "width": 16,
+          "height": 16,
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "resource"
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "北境冻土融化形成的水潭，有小鱼群。"
+            }
+          ]
+        },
+        {
+          "id": 602,
+          "name": "古河谷回水潭",
+          "type": "fish",
+          "x": 1250,
+          "y": 700,
+          "width": 16,
+          "height": 16,
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "resource"
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "古河谷弯处的回水潭，鱼群聚集。"
+            }
+          ]
+        },
+        {
+          "id": 603,
+          "name": "中南浅滩",
+          "type": "fish",
+          "x": 1450,
+          "y": 1000,
+          "width": 16,
+          "height": 16,
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "resource"
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "中南段主河浅滩，鱼汛。"
+            }
+          ]
+        },
+        {
+          "id": 604,
+          "name": "南境主河鱼汛",
+          "type": "fish",
+          "x": 850,
+          "y": 1370,
+          "width": 16,
+          "height": 16,
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "resource"
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "南境主河回湾处，浅滩上银光翻动。"
+            }
+          ]
+        },
+        {
+          "id": 605,
+          "name": "东南鱼群",
+          "type": "fish",
+          "x": 2150,
+          "y": 1420,
+          "width": 16,
+          "height": 16,
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "resource"
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "东南河谷水潭的鱼群。"
+            }
+          ]
+        },
+        {
+          "id": 701,
+          "name": "北境古陷坑",
+          "type": "pit",
+          "x": 400,
+          "y": 100,
+          "width": 16,
+          "height": 16,
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "trap"
+            },
+            {
+              "name": "state",
+              "type": "string",
+              "value": "idle"
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "北境高原的天然凹地，可改造为陷坑。"
+            }
+          ]
+        },
+        {
+          "id": 702,
+          "name": "北境猎营坑",
+          "type": "pit",
+          "x": 560,
+          "y": 200,
+          "width": 16,
+          "height": 16,
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "trap"
+            },
+            {
+              "name": "state",
+              "type": "string",
+              "value": "idle"
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "北境猎营洞附近的陷坑选址。"
+            }
+          ]
+        },
+        {
+          "id": 703,
+          "name": "河谷转弯坑",
+          "type": "pit",
+          "x": 940,
+          "y": 530,
+          "width": 16,
+          "height": 16,
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "trap"
+            },
+            {
+              "name": "state",
+              "type": "string",
+              "value": "idle"
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "古河谷转弯处，是拦截中北象群的黄金位。"
+            }
+          ]
+        },
+        {
+          "id": 704,
+          "name": "中南天然坑",
+          "type": "pit",
+          "x": 1400,
+          "y": 930,
+          "width": 16,
+          "height": 16,
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "trap"
+            },
+            {
+              "name": "state",
+              "type": "string",
+              "value": "idle"
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "中南过渡带的陷坑选址。"
+            }
+          ]
+        },
+        {
+          "id": 705,
+          "name": "东坡陷阱",
+          "type": "pit",
+          "x": 1950,
+          "y": 730,
+          "width": 16,
+          "height": 16,
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "trap"
+            },
+            {
+              "name": "state",
+              "type": "string",
+              "value": "idle"
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "东坡丘陵间的天然陷坑，适合拦截鹿群。"
+            }
+          ]
+        },
+        {
+          "id": 706,
+          "name": "南境深坑",
+          "type": "pit",
+          "x": 750,
+          "y": 1100,
+          "width": 16,
+          "height": 16,
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "trap"
+            },
+            {
+              "name": "state",
+              "type": "string",
+              "value": "idle"
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "南境河谷里的深凹地，覆雪后几不可察。"
+            }
+          ]
+        },
+        {
+          "id": 707,
+          "name": "熏沟前哨坑",
+          "type": "pit",
+          "x": 1060,
+          "y": 600,
+          "width": 16,
+          "height": 16,
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "trap"
+            },
+            {
+              "name": "state",
+              "type": "string",
+              "value": "idle"
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "白骨河谷洞旁的前哨陷坑，狩猎中转站。"
+            }
+          ]
+        },
+        {
+          "id": 708,
+          "name": "东南谷坑",
+          "type": "pit",
+          "x": 2100,
+          "y": 1150,
+          "width": 16,
+          "height": 16,
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "trap"
+            },
+            {
+              "name": "state",
+              "type": "string",
+              "value": "idle"
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "东南河谷的陷坑选址。"
+            }
+          ]
+        },
+        {
+          "id": 801,
+          "name": "北境岩画石",
+          "type": "rock",
+          "x": 240,
+          "y": 320,
+          "width": 16,
+          "height": 16,
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "terrain"
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "花岗岩上刻着鹿与手的痕迹，是远古猎人的记号。"
+            }
+          ]
+        },
+        {
+          "id": 802,
+          "name": "风磨石",
+          "type": "rock",
+          "x": 950,
+          "y": 560,
+          "width": 16,
+          "height": 16,
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "terrain"
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "被千年风沙磨平的岩面，光可鉴人。"
+            }
+          ]
+        },
+        {
+          "id": 803,
+          "name": "西风岩画",
+          "type": "rock",
+          "x": 200,
+          "y": 560,
+          "width": 16,
+          "height": 16,
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "terrain"
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "西境土丘上的岩画，线条被风化得模糊。"
+            }
+          ]
+        },
+        {
+          "id": 804,
+          "name": "中南孤岩",
+          "type": "rock",
+          "x": 1200,
+          "y": 850,
+          "width": 16,
+          "height": 16,
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "terrain"
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "荒原中段的孤岩，刻有不明符号。"
+            }
+          ]
+        },
+        {
+          "id": 805,
+          "name": "东坡巨岩",
+          "type": "rock",
+          "x": 2050,
+          "y": 830,
+          "width": 16,
+          "height": 16,
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "terrain"
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "东坡丘陵间的巨岩，背风处可暂避。"
+            }
+          ]
+        },
+        {
+          "id": 806,
+          "name": "南境河滩巨岩",
+          "type": "rock",
+          "x": 1280,
+          "y": 1380,
+          "width": 16,
+          "height": 16,
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "terrain"
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "主河南岸的巨岩，刻有兽群足迹图。"
+            }
+          ]
+        },
+        {
+          "id": 807,
+          "name": "矮荆丛",
+          "type": "bush",
+          "x": 550,
+          "y": 200,
+          "width": 16,
+          "height": 16,
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "terrain"
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "低矮的荆棘丛，常有雪兔藏匿。"
+            }
+          ]
+        },
+        {
+          "id": 808,
+          "name": "古河谷干草甸",
+          "type": "bush",
+          "x": 1100,
+          "y": 560,
+          "width": 16,
+          "height": 16,
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "terrain"
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "古河谷转弯处的干草甸，是兽道必经之地。"
+            }
+          ]
+        },
+        {
+          "id": 809,
+          "name": "中南灰枝丛",
+          "type": "bush",
+          "x": 450,
+          "y": 830,
+          "width": 16,
+          "height": 16,
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "terrain"
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "灰白色枝条，扎手，可挡风。"
+            }
+          ]
+        },
+        {
+          "id": 810,
+          "name": "东坡灌木",
+          "type": "bush",
+          "x": 1980,
+          "y": 760,
+          "width": 16,
+          "height": 16,
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "terrain"
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "东坡丘陵间的灌木群。"
+            }
+          ]
+        },
+        {
+          "id": 811,
+          "name": "河滩卵石滩",
+          "type": "bush",
+          "x": 900,
+          "y": 1340,
+          "width": 16,
+          "height": 16,
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "terrain"
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "主河南岸河滩卵石间的水声掩护点。"
+            }
+          ]
+        },
+        {
+          "width": 16,
+          "height": 16,
+          "id": 1101,
+          "name": "北地浆果丛",
+          "type": "berry",
+          "x": 550,
+          "y": 320,
+          "stock": 4,
+          "desc": "冻原低矮处的红色浆果丛，覆着薄霜。",
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "resource"
+            },
+            {
+              "name": "stock",
+              "type": "int",
+              "value": 4
+            },
+            {
+              "name": "max_stock",
+              "type": "int",
+              "value": 4
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "冻原低矮处的红色浆果丛，覆着薄霜。"
+            }
+          ]
+        },
+        {
+          "width": 16,
+          "height": 16,
+          "id": 1102,
+          "name": "北坡燧石脉",
+          "type": "flint",
+          "x": 1880,
+          "y": 520,
+          "stock": 5,
+          "desc": "裸露岩壁上的燧石脉，敲打可剥出石片。",
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "resource"
+            },
+            {
+              "name": "stock",
+              "type": "int",
+              "value": 5
+            },
+            {
+              "name": "max_stock",
+              "type": "int",
+              "value": 5
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "裸露岩壁上的燧石脉，敲打可剥出石片。"
+            }
+          ]
+        },
+        {
+          "width": 16,
+          "height": 16,
+          "id": 1103,
+          "name": "中北青灰岩石",
+          "type": "rock",
+          "x": 330,
+          "y": 620,
+          "stock": 6,
+          "desc": "青灰色整岩，质地致密，可作锤石与坯料。",
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "resource"
+            },
+            {
+              "name": "stock",
+              "type": "int",
+              "value": 6
+            },
+            {
+              "name": "max_stock",
+              "type": "int",
+              "value": 6
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "青灰色整岩，质地致密，可作锤石与坯料。"
+            }
+          ]
+        },
+        {
+          "width": 16,
+          "height": 16,
+          "id": 1104,
+          "name": "草原浆果丛",
+          "type": "berry",
+          "x": 980,
+          "y": 820,
+          "stock": 4,
+          "desc": "疏林草原上的浆果灌丛，果小味酸。",
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "resource"
+            },
+            {
+              "name": "stock",
+              "type": "int",
+              "value": 4
+            },
+            {
+              "name": "max_stock",
+              "type": "int",
+              "value": 4
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "疏林草原上的浆果灌丛，果小味酸。"
+            }
+          ]
+        },
+        {
+          "width": 16,
+          "height": 16,
+          "id": 1105,
+          "name": "草原灌丛",
+          "type": "bush",
+          "x": 1560,
+          "y": 900,
+          "stock": 3,
+          "desc": "低矮灌丛，枝条柔韧可编可烧。",
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "resource"
+            },
+            {
+              "name": "stock",
+              "type": "int",
+              "value": 3
+            },
+            {
+              "name": "max_stock",
+              "type": "int",
+              "value": 3
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "低矮灌丛，枝条柔韧可编可烧。"
+            }
+          ]
+        },
+        {
+          "width": 16,
+          "height": 16,
+          "id": 1106,
+          "name": "河滩鱼群",
+          "type": "fish",
+          "x": 2200,
+          "y": 1320,
+          "stock": 5,
+          "desc": "浅水滩的鱼群，可徒手围堵或投叉。",
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "resource"
+            },
+            {
+              "name": "stock",
+              "type": "int",
+              "value": 5
+            },
+            {
+              "name": "max_stock",
+              "type": "int",
+              "value": 5
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "浅水滩的鱼群，可徒手围堵或投叉。"
+            }
+          ]
+        },
+        {
+          "width": 16,
+          "height": 16,
+          "id": 1107,
+          "name": "河岸枯木",
+          "type": "wood",
+          "x": 800,
+          "y": 1250,
+          "stock": 6,
+          "desc": "河岸冲刷出的枯木，干透易折。",
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "resource"
+            },
+            {
+              "name": "stock",
+              "type": "int",
+              "value": 6
+            },
+            {
+              "name": "max_stock",
+              "type": "int",
+              "value": 6
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "河岸冲刷出的枯木，干透易折。"
+            }
+          ]
+        },
+        {
+          "width": 16,
+          "height": 16,
+          "id": 1108,
+          "name": "滩地灌丛",
+          "type": "bush",
+          "x": 1600,
+          "y": 1120,
+          "stock": 3,
+          "desc": "南境滩地灌丛，枝条坚硬可削作工具。",
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "resource"
+            },
+            {
+              "name": "stock",
+              "type": "int",
+              "value": 3
+            },
+            {
+              "name": "max_stock",
+              "type": "int",
+              "value": 3
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "南境滩地灌丛，枝条坚硬可削作工具。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "objectgroup",
+      "name": "landmarks",
+      "_desc": "命名地标（探索点亮层）：正式名只有亲到 50m 内才点亮；听来的只显示 fragment 残片名",
+      "objects": [
+        {
+          "id": 901,
+          "name": "白骨河谷",
+          "type": "landmark",
+          "x": 1000,
+          "y": 540,
+          "width": 16,
+          "height": 16,
+          "properties": [
+            {
+              "name": "fragment",
+              "type": "string",
+              "value": "北边一处堆满兽骨的河谷"
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "干涸的古河道，两岸冲刷出层层白骨与卵石，风穿过谷口呜呜作响。熏沟推荐选址。"
+            }
+          ]
+        },
+        {
+          "id": 902,
+          "name": "双乳丘",
+          "type": "landmark",
+          "x": 1200,
+          "y": 780,
+          "width": 16,
+          "height": 16,
+          "properties": [
+            {
+              "name": "fragment",
+              "type": "string",
+              "value": "中部有两座圆顶的土丘"
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "两座圆润对称的土丘并肩隆起，是荒原上最好认的方位参照。"
+            }
+          ]
+        },
+        {
+          "id": 903,
+          "name": "西风岩画",
+          "type": "landmark",
+          "x": 200,
+          "y": 560,
+          "width": 16,
+          "height": 16,
+          "properties": [
+            {
+              "name": "fragment",
+              "type": "string",
+              "value": "西边一处有岩画的岩面"
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "西境土丘上被风沙磨过的岩画，线条模糊，依稀是一群兽。"
+            }
+          ]
+        },
+        {
+          "id": 904,
+          "name": "东坡松林",
+          "type": "landmark",
+          "x": 2100,
+          "y": 780,
+          "width": 16,
+          "height": 16,
+          "properties": [
+            {
+              "name": "fragment",
+              "type": "string",
+              "value": "东边山丘间的一片矮松林"
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "东坡间稀稀落落的矮松，是鹿群的常去之处。"
+            }
+          ]
+        },
+        {
+          "id": 905,
+          "name": "古战场",
+          "type": "landmark",
+          "x": 700,
+          "y": 620,
+          "width": 16,
+          "height": 16,
+          "properties": [
+            {
+              "name": "fragment",
+              "type": "string",
+              "value": "中北一处散落兽骨的平地"
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "一处散落着大型兽骨的平地，远古猎场遗迹。"
+            }
+          ]
+        },
+        {
+          "id": 906,
+          "name": "长白余脉",
+          "type": "landmark",
+          "x": 300,
+          "y": 1200,
+          "width": 16,
+          "height": 16,
+          "properties": [
+            {
+              "name": "fragment",
+              "type": "string",
+              "value": "南边远处能看到的山脉"
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "南境南侧的山脉轮廓，晴朗天气时隐约可见积雪。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "objectgroup",
+      "name": "fauna",
+      "_desc": "全局共享兽群（猎物）：位置随真实时间游荡/迁徙，所有玩家看到同一群兽；size 为文字性数量，不暴露数值",
+      "objects": [
+        {
+          "id": 201,
+          "name": "北境猛犸象群",
+          "type": "mammoth",
+          "x": 300,
+          "y": 150,
+          "width": 16,
+          "height": 16,
+          "properties": [
+            {
+              "name": "size",
+              "type": "string",
+              "value": "约十二三头"
+            },
+            {
+              "name": "roam_radius",
+              "type": "int",
+              "value": 200
+            }
+          ]
+        },
+        {
+          "id": 202,
+          "name": "中北猛犸象群",
+          "type": "mammoth",
+          "x": 1000,
+          "y": 550,
+          "width": 16,
+          "height": 16,
+          "properties": [
+            {
+              "name": "size",
+              "type": "string",
+              "value": "约十二三头"
+            },
+            {
+              "name": "roam_radius",
+              "type": "int",
+              "value": 200
+            }
+          ]
+        },
+        {
+          "id": 203,
+          "name": "中南猛犸象群",
+          "type": "mammoth",
+          "x": 1800,
+          "y": 850,
+          "width": 16,
+          "height": 16,
+          "properties": [
+            {
+              "name": "size",
+              "type": "string",
+              "value": "约八九头"
+            },
+            {
+              "name": "roam_radius",
+              "type": "int",
+              "value": 150
+            }
+          ]
+        },
+        {
+          "id": 204,
+          "name": "中南苔原鹿群",
+          "type": "deer",
+          "x": 1400,
+          "y": 900,
+          "width": 16,
+          "height": 16,
+          "properties": [
+            {
+              "name": "size",
+              "type": "string",
+              "value": "六七头"
+            },
+            {
+              "name": "roam_radius",
+              "type": "int",
+              "value": 120
+            }
+          ]
+        },
+        {
+          "id": 205,
+          "name": "东坡鹿群",
+          "type": "deer",
+          "x": 2100,
+          "y": 700,
+          "width": 16,
+          "height": 16,
+          "properties": [
+            {
+              "name": "size",
+              "type": "string",
+              "value": "四五头"
+            },
+            {
+              "name": "roam_radius",
+              "type": "int",
+              "value": 100
+            }
+          ]
+        },
+        {
+          "id": 206,
+          "name": "北境披毛犀群",
+          "type": "rhino",
+          "x": 2020,
+          "y": 210,
+          "width": 16,
+          "height": 16,
+          "properties": [
+            {
+              "name": "size",
+              "type": "string",
+              "value": "两三头"
+            },
+            {
+              "name": "roam_radius",
+              "type": "int",
+              "value": 150
+            }
+          ]
+        },
+        {
+          "width": 16,
+          "height": 16,
+          "id": 1201,
+          "name": "中北野马群",
+          "type": "wild_horse",
+          "x": 962,
+          "y": 651,
+          "properties": [
+            {
+              "name": "size",
+              "type": "string",
+              "value": "一小群十来匹"
+            },
+            {
+              "name": "roam_radius",
+              "type": "int",
+              "value": 200
+            }
+          ]
+        },
+        {
+          "width": 16,
+          "height": 16,
+          "id": 1202,
+          "name": "中南野驴群",
+          "type": "wild_ass",
+          "x": 1928,
+          "y": 972,
+          "properties": [
+            {
+              "name": "size",
+              "type": "string",
+              "value": "一小群十来匹"
+            },
+            {
+              "name": "roam_radius",
+              "type": "int",
+              "value": 200
+            }
+          ]
+        },
+        {
+          "width": 16,
+          "height": 16,
+          "id": 1203,
+          "name": "南境野牛群",
+          "type": "aurochs",
+          "x": 1954,
+          "y": 1283,
+          "properties": [
+            {
+              "name": "size",
+              "type": "string",
+              "value": "一大群十来头"
+            },
+            {
+              "name": "roam_radius",
+              "type": "int",
+              "value": 180
+            }
+          ]
+        },
+        {
+          "width": 16,
+          "height": 16,
+          "id": 1204,
+          "name": "中南羚羊群",
+          "type": "antelope",
+          "x": 1784,
+          "y": 846,
+          "properties": [
+            {
+              "name": "size",
+              "type": "string",
+              "value": "一大群十几只"
+            },
+            {
+              "name": "roam_radius",
+              "type": "int",
+              "value": 160
+            }
+          ]
+        },
+        {
+          "width": 16,
+          "height": 16,
+          "id": 1205,
+          "name": "南境狼群",
+          "type": "wolf",
+          "x": 30,
+          "y": 1259,
+          "properties": [
+            {
+              "name": "size",
+              "type": "string",
+              "value": "一小群六七只"
+            },
+            {
+              "name": "roam_radius",
+              "type": "int",
+              "value": 240
+            }
+          ]
+        },
+        {
+          "width": 16,
+          "height": 16,
+          "id": 1206,
+          "name": "北境斑鬣狗群",
+          "type": "hyena",
+          "x": 1383,
+          "y": 298,
+          "properties": [
+            {
+              "name": "size",
+              "type": "string",
+              "value": "一小群六七只"
+            },
+            {
+              "name": "roam_radius",
+              "type": "int",
+              "value": 230
+            }
+          ]
+        },
+        {
+          "width": 16,
+          "height": 16,
+          "id": 1207,
+          "name": "东坡猞猁",
+          "type": "lynx",
+          "x": 2126,
+          "y": 840,
+          "properties": [
+            {
+              "name": "size",
+              "type": "string",
+              "value": "独自一只"
+            },
+            {
+              "name": "roam_radius",
+              "type": "int",
+              "value": 150
+            }
+          ]
+        },
+        {
+          "width": 16,
+          "height": 16,
+          "id": 1208,
+          "name": "燧石洞口洞熊",
+          "type": "cave_bear",
+          "x": 1724,
+          "y": 1130,
+          "properties": [
+            {
+              "name": "size",
+              "type": "string",
+              "value": "独自一只"
+            },
+            {
+              "name": "roam_radius",
+              "type": "int",
+              "value": 130
+            }
+          ]
+        },
+        {
+          "width": 16,
+          "height": 16,
+          "id": 1209,
+          "name": "北境猎营洞熊",
+          "type": "cave_bear",
+          "x": 430,
+          "y": 260,
+          "properties": [
+            {
+              "name": "size",
+              "type": "string",
+              "value": "独自一只"
+            },
+            {
+              "name": "roam_radius",
+              "type": "int",
+              "value": 110
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

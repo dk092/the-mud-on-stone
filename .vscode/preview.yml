@@ -1,10 +1,14 @@
-# .vscode/preview.yml
-autoOpen: true # 打开工作空间时是否自动开启所有应用的预览
+# Cloud Studio 预览配置
+# 项目：the-mud-on-stone（Node.js 服务端 + 网页前端，非 Go）
+# 启动入口：server/index.js  （与 Dockerfile 的 CMD ["node", "server/index.js"] 一致）
+# 监听端口：process.env.PORT || 3000
+autoOpen: true
 apps:
-  - port: 9000 # 应用的端口
-    run: node app # 应用的启动命令
-    root: ./app # 应用的启动目录
-    name: Node.js Cloud Studio Demo # 应用名称
-    description: Node.js Cloud Studio Demo # 应用描述
-    autoOpen: true # 打开工作空间时是否自动运行命令（优先级高于根级 autoOpen）
-    autoPreview: true # 是否自动打开预览, 若无则默认为true
+  - port: 3000
+    # 首次克隆后安装依赖（server 依赖 express + socket.io，已全部装好时为秒级跳过）
+    init: cd server && npm install --production
+    # 真正的启动命令：从仓库根目录运行 Node 入口
+    run: node server/index.js
+    root: ./
+    autoPreview: true
+    mainPort: true
