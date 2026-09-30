@@ -139,7 +139,8 @@ async function getJSON(url) {
     ok('chronicle.html 有分类筛选条', /id="filter-bar"/.test(chronicleHtml) &&
       /data-type="hunt"/.test(chronicleHtml) && /data-type="exploration"/.test(chronicleHtml) &&
       /data-type="world_event"/.test(chronicleHtml));
-    ok('筛选请求带 ?type=', /fetch\('\/api\/chronicle' \+ qs\)/.test(chronicleHtml));
+    // 兼容两种写法：裸 '/api/chronicle' + qs，或 API_BASE + '/api/chronicle' + qs（当前实现带 API_BASE 前缀）
+    ok('筛选请求带 ?type=', /fetch\((?:API_BASE \+ )?'\/api\/chronicle' \+ qs\)/.test(chronicleHtml));
     ok('探索条目有「查看图鉴」深链到 /workshop?tab=', /查看图鉴/.test(chronicleHtml) &&
       /href="\/workshop\?\$\{qs\}"/.test(chronicleHtml) && /'tab=' \+ tab/.test(chronicleHtml));
     const workshopJs = fs.readFileSync(path.join(__dirname, '..', '..', 'client', 'workshop.js'), 'utf8');

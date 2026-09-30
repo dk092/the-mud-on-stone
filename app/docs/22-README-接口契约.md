@@ -63,6 +63,7 @@
 | 事件 | 时机 | 客户端行为 |
 |---|---|---|
 | `connect` | 连接建立（含断线重连成功） | 状态灯转绿、解锁输入；带 localStorage 里的 playerId 自动回归 |
+| `connect_error` | 握手失败（**每次失败都触发**，含重连尝试失败） | 状态灯转"接通失败"，把真实原因直接摆出来，不让创建页"假死"：`xhr poll error` ⇒ 代理没把 `/socket.io/` 长轮询转进来；`websocket error` ⇒ 代理不支持升级。尚未进世界时追加排查提示（确认代理转发子路径，或注入 `window.MUD_SERVER_URL`） |
 | `disconnect` | 连接断开（服务端**不删**角色，转 caretaker 离线托管） | 状态灯转"已断开"、锁住输入 |
 | `reconnect_failed` | 重连次数耗尽 | 显示「重新连接」按钮，交给玩家手动点 |
 
