@@ -1,0 +1,10 @@
+{
+  "name": "the-mud-on-stone-app",
+  "version": "0.8.1",
+  "private": true,
+  "description": "The Mud on Stone｜石上泥痕 — CloudStudio 应用入口（转发至 server/index.js）",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js"
+  }
+}
