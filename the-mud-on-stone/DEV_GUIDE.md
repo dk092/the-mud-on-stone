@@ -46,7 +46,7 @@ node _verify/_verify_battle_model.js      # 单个
 
 ## 5. 本次测试结果
 
-- **服务端 160 个验证脚本：全部通过（160/160）** —— 均 `exit 0` 且不含 `FAIL`。
+- **服务端验证套件全部通过（含 P1 新增的 `_verify_site_decay.js`）** —— 均 `exit 0` 且不含 `FAIL`。
 - 入口与前端主文件语法检查通过：`node --check server/index.js`、`node --check client/app.js`。
 - 仓库真实存档目录 `server/.data` 未被污染（每个验证脚本使用独立临时沙箱 `MUD_DATA_DIR`）。
 - 说明：`commands_smoke` 是一个「指令全景冒烟诊断报告」（把 54 条指令逐一执行、统计成功率并落盘 `tools/commands_smoke_report.json`），**本身退出码 0、不含 `FAIL`，属正常通过**，并非硬断言失败。
@@ -82,7 +82,52 @@ node _verify/_verify_battle_model.js      # 单个
 - [x] **修正冒烟报告隐藏 `r.error` 的缺陷（2026-09-29）**：失败原因列原只抓 `title`/`lines`，使 30 条合法拒绝显示为「空标题」、形似崩溃；已改为优先取 `r.error` 如实呈现真实原因，并同步重生成 `tools/commands_smoke_report.json`。
 - [x] **补做在线冒烟（2026-09-29）**：以 `MUD_DATA_DIR`（临时）+ `PORT=3099` 启动 `node index.js`，`GET /health` 返回 `{"ok":true,...}`（HTTP 200），服务可正常启动并对外提供健康检查。
 - [x] **子系统硬证据**：`_verify_stone_spear` / `_verify_crafting` / `_verify_hide_crafting` / `_verify_construction` / `_verify_fire_ignite_timer` / `_verify_conflict` / `_verify_qq_pit_chain` / `_verify_qq_first_spear` 全部 `exit 0` 通过，覆盖 §6 全部 30 条被拒指令背后的子系统。
+- [x] **P1 半成品状态机（2026-09-30）**：施工新增 `stored` / `deteriorating` / `abandoned` 三态（按真实时间风化、靠存储保值、久搁遗弃），`tickSiteDecay` 独立 pass 对离线玩家生效；「停建陷阱」按 `nearStorage` 分两类歇手并点出约束，`续接`按状态给不同叙事（含「坑口还敞着」保真）。新增 `_verify/_verify_site_decay.js`，全套验证 0 FAIL。详见 §9。
 
 ## 8. 提交说明
 
 本提交将 `the-mud-on-stone/`（完整游戏项目，不含 `node_modules` 与运行时 `.data`）纳入版本库，并删除清理阶段移除的旧演示文件；同时新增本开发指南 `DEV_GUIDE.md`。
+
+## 9. 施工中断的特殊说明 与 P1 半成品状态机（2026-09-30）
+
+按真实施工流程，对「陷阱 / 设施 / 半成品洞」施工指令做了一次**状态机升级**：半成品不再只有「在施工 / 歇手」两态，而是新增「封存 / 风化 / 遗弃」三态，并把「是否靠存储」作为半成品能否保值的核心判据。
+
+### 9.1 全新的施工状态机（`player.building.siteState`）
+
+| 状态 | 含义 | 进入时机 |
+|------|------|----------|
+| `working` | 施工中（工序在 tick 推进） | 选址开工 / 续接翻回 |
+| `stored` | 歇手且**靠存储**（洞旁 / 洞窖 / 堆料点 30px 内）→ 封存保值 | 「停建陷阱」第一次，且 `nearStorage(siteX,siteY)` 为真 |
+| `deteriorating` | 歇手且**野地无存储** → 按真实时间风化，残值递减 | 「停建陷阱」第一次，且 `nearStorage` 为假 |
+| `abandoned` | 残值跌破阈值 → 原始人遗弃（料子散，不续） | `tickSiteDecay` 结算时 `siteValue ≤ ABANDON_VALUE` |
+
+> ⚠️ 与既有 `b.paused` 的关系：`paused` 仍是「是否歇手」的布尔开关（驱动 `tickConstruction` 跳过推进）；`siteState` 是语义更细的生命周期态。**老存档兼容**：歇手但缺 `siteState` 的工地，首次进 `tickSiteDecay` 会按位置补判一次（野地→`deteriorating`）。
+
+### 9.2 物理 / 数学规则（集中在 `construction.js` 顶部常量）
+
+- `STORAGE_PX = 30`：距储藏点 / 洞窖多远算「有地方收着料子」。
+- `SITE_DECAY_DAYS = 14`：远离存储的半成品从满值（1）风化到 0 的真实天数**基准**（投资越深越慢）。
+- `ABANDON_VALUE = 0.2`：残值跌破此线 → 遗弃。
+- `siteInvestedEffort = (stageIndex−1) / (总工序−1)`：已完成工序占比 [0,1]，越深越「值当留住」。
+- 每拍风化量（真实时钟）：`decayPerDay = 1 / (SITE_DECAY_DAYS × (1 + 3 × investedEffort))`；`stored` 态不衰减，`abandoned` 态冻结。
+
+### 9.3 「不合理的打断」—— 约束与处置（特殊说明）
+
+下列打断按真实营造常识做了约束，并在指令文案 / 状态机里落实：
+
+1. **被掠食者 / 险情打断：不丢进度。** 工地始终留在原坐标，`building` 全量落盘；回来发「踏勘挖坑地」等选址令即回到该处（QQ-6「中断可续」）。续接文案明确「坑口还敞着」，进度不丢、不回扣工时。
+2. **远离存储会风化、久搁会被遗弃（核心）。** 半成品若在野地（无洞 / 无窖 / 无堆料点）歇手，即进入 `deteriorating`；按真实时间掉残值，**离线也照样结算**（你离开三天回来，半截坑本来就该塌）。残值跌破 `ABANDON_VALUE` → `abandoned`，续接被拦，只能「停建陷阱」填平另起。
+3. **靠存储才能保值。** 把工地收在洞旁 / 洞窖 / 堆料点 30px 内歇手 → `stored`，残值永不动，回来原样能接。「停建陷阱」文案当场点出：「靠着洞口收着，料子不散」vs「孤零零撇在野地，日头雨水一泡会慢慢松——能挪到洞边或堆料点旁最好」。
+4. **夜间露天续工受限（叙事约束）。** 野地 `deteriorating` 工地在夜里看不清也夯不实，续接文案改提示「得先把它重新夯一遍」（不硬性阻断，但点明风险）；且野地不管昼夜都在风化，夜里的坑不会「停风」。
+5. **托管中途被打断：退出托管。** 「停建陷阱」即 `auto=false`，回来得自己发一道工序指令，不会替玩家把跨日工时跑掉。
+6. **跨设施续接禁止。** 手上歇着 A，不许用 B 的选址令当续接（那会拿错工序表）；断言见 `_verify_qq_pit_chain.js`。
+
+### 9.4 `tickSiteDecay`：独立风化 pass（对离线玩家生效）
+
+- 必须在 `tickConstruction` **之外**独立成 pass：`tickConstruction` 开头 `if (b.paused) continue;` 把歇手工地整段跳过，半成品恰活在 paused 态——塞进去永不被结算。
+- 接入点：`index.js` 主循环在 `tickConstruction` 之后调用 `world.tickSiteDecay([...players], conCtx)`，ctx 结构与指令派发一致（`shelters`/`resources` 供 `nearStorage` 判洞）。
+- 不依赖 `p.online`：离线玩家按真实时钟结算；仅在线者推送【遗弃】事件。
+
+### 9.5 验证
+
+- 新增 `_verify/_verify_site_decay.js`（覆盖 stored 保值 / deteriorating 按真实时间风化 / 久搁遗弃 / abandoned 稳定 / tickConstruction 跳过 paused / 老档补判 / 续接被拦 / 指令路径进入半成品态），已并入 `_run_all.js`，全套 160+ 全过（0 FAIL）。

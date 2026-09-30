@@ -6605,6 +6605,7 @@ module.exports = {
   tickTracking: (players) => tracking.tickTracking(players),
   applyTrackingEvent,
   tickConstruction: (players) => construction.tickConstruction(players),
+  tickSiteDecay: (players, ctx) => construction.tickSiteDecay(players, ctx),
   applyConstructionEvent: (ev) => construction.applyConstructionEvent(ev),
   tickTrapRepair: (players) => trapRepair.tickRepairs(players),
   trapRepair,
