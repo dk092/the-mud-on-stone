@@ -1,3 +1,5 @@
+.deploy
+.malagu
 # 依赖
 node_modules/
 server/node_modules/
@@ -38,6 +40,8 @@ _tmp_*
 
 # 运行时持久化数据（世界状态、角色存档、日志等；均由代码再生）
 server/.data/
+app/server/.data/
+.data.bak*/
 
 # Docker 本地构建产物
 docker-build/
