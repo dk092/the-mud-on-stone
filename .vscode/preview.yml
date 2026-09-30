@@ -1,0 +1,22 @@
+# Cloud Studio 预览配置
+# 位置：项目根目录的 .vscode/preview.yml（官方文档要求）
+#
+# 【重要】端口为什么是 9000 而不是 3000：
+#   服务端 app/server/index.js 里是 `const PORT = process.env.PORT || 3000;`
+#   本工作环境会注入 PORT=9000，因此服务实际监听 0.0.0.0:9000（已实测 9000 返回 200，3000 无监听）。
+#   预览端口必须与「实际监听端口」一致，否则预览代理到空端口、页面打不开。
+#
+# 【目录】所有应用内容已收敛到 app/ 子目录，根目录只保留部署基建文件
+#   （deploy.yml + .vscode/preview.yml），所以 root 必须指向 ./app/server
+#   —— 旧的 "cd server && ..." 写法在根目录下已失效（根级 server/ 已移除）
+autoOpen: true
+apps:
+  - name: 石上泥痕 · 服务端
+    port: 9000
+    # 启动命令的工作目录：服务端入口所在目录
+    root: ./app/server
+    # 安装依赖后启动；已装好时 npm install 秒级跳过
+    # 与 deploy.yml 保持一致，均使用 npm start（等价于 node index.js）
+    run: npm install && npm start
+    autoPreview: true
+    mainPort: true

@@ -1,14 +1,18 @@
-# Cloud Studio 预览配置
-# 项目：the-mud-on-stone（Node.js 服务端 + 网页前端，非 Go）
-# 启动入口：server/index.js  （与 Dockerfile 的 CMD ["node", "server/index.js"] 一致）
-# 监听端口：process.env.PORT || 3000
+# Cloud Studio 预览配置（兜底副本）
+# 说明：官方要求预览配置放在「项目根目录」的 .vscode/preview.yml。
+#      本文件是兜底场景——当运行环境把 app/ 当作项目根目录时，读到的会是这份。
+#      两份内容务必保持一致（尤其是 port），否则会出现"改了没生效"的困惑。
+#
+# 【重要】端口为什么是 9000 而不是 3000：
+#   server/index.js 中 `const PORT = process.env.PORT || 3000;`
+#   环境注入 PORT=9000，服务实际监听 0.0.0.0:9000（实测 9000 返回 200，3000 无监听）。
+#
+# 路径均以本文件所在目录（app/）为基准，因此这里是 ./server
 autoOpen: true
 apps:
-  - port: 3000
-    # 首次克隆后安装依赖（server 依赖 express + socket.io，已全部装好时为秒级跳过）
-    init: cd server && npm install --production
-    # 真正的启动命令：从仓库根目录运行 Node 入口
-    run: node server/index.js
-    root: ./
+  - name: 石上泥痕 · 服务端
+    port: 9000
+    root: ./server
+    run: npm install && npm start
     autoPreview: true
     mainPort: true
