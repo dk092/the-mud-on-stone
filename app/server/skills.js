@@ -22,20 +22,21 @@ const SYSTEM_TEACHER = '族中长者';
 //   cmd    : 精确匹配的命令（家族）；**留空数组 = 这个技能不拦任何指令**（见下 steward）
 //   prefix : 是否按 cmd[0] 前缀匹配（如「瞭望东」→ 瞭望）
 //   neuron : 关联的神经元 kind（仅用于教程触发映射，本模块不消费）
+//   icon   : 新手技能图标（emoji）—— 客户端技能列表/引导进度徽章中显示
 const SKILLS = {
-  observe:   { label: '观察',     cmd: ['观察', '查看周围', 'look'], neuron: null },
-  survey:    { label: '踏勘',     cmd: ['踏勘', '勘察', '踏勘地形', '观察地形'], neuron: null },
-  track:     { label: '观察兽迹', cmd: ['观察兽迹', '看足迹'], neuron: null },
-  lookout:   { label: '瞭望',     cmd: ['瞭望'], prefix: true, neuron: null },
-  findwater: { label: '探查水源', cmd: ['探查水源', '找水'], neuron: 'water_seeker' },
+  observe:   { label: '观察',     icon: '👁', cmd: ['观察', '查看周围', 'look'], neuron: null },
+  survey:    { label: '踏勘',     icon: '🧭', cmd: ['踏勘', '勘察', '踏勘地形', '观察地形'], neuron: null },
+  track:     { label: '观察兽迹', icon: '🐾', cmd: ['观察兽迹', '看足迹'], neuron: null },
+  lookout:   { label: '瞭望',     icon: '🔭', cmd: ['瞭望'], prefix: true, neuron: null },
+  findwater: { label: '探查水源', icon: '💧', cmd: ['探查水源', '找水'], neuron: 'water_seeker' },
   // ⚠️ steward 与其他五项**不同类**：它不是一条指令，而是一份**社会知识**——
   //    "要出远门时，把家里的事托给族里"（报告 §5.4 / §11.1）。
   //    ⇒ `cmd: []`：**不拦任何指令**（`commandSkill` 对它永远返回 null）。
   //      在线打「托管」照旧无门槛；它管的是**角色离线后**由谁替他张罗（见 world.hostingPolicyFor）。
-  steward:   { label: '托付族里', cmd: [], neuron: null },
+  steward:   { label: '托付族里', icon: '🏠', cmd: [], neuron: null },
   // ⚠️ food_safety 同上：**不是指令，是一门"看"的学问**（v0.7.21 用户定案）。
   //    它不拦任何指令，只决定**角色认不认得出吃食坏了**（呈现层，见 knowsFoodSafety）。
-  food_safety: { label: '辨食', cmd: [], neuron: null }
+  food_safety: { label: '辨食',   icon: '🍖', cmd: [], neuron: null }
 };
 
 // ============ ① 观察类技能 ============

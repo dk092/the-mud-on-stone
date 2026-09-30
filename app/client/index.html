@@ -45,6 +45,10 @@
     <span class="pb-item" id="pb-fatigue">气力</span>
     <span class="pb-item" id="pb-temp">体温</span>
     <span class="pb-sep">|</span>
+    <!-- 冻结区：回家预计时间（实时计算，服务端推送或前端按距离/步速算） -->
+    <span class="pb-item pb-home" id="pb-home" title="到家还需多久">🏠 —</span>
+    <span class="pb-item pb-speed" id="pb-speed" title="角色当前步速">🚶 —</span>
+    <span class="pb-sep">|</span>
     <button class="pb-item" id="log-btn" type="button" title="下载今日记录（纯文本，手机可直接打开）">下载记录</button>
     <button class="pb-item" id="map-btn" type="button" title="打开标准地图（坐标 1:1，1px=5m）">查看地图</button>
   </div>
@@ -306,7 +310,7 @@
         <button data-cmd="帮助">帮助</button>
       </div>
       <div class="quick-commands">
-        <button data-cmd="往回走">往回走</button>
+        <button data-cmd="回家">回家</button>
         <button data-cmd="往前探索">往前探索</button>
         <button data-cmd="左转">左转</button>
         <button data-cmd="右转">右转</button>

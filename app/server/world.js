@@ -1216,6 +1216,15 @@ function enterWorld(socket, { playerId, avatar, gender, token, name } = {}) {
     if (!exist.avatar) exist.avatar = 'walker';
     if (!exist.gender) exist.gender = 'male';
     naming.initNaming(exist);
+    // 老角色兼容：补 home 字段（新角色创建时已写入，老档没有）
+    if (!exist.home) {
+      const nb = CONFIG.config.newbie?.home;
+      if (nb) exist.home = { ...nb };
+      else {
+        const s = nearestShelter(exist.x, exist.y).shelter;
+        if (s) exist.home = { x: s.x + s.width / 2, y: s.y + s.height / 2 };
+      }
+    }
     if (exist.online) {
       // 重连/多标签页顶替：旧连接解除角色绑定，避免旧连接断开时误触离场
       if (exist.socket?.data) exist.socket.data.playerId = null;
@@ -1385,8 +1394,10 @@ function enterWorld(socket, { playerId, avatar, gender, token, name } = {}) {
     const fullShelters = state.shelters.filter(s => !s.halfBuilt);
     const excludeRects = fullShelters.map(s => ({ x: s.x, y: s.y, width: s.width, height: s.height }));
     // 若无半成品洞（老地图兼容），则退回在所有完整洞外随机
+    // ⛔ radius 必须用 config.newbie.spawnRadiusPx（由步速×总引导时长推导），保证"到家时正好学完外面指令"
+    const NEWBIE_SPAWN_RADIUS = CONFIG.config.newbie?.spawnRadiusPx || 243;
     const spawnOpts = halfBuiltCenters.length > 0
-      ? { anchors: halfBuiltCenters, radius: 250, excludeRects }
+      ? { anchors: halfBuiltCenters, radius: NEWBIE_SPAWN_RADIUS, excludeRects }
       : { excludeRects };
     const spawn = explore.randomSpawnPosition(WORLD_W, WORLD_H, null, spawnOpts);
     // 【命名系统】创建角色不输入名字：name=null，由别的族人观察后给称呼（avatar/gender 决定长相）
@@ -1442,6 +1453,10 @@ function enterWorld(socket, { playerId, avatar, gender, token, name } = {}) {
       role: 'member',     // 分工后置：开局一律 member，引导收尾或「转职」再选
       facing: '北',   // 朝向：相对方位系统的基准（DIRECTIONS 键）；北=洞内朝外默认值
       x: spawn.x, y: spawn.y,
+      // 【回家锚点】新角色的家 = 配置的半成品洞中心（newbie.home）。
+      //   "回家"指令直接朝 home 坐标走；"到家时间" = 距离 / 步速。
+      //   老角色（无 home 字段）兼容：在首次 observe 时从最近 shelter 推导。
+      home: CONFIG.config.newbie?.home ? { ...CONFIG.config.newbie.home } : null,
       life: life.createLifeState({ startAgeMs: randomSpawnAgeMs() }),
       marks: {
         confirmed: initialConfirmed,
@@ -1619,6 +1634,9 @@ function publicPlayer(p) {
     gender: p.gender || 'male',
     claimedName: (p.naming && p.naming.claimedName) || null,
     x: Math.round(p.x), y: Math.round(p.y),
+    facing: p.facing || '北',
+    // 回家锚点：前端据此计算"到家时间"和"回家"按钮逻辑
+    home: p.home || null,
     life: life.describeLife(p.life),
     marks: p.marks
   };
@@ -2534,6 +2552,46 @@ function command(playerId, text) {
     player.facing = bearing.rotateFacing(player.facing, 'right');
     savePlayer(player);
     return { ok: true, action: 'move', ...observe(playerId), notice: '你向右转过身，重新看向另一面。' };
+  }
+
+  // —— 回家（替代原"往回走"）：自动朝 home 坐标走，走到为止 ——
+  if (/(回家|回去|往回走|回家去|回洞)/.test(raw)) {
+    const home = player.home || (() => {
+      // 老角色兼容：从最近的 shelter 推导 home
+      const s = nearestShelter(player.x, player.y).shelter;
+      return s ? { x: s.x + s.width / 2, y: s.y + s.height / 2 } : null;
+    })();
+    if (!home) {
+      return { ok: false, error: '你似乎还不知道家在哪。先「观察」一眼，找找你身后那片崖壁的方向。' };
+    }
+    const dx = home.x - player.x, dy = home.y - player.y;
+    if (Math.abs(dx) < 5 && Math.abs(dy) < 5) {
+      return { ok: true, action: 'move', ...observe(playerId), notice: '你已经在家了——那片背风的崖壁就在跟前。' };
+    }
+    const direction = bearing.goHomeDirection(player) || explore.angleToDirection(Math.atan2(dy, dx) * 180 / Math.PI);
+    // 计算走到家需要的时间：距离(px) / 步速(px/s) → 毫秒
+    const distPx = Math.hypot(dx, dy);
+    const pace = CONFIG.config.newbie?.walkPacePxPerSec || 0.2222;
+    const durationMs = Math.max(1000, (distPx / pace) * 1000);
+    // 复用下方托管移动逻辑（走到家自动停）
+    if (player.task) player.task = null;
+    if (player.fireTask) player.fireTask = null;
+    player.facing = direction;
+    player.task = {
+      direction, purpose: '回家',
+      bearingText: bearing.describeTravel(direction, player.facing, player.x, player.y, Date.now()),
+      durationMs: durationMs / TIME_SCALE,
+      startX: player.x, startY: player.y,
+      endX: home.x, endY: home.y,
+      distanceMeters: Math.round(distPx * explore.PX_PER_METER),
+      dragging: false, loaded: false,
+      eventConfirm: null,
+      pathEventsFound: []
+    };
+    savePlayer(player);
+    const etaMin = Math.round(durationMs / 60000);
+    const etaText = etaMin >= 1 ? `约 ${etaMin} 分钟` : '一两分钟';
+    return { ok: true, action: 'move', notice: `你朝家的方向走去——${etaText}能到。`, ...observe(playerId) };
   }
 
   const direction = resolveDirection(raw, player);

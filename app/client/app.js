@@ -104,6 +104,8 @@ const els = {
   playerBar: $('player-bar'),
   pbDay: $('pb-day'),
   pbLoc: $('pb-loc'),
+  pbHome: $('pb-home'),
+  pbSpeed: $('pb-speed'),
   pbStage: $('pb-stage'),
   pbHunger: $('pb-hunger'),
   pbThirst: $('pb-thirst'),
@@ -429,6 +431,34 @@ function updateLife(life) {
   els.pbHealth.textContent = life.health || '—';
   els.pbFatigue.textContent = life.fatigue || '—';
   els.pbTemp.textContent = life.temperature || '—';
+}
+
+/**
+ * 冻结区：显示回家预计时间 + 步速。
+ * 从 me 对象读 x/y/home（由 player:you 下发），前端按固定步速 0.2222 px/s 计算。
+ */
+const WALK_PACE_PX_PER_SEC = 0.2222; // 与 config.newbie.walkPacePxPerSec 保持一致
+function updateHomeStatus() {
+  if (!me || !els.pbHome || !els.pbSpeed) return;
+  els.pbSpeed.textContent = `🚶 ${WALK_PACE_PX_PER_SEC.toFixed(2)}px/s`;
+  const home = me.home;
+  if (!home) {
+    els.pbHome.textContent = '🏠 家未知';
+    return;
+  }
+  const dx = home.x - (me.x || 0), dy = home.y - (me.y || 0);
+  const dist = Math.hypot(dx, dy);
+  if (dist < 5) {
+    els.pbHome.textContent = '🏠 已到家';
+    return;
+  }
+  const sec = dist / WALK_PACE_PX_PER_SEC;
+  if (sec < 60) {
+    els.pbHome.textContent = `🏠 约 ${Math.round(sec)} 秒`;
+  } else {
+    const min = sec / 60;
+    els.pbHome.textContent = `🏠 约 ${min.toFixed(1)} 分钟`;
+  }
 }
 
 // ============ 经验地图绘制 ============
@@ -865,6 +895,7 @@ function connect() {
     els.btnCommand.disabled = false;
     els.playerBar.hidden = false;
     updateLife(player.life);
+    updateHomeStatus();
     if (!els.mapOverlay.hidden) drawMapWithCamera();
     // 分工后置（v0.7.17 P4）：未选活计的新角色，开局不谎报分工
     // 单人系统消息不显示名字（名字由族人日后称呼），统一第一人称
@@ -1053,7 +1084,7 @@ function connect() {
     renderSideRoster(list);
     if (me) {
       const self = list.find(p => p.id === me.id);
-      if (self) { me.x = self.x; me.y = self.y; drawMapWithCamera(); }
+      if (self) { me.x = self.x; me.y = self.y; drawMapWithCamera(); updateHomeStatus(); }
     }
   });
 

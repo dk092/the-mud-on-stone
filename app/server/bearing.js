@@ -133,7 +133,9 @@ function describeTravel(direction, facing, fx, fy, now = Date.now()) {
 function parseRelativeDirection(text, ctx = {}) {
   const facing = ctx.facing || '北';
   if (/向前|往前|直走|正前|径直/.test(text) && !/回/.test(text)) return facing;
-  if (/往回|回头|转身走|反方向/.test(text)) return rotateFacing(facing, 'back');
+  // ⛔ 注意："往回" / "回家" 不再走这里——统一由 world.js 的回家指令处理（朝 home 坐标走，不是转身）。
+  // 这里只保留真正想"反方向走"的词。
+  if (/回头|反方向/.test(text)) return rotateFacing(facing, 'back');
   if (/往左|向左|左转走|左手/.test(text)) return rotateFacing(facing, 'left');
   if (/往右|向右|右转走|右手/.test(text)) return rotateFacing(facing, 'right');
   if (/太阳升|日头升|太阳出|日头出|朝阳|日出|东边太阳/.test(text)) return '东';
@@ -142,6 +144,20 @@ function parseRelativeDirection(text, ctx = {}) {
   if (/夜里|夜空|星斗|北极/.test(text)) return '北';
   if (/太阳|日头/.test(text)) return sunDirection(ctx.now || Date.now()).dirName; // 泛指"太阳那面"
   return null;
+}
+
+/**
+ * 计算从玩家当前位置到其 home 坐标的世界方向名（DIRECTIONS 键）。
+ * @param {object} player  { x, y, home: { x, y } | null }
+ * @returns {string|null} DIRECTIONS 键（如 '西'），或 null（无 home 字段）
+ */
+function goHomeDirection(player) {
+  if (!player || !player.home) return null;
+  const dx = player.home.x - player.x;
+  const dy = player.home.y - player.y;
+  if (dx === 0 && dy === 0) return null; // 已在家
+  const angle = Math.atan2(dy, dx) * 180 / Math.PI;
+  return explore.angleToDirection(angle);
 }
 
 module.exports = {
@@ -154,5 +170,6 @@ module.exports = {
   naturalQuarter,
   sideWord,
   describeTravel,
-  parseRelativeDirection
+  parseRelativeDirection,
+  goHomeDirection
 };

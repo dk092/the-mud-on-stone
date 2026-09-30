@@ -788,6 +788,8 @@ select {
 .player-bar .pb-item { color: var(--color-text); }
 .player-bar .pb-day { color: var(--color-accent); font-weight: bold; }
 .player-bar .pb-loc { color: #B89770; }
+.player-bar .pb-home { color: #D4A866; font-weight: 600; }
+.player-bar .pb-speed { color: #8A9B7C; font-size: 11px; }
 .player-bar .pb-sep { color: #5A4F3E; }
 @media (max-width: 600px) {
   .player-bar { padding: 5px 10px; gap: 6px; font-size: 11px; }

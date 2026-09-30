@@ -50,6 +50,29 @@ const config = {
     }
   },
 
+  // ============ 一之四、新手诞生区与归家引导（2026-09-30）============
+  // 【一句话】新角色在「家」周围的固定坐标圈内随机诞生；系统托管式自动带其归家，
+  //   途中依次学完 8 个外面指令，到家时正好学完，再进入家园阶段（生火/托管/皮囊…）。
+  // 【物理基准】行走速度固定 4 公里/时 = 4000/3600 m/s；1px = 5m ⇒ 约 0.222 px/秒（1:1 真实时间）。
+  // 【半径怎么来】spawnRadiusPx = walkPacePxPerSec × ΣoutsideStepMinutes×60。
+  //   下面 outsideStepMinutes 合计 ≈ 18 分钟 ⇒ 半径 ≈ 243px，固化进 spawnRadiusPx。
+  //   ⛔ 改了步速或时长，必须同步重算半径——否则"到家时正好学完外面指令"不成立。
+  newbie: {
+    // 家锚点：西风荒洞（半成品）圆心（map.json id 1006：x180 y500 w40 h50 ⇒ 中心 200,525）
+    home: { x: 200, y: 525 },
+    // 归家步速（px/秒）：4 公里/时（4000/3600/5 ≈ 0.2222）。集中在此便于调。
+    walkPacePxPerSec: 0.2222,
+    // 外面指令（边走边学，到家时正好学完）：每步分配的"学习时长"（分钟，真实时间）。
+    //   键 = tutorial 步 id；合计 ≈ 18.2 分钟。半径由此自动推导。
+    outsideStepMinutes: {
+      observe: 2.0, know_home: 1.5, survey: 2.5, track: 2.5,
+      lookout: 2.5, find_water: 2.5, self_state: 2.0, find_food: 2.7
+    },
+    // 诞生区半径（px）：由步速 × 总时长推导并固化；新角色在此圈内随机诞生。
+    //   数值由 module.exports 前的重算覆盖（= 0.2222 × 18.2 × 60 ≈ 243）。
+    spawnRadiusPx: 243
+  },
+
   // ============ 一之五、学习与教学（S1：状态机 + 面对面传授）============
   // 【设计稿】docs/01-核心系统/技能习得与一对多教学-2026-09-22.md（§3.6 知识只能面对面 / §4.1 状态机 / §4.2 教学）
   // 【一句话】没有"熟练度"，只有状态机：madeCount 0=未会 / 1=会了 / 2+=熟练；**只增不减、不遗忘**。
@@ -805,6 +828,15 @@ function eraUnlockedIn(unitId, eraGate) {
 /** 由 civilization.js 在 load() 后注入"单元级门禁"函数 (unitId, eraGate)=>boolean。 */
 function setUnitEraProvider(fn) { _unitEraProvider = typeof fn === 'function' ? fn : null; }
 let _unitEraProvider = null;
+
+// ============ 新手诞生区半径：步速 × 总时长，自动推导并固化 ============
+// 改了 newbie.walkPacePxPerSec 或 outsideStepMinutes，这里会重算 spawnRadiusPx，
+// 保证"以该步速从诞生圈边缘走回家"的时间 ≡ 学完外面指令的总时长（到家正好学完）。
+(function recomputeNewbieSpawnRadius() {
+  const nb = config.newbie;
+  const totalMin = Object.values(nb.outsideStepMinutes).reduce((a, b) => a + Number(b || 0), 0);
+  nb.spawnRadiusPx = Math.max(60, Math.round(nb.walkPacePxPerSec * totalMin * 60));
+})();
 
 module.exports = {
   config,
