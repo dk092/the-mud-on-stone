@@ -21,6 +21,7 @@
       <span class="ecology-indicator" id="ecology-indicator" title="全球象群情绪状态">象群：<b id="ecology-mood">平静</b></span>
       <span class="status-led" id="status-led" title="连接状态"></span>
       <span class="status-text" id="status-text">未连接</span>
+      <span class="tutorial-indicator" id="tutorial-indicator" hidden></span>
       <button class="status-reconnect" id="reconnect-btn" type="button" hidden>重连</button>
     </div>
   </header>
@@ -305,10 +306,10 @@
         <button data-cmd="帮助">帮助</button>
       </div>
       <div class="quick-commands">
-        <button data-cmd="向东走30分钟 托管 目的找水">东行半时</button>
-        <button data-cmd="向南走30分钟 托管 目的探索">南行半时</button>
-        <button data-cmd="向西走30分钟 托管 目的找食物">西行半时</button>
-        <button data-cmd="向北走30分钟 托管 目的探索">北行半时</button>
+        <button data-cmd="往回走">往回走</button>
+        <button data-cmd="往前探索">往前探索</button>
+        <button data-cmd="左转">左转</button>
+        <button data-cmd="右转">右转</button>
         <button data-cmd="说">说…</button>
       </div>
     </section>
@@ -382,12 +383,13 @@
   <!-- canvas 藏在隐藏容器中，展开时移入遮罩 -->
   <div id="canvas-hidden" hidden><canvas id="canvas" aria-label="经验地图画布（只显示你亲手记录过的发现）"></canvas></div>
 
-  <!-- 展开的大地图遮罩（Esc / 点击空白关闭） -->
+  <!-- 展开的大地图遮罩（Esc / 点击空白 / 显式关闭按钮） -->
   <div class="map-overlay" id="map-overlay" hidden>
     <div class="map-modal">
       <div class="section-header">
         <h3>岩壁刻痕 · 你的经验地图</h3>
         <span class="hint">唯有你亲手记录的发现，才会留在这里（Esc 关闭）</span>
+        <button class="map-close-btn" id="map-close-btn" type="button" aria-label="关闭地图">关闭 ×</button>
       </div>
       <div id="map-canvas-holder" class="map-canvas-holder"></div>
       <div class="map-tip">🖱 滚轮 / 双指缩放 · 拖拽平移 · M 定位到我 · F 全图 · Esc 关闭</div>

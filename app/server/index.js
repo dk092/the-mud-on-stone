@@ -54,7 +54,15 @@ app.get('/', (_req, res) => {
 });
 
 // 静态托管前端：从项目根的 client 目录
-app.use(express.static(path.join(__dirname, '..', 'client')));
+// ⚠️ 开发期零缓存（HTML / JS / CSS），改完客户端直接硬刷就生效；图片保留默认缓存
+app.use(express.static(path.join(__dirname, '..', 'client'), {
+  maxAge: (res, path) => {
+    if (/\.html?$|\.js$|\.css$/i.test(path)) return 0;
+    return '7d';
+  },
+  etag: false,
+  lastModified: false
+}));
 // 世界史册页路由（需求固定 /chronicle；实际文件为 chronicle.html）
 app.get('/chronicle', (_req, res) => {
   res.sendFile(path.join(__dirname, '..', 'client', 'chronicle.html'));

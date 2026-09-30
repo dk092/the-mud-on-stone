@@ -22,6 +22,7 @@ const $ = (id) => document.getElementById(id);
 const els = {
   statusLed: $('status-led'),
   statusText: $('status-text'),
+  tutorialIndicator: $('tutorial-indicator'),
   reconnectBtn: $('reconnect-btn'),
   connectingOverlay: $('connecting-overlay'),
   connectingText: $('connecting-text'),
@@ -112,6 +113,7 @@ const els = {
   pbTemp: $('pb-temp'),
   mapBtn: $('map-btn'),
   mapOverlay: $('map-overlay'),
+  mapCloseBtn: $('map-close-btn'),
   canvasHidden: $('canvas-hidden'),
   mapCanvasHolder: $('map-canvas-holder'),
   exploreConfirm: $('explore-confirm'),
@@ -232,9 +234,13 @@ loadMapMeta();
 function esc(s) {
   return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
-function nowTime() {
+function nowTime(precision = 'sec') {
   const d = new Date();
-  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  if (precision === 'min') return `${hh}:${mm}`;
+  const ss = String(d.getSeconds()).padStart(2, '0');
+  return `${hh}:${mm}:${ss}`;
 }
 // 昼夜兜底：世界是 1:1 真实时间，本地钟点即世界钟点（18:00 入夜 / 06:00 天亮）
 function isNightHour() {
@@ -242,11 +248,25 @@ function isNightHour() {
   return h >= 18 || h < 6;
 }
 
+// 终端时间戳里程碑追踪（用户定案：方便玩家算工序间耗时）
+// —— 两条终端行之间如果隔了 >60 秒（意味着过了一个工序周期），
+//    就给新行加 `milestone` class + 时间戳后追 `(+Δ秒)`。
+let _termLastTick = 0;   // 上一次 termAdd 的时间戳（毫秒）
+const TERM_MILESTONE_SEC = 60;  // 超过这个秒数就算里程碑
+
 // 终端追加一条记录
 function termAdd(html, cls = '') {
+  const now = Date.now();
+  const elapsedMs = now - _termLastTick;
+  _termLastTick = now;
+  const elapsedSec = Math.round(elapsedMs / 1000);
+  const isMilestone = _termLastTick > 0 && elapsedSec > TERM_MILESTONE_SEC;
+  const extraClass = isMilestone ? ' milestone' : '';
+  const deltaMark = isMilestone ? ` <span class="term-delta">(+${elapsedSec}秒)</span>` : '';
+
   const div = document.createElement('div');
-  div.className = `term-line ${cls}`;
-  div.innerHTML = `<span class="term-time">${nowTime()}</span> ${html}`;
+  div.className = `term-line ${cls}${extraClass}`;
+  div.innerHTML = `<span class="term-time">${nowTime()}${deltaMark}</span> ${html}`;
   els.terminal.appendChild(div);
   els.terminal.scrollTop = els.terminal.scrollHeight;
   // 限制终端条数
@@ -426,6 +446,7 @@ function toggleMap() {
   if (els.mapOverlay.hidden) openMap(); else closeMap();
 }
 els.mapBtn.addEventListener('click', openMap);
+els.mapCloseBtn?.addEventListener('click', closeMap);
 els.mapOverlay.addEventListener('click', (e) => {
   if (e.target === els.mapOverlay) closeMap();
 });
@@ -1114,8 +1135,12 @@ function closeReportGate() {
     if (!tut) return;
     const totalSteps = tut.totalSteps || tut.allSteps?.length || 10;
     removeOldTutorialCard();  // 清掉上一张 card（每次 update 换新）
+    updateTutorialIndicator(tut, totalSteps);
+    updateTutorialBanner(tut, totalSteps);
+
     if (tut.finished) {
       // 全部完成：最后一张完成卡片，5 秒后淡出
+      // —— 在底部补上"想从头再走？请教 引导"的入口提示
       termAdd(`
         <div class="tutorial-card tutorial-finish-card" id="tutorial-card">
           <div class="tutorial-voice">族中长者</div>
@@ -1125,6 +1150,7 @@ function closeReportGate() {
           </div>
           <div class="tutorial-finish">${esc(tut.rewardText || '你已经掌握了在荒原上生存的全部入门之法。')}</div>
           ${renderProgressDots(tut.completedSteps || [], totalSteps, null)}
+          <div class="tutorial-restart-hint">想从头再走一遍？走到岩洞火塘边，敲「<b>请教 引导</b>」——这一步什么时候都作数。</div>
         </div>`, 'tutorial');
       setTimeout(() => {
         const card = document.getElementById('tutorial-card');
@@ -1149,6 +1175,74 @@ function closeReportGate() {
         ${renderProgressDots(tut.completedSteps || [], totalSteps, step.step)}
       </div>`, 'tutorial');
   });
+
+  // ============ tutorial 状态 helper ============
+  // 顶部状态栏徽章：显示当前引导进度（未完成=pulsing 绿色，已完成=灰色可点）
+  function updateTutorialIndicator(tut, totalSteps) {
+    const el = els.tutorialIndicator;
+    if (!el) return;
+    el.hidden = false;
+    if (tut.finished) {
+      el.className = 'tutorial-indicator done';
+      el.textContent = `✅ 引导已完成（${totalSteps}/${totalSteps}）`;
+      el.title = '想从头再走？走到岩洞长者跟前敲「请教 引导」';
+    } else {
+      const curStep = tut.currentStep?.step || tut.completedSteps.length + 1;
+      el.className = 'tutorial-indicator pending';
+      el.textContent = `🧑🏫 引导 ${curStep}/${totalSteps}`;
+      el.title = '新手引导进行中，跟着族中长者走——点此滚动到当前引导卡';
+    }
+  }
+  // indicator 点击 → 滚到当前引导卡 / 帮助条目
+  els.tutorialIndicator?.addEventListener('click', () => {
+    const card = document.getElementById('tutorial-card') || document.getElementById('tutorial-bubble');
+    if (card) card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    else termAdd('走到岩洞火塘边，敲「请教 引导」—— 族中长者随时都在。', 'notice');
+  });
+
+  // 终端顶部 banner：引导启动时显著告知、完成时告诉怎么重走
+  function updateTutorialBanner(tut, totalSteps) {
+    const existing = document.getElementById('tutorial-banner');
+    const completedCount = (tut.completedSteps || []).length;
+
+    if (tut.finished) {
+      const html = `
+        <div class="tutorial-banner finished" id="tutorial-banner">
+          <div class="tut-banner-title">✅ 新手引导已完成（${completedCount}/${totalSteps}）</div>
+          想从头再走一遍？走到岩洞火塘边，敲「<b>请教 引导</b>」——这一步什么时候都作数。
+        </div>`;
+      if (existing) existing.outerHTML = html;
+      else {
+        const t = els.terminal;
+        t.insertAdjacentHTML('afterbegin', html);
+        t.scrollTop = t.scrollHeight;
+      }
+      return;
+    }
+
+    // 未完成：只在 banner 还没插过时才插（避免每次推进都重写）
+    if (!existing) {
+      const curStep = tut.currentStep?.step || completedCount + 1;
+      const html = `
+        <div class="tutorial-banner started" id="tutorial-banner">
+          <div class="tut-banner-title">🌟 新手引导已开启（${curStep}/${totalSteps}，不可跳过）</div>
+          族中长者会一步步带你入门 —— 跟着终端里的指引敲指令。想停下或重走？走到岩洞火塘边敲「<b>请教 引导</b>」。
+        </div>`;
+      const t = els.terminal;
+      t.insertAdjacentHTML('afterbegin', html);
+      t.scrollTop = t.scrollHeight;
+      // banner 点击 → 滚到当前引导卡
+      document.getElementById('tutorial-banner')?.addEventListener('click', () => {
+        const card = document.getElementById('tutorial-card') || document.getElementById('tutorial-bubble');
+        if (card) card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      });
+    } else {
+      // 更新 banner 上的进度数字（如果 banner 已存在）
+      const curStep = tut.currentStep?.step || completedCount + 1;
+      const title = existing.querySelector('.tut-banner-title');
+      if (title) title.textContent = `🌟 新手引导已开启（${curStep}/${totalSteps}，不可跳过）`;
+    }
+  }
 
   // v2 神经元辅助触发提示（气泡形式，比 card 轻量）
   socket.on('tutorial:neuron_hint', (tut) => {
@@ -1854,7 +1948,10 @@ function setupLayout() {
 
   // 三档布局（device.js 判定：粗指针 + 视口宽 + UA 交叉，iPad 不会被误判成桌面）
   function applyDeviceLayout() {
-    const d = window.MUDDevice ? window.MUDDevice.apply() : { isPhone: isMobile };
+    if (window.MUDDevice) window.MUDDevice.apply();  // 先更新内部状态
+    // ⚠️ MUDDevice.apply() 的返回值是 detect() 结果（isPhone 是布尔值），
+    //    不能拿来当函数调用。真正的 isPhone()/isTablet()/isDesktop() 在 MUDDevice 自身上。
+    const d = window.MUDDevice || { isPhone: isMobile, isTablet: () => false, isDesktop: () => !isMobile() };
     if (d.isPhone()) {
       // 手机：单栏 + 底部 tab + 抽屉，指令折进抽屉
       sloganToggle.hidden = false;

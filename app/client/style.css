@@ -8,22 +8,27 @@
 */
 
 :root {
-  --color-bg: #2B2622;
-  --color-bg-alt: #4A4137;
-  --color-bg-panel: #36302A;
-  --color-text: #C8B89E;
-  --color-text-dim: #8B8170;
-  --color-accent: #8A9A7B;
-  --color-warn: #6E3B2E;
-  --color-status-off: #5C5448;
-  --color-status-on: #6A8F5E;
-  --color-ok: #6A8F5E;       /* 达成 / 成功。原文件多处 `var(--color-ok)` 却从未定义 ⇒ 浏览器整条声明丢弃 */
-  --color-border: #5A4F3E;   /* 通用描边。同上：补上定义，卡片 / 输入框 / 引导进度点才画得出来 */
-  --color-bot: #B89770;
+  /* 【游戏页：自然山川主题 · 2026-09-30 定案】
+     基调：天蓝底 + 土黄点缀 + 草绿强调。
+     与工作室（workshop.css · 考古岩壁主题）彻底分岔 —— 工作室的暗褐石板、
+     霓虹琥珀、赛博全息，与游戏页不共用任何 CSS 变量（那套变量只在 workshop.css 里）。 */
+  --color-bg: #1a2a3a;        /* 深山夜色底 */
+  --color-bg-alt: #2e4256;    /* 次底色 · 天光下的岩面 */
+  --color-bg-panel: #253342;  /* 面板 */
+  --color-text: #d4cfc1;      /* 米白文字（保留暖色，冷蓝底上不刺眼） */
+  --color-text-dim: #8895a3;  /* 冷灰次文 */
+  --color-accent: #d4a05a;    /* 土黄点缀（火塘 / 高亮 / 主按钮） */
+  --color-warn: #c46a5a;      /* 赭红警告 */
+  --color-status-off: #55667a;
+  --color-status-on: #6ab85f; /* 草绿在线灯 */
+  --color-ok: #6ab85f;
+  --color-border: #3e5266;    /* 冷蓝描边 */
+  --color-bot: #c8a074;
   --font-cn: 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', serif;
   --font-en: 'Cinzel', 'Times New Roman', serif;
 
-  /* 考古主题纹理（AI 生成于 app/client/assets/，512² 低码率，约 270–410 KB） */
+  /* 背景纹理仍留岩壁素材（工作室用），游戏页 body 用时叠冷色调色板。
+     ⛔ 不要在工作室（workshop.css）里复用这些纹理变量——它有自己的一套（--stone-*）。 */
   --bg-stone-page: url("assets/stone_age_cave_wall_rock_textu_2026-09-30T04-55-33.png");
   --bg-stone-panel: url("assets/polished_basalt_stone_slab_tex_2026-09-30T04-55-35.png");
   --bg-stone-btn: url("assets/flat_smooth_sandstone_texture__2026-09-30T04-56-06.png");
@@ -56,6 +61,17 @@ body {
   max-width: 1280px;
   margin: 0 auto;
   padding: 12px;
+  /* 【自然山川主题】冷蓝底叠岩壁纹理，与工作室的"暗褐石质"彻底分岔。
+     工作室自己用 --stone-* 变量 + 独立底色，不复用这里。 */
+  background-color: #1a2a3a;
+  background-image:
+    radial-gradient(800px 500px at 20% -10%, rgba(212, 160, 90, 0.10), transparent 60%),
+    linear-gradient(rgba(26, 42, 58, 0.88), rgba(26, 42, 58, 0.95)),
+    var(--bg-stone-page);
+  background-size: cover;
+  background-position: center top;
+  background-attachment: fixed;
+  color: var(--color-text);
 }
 
 /* ============ 顶部 Slogan 区 ============ */
@@ -141,6 +157,70 @@ body {
 .status-text {
   font-size: 12px;
   color: var(--color-text-dim);
+}
+
+/* 新手引导状态指示器（状态栏里的徽章） */
+.tutorial-indicator {
+  display: inline-block;
+  font-size: 11px;
+  padding: 1px 8px;
+  margin-left: 6px;
+  border-radius: 10px;
+  line-height: 18px;
+  cursor: pointer;
+  transition: background-color 0.2s, color 0.2s;
+  white-space: nowrap;
+}
+.tutorial-indicator[hidden] { display: none; }
+.tutorial-indicator.pending {
+  background: rgba(138, 154, 123, 0.18);
+  color: var(--color-accent);
+  border: 1px solid rgba(138, 154, 123, 0.35);
+  animation: tut-pulse 2.4s ease-in-out infinite;
+}
+.tutorial-indicator.done {
+  background: rgba(138, 154, 123, 0.12);
+  color: var(--color-text-dim);
+  border: 1px dashed rgba(138, 154, 123, 0.3);
+}
+.tutorial-indicator:hover { opacity: 0.85; }
+@keyframes tut-pulse { 50% { opacity: 0.55; } }
+
+/* 终端顶部：引导开启/完成 banner */
+.tutorial-banner {
+  padding: 8px 12px;
+  margin-bottom: 8px;
+  border-radius: 4px;
+  font-size: 12px;
+  line-height: 1.6;
+  cursor: pointer;
+  transition: opacity 0.3s;
+}
+.tutorial-banner.started {
+  background: rgba(212, 160, 90, 0.14);
+  border: 1px solid rgba(212, 160, 90, 0.4);
+  color: var(--color-accent);
+}
+.tutorial-banner.finished {
+  background: rgba(106, 184, 95, 0.12);
+  border: 1px solid rgba(106, 184, 95, 0.35);
+  color: var(--color-status-on);
+}
+.tutorial-banner:hover { opacity: 0.75; }
+.tutorial-banner .tut-banner-title {
+  font-weight: bold;
+  font-size: 13px;
+  margin-bottom: 2px;
+}
+
+/* 引导完成卡底部的"想重走？请教 引导"提示行 */
+.tutorial-restart-hint {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px dashed rgba(138, 154, 123, 0.3);
+  font-size: 12px;
+  color: var(--color-text-dim);
+  text-align: center;
 }
 
 /* 重连用尽后的手动重连入口 */
@@ -769,13 +849,23 @@ select {
 
 
 /* ============ 共享世界版：登录遮罩 + 文字终端 ============ */
+/* ============ 遮罩层级统一管理 ============
+   栈序（低→高）：
+     90  map-overlay（岩壁刻痕）
+    100  login-overlay 各子项（登录/创建/引导/工作室/记事簿/回家/门禁）
+    105  connecting-overlay（接通荒原——必须在登录之上，否则断线重连会被登录遮罩盖住）
+    120  keys-overlay（键位面板）
+    130  keys-toast（键位提示）
+    200  drawer-mask（手机底部抽屉遮罩）
+    201  drawer（抽屉本体）
+   ⛔ 新增遮罩必须从此表取位，不许再硬编码一个新值。 */
 .login-overlay {
   position: fixed;
   inset: 0;
-  /* 考古主题：整页岩壁纹理打底，上叠暗色蒙版保证卡片文字可读 */
-  background-color: #0f0c09;
+  /* 自然山川主题：冷蓝底叠岩壁纹理 */
+  background-color: #0f1a26;
   background-image:
-    linear-gradient(rgba(15, 12, 9, 0.6), rgba(15, 12, 9, 0.72)),
+    linear-gradient(rgba(15, 26, 38, 0.6), rgba(15, 26, 38, 0.78)),
     var(--bg-stone-page);
   background-size: cover;
   background-position: center;
@@ -785,6 +875,8 @@ select {
   justify-content: center;
   z-index: 100;
 }
+/* 接通荒原遮罩：必须高于 login-overlay，否则登录/创建会盖住"连接失败" */
+#connecting-overlay { z-index: 105; }
 
 .login-overlay.hidden {
   display: none;
@@ -794,8 +886,8 @@ select {
   width: 380px;
   max-width: 90vw;
   padding: 28px;
-  /* 考古主题：暗色蒙版压在面板纹理之上，石板质感可见且文字清晰 */
-  background-color: #1c1813;
+  /* 自然山川主题：冷蓝面板压在纹理之上，保留石板质感但色调统一 */
+  background-color: #1e2d3e;
   background-image:
     linear-gradient(rgba(20, 17, 13, 0.55), rgba(20, 17, 13, 0.64)),
     var(--bg-stone-panel);
@@ -948,7 +1040,8 @@ select {
 .terminal {
   flex: 1;
   min-height: 320px;
-  max-height: 46vh;
+  /* 终端消息区独立滚动，不随命令输入/快捷按钮整体推挤 */
+  max-height: 60vh;
   overflow-y: auto;
   padding: 10px;
   background: rgba(0, 0, 0, 0.35);
@@ -968,7 +1061,24 @@ select {
   color: var(--color-text-dim);
   font-size: 10px;
   margin-right: 4px;
-  font-family: monospace;
+  font-family: 'Consolas', 'Menlo', monospace;
+  opacity: 0.75;
+  white-space: nowrap;
+}
+/* 工序/里程碑时间戳：秒精度 + 更显眼，方便玩家算工时 */
+.term-line.milestone .term-time {
+  color: var(--color-accent);
+  opacity: 1;
+  font-size: 11px;
+  font-weight: bold;
+}
+/* 时间戳后的工序耗时标记（玩家算工时用） */
+.term-delta {
+  color: var(--color-accent);
+  opacity: 0.85;
+  font-size: 10px;
+  margin-left: 4px;
+  font-family: 'Consolas', 'Menlo', monospace;
 }
 
 .term-line.enter b { color: var(--color-accent); font-size: 14px; }
@@ -1282,6 +1392,33 @@ select {
   max-height: 92vh;
   overflow-y: auto;
   box-shadow: 0 10px 40px rgba(0, 0, 0, 0.6);
+}
+/* section-header 改成 flex 以容纳右侧关闭按钮 */
+.map-modal .section-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px dashed rgba(184, 151, 112, 0.25);
+  margin-bottom: 10px;
+}
+.map-modal .section-header h3 { margin: 0; flex: 0 0 auto; }
+.map-modal .section-header .hint { flex: 1 1 auto; }
+.map-close-btn {
+  flex: 0 0 auto;
+  padding: 4px 12px;
+  font-size: 12px;
+  font-family: inherit;
+  color: var(--color-text-dim);
+  background: rgba(0, 0, 0, 0.3);
+  border: 1px solid var(--color-border);
+  border-radius: 4px;
+  cursor: pointer;
+  transition: color 0.15s, border-color 0.15s;
+}
+.map-close-btn:hover {
+  color: #C8763E;
+  border-color: rgba(200, 118, 62, 0.6);
 }
 .map-canvas-holder canvas {
   width: 100%;
