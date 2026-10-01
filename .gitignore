@@ -1,0 +1,13 @@
+# 运行时目录（非源码，本地运行残留，禁止提交）
+/server/
+/app/server/node_modules/
+/node_modules/
+/.workbuddy/
+
+# 日志与本地数据
+*.log
+*.data
+.DS_Store
+
+# 密钥与环境（绝不提交真实密钥）
+.env
