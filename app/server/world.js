@@ -957,6 +957,12 @@ function savePlayer(player) {
   ensureDirs();
   const data = {
     id: player.id, name: player.name, role: player.role,
+    // ⚠️⚠️ "分工定过了没有"必须落盘（v0.8.x 补）。漏掉它的后果：
+    //   发版重启一次，全体已定过分工的玩家这个标记静默丢失 → index.js 那道
+    //   `!player.roleChosen` 闸门失效 → 引导再收尾（或走我的兜底提示）时
+    //   又被追问"你在族里干什么"，玩家以为流程卡住了。
+    //   教训同 firstSpearAt：这类布尔记账漏了不报编译错、不报错，只静默丢。
+    roleChosen: !!player.roleChosen,
     // 命名系统：avatar/gender/naming 必须落盘（重启后称呼与长相不能丢）
     avatar: player.avatar || 'walker',
     gender: player.gender || 'male',
@@ -2399,7 +2405,10 @@ function command(playerId, text) {
   //   本来会撞上面那道"托付族里"门禁，但那条文案不对，这里单独挡在前面）。
   //   「报告」指令在上面已放行（只读回看），其余指令一律不接。
   if (player.pendingRead) {
-    return { ok: false, error: '你还没读完上一趟的交代和这份生存日志——先把它们读完，才睁得开眼。' };
+    // gateBlocked：让 index.js 能把"当前该读的那份"重新推给客户端。
+    //   没有这个标记，门禁遮罩一旦被前端关掉（重连兜底 / 漏收事件），玩家就没有任何
+    //   入口把报告读完，而所有指令又都被下面这句挡着 —— 流程死锁。
+    return { ok: false, error: '你还没读完上一趟的交代和这份生存日志——先把它们读完，才睁得开眼。', gateBlocked: true };
   }
 
   // ===== 在线门禁（v0.7.19）=====

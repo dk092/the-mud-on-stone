@@ -412,6 +412,38 @@ io.on('connection', (socket) => {
     world.savePlayer(player);
   }
 
+  // ---- 登录门禁 / 分工提示：两个可复用的小工具（放在事件注册之前，供下面复用）----
+
+  // 登录门禁：把"当前该读的那一份"推给客户端。
+  //   ⚠️ 抽出来的原因：门禁遮罩可能被客户端关掉（重连兜底 / 掉线重来 / 漏收事件），
+  //      而服务端 pendingRead 还在 —— 那之后所有指令都被拒，玩家没有任何 UI 可读 → 死锁。
+  //      抽出后，凡是"指令被门禁挡下"的地方都能重新推一次门禁，流程自己接得回来。
+  function emitReportGate(sock, pr) {
+    if (!pr) return;
+    const token = sock && sock.data ? sock.data.token : null;
+    sock.emit('report:gate', pr.step === 'session'
+      ? { step: 'session', index: 1, total: pr.total, session: pr.session }
+      : {
+          step: 'briefing',
+          index: pr.total > 1 ? 2 : 1,
+          total: pr.total,
+          briefing: notebook.hasAny(token) ? { ...pr.briefing, notebookHint: notebook.T.briefHint } : pr.briefing
+        });
+  }
+
+  // 分工提示（P4）：引导收尾 / 转职后置位 → 弹分工遮罩。
+  //   ⚠️ 每条连接只提示一次（socket.data.rolePrompted）——防止"每敲一条指令都弹一遍"的鬼打墙；
+  //      同时补"漏提示"的兜底：只要引导已收尾且还没定过分工，睁眼 / 读完报告 / 任一指令后都会补一次。
+  //      roleChosen 一旦落定就再也不会问（「转职」走另一条线，不受这个开关影响）。
+  function maybePromptRole(sock, player) {
+    if (!player || player.roleChosen) return false;
+    if (!(player.tutorial && player.tutorial.finished)) return false;
+    if (sock.data && sock.data.rolePrompted) return false;
+    if (sock.data) sock.data.rolePrompted = true;
+    sock.emit('role:prompt', { current: player.role });
+    return true;
+  }
+
   // 进入世界：建立角色 / 角色回归（playerId 由客户端 localStorage 持久化；新建走 token）
   // 【命名系统】新建角色只选 avatar + gender，不输入名字（name=null，由族人称呼）
   socket.on('player:enter', ({ playerId, avatar, gender, token } = {}, ack) => {
@@ -431,12 +463,7 @@ io.on('connection', (socket) => {
     //   按顺序发报告（上一趟的交代 → 生存日志），读完最后一份才真正睁眼
     //   （由 report:read 的 done 分支补发 player:you / world:report / roster）。
     if (result.pendingRead) {
-      const g = result.pendingRead;
-      const first = g.step === 'session'
-        ? { step: 'session', index: 1, total: g.total, session: g.session }
-        : { step: 'briefing', index: 1, total: g.total,
-            briefing: notebook.hasAny(socket.data.token) ? { ...g.briefing, notebookHint: notebook.T.briefHint } : g.briefing };
-      socket.emit('report:gate', first);
+      emitReportGate(socket, result.pendingRead);
       if (typeof ack === 'function') ack({ ok: true, isNew: false, playerId: result.player.id, gate: true });
       return;
     }
@@ -492,6 +519,8 @@ io.on('connection', (socket) => {
     for (const n of (result.notices || [])) socket.emit('world:notice', n);
     // 全局在线名册
     io.emit('world:roster', roster());
+    // 兜底：引导已收尾却没定过分工（末步也可能由神经元 / 世界推进完成，没走指令那条线）→ 补一次提示
+    maybePromptRole(socket, world.state.players.get(result.player.id));
     console.log(`[enter] ${result.player.name}（${result.player.role}）${result.isNew ? '新生' : '回归'}，在线 ${roster().filter(p => p.online).length} / 角色 ${roster().length}`);
     if (typeof ack === 'function') ack({ ok: true, isNew: result.isNew, playerId: result.player.id });
   });
@@ -535,6 +564,8 @@ io.on('connection', (socket) => {
       if (result.briefing) {
         world.appendLog(playerId, 'offline', (result.briefing.summary || '托管简报') + ' ' + (result.briefing.timeline || []).map(t => t.text).join(' / '));
       }
+      // 读完简报睁眼：若引导已收尾却还没定分工，这里补一次提示（否则睁眼后没有下文，看着像流程卡住）
+      maybePromptRole(socket, p);
     }
     for (const n of (result.notices || [])) socket.emit('world:notice', n);
     io.emit('world:roster', roster());
@@ -676,7 +707,15 @@ io.on('connection', (socket) => {
       player._promptRole = false;
       world.savePlayer(player);
       socket.emit('role:prompt', { current: player.role });
+      if (socket.data) socket.data.rolePrompted = true;
+    } else {
+      // 兜底：引导已收尾却没定过分工（末步若由神经元 / 世界推进完成，就走不到上面那条线）→ 补一次
+      maybePromptRole(socket, player);
     }
+    // 门禁自愈：指令被门禁挡下时，把"当前该读的那份"重新推一次。
+    //   否则遮罩一旦被关掉（重连兜底 / 漏收事件），玩家没有任何入口把报告读完，
+    //   而所有指令又都被 world.command 挡着 —— 流程死锁。这里让门禁自己接回来。
+    if (result && result.gateBlocked && player && player.pendingRead) emitReportGate(socket, player.pendingRead);
     if (typeof ack === 'function') ack(result);
   });
 
