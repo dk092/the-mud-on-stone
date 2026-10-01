@@ -899,7 +899,9 @@ tickDispatcher.start('5s:tasks+caretaker', 5000, () => {
       // ⚠️ 必须转发 `distanceWord`（world.js:3530 已算好的相对里程词）：客户端 v0.7.17 起读的是
       //    这一字段，漏转发 ⇒ 玩家永远只看得到兜底句「这一段路终于到了头」。
       //    同时**不再转发 `distanceMeters`**——那个数字没有任何消费方（铁律 1：能不上线就不上线）。
-      sock.emit('world:arrived', { distanceWord: e.distanceWord });
+      //    ✅ 额外带上抵达落点 x/y：客户端据此把角色坐标刷新为真实位置，
+      //      冻结区「回家预计时间」才能翻成「已到家」、地图镜头也跟过来（否则永远停在出发估值）。
+      sock.emit('world:arrived', { distanceWord: e.distanceWord, x: e.player.x, y: e.player.y });
       // ⚠️ 与其余 world:report 同形状（扁平 + life/marks/shelter），客户端读的是顶层字段
       sock.emit('world:report', { ...e.report, life: e.life, marks: e.marks, shelter: world.getShelter() });
     } else if (e.type === 'craft') {

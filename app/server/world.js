@@ -1394,17 +1394,24 @@ function enterWorld(socket, { playerId, avatar, gender, token, name } = {}) {
     // 新角色：在半成品洞（离群者的初始锚点）附近随机出生
     // 排除所有完整洞的矩形（出生不在完整洞里）
     isNew = true;
+    // 【诞生锚点 = 家（西风荒洞）】新角色只在 home 周围随机诞生，
+    //   保证"到家时正好学完外面指令"（诞生圈半径 = 步速 × 总引导时长）。
+    //   ⛔ 不再用所有半成洞作锚点：否则玩家可能诞生在别的半成洞旁，距 home 上千像素，ETA 失真。
+    const homeAnchor = CONFIG.config.newbie?.home
+      ? { x: CONFIG.config.newbie.home.x, y: CONFIG.config.newbie.home.y }
+      : null;
     const halfBuiltCenters = state.shelters
       .filter(s => s.halfBuilt)
       .map(s => ({ x: s.x + s.width / 2, y: s.y + s.height / 2, shelter: s }));
     const fullShelters = state.shelters.filter(s => !s.halfBuilt);
     const excludeRects = fullShelters.map(s => ({ x: s.x, y: s.y, width: s.width, height: s.height }));
-    // 若无半成品洞（老地图兼容），则退回在所有完整洞外随机
-    // ⛔ radius 必须用 config.newbie.spawnRadiusPx（由步速×总引导时长推导），保证"到家时正好学完外面指令"
+    // ⛔ radius 必须用 config.newbie.spawnRadiusPx（由步速×总引导时长推导）
     const NEWBIE_SPAWN_RADIUS = CONFIG.config.newbie?.spawnRadiusPx || 243;
-    const spawnOpts = halfBuiltCenters.length > 0
-      ? { anchors: halfBuiltCenters, radius: NEWBIE_SPAWN_RADIUS, excludeRects }
-      : { excludeRects };
+    const spawnOpts = homeAnchor
+      ? { anchors: [homeAnchor], radius: NEWBIE_SPAWN_RADIUS, excludeRects }
+      : (halfBuiltCenters.length > 0
+          ? { anchors: halfBuiltCenters, radius: NEWBIE_SPAWN_RADIUS, excludeRects }
+          : { excludeRects });
     const spawn = explore.randomSpawnPosition(WORLD_W, WORLD_H, null, spawnOpts);
     // 【命名系统】创建角色不输入名字：name=null，由别的族人观察后给称呼（avatar/gender 决定长相）
     const newAvatar = ['spear', 'gather', 'grind', 'fire', 'scout', 'walker'].includes(avatar) ? avatar : 'walker';
@@ -1499,6 +1506,13 @@ function enterWorld(socket, { playerId, avatar, gender, token, name } = {}) {
     };
     player.life.inShelter = false;
     state.players.set(player.id, player);
+    // 【新手自动归家】新角色一进引导就由系统托管朝家走，途中依次学完外面指令；
+    //   到家时正好学完（诞生圈半径 = 步速 × 总引导时长，见 config.newbie）。
+    if (CONFIG.config.newbie?.home) {
+      // 自动归家启动失败时记日志而非静默吞掉——否则归家失效无任何痕迹
+      // （曾因 startGoHome 作用域不可见而静默失败，玩家永远走不到家）。
+      try { startGoHome(player); } catch (e) { console.warn('[enter] 自动归家启动失败（不影响出生）：', e && e.message, e && e.stack); }
+    }
     naming.initNaming(player);   // 命名系统：初始化称呼状态（pending/history/consensus）
     // 显式给名（种子/老档/验证器）：视为"已有称呼"，直接落 player.name（不再走社会命名）。
     //   线上真实玩家不传 name ⇒ player.name 保持 null，由族人观察后给称呼（命名系统定案）。
@@ -2577,31 +2591,13 @@ function command(playerId, text) {
     if (Math.abs(dx) < 5 && Math.abs(dy) < 5) {
       return { ok: true, action: 'move', ...observe(playerId), notice: '你已经在家了——那片背风的崖壁就在跟前。' };
     }
-    const direction = bearing.goHomeDirection(player) || explore.angleToDirection(Math.atan2(dy, dx) * 180 / Math.PI);
-    // 计算走到家需要的时间：距离(px) / 步速(px/s) → 毫秒
-    const distPx = Math.hypot(dx, dy);
-    const pace = CONFIG.config.newbie?.walkPacePxPerSec || 0.2222;
-    const durationMs = Math.max(1000, (distPx / pace) * 1000);
-    // 复用下方托管移动逻辑（走到家自动停）
-    if (player.task) player.task = null;
-    if (player.fireTask) player.fireTask = null;
-    player.facing = direction;
-    player.task = {
-      direction, purpose: '回家',
-      bearingText: bearing.describeTravel(direction, player.facing, player.x, player.y, Date.now()),
-      durationMs: durationMs / TIME_SCALE,
-      startX: player.x, startY: player.y,
-      endX: home.x, endY: home.y,
-      distanceMeters: Math.round(distPx * explore.PX_PER_METER),
-      dragging: false, loaded: false,
-      eventConfirm: null,
-      pathEventsFound: []
-    };
-    savePlayer(player);
-    const etaMin = Math.round(durationMs / 60000);
+    startGoHome(player);
+    const etaMin = Math.round((player.task.durationMs * TIME_SCALE) / 60000);
     const etaText = etaMin >= 1 ? `约 ${etaMin} 分钟` : '一两分钟';
     return { ok: true, action: 'move', notice: `你朝家的方向走去——${etaText}能到。`, ...observe(playerId) };
   }
+
+  // 启动归家托管：见模块级 startGoHome()（「回家」指令与「新角色进入引导」共用，故提升到模块作用域）。
 
   const direction = resolveDirection(raw, player);
   if (!direction) return { ok: false, error: '我没听懂你要往哪走。可以说「往前走」「往左走」「往太阳升起的方向走」，或「往某处标志走」——别用东/南/西/北这类罗盘词。' };
@@ -3896,6 +3892,46 @@ function cancelTask(playerId) {
   return { ok: false, error: '当前没有进行中的行动。' };
 }
 
+// ============ 归家托管（模块级）：「回家」指令与「新角色进入引导」共用 ============
+// 朝 home 坐标自动走，走到为止。返回 true=已启动；false=无家坐标 / 已在家（无需走）。
+// ⚠️ 必须放在模块作用域：enterWorld（新角色进引导时自动归家）与 command() 里的「回家」指令都要调用，
+//    若嵌套在 command() 内，enterWorld 会因作用域不可见而抛 ReferenceError（被 try/catch 吞掉 → 归家静默失效）。
+function startGoHome(player) {
+  const home = player.home || (() => {
+    const s = nearestShelter(player.x, player.y).shelter;
+    return s ? { x: s.x + s.width / 2, y: s.y + s.height / 2 } : null;
+  })();
+  if (!home) return false;
+  const dx = home.x - player.x, dy = home.y - player.y;
+  if (Math.abs(dx) < 5 && Math.abs(dy) < 5) return false;
+  const direction = bearing.goHomeDirection(player) || explore.angleToDirection(Math.atan2(dy, dx) * 180 / Math.PI);
+  const distPx = Math.hypot(dx, dy);
+  const pace = CONFIG.config.newbie?.walkPacePxPerSec || 0.2222;
+  const durationMs = Math.max(1000, (distPx / pace) * 1000);
+  if (player.task) player.task = null;
+  if (player.fireTask) player.fireTask = null;
+  player.facing = direction;
+  player.task = {
+    direction, purpose: '回家',
+    bearingText: bearing.describeTravel(direction, player.facing, player.x, player.y, Date.now()),
+    durationMs: durationMs / TIME_SCALE,
+    startX: player.x, startY: player.y,
+    endX: home.x, endY: home.y,
+    distanceMeters: Math.round(distPx * explore.PX_PER_METER),
+    dragging: false, loaded: false,
+    eventConfirm: null,
+    // ✅ 补齐 tickTasks 推进所需的字段：缺失 status/startedAt/foundIds 时任务会卡在
+    //    `task.status !== 'moving'` 分支永远不前进，系统托管归家就失效了（玩家走不到家，
+    //    冻结区「回家预计时间」也永远翻不成「已到家」）。
+    startedAt: Date.now(),
+    lastLogKey: -1,
+    foundIds: [],
+    status: 'moving'
+  };
+  savePlayer(player);
+  return true;
+}
+
 function taskView(t) {
   return {
     direction: t.direction, purpose: t.purpose,
@@ -3946,11 +3982,13 @@ function tickTasks() {
     const elapsed = now - task.startedAt;
     const progress = Math.min(1, elapsed / task.durationMs);
 
-    const dir = explore.DIRECTIONS[task.direction];
-    const len = Math.sqrt(dir.dx ** 2 + dir.dy ** 2);
-    const total = Math.sqrt((task.endX - task.startX) ** 2 + (task.endY - task.startY) ** 2);
-    player.x = clamp(task.startX + (dir.dx / len) * total * progress, 0, WORLD_W);
-    player.y = clamp(task.startY + (dir.dy / len) * total * progress, 0, WORLD_H);
+    // 沿「起点 → 终点」直线插值（progress 0→1）。
+    // ⚠️ 不能用 `direction` 的基向量 × 总距离：归家任务的 end 是显式的「家」坐标，
+    //   只有家恰好落在某条 N/S/E/W/斜向射线上时基向量才指得准；否则会沿错误方位走到别处
+    //   （2026-09-30 归家偏移 bug：诞生在 (327,121) 却沿正南走到 (327,544)，离 home (200,525) 十万八千里）。
+    //   普通托管赶路本就按方向算出 end，故直线插值与此前公式数学等价；归家则能精确落在家门口。
+    player.x = clamp(task.startX + (task.endX - task.startX) * progress, 0, WORLD_W);
+    player.y = clamp(task.startY + (task.endY - task.startY) * progress, 0, WORLD_H);
     // 每 5 秒 tick 累积少量疲劳（修复：此前误加 5000 导致一步耗尽）
     // 拖着装货的拖架 → 疲劳按倍率放大（拖比走累）
     const dragMul = task.dragging ? (task.loaded ? CONFIG.config.transport.fatigueMul : 1) : 1;

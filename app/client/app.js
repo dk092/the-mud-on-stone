@@ -1056,9 +1056,13 @@ function connect() {
   });
 
   // 到达
-  socket.on('world:arrived', ({ distanceWord }) => {
+  socket.on('world:arrived', ({ distanceWord, x, y }) => {
     termAdd(`你停下脚步。这${esc(distanceWord || '一段路')}终于到了头。`, 'arrived');
+    // 抵达后把角色坐标刷新为真实落点（服务端在 world:arrived 里带上了 x/y）：
+    // 否则冻结区「回家预计时间」永远停在出发时的估值、不会翻成「已到家」，地图镜头也不跟过来。
+    if (me && typeof x === 'number' && typeof y === 'number') { me.x = x; me.y = y; }
     drawMapWithCamera();
+    updateHomeStatus();
   });
 
   // 荒原变迁（食物周期等）
@@ -1184,6 +1188,15 @@ function closeReportGate() {
   // 故每张卡片都带上「族中长者」的署名，让"有人在身旁教你"这件事看得见。
   socket.on('tutorial:update', (tut) => {
     if (!tut) return;
+    // 服务端 completedSteps 存的是「step id」（字符串），但前端进度点 / 本领徽章按「步号」比对；
+    // 这里就地归一化成步号数组（allSteps 自带 id→step 映射，缺失时原样透传，向后兼容）。
+    if (tut.allSteps && Array.isArray(tut.completedSteps)) {
+      const idToNum = new Map(tut.allSteps.map(s => [s.id, s.step]));
+      tut = { ...tut, completedSteps: tut.completedSteps.map(id => {
+        const n = idToNum.get(id);
+        return typeof n === 'number' ? n : id;
+      }) };
+    }
     const totalSteps = tut.totalSteps || tut.allSteps?.length || 10;
     removeOldTutorialCard();  // 清掉上一张 card（每次 update 换新）
     updateTutorialIndicator(tut, totalSteps);
@@ -1201,6 +1214,7 @@ function closeReportGate() {
           </div>
           <div class="tutorial-finish">${esc(tut.rewardText || '你已经掌握了在荒原上生存的全部入门之法。')}</div>
           ${renderProgressDots(tut.completedSteps || [], totalSteps, null)}
+          ${renderSkillBadges(tut.completedSteps)}
           <div class="tutorial-restart-hint">想从头再走一遍？走到岩洞火塘边，敲「<b>请教 引导</b>」——这一步什么时候都作数。</div>
         </div>`, 'tutorial');
       setTimeout(() => {
@@ -1224,6 +1238,7 @@ function closeReportGate() {
         <div class="tutorial-hint">${esc(step.hint)}</div>
         ${rewardHtml}
         ${renderProgressDots(tut.completedSteps || [], totalSteps, step.step)}
+        ${renderSkillBadges(tut.completedSteps)}
       </div>`, 'tutorial');
   });
 
@@ -1333,6 +1348,25 @@ function closeReportGate() {
       dots.push(`<span class="tutorial-dot ${isDone ? 'done' : ''} ${isCurrent ? 'current' : ''}"></span>`);
     }
     return `<div class="tutorial-progress">${dots.join('')}</div>`;
+  }
+
+  // 新手技能图标行：跟着引导进度点亮（completedSteps 为「步号」数组）。
+  // 这 7 个即新手在荒原上逐步学得的"看世界"本领（对应 skills.js 的 icon）。
+  const NEWBIE_SKILL_BADGES = [
+    { step: 1,  icon: '👁', name: '观察' },
+    { step: 3,  icon: '🧭', name: '踏勘' },
+    { step: 4,  icon: '🐾', name: '兽迹' },
+    { step: 5,  icon: '🔭', name: '瞭望' },
+    { step: 6,  icon: '💧', name: '找水' },
+    { step: 8,  icon: '🍖', name: '辨食' },
+    { step: 10, icon: '🏠', name: '托付' }
+  ];
+  function renderSkillBadges(completedSteps) {
+    const done = new Set(completedSteps || []);
+    const badges = NEWBIE_SKILL_BADGES.map(b =>
+      `<span class="tutorial-skill-badge ${done.has(b.step) ? 'on' : 'off'}" title="${b.name}">${b.icon}</span>`
+    ).join('');
+    return `<div class="tutorial-skill-badges"><span class="tsb-label">本领</span>${badges}</div>`;
   }
 
   // 长眠（在线角色死亡广播）
