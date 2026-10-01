@@ -1,13 +1,50 @@
-# 运行时目录（非源码，本地运行残留，禁止提交）
-/server/
-/app/server/node_modules/
-/node_modules/
-/.workbuddy/
+# .gitignore —— 对齐项目历史规范（参考另一时期版本校准）
+# 覆盖：依赖 / 环境变量 / 日志 / IDE / AI工具目录 / 临时产物 / 运行时数据 / Docker 产物
+# 保留：.vscode/preview.yml（Cloud Studio 预览配置需进版本库）
 
-# 日志与本地数据
-*.log
-*.data
-.DS_Store
+# 依赖
+node_modules/
+server/node_modules/
 
-# 密钥与环境（绝不提交真实密钥）
+# 环境变量
 .env
+.env.local
+.env.*.local
+
+# 日志
+*.log
+npm-debug.log*
+
+# IDE / 系统
+.DS_Store
+Thumbs.db
+.vscode/
+# Cloud Studio 预览配置需要进版本库（其余 .vscode 个人配置仍忽略）
+!.vscode/
+.vscode/*
+!.vscode/preview.yml
+.idea/
+*.swp
+*.swo
+
+# AI 工具工作目录（Trae / WorkBuddy 本地状态）
+.trae/
+.trae-html-share-packages/
+.workbuddy/
+
+# 临时 / 试运行脚本产物
+_tmp_*
+*.tmp
+.tmp-*
+
+# git commit message 临时文件
+.gitmsg.txt
+
+# 运行时持久化数据（世界状态、角色存档、日志等；均由代码再生）
+server/.data/
+
+# Docker 本地构建产物
+docker-build/
+.deploy
+.malagu
+.data.bak*/
