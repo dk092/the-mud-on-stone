@@ -16,6 +16,9 @@ function avatarEmoji(a) { return AVATAR_MAP[a] || '🚶'; }
 function avatarLabel(a) { return AVATAR_LABEL[a] || '族人'; }
 let namingTarget = null;     // 正在给其起称呼的目标 { playerId, avatar, gender, description }
 let pendingProposal = null;  // 正等我认领的提议 { fromId, name }
+// 登录门禁 · 当前读到第几份报告。⚠️ 必须是模块级：#gate-next 的点击处理器在模块作用域
+//   （socket 处理大函数之外），声明在函数内会抛 "gateWhich is not defined"，门禁永远关不掉。
+let gateWhich = null;
 
 // ============ DOM ============
 const $ = (id) => document.getElementById(id);
@@ -437,10 +440,11 @@ function updateLife(life) {
  * 冻结区：显示回家预计时间 + 步速。
  * 从 me 对象读 x/y/home（由 player:you 下发），前端按固定步速 0.2222 px/s 计算。
  */
-const WALK_PACE_PX_PER_SEC = 0.2222; // 与 config.newbie.walkPacePxPerSec 保持一致
+const WALK_PACE_PX_PER_SEC = 0.2222; // 兜底默认值；服务端会在 player:you 下发真实步速 me.walkPacePxPerSec
 function updateHomeStatus() {
   if (!me || !els.pbHome || !els.pbSpeed) return;
-  els.pbSpeed.textContent = `🚶 ${WALK_PACE_PX_PER_SEC.toFixed(2)}px/s`;
+  const pace = me.walkPacePxPerSec || WALK_PACE_PX_PER_SEC; // 步速单一来源：服务端 config.newbie.walkPacePxPerSec
+  els.pbSpeed.textContent = `🚶 ${pace.toFixed(2)}px/s`;
   const home = me.home;
   if (!home) {
     els.pbHome.textContent = '🏠 家未知';
@@ -452,7 +456,7 @@ function updateHomeStatus() {
     els.pbHome.textContent = '🏠 已到家';
     return;
   }
-  const sec = dist / WALK_PACE_PX_PER_SEC;
+  const sec = dist / pace;
   if (sec < 60) {
     els.pbHome.textContent = `🏠 约 ${Math.round(sec)} 秒`;
   } else {
@@ -1127,7 +1131,7 @@ function connect() {
 // ============ 登录门禁 · 报告阅读（v0.7.20）============
 // 谁读完了谁才可以游戏 —— 服务端按顺序发：上一趟的交代 → 生存日志；
 // 读完最后一份服务端才放行（真正睁眼，补发上线广播）。
-let gateWhich = null;
+//（gateWhich 声明在模块顶部——#gate-next 点击处理器在模块作用域，须可见）
 socket.on('report:gate', (g) => renderReportGate(g));
 function renderReportGate(g) {
   if (!g) return;
@@ -1158,11 +1162,7 @@ function renderReportGate(g) {
   els.loginOverlay.classList.add('hidden');
   els.createOverlay.classList.add('hidden');
 }
-function closeReportGate() {
-  els.gateOverlay.classList.add('hidden');
-  els.gateBody.innerHTML = '';
-  gateWhich = null;
-}
+//（closeReportGate 已上移到模块作用域——#gate-next 点击处理器与重连兜底都在那里调用）
 
 
   // 育婴简报
@@ -1746,6 +1746,14 @@ els.restNotebook?.addEventListener('click', () => {
   openNotebook();
 });
 els.restStay?.addEventListener('click', () => els.restOverlay.classList.add('hidden'));
+// 关掉登录门禁遮罩。⚠️ 必须在模块作用域：#gate-next 点击处理器（下）与重连兜底都从这里调用；
+//   曾因嵌在 socket 处理大函数内而模块层不可见，点「读完了」直接抛 ReferenceError，门禁永远关不掉。
+function closeReportGate() {
+  els.gateOverlay.classList.add('hidden');
+  els.gateBody.innerHTML = '';
+  gateWhich = null;
+}
+
 els.gateNext?.addEventListener('click', () => {
   if (!socket || !gateWhich) return;
   socket.emit('report:read', { which: gateWhich }, (res) => {

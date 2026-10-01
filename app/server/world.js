@@ -968,6 +968,10 @@ function savePlayer(player) {
     gender: player.gender || 'male',
     naming: player.naming || null,
     x: player.x, y: player.y,
+    // ⚠️ 归家锚点必须落盘（v0.?.? 补）：新角色进引导时系统托管自动归家，目标就是 home 坐标。
+    //   漏了它，重启/重连后载入的 player.home 为 undefined，startGoHome 回退到 nearestShelter()
+    //   会抓错洞 → 归家目标跑偏、冻结栏变「家未知」。载入时若缺失，enterWorld 会用 config.newbie.home 兜底。
+    home: player.home || null,
     life: player.life, marks: player.marks, materials: player.materials || { pebble: 0, flint: 0, wood: 0, rope: 0, shell: 0, lime: 0, fiber: 0, clay: 0, mortar: 0 },
     inventory: player.inventory || [],
     // 已踏足过的区域名列表（首次抵达入史用；只增不减，幂等）
@@ -1359,6 +1363,16 @@ function enterWorld(socket, { playerId, avatar, gender, token, name } = {}) {
       _sessionEvents: []
     };
     state.players.set(player.id, player);
+    // 老角色兼容：补 home 字段（持久化前的老档 / 未落盘 home 的存档没有该字段）。
+    //   优先用配置的新手家锚点；配置缺失时回退到最近 shelter——与内存态回归路径（enterWorld 顶部）同口径。
+    if (!player.home) {
+      const nb = CONFIG.config.newbie?.home;
+      if (nb) player.home = { ...nb };
+      else {
+        const s = nearestShelter(player.x, player.y).shelter;
+        if (s) player.home = { x: s.x + s.width / 2, y: s.y + s.height / 2 };
+      }
+    }
     // 老角色兜底：命名系统上线前的存档没有 avatar/gender/naming 字段
     if (!player.avatar) player.avatar = 'walker';
     if (!player.gender) player.gender = 'male';

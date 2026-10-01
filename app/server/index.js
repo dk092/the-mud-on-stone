@@ -18,6 +18,7 @@ const identities = require('./identities');
 const identityClaim = require('./identityClaim');   // 身份公共摘要层（socket 与工作室 REST 同口径）
 const notebook = require('./notebook');   // 玩家层 · 记事簿（**机器永不读它的文本**，见模块头）
 const knowledge = require('./knowledge');   // 统一知识层（C1：知识项/载体/传播/灭失；弱引用，不 require world）
+const CONFIG = require('./config');          // 读取 newbie.walkPacePxPerSec 等配置下发前端（步速单一来源）
 const lock = require('./lock');     // 单实例锁（P0-2）：世界态是进程内存单例，多进程 = 多片荒原
 // 以下模块只为"关闭时把状态全部落盘"而引入（原先 gracefulShutdown 只存三样，见 flushAllState）
 const carcass = require('./carcass');
@@ -494,7 +495,12 @@ io.on('connection', (socket) => {
       });
     }
     // 推送角色信息（含持久化 id，客户端存 localStorage）
-    socket.emit('player:you', { ...result.player, shelter: world.getShelter() });
+    // ⚠️ 把步速/比例尺一并下发，前端冻结栏「回家预计时间」与「步速」不再写死常量（单一来源：config.newbie.walkPacePxPerSec）
+    socket.emit('player:you', {
+      ...result.player, shelter: world.getShelter(),
+      walkPacePxPerSec: CONFIG.config.newbie?.walkPacePxPerSec || 0.2222,
+      pxPerMeter: explore.PX_PER_METER
+    });
     // 初始 / 回归可视范围报告（含生存状态与经验地图）
     // ⚠️ 与下面三处 world:report **必须同形状**：扁平 { tactical, survival, life, marks, shelter }。
     //    客户端 world:report 处理器读的正是顶层 data.life / data.shelter；
@@ -556,7 +562,11 @@ io.on('connection', (socket) => {
           allSteps: tutorial.getAllSteps(),
         });
       }
-      socket.emit('player:you', { ...result.player, shelter: world.getShelter() });
+      socket.emit('player:you', {
+        ...result.player, shelter: world.getShelter(),
+        walkPacePxPerSec: CONFIG.config.newbie?.walkPacePxPerSec || 0.2222,
+        pxPerMeter: explore.PX_PER_METER
+      });
       socket.emit('world:report', {
         ...result.report, life: p.life, marks: p.marks, shelter: world.getShelter()
       });
@@ -760,7 +770,11 @@ io.on('connection', (socket) => {
     if (!r.ok) { if (typeof ack === 'function') ack(r); return; }
     const p = world.state.players.get(playerId);
     const result = { player: world.publicPlayer(p) };
-    socket.emit('player:you', { ...result.player, role: p.role, shelter: world.getShelter() });
+    socket.emit('player:you', {
+      ...result.player, role: p.role, shelter: world.getShelter(),
+      walkPacePxPerSec: CONFIG.config.newbie?.walkPacePxPerSec || 0.2222,
+      pxPerMeter: explore.PX_PER_METER
+    });
     io.emit('world:roster', roster());
     if (typeof ack === 'function') ack({ ok: true, role: p.role });
   });
