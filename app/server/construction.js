@@ -45,7 +45,6 @@ const explore = require('./explore');
 const deadfallTable = require('./construction_deadfall');
 const traps = require('./traps'); // 全局共享陷阱层（无环：traps 只 require explore）
 const siteRules = require('./siteRules'); // 选址映射层：真实地形高程驱动坡度（无环：惰性 require world）
-const fauna = require('./fauna'); // 兽道信息（无环：fauna 不 require construction/world）
 const smoke = require('./smoke'); // 火塘/熏制点（无环：smoke 只 require config/life/_dataRoot）
 const CONFIG = require('./config'); // 熏制平衡量（容量/半径/人数门槛）
 const permit = require('./permit'); // 离线许可（S4 §3.7：线上无门槛 / 线下需许可；无环：permit 只依赖 config + 延迟 learn）
