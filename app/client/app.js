@@ -198,8 +198,8 @@ const camera = {
     const holder = els.mapCanvasHolder;
     if (!holder || !me) return;
     const vw = holder.clientWidth, vh = holder.clientHeight;
-    // 自动选一个让视角覆盖玩家周围 600px 范围的 scale
-    const targetWorldPx = 600;
+    // 自适应目标视野：视口短边的 70%（下限 400px），小屏大屏都合理
+    const targetWorldPx = Math.max(400, Math.min(vw, vh) * 0.7);
     const scaleW = vw / targetWorldPx;
     const scaleH = vh / targetWorldPx;
     this.scale = Math.max(this.minScale, Math.min(this.maxScale, Math.min(scaleW, scaleH)));
@@ -489,15 +489,34 @@ function openMap() {
   if (els.mapOverlay.hidden === false) return;
   els.mapOverlay.hidden = false;
   els.mapCanvasHolder.appendChild(els.canvas);
+  // 画布缓冲设为视口实际尺寸（而非世界 2400×1488），杜绝拉伸失真且相机钳制精确
+  const holder = els.mapCanvasHolder;
+  els.canvas.width = holder.clientWidth || 800;
+  els.canvas.height = holder.clientHeight || 600;
+  // 临时收起引导聚光灯，避免挖圈残影叠在地图上；关闭时按标记恢复
+  const spot = document.getElementById('tutorial-spotlight');
+  if (spot && spot.classList.contains('active')) {
+    spot.dataset.spotWasActive = '1';
+    spot.classList.remove('active');
+  }
   if (me && me.x) camera.focusOnMe();
   else camera.focusAll();
-  drawMapWithCamera();
+  // 新系统：私有地图编辑器（player-map.js）
+  if (typeof PlayerMap !== 'undefined') {
+    PlayerMap.init(els.canvas, els.mapCanvasHolder, camera);
+    PlayerMap.render();
+  }
   document.dispatchEvent(new CustomEvent('map:open'));
 }
 function closeMap() {
   if (els.mapOverlay.hidden) return;
   els.mapOverlay.hidden = true;
   els.canvasHidden.appendChild(els.canvas);
+  const spot = document.getElementById('tutorial-spotlight');
+  if (spot && spot.dataset.spotWasActive === '1') {
+    delete spot.dataset.spotWasActive;
+    spot.classList.add('active');
+  }
   document.dispatchEvent(new CustomEvent('map:close'));
 }
 function toggleMap() {
@@ -509,6 +528,20 @@ els.mapOverlay.addEventListener('click', (e) => {
   if (e.target === els.mapOverlay) closeMap();
 });
 
+// 窗口尺寸变化：重设画布缓冲并重绘（防抖 120ms）
+let mapResizeTimer = null;
+window.addEventListener('resize', () => {
+  if (els.mapOverlay.hidden) return;
+  clearTimeout(mapResizeTimer);
+  mapResizeTimer = setTimeout(() => {
+    const holder = els.mapCanvasHolder;
+    els.canvas.width = holder.clientWidth || 800;
+    els.canvas.height = holder.clientHeight || 600;
+    camera.clamp();
+    // drawMapWithCamera(); // 老地图已屏蔽
+  }, 120);
+});
+
 // ============ 地图相机事件（滚轮缩放 / 拖拽平移 / M 再按定位到我 / F 全图）============
 els.mapCanvasHolder?.addEventListener('wheel', (e) => {
   if (els.mapOverlay.hidden) return;
@@ -518,7 +551,7 @@ els.mapCanvasHolder?.addEventListener('wheel', (e) => {
   const sy = e.clientY - rect.top;
   const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
   camera.zoomAt(sx, sy, camera.scale * factor);
-  drawMapWithCamera();
+  // drawMapWithCamera(); // 老地图已屏蔽
 }, { passive: false });
 
 els.mapCanvasHolder?.addEventListener('mousedown', (e) => {
@@ -536,7 +569,7 @@ window.addEventListener('mousemove', (e) => {
   camera.x = camera.dragStartCamX - dx / camera.scale;
   camera.y = camera.dragStartCamY - dy / camera.scale;
   camera.clamp();
-  drawMapWithCamera();
+  // drawMapWithCamera(); // 老地图已屏蔽
 });
 window.addEventListener('mouseup', () => { camera.dragging = false; });
 
@@ -570,7 +603,7 @@ els.mapCanvasHolder?.addEventListener('touchmove', (e) => {
                   (a.clientY + b.clientY) / 2 - rect.top,
                   touchState.scale * (d / touchState.dist));
   }
-  drawMapWithCamera();
+  // drawMapWithCamera(); // 老地图已屏蔽
 }, { passive: false });
 
 els.mapCanvasHolder?.addEventListener('touchend', () => { touchState = null; }, { passive: true });
@@ -718,22 +751,8 @@ function drawMapWithCamera() {
 document.addEventListener('keydown', (e) => {
   const tag = document.activeElement?.tagName;
   const typing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
-  if ((e.key === 'm' || e.key === 'M') && !typing) {
-    e.preventDefault();
-    if (els.mapOverlay.hidden) {
-      openMap();
-    } else {
-      // 地图已打开 → M 键 = 定位到我
-      camera.focusOnMe();
-      drawMapWithCamera();
-    }
-  } else if ((e.key === 'f' || e.key === 'F') && !typing && !els.mapOverlay.hidden) {
-    // F 键 = 全图视图
-    camera.focusAll();
-    drawMapWithCamera();
-  } else if (e.key === 'Escape' && !els.mapOverlay.hidden) {
-    closeMap();
-  } else if (e.key === 'Escape' && !els.logOverlay.classList.contains('hidden')) {
+  // 地图暂时屏蔽：无地形纹理，不够直观。后续补地形几何数据后再恢复 M / F / Esc 快捷键。
+  if (e.key === 'Escape' && !els.logOverlay.classList.contains('hidden')) {
     closeLogModal();
   }
 });
@@ -928,7 +947,7 @@ function connect() {
     }
     // 感官层：角色状态装饰（饥饿红点/口渴蓝点/受伤闪红）
     if (typeof Sensory !== 'undefined') Sensory.playerYou(player);
-    if (!els.mapOverlay.hidden) drawMapWithCamera();
+    // if (!els.mapOverlay.hidden) drawMapWithCamera(); // 老地图已屏蔽
     // 分工后置（v0.7.17 P4）：未选活计的新角色，开局不谎报分工
     // 单人系统消息不显示名字（名字由族人日后称呼），统一第一人称
     if (player.roleChosen) {
@@ -956,7 +975,7 @@ function connect() {
       if (data.shelter) me.shelter = data.shelter;
       els.logOnline.href = API_BASE + `/api/logs/${me.id}/online.txt`;
       els.logOffline.href = API_BASE + `/api/logs/${me.id}/offline.txt`;
-      if (data.marks) { me.marks = data.marks; if (!els.mapOverlay.hidden) drawMapWithCamera(); }
+      if (data.marks) { me.marks = data.marks; /* 老地图已屏蔽：if (!els.mapOverlay.hidden) drawMapWithCamera(); */ }
       // 活景主渲染引擎：report 里有 shelter/marks/life
       if (typeof SceneEngine !== 'undefined') SceneEngine.updateReport(data);
       // 感官层：持续环境（昼夜切换 → overlay 渐变 + AudioEngine 环境音循环）
@@ -1097,7 +1116,7 @@ function connect() {
     // 抵达后把角色坐标刷新为真实落点（服务端在 world:arrived 里带上了 x/y）：
     // 否则冻结区「回家预计时间」永远停在出发时的估值、不会翻成「已到家」，地图镜头也不跟过来。
     if (me && typeof x === 'number' && typeof y === 'number') { me.x = x; me.y = y; }
-    drawMapWithCamera();
+    // drawMapWithCamera(); // 老地图已屏蔽
     updateHomeStatus();
   });
 
@@ -1132,7 +1151,7 @@ function connect() {
     if (typeof SceneEngine !== 'undefined') SceneEngine.updateRoster(list);
     if (me) {
       const self = list.find(p => p.id === me.id);
-      if (self) { me.x = self.x; me.y = self.y; drawMapWithCamera(); updateHomeStatus(); }
+      if (self) { me.x = self.x; me.y = self.y; /* drawMapWithCamera(); // 老地图已屏蔽 */ updateHomeStatus(); }
     }
   });
 
@@ -2004,7 +2023,40 @@ function sendCommand(text) {
     return;
   }
   socket.emit('player:command', { text: t }, (res) => {
-    if (res && !res.ok) termAdd(`<span class="cmd-error">${esc(res.error || '指令无效')}</span>`, 'error');
+    if (res && !res.ok) {
+      termAdd(`<span class="cmd-error">${esc(res.error || '指令无效')}</span>`, 'error');
+    } else if (res && res.ok) {
+      // 成功即时反馈——根据 action 给简短确认，叙事细节稍后由 world:report 推送
+      const action = res.action || '';
+      const notice = res.notice ? esc(res.notice) : '';
+      if (action === 'move') {
+        termAdd(`<span class="cmd-ok">好，你往前行了一段。</span>`, 'system');
+      } else if (action === 'task_started') {
+        const bt = res.task && res.task.bearingText ? esc(res.task.bearingText) : '';
+        termAdd(`<span class="cmd-ok">好，${bt ? ('你' + bt + '。') : '你踏上了一段路。'}</span>`, 'system');
+      } else if (action === 'gaze') {
+        termAdd(`<span class="cmd-ok">你转了转视线。</span>`, 'system');
+      } else if (action === 'scout' || action === 'observe') {
+        termAdd(`<span class="cmd-ok">好。</span>`, 'system');
+      } else if (action === 'help') {
+        termAdd(`<span class="cmd-ok">好。</span>`, 'system');
+      } else {
+        termAdd(`<span class="cmd-ok">好。</span>`, 'system');
+      }
+      // 文本卡渲染：scout 卡（title + lines）/ gaze 卡（title + lines）
+      if (res.title) termAdd(`<span class="term-title">${esc(res.title)}</span>`, 'system');
+      if (res.lines && res.lines.length) {
+        for (const l of res.lines) termAdd(`<span class="term-card-line">${esc(l)}</span>`, 'narr');
+      }
+      if (notice) termAdd(`<span class="cmd-narr">${notice}</span>`, 'narr');
+      // ack 里直接带 report 时（少数指令 world.command 直接返回），也渲染
+      if (res.report && !res._suppressReport) {
+        renderReport(res.report);
+        if (res.report.life) updateLife(res.report.life);
+      }
+      // ack 里直接带 player 状态时（move/gaze 等），同步客户端坐标朝向
+      if (res.player) me = { ...me, ...res.player };
+    }
   });
   els.commandText.value = '';
 }
@@ -2228,8 +2280,8 @@ function handleKeyAction(a) {
   if (a.fill) { els.commandText.value = a.fill; els.commandText.focus(); return; }
   switch (a.ui) {
     case 'map': openMap(); break;
-    case 'mapMe': if (els.mapOverlay.hidden) openMap(); else { camera.focusOnMe(); drawMapWithCamera(); } break;
-    case 'mapAll': if (els.mapOverlay.hidden) openMap(); else { camera.focusAll(); drawMapWithCamera(); } break;
+    // case 'mapMe': if (els.mapOverlay.hidden) openMap(); else { camera.focusOnMe(); drawMapWithCamera(); } break; // 老地图已屏蔽
+    // case 'mapAll': if (els.mapOverlay.hidden) openMap(); else { camera.focusAll(); drawMapWithCamera(); } break; // 老地图已屏蔽
     case 'close':
       if (!els.mapOverlay.hidden) closeMap();
       else if (!els.logOverlay.classList.contains('hidden')) closeLogModal();

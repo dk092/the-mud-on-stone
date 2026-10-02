@@ -678,6 +678,18 @@ io.on('connection', (socket) => {
 
     if (result.report) socket.emit('world:report', { ...result.report, life: result.life, marks: result.marks, shelter: world.getShelter() });
     if (result.help) socket.emit('world:help', { text: result.help, menu: result.menu || null });
+    if (result.action === 'move' || result.action === 'gaze' || result.action === 'task_started') {
+      // 坐标/朝向变更 → 同步客户端 me 对象（SceneEngine / map 相机都靠它刷新）
+      const pAfter = world.state.players.get(playerId);
+      if (pAfter) {
+        socket.emit('player:you', {
+          id: pAfter.id, x: pAfter.x, y: pAfter.y, facing: pAfter.facing,
+          shelter: world.getShelter(), task: pAfter.task || null,
+          walkPacePxPerSec: explore.PX_PER_METER / 5 / 60,
+          pxPerMeter: explore.PX_PER_METER
+        });
+      }
+    }
     if (result.message) { socket.emit('world:message', { text: result.message }); world.appendLog(playerId, 'online', result.message); }
     if (result.action === 'scout') {
       socket.emit('world:scout', { title: result.title, lines: result.lines });
@@ -741,6 +753,61 @@ io.on('connection', (socket) => {
   socket.on('notebook:cmd', ({ token, text } = {}, ack) => {
     if (!runNotebook(socket, text, token, ack) && typeof ack === 'function') {
       ack({ ok: false, error: notebook.T.usage });
+    }
+  });
+
+  // —— 私有地图编辑器：playerNotes 增删改 ——
+  socket.on('player:mapNote', (payload = {}, ack) => {
+    const pid = socket.playerId;
+    const player = pid ? world.state.players.get(pid) : null;
+    if (!player) { if (typeof ack === 'function') ack({ ok: false, error: '还没进世界' }); return; }
+    if (!player.marks.playerNotes) player.marks.playerNotes = [];
+    const notes = player.marks.playerNotes;
+    if (payload.action === 'add') {
+      if (!payload.name || !payload.name.trim()) { if (typeof ack === 'function') ack({ ok: false, error: '没给名字' }); return; }
+      const note = {
+        id: 'pn_' + notes.length + '_' + Date.now(),
+        type: 'player_note',
+        x: Math.round(payload.x), y: Math.round(payload.y),
+        name: payload.name.trim().slice(0, 12),
+        note: (payload.note || '').trim().slice(0, 60),
+        symbol: payload.symbol || 'note',
+        ts: Date.now()
+      };
+      notes.push(note);
+      savePlayer(player);
+      if (typeof ack === 'function') ack({ ok: true, note });
+      // —— 新手引导：放标记 = 完成 step 2（know_home）的替代触发 ——
+      if (player.tutorial && !player.tutorial.finished) {
+        const tutResult = tutorial.onCommand(player.tutorial, '__map_note_added__');
+        if (tutResult.advanced) {
+          const doneStepId = player.tutorial.completedSteps[player.tutorial.completedSteps.length - 1];
+          applyTutorialGrant(player, doneStepId);
+          socket.emit('tutorial:update', {
+            finished: false,
+            currentStep: tutResult.step ? { id: tutResult.step.id, step: tutResult.step.step, title: tutResult.step.title, hint: tutResult.step.hint } : null,
+            rewardText: tutResult.rewardText,
+            completedSteps: player.tutorial.completedSteps,
+            totalSteps: tutorial.TUTORIAL_STEPS.length,
+            allSteps: tutorial.getAllSteps(),
+          });
+        }
+      }
+    } else if (payload.action === 'update') {
+      const idx = notes.findIndex(n => n.id === payload.id);
+      if (idx < 0) { if (typeof ack === 'function') ack({ ok: false, error: '找不到那条标记' }); return; }
+      if (payload.name) notes[idx].name = payload.name.trim().slice(0, 12);
+      if (payload.note !== undefined) notes[idx].note = payload.note.trim().slice(0, 60);
+      if (payload.symbol) notes[idx].symbol = payload.symbol;
+      savePlayer(player);
+      if (typeof ack === 'function') ack({ ok: true, note: notes[idx] });
+    } else if (payload.action === 'delete') {
+      const before = notes.length;
+      player.marks.playerNotes = notes.filter(n => n.id !== payload.id);
+      if (player.marks.playerNotes.length < before) savePlayer(player);
+      if (typeof ack === 'function') ack({ ok: true });
+    } else {
+      if (typeof ack === 'function') ack({ ok: false, error: '未知操作' });
     }
   });
 

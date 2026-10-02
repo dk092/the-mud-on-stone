@@ -62,7 +62,7 @@
     <span class="pb-item pb-speed" id="pb-speed" title="角色当前步速">🚶 —</span>
     <span class="pb-sep">|</span>
     <button class="pb-item" id="log-btn" type="button" title="下载今日记录（纯文本，手机可直接打开）">下载记录</button>
-    <button class="pb-item" id="map-btn" type="button" title="打开标准地图（坐标 1:1，1px=5m）">查看地图</button>
+    <button class="pb-item" id="map-btn" type="button" title="打开我的私有地图（自己画的）">🗺 我的地图</button>
   </div>
 
   <!-- 接通荒原：默认显示。连上服务器、身份认领完成后才让位给登录/创建遮罩；
@@ -361,7 +361,7 @@
       <span class="tab-icon">📜</span><span class="tab-label">记事</span>
     </button>
     <button class="tab-item" data-tab="map" type="button" id="tab-map-btn">
-      <span class="tab-icon">🗺</span><span class="tab-label">岩壁</span>
+      <span class="tab-icon">🗺</span><span class="tab-label">地图</span>
     </button>
     <button class="tab-item" data-tab="more" type="button" id="tab-more-btn">
       <span class="tab-icon">⋯</span><span class="tab-label">更多</span>
@@ -391,7 +391,8 @@
 
   <!-- 底部地图按钮 + 同行人计数（桌面端保留） -->
   <div class="bottom-bar">
-    <button class="map-btn" id="map-btn" title="岩壁刻痕（M）">
+    <!-- 地图暂时屏蔽：无地形纹理，不够直观 -->
+    <button class="map-btn" id="map-btn" title="岩壁刻痕（M）" hidden>
       <span class="map-btn-icon">🗺</span> 岩壁刻痕
     </button>
     <span class="roster-count" id="roster-count">同行族人 0</span>
@@ -435,6 +436,7 @@
   <script src="audio-engine.js"></script>
   <script src="scene-engine.js"></script>
   <script src="sensory-dispatcher.js"></script>
+  <script src="player-map.js"></script>
   <script src="tutorial-ui.js"></script>
   <script src="socket.io/socket.io.js"></script>
   <script src="app.js"></script>

@@ -54,9 +54,108 @@ const cmdRegistry = require('./commands/registry'); // P0-4 指令近邻匹配�
 
 // ============ 相对方位：方向解析 / 距离措辞（P2）============
 // 内部仍用 explore.DIRECTIONS 八方向向量；这里只负责把"玩家说的话"和"给玩家看的词"翻译。
-/** 把玩家输入解析成内部方向名：地标 > 相对/自然(太阳) > 绝对罗盘兜底 */
+
+// ===== 口语化指令 → 玩家经验地图上的 mark 搜索器 =====
+// 设计意图：玩家说"右前方有浆果的地方"——系统从 player.marks.confirmed 里
+//   找 type=berry 且 bearing 在 22.5°~67.5° 范围内的最近 mark，算出世界方向。
+// 这不需要完整 NLP，用正则提取关键词 + 已有坐标数据即可。
+
+// 资源口语词 → marks.confirmed 里的 type 字段（= res.subtype）
+const RESOURCE_KEYWORDS = [
+  { words: ['浆果', '野果', '果子', '莓'],       type: 'berry' },
+  { words: ['鱼', '鱼群', '水塘', '河'],          type: 'fish' },
+  { words: ['燧石', '石刃', '燧'],                type: 'flint' },
+  { words: ['枯木', '枯枝', '木头', '木柄', '直木'], type: 'wood' },
+  { words: ['泉', '水', '水源', '井'],            type: 'spring' },
+  { words: ['卵石', '锤石', '石头', '河石'],       type: 'pebble' },
+  { words: ['标记', '记号', '标志', '地标'],       type: 'landmark' },
+];
+// 空间约束词 → 相对玩家 facing 的角度区间（-180° ~ +180°，正=顺时针=身体右侧）
+const BEARING_CONSTRAINTS = [
+  { words: ['正前方', '前方', '前'],              min: -22.5, max: 22.5 },
+  { words: ['右前方', '往右前', '右前'],         min:  22.5, max:  67.5 },
+  { words: ['右手边', '往右', '右'],              min:  67.5, max: 112.5 },
+  { words: ['右后方', '往右后', '右后'],         min: 112.5, max: 157.5 },
+  { words: ['正后方', '身后', '后', '回头'],      min: 157.5, max: 202.5 },
+  { words: ['左后方', '往左后', '左后'],         min: -157.5, max: -112.5 },
+  { words: ['左手边', '往左', '左'],              min: -112.5, max: -67.5 },
+  { words: ['左前方', '往左前', '左前'],         min: -67.5, max: -22.5 },
+];
+
+/**
+ * 从自然语言里搜索玩家经验地图上的 mark → 返回 { direction, target, keyword, hasConstraint } 或 null
+ * @param {string} raw 玩家原始输入
+ * @param {object} player { x, y, facing, marks }
+ */
+function searchMarkFromNatural(raw, player) {
+  // 1) 提取资源类型关键词
+  let targetType = null, kwUsed = null;
+  for (const entry of RESOURCE_KEYWORDS) {
+    for (const w of entry.words) {
+      if (raw.includes(w)) { targetType = entry.type; kwUsed = w; break; }
+    }
+    if (targetType) break;
+  }
+  if (!targetType) return null;
+
+  // 2) 提取空间约束（可选）
+  let constraint = null;
+  for (const entry of BEARING_CONSTRAINTS) {
+    for (const w of entry.words) {
+      if (raw.includes(w)) { constraint = { min: entry.min, max: entry.max }; break; }
+    }
+    if (constraint) break;
+  }
+
+  // 3) 在 marks.confirmed 里按 type 过滤 + playerNotes 按名字兜底
+  const marks = player.marks?.confirmed || [];
+  let pool = marks.filter(m => m.type === targetType);
+  // playerNotes 兜底：name 包含 keyword 也算候选（让"往我记的那片熊洞走"能工作）
+  const pn = player.marks?.playerNotes || [];
+  if (!pool.length && kwUsed && pn.length) {
+    pool = pn.filter(m => (m.name || '').includes(kwUsed) || (m.note || '').includes(kwUsed));
+  }
+  if (!pool.length) {
+    // 玩家没见过这种资源的 mark，但地图上可能有——兜底查 state.resources
+    const live = state.resources.filter(r => r.subtype === targetType);
+    if (live.length) {
+      pool = live.map(r => ({ id: r.id, type: r.subtype, x: r.x + 8, y: r.y + 8, name: r.name || kwUsed }));
+    }
+  }
+  if (!pool.length) return null;
+
+  // 4) 按空间约束过滤（如果有），再按距离选最近
+  const bearingRel = (mx, my) => {
+    const abs = Math.atan2(my - player.y, mx - player.x) * 180 / Math.PI;
+    const facingAbs = bearing.facingAngle(player.facing);
+    let rel = abs - facingAbs;
+    rel = ((rel % 360) + 360) % 360;
+    if (rel > 180) rel -= 360;
+    return rel;
+  };
+  if (constraint) {
+    const filtered = pool.filter(m => {
+      const rel = bearingRel(m.x, m.y);
+      return rel >= constraint.min && rel <= constraint.max;
+    });
+    if (filtered.length) pool = filtered; // 约束内有候选就用约束内的，否则退化到无约束最近
+  }
+  pool.sort((a, b) =>
+    explore.distancePx(player.x, player.y, a.x, a.y) -
+    explore.distancePx(player.x, player.y, b.x, b.y)
+  );
+  const target = pool[0];
+  const ang = Math.atan2(target.y - player.y, target.x - player.x) * 180 / Math.PI;
+  const dir = explore.angleToDirection(ang);
+  return { direction: dir, target, keyword: kwUsed, hasConstraint: !!constraint };
+}
+
+/** 把玩家输入解析成内部方向名：自然语言 mark 搜索(口语化) > 精确地标名 > 相对/自然(太阳) > 绝对罗盘兜底 */
 function resolveDirection(raw, player) {
-  // 1) 地标：玩家亲眼记下的 marks 里找名字 → 算出世界方向
+  // 0) 口语化自然语言搜索："右前方有浆果的地方" → 玩家经验地图 mark
+  const markHit = searchMarkFromNatural(raw, player);
+  if (markHit) return markHit.direction;
+  // 1) 精确地标名：玩家亲眼记下的 marks 里找名字 → 算出世界方向
   for (const m of (player.marks.confirmed || [])) {
     if (m.name && raw.includes(m.name)) {
       const ang = Math.atan2((m.y + 8) - player.y, (m.x + 8) - player.x) * 180 / Math.PI;
@@ -1355,7 +1454,7 @@ function enterWorld(socket, { playerId, avatar, gender, token, name } = {}) {
       ...saved,
       online: true,
       socket,
-      marks: { seenSpecies: [], confirmed: [], suspected: [], path: [], ...(saved.marks || {}) },
+      marks: { seenSpecies: [], confirmed: [], suspected: [], path: [], playerNotes: [], ...(saved.marks || {}) },
       beastTrail: saved.beastTrail || { samples: [], confirmed: false, bends: [], trail: [], herdId: null },
       pendingConfirm: null,
       task: null,
@@ -1510,7 +1609,8 @@ function enterWorld(socket, { playerId, avatar, gender, token, name } = {}) {
         confirmed: initialConfirmed,
         suspected: [],
         path: [{ x: spawn.x, y: spawn.y }],
-        seenSpecies: []
+        seenSpecies: [],
+        playerNotes: []
       },
       pendingConfirm: null,
       task: null,
@@ -1954,6 +2054,170 @@ function observe(playerId) {
 
   return { report, life: life.describeLife(player.life), marks: player.marks };
 }
+
+// ===== 心中地图：三个文本指令 =====
+// 设计：confirmed（亲眼所见）+ suspected（道听途说）+ playerNotes（主动标注）三层 per-player
+// 所有交互走 MUD 终端文本，不依赖视觉地图
+
+/** 方位分组：把一个 mark 的世界坐标翻译成相对玩家 facing 的方位词 */
+function markRelBearing(player, mx, my) {
+  return bearing.relativeBearingText(player.facing, player.x, player.y, mx, my, { now: Date.now() })
+    .replace(/（.*?）/, ''); // 去掉太阳/地标附注，简短
+}
+/** 距离措辞（复用 travelDistanceWord 但按 px 换算） */
+function markDistanceWord(player, mx, my) {
+  const m = explore.distancePx(player.x, player.y, mx, my) * explore.METERS_PER_PX;
+  if (m == null) return '一段';
+  if (m < 50) return '几步';
+  if (m < 200) return '不远';
+  if (m < 1200) return '挺长一段';
+  return '很远';
+}
+const ALL_BEARINGS_SHORT = ['正前方', '右前方', '右手边', '右后方', '正后方', '左后方', '左手边', '左前方'];
+function groupByBearing(player, marks) {
+  const groups = ALL_BEARINGS_SHORT.reduce((o, k) => (o[k] = [], o), {});
+  for (const m of marks) {
+    const rel = markRelBearing(player, m.x + 8, m.y + 8);
+    if (groups[rel]) groups[rel].push(m);
+    else groups['其他'] = groups['其他'] || [], groups['其他'].push(m);
+  }
+  // 每组内按距离排序（近 → 远）
+  for (const k of Object.keys(groups)) {
+    groups[k].sort((a, b) =>
+      explore.distancePx(player.x, player.y, a.x + 8, a.y + 8) -
+      explore.distancePx(player.x, player.y, b.x + 8, b.y + 8)
+    );
+  }
+  return groups;
+}
+function labelOf(m) {
+  if (m.type === 'landmark') return `「${m.name}」`;
+  if (m.type === 'cave' || m.type === 'shelter') return `「${m.name || '洞'}」`;
+  if (m.note) return `「${m.name || '我记的一处'}」（${m.note}）`; // playerNotes
+  const typeLabel = { spring: '泉眼', berry: '浆果林', flint: '石露头', wood: '枯木丛', pebble: '河滩', fish: '水洼' }[m.type] || '地方';
+  const faded = m.foodState && Faded_STATES.has(m.foodState);
+  return faded ? `一片枯了的${typeLabel}` : typeLabel;
+}
+
+/** 「地图」指令：按方位分组列出所有已知地点 */
+function cmdMyMap(player) {
+  if (!player.marks) return { ok: false, error: '你还没记下过任何地方。' };
+  const confirmed = (player.marks.confirmed || []).filter(m => m.type !== 'landmark' || true); // 地标也算
+  const suspected = (player.marks.suspected || []);
+  const playerNotes = (player.marks.playerNotes || []);
+  if (!confirmed.length && !suspected.length && !playerNotes.length) {
+    return { ok: false, error: '你还没记下过任何地方——走过、看过，慢慢就会在心里画出这片地。' };
+  }
+  const seen = [...confirmed, ...playerNotes];
+  const groups = groupByBearing(player, seen);
+  const lines = [];
+  for (const b of ALL_BEARINGS_SHORT) {
+    if (!groups[b].length) continue;
+    const items = groups[b].map(m => `${labelOf(m)}（${markDistanceWord(player, m.x, m.y)}）`);
+    lines.push(`${b}：${items.join('、')}`);
+  }
+  if (suspected.length) {
+    lines.push('');
+    lines.push('【道听途说——还没亲眼见过】');
+    for (const m of suspected) {
+      lines.push(`「${m.fragment || m.name}」——${markDistanceWord(player, m.x, m.y)}，听${m.from ? m.from + '说' : '传言'}的。`);
+    }
+  }
+  if (playerNotes.length) {
+    lines.push('');
+    lines.push('【自己记下的——我亲笔画的记号】');
+    for (const m of playerNotes) {
+      const short = markRelBearing(player, m.x + 8, m.y + 8);
+      lines.push(`${short}：${labelOf(m)}（${markDistanceWord(player, m.x, m.y)}）`);
+    }
+  }
+  // 足迹路径
+  const path = player.marks.path || [];
+  if (path.length > 2) {
+    lines.push('');
+    lines.push(`你一路走过 ${path.length} 个脚印，轨迹通向${markRelBearing(player, path[path.length - 1].x, path[path.length - 1].y)}。`);
+  }
+  return { ok: true, action: 'scout', title: '【心中地图】', lines };
+}
+
+/** 「标记 <名字> [备注]」指令：在当前位置手动加一条 playerNote */
+function cmdAddMark(player, raw) {
+  // 提取名字（空格分隔，第一段）+ 备注（其余）
+  const body = raw.replace(/^(标记|记住)\s*/, '').trim();
+  if (!body) return { ok: false, error: '要记什么？说「标记 <名字>」或「标记 <名字> <备注>」。' };
+  const parts = body.split(/\s+/);
+  const name = parts[0];
+  const note = parts.slice(1).join(' ') || '';
+  if (!name || name.length > 12) return { ok: false, error: '名字太长了——三个字四字就够。' };
+  if (!player.marks.playerNotes) player.marks.playerNotes = [];
+  // 防重复：同位置（5px 内）同名字不重复加
+  const nearDup = player.marks.playerNotes.find(m =>
+    m.name === name && explore.distancePx(player.x, player.y, m.x, m.y) < 5
+  );
+  if (nearDup) {
+    // 更新备注（幂等：同名同位置 → 覆盖备注）
+    nearDup.note = note || nearDup.note;
+    nearDup.ts = Date.now();
+  } else {
+    player.marks.playerNotes.push({
+      id: 'pn_' + player.marks.playerNotes.length + '_' + Date.now(),
+      type: 'player_note',
+      x: player.x, y: player.y,
+      name, note, ts: Date.now()
+    });
+    if (player.marks.playerNotes.length > 60) player.marks.playerNotes.shift();
+  }
+  savePlayer(player);
+  const rel = markRelBearing(player, player.x, player.y);
+  return { ok: true, action: 'gaze',
+    title: '【记在心里】',
+    lines: [note
+      ? `你在${rel}（就是脚下）记下了一处：「${name}」——${note}`
+      : `你在${rel}（就是脚下）记下了一处：「${name}」。`
+    ]
+  };
+}
+
+/** 「回忆 <关键词>」指令：从 marks 里检索，返回最近匹配的方位+距离 */
+function cmdRecall(player, raw) {
+  const kw = raw.replace(/^(回忆|想想)\s*/, '').trim();
+  if (!kw) return { ok: false, error: '想什么地方？敲「回忆 浆果」或「回忆 主洞」。' };
+  if (!player.marks) return { ok: false, error: '你还没记下过任何地方。' };
+  const pool = [
+    ...(player.marks.confirmed || []),
+    ...(player.marks.suspected || []),
+    ...(player.marks.playerNotes || [])
+  ];
+  const matched = pool.filter(m => {
+    const hay = `${m.name || ''} ${m.note || ''} ${m.fragment || ''} ${m.type || ''}`.toLowerCase();
+    return hay.includes(kw.toLowerCase());
+  });
+  if (!matched.length) {
+    return { ok: false, error: `你心里翻了翻，没找到「${kw}」相关的地方。` };
+  }
+  matched.sort((a, b) =>
+    explore.distancePx(player.x, player.y, a.x + 8, a.y + 8) -
+    explore.distancePx(player.x, player.y, b.x + 8, b.y + 8)
+  );
+  const lines = matched.slice(0, 6).map(m => {
+    const rel = markRelBearing(player, m.x + 8, m.y + 8);
+    const dist = markDistanceWord(player, m.x + 8, m.y + 8);
+    const tag = m.type === 'player_note' ? '（我记的）'
+              : m.type === 'landmark' ? ''
+              : m.type === 'cave' || m.type === 'shelter' ? ''
+              : m.foodState && Faded_STATES.has(m.foodState) ? '（空了）' : '';
+    const sus = m.from ? `（道听途说·${m.from}）` : '';
+    const note = m.note ? `——${m.note}` : '';
+    return `${rel}：${labelOf(m)}（${dist}）${tag}${sus}${note}`;
+  });
+  return { ok: true, action: 'scout', title: `【想起「${kw}」】`, lines };
+}
+
+// ===== 让 searchMarkFromNatural 也能匹配 playerNotes（口语化导航也走主动标注）=====
+// 在 searchMarkFromNatural 的 pool 构造里加入 playerNotes（不需要知道内部名字，直接修改即可）
+// ⛔ 这里不能用 playerNotes 做 type 匹配（playerNotes 的 type='player_note' 不是资源类型），
+// 但可以在 pool 构造里额外加一层：playerNotes 里 name 包含 keyword 的也进候选池。
+// 为了不破坏已有逻辑，我们在 searchMarkFromNatural 返回 null 时再做一次 playerNotes 兜底。
 
 function roleName(r) {
   return { scout: '追踪者', crafter: '工匠', spearer: '矛手', leader: '首领', member: '族人' }[r] || '族人';
@@ -2511,6 +2775,16 @@ function command(playerId, text) {
   if (raw === '观察' || raw === '查看周围' || raw === 'look') {
     return { ok: true, action: 'report', ...observe(playerId) };
   }
+  // ===== 心中地图：文本版 marks 浏览器 =====
+  if (raw === '地图' || raw === '我的地图' || raw === '经验地图') {
+    return cmdMyMap(player);
+  }
+  if (/^标记\b/.test(raw) || /^记住\b/.test(raw)) {
+    return cmdAddMark(player, raw);
+  }
+  if (/^回忆\b/.test(raw) || /^想想\b/.test(raw)) {
+    return cmdRecall(player, raw);
+  }
   if (raw === '帮助' || raw === 'help' || raw === '指令') {
     return { ok: true, action: 'help', help: HELP_TEXT, menu: HELP_MENU };
   }
@@ -2599,21 +2873,21 @@ function command(playerId, text) {
   // ===== 聊天 + 移动（核心路由，不迁移）=====
 
   // 移动指令（相对方位优先：往前 / 往左 / 往太阳升起的方向 / 往某处标志；绝对罗盘词仅兜底解析）
-  // —— 转向：只改朝向，不挪步 ——
+  // —— 转向：只改朝向，不挪步（Phase B：action 统一为 gaze，客户端 ack 显示"你转了转视线"）——
   if (/^(转身|回身)$/.test(raw)) {
     player.facing = bearing.rotateFacing(player.facing, 'back');
     savePlayer(player);
-    return { ok: true, action: 'move', ...observe(playerId), notice: '你转过身去，重新打量四周。' };
+    return { ok: true, action: 'gaze', ...observe(playerId), notice: '你转过身去，重新打量四周。' };
   }
   if (/^(左转|向左转|往左转)$/.test(raw)) {
     player.facing = bearing.rotateFacing(player.facing, 'left');
     savePlayer(player);
-    return { ok: true, action: 'move', ...observe(playerId), notice: '你向左转过身，重新看向另一面。' };
+    return { ok: true, action: 'gaze', ...observe(playerId), notice: '你向左转过身，重新看向另一面。' };
   }
   if (/^(右转|向右转|往右转)$/.test(raw)) {
     player.facing = bearing.rotateFacing(player.facing, 'right');
     savePlayer(player);
-    return { ok: true, action: 'move', ...observe(playerId), notice: '你向右转过身，重新看向另一面。' };
+    return { ok: true, action: 'gaze', ...observe(playerId), notice: '你向右转过身，重新看向另一面。' };
   }
 
   // —— 回家（替代原"往回走"）：纯「回家」→ 选最近的已认识的洞；「回家 <后缀>」→ 按编号或名字 ——
@@ -2639,6 +2913,24 @@ function command(playerId, text) {
   }
 
   // 启动归家托管：见模块级 startGoHome()（「回家」指令与「新角色进入引导」共用，故提升到模块作用域）。
+
+  // ===== 视线转移（Phase B：gaze 指令——只改朝向不走位，与 movement 解耦）=====
+  // 匹配模式：**必须同时有方向词 + 看字** → 只转视线、不走。
+  //   · 往左前看 / 往右前看 / 往前看 / 回头看
+  //   · 往左看 / 往右看 / 往太阳升起的方向看
+  // ⛔ 不含方向词的「查看火」「看火」「查看尸体」等交给 COMMAND_DISPATCHERS / 观察指令处理，这里不拦截
+  const GAZE_DIR_WORDS = /往前|往后|往左|往右|左前|右前|左手边|右手边|回头|转身|太阳升起|太阳落下|正午|夜里|星斗|标记|记号|地标|泉|水|浆果|鱼|燧石|枯木|卵石|河|洞/;
+  if (GAZE_DIR_WORDS.test(raw) && /看/.test(raw) && !/走/.test(raw)) {
+    const gazeDir = resolveDirection(raw.replace(/看/g, ''), player);
+    if (gazeDir && explore.DIRECTIONS[gazeDir]) {
+      player.facing = gazeDir;
+      savePlayer(player);
+      return { ok: true, action: 'gaze', ...observe(playerId) };
+    }
+    // 方向词+看但没解析出方向 → 提示
+    return { ok: false, error: '我没听懂你往哪边看。可以说「往左前看」「往前看」「往太阳升起的方向看」。' };
+  }
+
 
   const direction = resolveDirection(raw, player);
   if (!direction) {
@@ -2691,6 +2983,7 @@ function command(playerId, text) {
   // 即时移动（走 5 分钟）
   if (player.fireTask) player.fireTask = null;   // 走远即放弃正在拢的柴堆
   const haulNow = haulerState(player);
+  const startX = player.x, startY = player.y;
   const end = explore.computeEndPoint(player.x, player.y, cmd.direction, 5 * 60 * 1000, haulNow.speedMul);
   player.x = clamp(end.x, 0, WORLD_W);
   player.y = clamp(end.y, 0, WORLD_H);
@@ -2703,9 +2996,35 @@ function command(playerId, text) {
   player.life.inShelter = false;
   appendPathMark(player);
   savePlayer(player);
+
+  // —— 路径摘要：沿途经过/掠过的资源与地标（一次性播报，跨多次移动持久 dedup）——
+  // player._travelSeen 挂在玩家对象上，跨多次移动保留；新会话开始时由 enterWorld 初始化为空
+  if (!player._travelSeen) player._travelSeen = new Set();
+  const pathEvents = explore.checkPathEvents(startX, startY, player.x, player.y, state.resources, [...player._travelSeen], explore.visibleRangeM({ night: explore.isNight(), shelter: false }));
+  const pathTactical = [];
+  for (const el of pathEvents) {
+    if (player._travelSeen.has(el.id)) continue;
+    player._travelSeen.add(el.id);
+    const rel = bearing.relativeBearingText(cmd.direction, startX, startY, el.x + 8, el.y + 8, { now: Date.now() });
+    const name = el.name || ('一片' + ({ berry: '浆果林', fish: '水洼', flint: '石露头', wood: '枯木丛', spring: '泉眼', pebble: '河滩' }[el.subtype] || '地方'));
+    pathTactical.push(`路上掠过${rel}：${name}`);
+  }
+
   // 超陡限行叙事（铁律1：不弹数字）；缓坡上/下坡只悄悄改里程，不打扰观察输出
   const terrainNoticeNow = (end.terrain && end.terrain.restricted) ? '这坡太陡，攀不上去，只能贴着坡根慢慢挪。' : null;
-  return { ok: true, action: 'move', ...observe(playerId), ...(terrainNoticeNow ? { notice: terrainNoticeNow } : {}) };
+  // mark 命中定制叙事（口语化指令 → 朝那片浆果林走去）
+  const markHitNow = searchMarkFromNatural(raw, player);
+  const markNoticeNow = markHitNow
+    ? `你朝${bearing.sideWord(player.facing, bearing.facingAngle(cmd.direction))}那片${markHitNow.keyword}走去。`
+    : null;
+
+  const result = { ok: true, action: 'move', ...observe(playerId), ...(terrainNoticeNow ? { notice: terrainNoticeNow } : {}) };
+  if (markNoticeNow) result.notice = markNoticeNow + (result.notice ? ' ' + result.notice : '');
+  if (pathTactical.length) {
+    // 路径摘要塞进 report.tactical 的开头（让玩家先看到路上经过什么，再看到终点全景）
+    if (result.report) result.report.tactical = [...pathTactical, ...result.report.tactical];
+  }
+  return result;
 }
 
 // 结构化命令菜单：前端可以渲染成分组折叠面板；也保留纯文本 fallback

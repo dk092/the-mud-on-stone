@@ -1161,6 +1161,11 @@ select {
 .term-line.action { color: var(--color-text); }
 .term-line.echo .cmd-echo { color: var(--color-ok); font-family: monospace; }
 .term-line.error .cmd-error { color: #C8763E; }
+.term-line.system .cmd-ok { color: #E8B860; }
+.term-title { display: block; color: #E8B860; font-weight: bold; margin-top: 4px; }
+.term-card-line { display: block; color: #B8A890; font-style: italic; padding-left: 4px; }
+.term-line.narr { color: #B8A890; font-style: italic; }
+.term-line.narr .cmd-narr { color: #C4B898; }
 .term-line.death { color: #C8763E; border-left: 2px solid #6E3B2E; padding-left: 6px; }
 .term-line.death .death { color: #E6B8A0; font-weight: bold; }
 /* 系统 / 长者之口（定下活计、世界规则提示）：暖琥珀，与玩家动作行区分 */
@@ -1444,6 +1449,7 @@ select {
 }
 /* 地图图例 */
 .map-legend {
+  flex: 0 0 auto; /* flex 弹窗内图例不被画布区压缩 */
   display: flex;
   gap: 14px;
   align-items: center;
@@ -1476,7 +1482,7 @@ select {
   display: flex;
   align-items: center;
   justify-content: center;
-  z-index: 90;
+  z-index: 203; /* 高于引导聚光灯(199)/登录遮罩(202)，地图展开恒在顶层 */
 }
 .map-overlay[hidden] { display: none; }
 .map-modal {
@@ -1517,6 +1523,82 @@ select {
   color: #C8763E;
   border-color: rgba(200, 118, 62, 0.6);
 }
+
+/* ===== 私有地图编辑器对话框（player-map.js）===== */
+.pm-dialog {
+  position: fixed; inset: 0;
+  background: rgba(0,0,0,0.5);
+  display: flex; align-items: center; justify-content: center;
+  z-index: 210;
+}
+.pm-dialog-body {
+  background: #3a2f22;
+  border: 1px solid #D9A441;
+  border-radius: 8px;
+  padding: 16px 20px;
+  min-width: 280px;
+  max-width: 90vw;
+  color: #C4B898;
+  font-size: 14px;
+}
+.pm-dialog-body h3 {
+  margin: 0 0 10px;
+  color: #E8B860;
+  font-size: 15px;
+  font-weight: normal;
+}
+.pm-dialog-body label {
+  display: block;
+  margin: 6px 0;
+  font-size: 13px;
+  color: #C4B898;
+}
+.pm-dialog-body input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 4px 8px;
+  margin-top: 2px;
+  background: #26201a;
+  border: 1px solid #5a4a36;
+  border-radius: 4px;
+  color: #C4B898;
+  font-size: 13px;
+}
+.pm-symbols {
+  display: flex; flex-wrap: wrap; gap: 4px;
+  margin: 10px 0;
+}
+.pm-sym {
+  width: 30px; height: 30px;
+  background: #26201a;
+  border: 1px solid #5a4a36;
+  border-radius: 4px;
+  color: #C4B898;
+  font-size: 16px;
+  cursor: pointer;
+}
+.pm-sym[data-active="1"] {
+  border-color: #E8B860;
+  background: #4a3d2d;
+}
+.pm-dialog-actions {
+  display: flex; justify-content: flex-end; gap: 6px; margin-top: 10px;
+}
+.pm-dialog-actions button {
+  padding: 4px 12px;
+  background: #26201a;
+  border: 1px solid #5a4a36;
+  border-radius: 4px;
+  color: #C4B898;
+  cursor: pointer;
+  font-size: 13px;
+}
+.pm-dialog-actions button.primary {
+  background: #4a3d2d;
+  border-color: #D9A441;
+  color: #E8B860;
+}
+.pm-dialog-actions button:hover { border-color: #E8B860; }
 .map-canvas-holder canvas {
   width: 100%;
   height: auto;
@@ -1528,11 +1610,18 @@ select {
 
 /* === 相机化大地图 === */
 .map-modal {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   width: min(1200px, 96vw);
   max-width: 96vw;
   max-height: 94vh;
 }
 .map-canvas-holder {
+  position: relative; /* 藏宝图 ::before/::after 纹理层以此为定位基准 */
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
   cursor: grab;
   user-select: none;
   overflow: hidden;
@@ -2355,7 +2444,7 @@ select {
  *    两种地图：实用风（默认）+ 藏宝图风（.treasure-mode）
  *    用 CSS filter + 伪元素叠加羊皮纸纹理
  */
-#map-canvas-holder.treasure-mode #map-canvas {
+#map-canvas-holder.treasure-mode #canvas {
   filter: sepia(0.35) contrast(1.05) saturate(0.85) brightness(0.92);
   border-radius: 6px;
   /* 手绘风边框（双线） */
