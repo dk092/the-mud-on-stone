@@ -917,7 +917,15 @@ function connect() {
     updateLife(player.life);
     updateHomeStatus();
     // 活景主渲染引擎（v2 · 客户端扛视觉计算）
-    if (typeof SceneEngine !== 'undefined') { SceneEngine.updateMe(player); SceneEngine.start(); }
+    // ⚠️ 新手引导期间延迟 start — 先让终端打字机有存在感，2 秒后淡入活景
+    if (typeof SceneEngine !== 'undefined') {
+      SceneEngine.updateMe(player);
+      const inTutorial = typeof TutorialUI !== 'undefined' && TutorialUI.enterIfNeeded(player);
+      if (!inTutorial) SceneEngine.start();  // 老玩家 / 引导已完成 → 立即启动
+      // 新玩家引导中 → 由 TutorialUI 在 PHASE 1 自动 start（延迟 2s）
+    } else if (typeof TutorialUI !== 'undefined') {
+      TutorialUI.enterIfNeeded(player);
+    }
     // 感官层：角色状态装饰（饥饿红点/口渴蓝点/受伤闪红）
     if (typeof Sensory !== 'undefined') Sensory.playerYou(player);
     if (!els.mapOverlay.hidden) drawMapWithCamera();
@@ -1225,6 +1233,8 @@ function renderReportGate(g) {
   // 故每张卡片都带上「族中长者」的署名，让"有人在身旁教你"这件事看得见。
   socket.on('tutorial:update', (tut) => {
     if (!tut) return;
+    // ⚠️ 新手引导 UI 状态机：阶段推进 + SceneEngine 延迟 + 命令白名单
+    if (typeof TutorialUI !== 'undefined') TutorialUI.onTutorialUpdate(tut);
     // 服务端 completedSteps 存的是「step id」（字符串），但前端进度点 / 本领徽章按「步号」比对；
     // 这里就地归一化成步号数组（allSteps 自带 id→step 映射，缺失时原样透传，向后兼容）。
     if (tut.allSteps && Array.isArray(tut.completedSteps)) {
@@ -1982,6 +1992,11 @@ const REST_CMDS = ['回到荒原', '回荒原', '重返荒原'];
 function sendCommand(text) {
   const t = (text ?? els.commandText.value).trim();
   if (!t || !socket) return;
+  // ⚠️ 新手引导白名单守卫：不在 allowedCommands 里的命令打回（打字机反馈）
+  if (typeof TutorialUI !== 'undefined' && !TutorialUI.guardCommand(t)) {
+    els.commandText.value = '';
+    return;
+  }
   termAdd(`<span class="cmd-echo">${esc(t)}</span>`, 'echo');
   if (REST_CMDS.includes(t)) {
     els.commandText.value = '';
@@ -2312,6 +2327,26 @@ if (typeof SceneEngine !== 'undefined') {
   // 地图大页展开时暂停活景（避免双 Canvas 渲染）
   document.addEventListener('map:open', () => SceneEngine.pause());
   document.addEventListener('map:close', () => SceneEngine.resume());
+
+  // 两套地图风格切换按钮：实用风（默认）↔ 藏宝图风
+  const mapStyleToggle = document.getElementById('btn-map-style-toggle');
+  const mapHolder = document.getElementById('map-canvas-holder');
+  if (mapStyleToggle && mapHolder) {
+    const STORAGE_KEY = 'mud.mapStyle';
+    const saved = localStorage.getItem(STORAGE_KEY);
+    let treasureMode = saved === 'treasure';
+    const applyMapStyle = () => {
+      mapHolder.classList.toggle('treasure-mode', treasureMode);
+      mapStyleToggle.textContent = treasureMode ? '🗺' : '📜';  // 🗺=实用 / 📜=藏宝图
+      mapStyleToggle.title = treasureMode ? '切回实用地图' : '切到藏宝图风';
+      localStorage.setItem(STORAGE_KEY, treasureMode ? 'treasure' : 'plain');
+    };
+    applyMapStyle();
+    mapStyleToggle.addEventListener('click', () => {
+      treasureMode = !treasureMode;
+      applyMapStyle();
+    });
+  }
 }
 if (typeof connLog === 'function') connLog('app.js 已加载，准备连接（若此行都没有，说明脚本未执行到末尾，可能是旧缓存）。');
 connect();

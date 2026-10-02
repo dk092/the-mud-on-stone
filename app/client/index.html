@@ -17,6 +17,9 @@
     </div>
   </div>
 
+  <!-- 新手引导：聚光灯遮罩层（BLACKOUT 阶段全遮，TERMINAL/FULL 阶段挖圈） -->
+  <div id="tutorial-spotlight" aria-hidden="true"></div>
+
   <!-- 顶部 Slogan 区（手机端收缩成一行） -->
   <header class="slogan-bar" id="slogan-bar">
     <div class="slogan-block">
@@ -269,6 +272,7 @@
 
   <!-- 主区：文字终端为主界面 -->
   <main class="main-grid">
+    <div id="terminal-container">
     <section class="panel terminal-panel main-terminal">
       <div class="terminal-header">
         <h3 class="panel-title">荒原记事</h3>
@@ -326,8 +330,7 @@
         <button data-cmd="说">说…</button>
       </div>
     </section>
-
-    <!-- 侧栏：只在桌面端出现（手机 / 平板交给底部 tab + 抽屉） -->
+    </div><!-- /terminal-container -->
     <aside class="side-panel" id="side-panel" hidden>
       <section class="side-card">
         <h4 class="side-title">同行族人</h4>
@@ -403,6 +406,7 @@
         <h3>岩壁刻痕 · 你的经验地图</h3>
         <span class="hint">唯有你亲手记录的发现，才会留在这里（Esc 关闭）</span>
         <button class="map-close-btn" id="map-close-btn" type="button" aria-label="关闭地图">关闭 ×</button>
+        <button id="btn-map-style-toggle" title="切换地图风格：实用 / 藏宝图" type="button" aria-label="切换地图风格">📜</button>
       </div>
       <div id="map-canvas-holder" class="map-canvas-holder"></div>
       <div class="map-tip">🖱 滚轮 / 双指缩放 · 拖拽平移 · M 定位到我 · F 全图 · Esc 关闭</div>
@@ -431,6 +435,7 @@
   <script src="audio-engine.js"></script>
   <script src="scene-engine.js"></script>
   <script src="sensory-dispatcher.js"></script>
+  <script src="tutorial-ui.js"></script>
   <script src="socket.io/socket.io.js"></script>
   <script src="app.js"></script>
 </body>

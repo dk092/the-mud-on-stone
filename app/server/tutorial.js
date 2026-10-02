@@ -270,7 +270,11 @@ function completeStep(tutorial, step, viaCommand) {
 }
 
 function getAllSteps() {
-  return TUTORIAL_STEPS.map(s => ({ id: s.id, step: s.step, title: s.title }));
+  // 返回前端需要的完整引导步骤定义（含 triggers 作为 allowedCommands 基础）
+  return TUTORIAL_STEPS.map(s => ({
+    id: s.id, step: s.step, title: s.title, hint: s.hint,
+    triggers: s.triggers,  // 前端用来渲染"本步可敲的命令"提示
+  }));
 }
 
 module.exports = {

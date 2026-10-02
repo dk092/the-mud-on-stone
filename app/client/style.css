@@ -2251,3 +2251,181 @@ select {
   .avatar-options { grid-template-columns: repeat(2, 1fr); }
   .rec-reason { display: none; }
 }
+
+/* ═══════════════════════════════════════════════════════════
+ * 新手引导 UI — 逐步解锁样式
+ * ═══════════════════════════════════════════════════════════ */
+
+/* 1. 引导期间：隐藏/显示 */
+.tutorial-hidden { display: none !important; }
+
+/* 2. 引导阶段 1-2：固定比例聊天容器
+ *    桌面端：居中 60% 宽 × 60% 高（像一个浮动弹窗）
+ *    移动端：占满底部 40% 高
+ */
+#terminal-container {
+  transition: all 0.6s ease;
+}
+#terminal-container.tutorial-terminal-mode {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: min(60vw, 520px);
+  height: min(60vh, 480px);
+  background: rgba(20, 18, 12, 0.92);
+  border-radius: 10px;
+  box-shadow: 0 0 40px rgba(0, 0, 0, 0.8),
+              0 0 0 1px rgba(180, 150, 80, 0.25);
+  z-index: 200;
+  overflow: hidden;
+}
+#terminal-container.tutorial-terminal-mode .terminal-panel {
+  height: 100%;
+  background: transparent;
+  padding: 14px 16px;
+}
+#terminal-container.tutorial-terminal-mode #command-text {
+  background: rgba(0, 0, 0, 0.4);
+  border-color: rgba(180, 150, 80, 0.3);
+}
+@media (max-width: 640px) {
+  #terminal-container.tutorial-terminal-mode {
+    left: 0; right: 0; top: auto; bottom: 0;
+    transform: none;
+    width: 100%;
+    height: 45vh;
+    border-radius: 10px 10px 0 0;
+    box-shadow: 0 -4px 24px rgba(0, 0, 0, 0.8);
+  }
+}
+
+/* 3. 聚光灯遮罩层（引导期间）
+ *    - 用 radial-gradient 挖一个圈，圈内透明（显示活景/终端），圈外黑色遮罩
+ *    - pointer-events:none 让用户能点击底下的东西
+ *    - 圈内跟着玩家位置转（由 JS 动态更新 --spot-x/--spot-y/--spot-r）
+ */
+#tutorial-spotlight {
+  position: fixed;
+  inset: 0;
+  z-index: 199;         /* 在 scene-canvas(85) 之上，terminal-container(200) 之下 */
+  pointer-events: none; /* 不挡任何点击 */
+  opacity: 0;
+  transition: opacity 0.4s ease;
+  background: rgba(0, 0, 0, 0.92);
+}
+#tutorial-spotlight.active {
+  opacity: 1;
+  /* 初始无圈（BLACKOUT 阶段全遮），由 JS 在 TERMINAL 阶段动态改背景 */
+}
+#tutorial-spotlight.active.spot-visible {
+  background:
+    radial-gradient(
+      circle var(--spot-r, 140px) at var(--spot-x, 50%) var(--spot-y, 55%),
+      transparent 0%,
+      transparent calc(var(--spot-r, 140px) - 10px),
+      rgba(0, 0, 0, 0.88) calc(var(--spot-r, 140px) + 10px),
+      rgba(0, 0, 0, 0.94) 100%
+    );
+}
+
+/* 4. 打字机文字样式 */
+.tutorial-typewriter {
+  padding: 6px 8px;
+  margin-bottom: 2px;
+  line-height: 1.55;
+}
+.tutorial-typewriter.hint {
+  color: #d4c49a;          /* 暖金色 hint */
+  font-style: italic;
+  border-left: 2px solid rgba(212, 180, 120, 0.4);
+  background: rgba(80, 60, 30, 0.15);
+  padding-left: 10px;
+  margin: 4px 0;
+}
+.tutorial-typewriter.system {
+  color: #888;
+  font-size: 0.9em;
+  text-align: center;
+  padding: 2px 0;
+}
+
+/* 5. 藏宝图风（叠加滤镜，给现有 drawMapWithCamera 的 canvas 上）
+ *    两种地图：实用风（默认）+ 藏宝图风（.treasure-mode）
+ *    用 CSS filter + 伪元素叠加羊皮纸纹理
+ */
+#map-canvas-holder.treasure-mode #map-canvas {
+  filter: sepia(0.35) contrast(1.05) saturate(0.85) brightness(0.92);
+  border-radius: 6px;
+  /* 手绘风边框（双线） */
+  box-shadow:
+    0 0 0 2px rgba(120, 80, 40, 0.4),
+    0 0 0 4px rgba(180, 140, 80, 0.25),
+    0 0 30px rgba(0, 0, 0, 0.5);
+  /* 轻微旋转（藏宝图感） */
+  transform: rotate(-0.3deg);
+}
+#map-canvas-holder.treasure-mode::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    /* 羊皮纸泛黄（中央亮边缘暗） */
+    radial-gradient(ellipse at 50% 45%,
+      rgba(230, 200, 140, 0.0) 40%,
+      rgba(160, 120, 60, 0.18) 85%,
+      rgba(80, 50, 20, 0.3) 100%),
+    /* 纸张颗粒感（用 CSS noise 模拟——多层半透明色块） */
+    repeating-linear-gradient(
+      0deg,
+      rgba(80, 50, 20, 0.02) 0px,
+      rgba(80, 50, 20, 0.02) 1px,
+      transparent 1px,
+      transparent 3px
+    );
+  mix-blend-mode: multiply;
+}
+#map-canvas-holder.treasure-mode::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  /* 罗盘玫瑰（纯 CSS 十字 + 菱形）——象征性装饰 */
+  background:
+    linear-gradient(0deg, transparent 45%, rgba(90, 60, 30, 0.25) 45%, rgba(90, 60, 30, 0.25) 55%, transparent 55%),
+    linear-gradient(90deg, transparent 45%, rgba(90, 60, 30, 0.25) 45%, rgba(90, 60, 30, 0.25) 55%, transparent 55%);
+  background-size: 80px 80px;
+  background-position: 92% 92%;
+  opacity: 0.4;
+}
+
+/* 6. 两套地图切换按钮 */
+#btn-map-style-toggle {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: 1px solid rgba(180, 150, 80, 0.5);
+  background: rgba(20, 18, 12, 0.85);
+  color: #d4c49a;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  transition: all 0.2s;
+}
+#btn-map-style-toggle:hover {
+  background: rgba(80, 60, 30, 0.5);
+  border-color: #d4c49a;
+}
+
+/* 7. SceneEngine 延迟淡入动画 */
+@keyframes sceneFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.scene-canvas-container.scene-fade-in {
+  animation: sceneFadeIn 1.2s ease;
+}
+
