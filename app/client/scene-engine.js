@@ -214,13 +214,15 @@
     drawRipples();        // 音波涟漪（动物主动发声的纯装饰，在世界变换里画）
     drawOtherPlayers();
     drawSelf();
+    drawStatusDecor();   // 饥饿红点 / 口渴蓝点 / 受伤闪红（画在自己身上）
 
     ctx.restore();
 
-    // 全屏 overlay：昼夜 + HUD（在世界变换之外，全屏固定）
+    // 全屏 overlay：昼夜 + HUD + 粒子 + 瞬态视觉效果（红闪/灰化）
     drawDayNightOverlay(w, h);
     drawHUD(w, h);
     drawParticles(w, h);
+    drawTransientFX();   // 红闪/灰化（在所有 overlay 之上）
   }
 
   // ========== 程序化地形 ==========
@@ -540,17 +542,26 @@
   function drawDayNightOverlay(w, h) {
     const life = data.report?.life || data.me?.life;
     const isNight = life && (life.timeOfDay === 'night' || life.night === true);
-    if (!isNight) return;
+    // 平滑过渡（2s 内从白天渐变到夜晚，或反过来）
+    nightAlphaTarget = isNight ? 0.55 : 0;
+    nightAlpha += (nightAlphaTarget - nightAlpha) * 0.03;  // 更灵敏一点
+    if (nightAlpha < 0.01) return;
     const grad = ctx.createLinearGradient(0, 0, 0, h);
-    grad.addColorStop(0, 'rgba(20, 30, 60, 0.45)');
-    grad.addColorStop(1, 'rgba(10, 15, 30, 0.55)');
+    grad.addColorStop(0, `rgba(20, 30, 60, ${nightAlpha * 0.8})`);
+    grad.addColorStop(1, `rgba(10, 15, 30, ${nightAlpha})`);
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, w, h);
-    // 月光
-    ctx.fillStyle = 'rgba(200, 210, 240, 0.12)';
-    ctx.beginPath();
-    ctx.arc(w - 80, 60, 30, 0, Math.PI * 2);
-    ctx.fill();
+    // 月光（只在夜晚显示）
+    if (isNight) {
+      ctx.fillStyle = 'rgba(200, 210, 240, 0.15)';
+      ctx.beginPath();
+      ctx.arc(w - 80, 60, 30, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(200, 210, 240, 0.08)';
+      ctx.beginPath();
+      ctx.arc(w - 80, 60, 45, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
 
   // ========== HUD（画布角落固定位置）==========
@@ -625,11 +636,115 @@
   // ========== 滚动平移辅助 ==========
   function setPan(dx, dy) { camera.panX = dx; camera.panY = dy; }
 
+  // ========== 全局变量（给 drawDayNightOverlay 和平滑过渡用）==========
+  let nightAlphaTarget = 0;
+  let nightAlpha = 0;
+
+  // ========== 视觉瞬态效果 ==========
+  // 全屏红闪（危险事件：落坑/被袭）
+  let flashRedState = null;
+  function flashRed() { flashRedState = { born: performance.now(), maxAge: 200 }; }
+  // 全屏灰化过渡（死亡）
+  let grayFadeState = null;
+  function fadeToGray() { grayFadeState = { born: performance.now(), maxAge: 2000 }; }
+  // 到家暖圈脉冲
+  let homePulseState = null;
+  function pulseHomeWarm() { homePulseState = { born: performance.now(), maxAge: 1200 }; }
+  // 灰堆脉冲（火灭了）
+  let ashPulseState = null;
+  function pulseAsh(x, y) { ashPulseState = { born: performance.now(), maxAge: 800, x, y }; }
+
+  // 在 HUD 层之上、昼夜 overlay 之下画这些效果
+  function drawTransientFX() {
+    const now = performance.now();
+    // 红闪
+    if (flashRedState) {
+      const age = now - flashRedState.born;
+      if (age > flashRedState.maxAge) { flashRedState = null; }
+      else {
+        const alpha = (1 - age / flashRedState.maxAge) * 0.5;
+        ctx.fillStyle = `rgba(200, 30, 30, ${alpha})`;
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+      }
+    }
+    // 灰化（死亡）
+    if (grayFadeState) {
+      const age = now - grayFadeState.born;
+      if (age > grayFadeState.maxAge) { grayFadeState = null; }
+      else {
+        const alpha = Math.min(0.7, age / grayFadeState.maxAge * 0.7);
+        ctx.fillStyle = `rgba(80, 80, 80, ${alpha})`;
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+      }
+    }
+  }
+
+  // ========== 持续环境（昼夜/季节渐变）==========
+  let ambience = { timeOfDay: 'day', season: 'summer' };
+  function setAmbience(state) {
+    if (state.timeOfDay) ambience.timeOfDay = state.timeOfDay;
+    if (state.season) ambience.season = state.season;
+    // 昼夜切换：立即生效（渐变已在 drawDayNightOverlay 里做了）
+  }
+
+  // ========== 角色状态装饰（饥饿/渴/累/受伤）==========
+  let statusDecor = { hunger: 0, thirst: 0, fatigue: 0, injured: 0 };
+  function updateStatusDecor(player) {
+    if (!player) return;
+    const life = player.life || {};
+    // 0-100 归一化：hunger/thirst 越低越紧急，fatigue 越高越累
+    statusDecor.hunger = Math.max(0, 1 - (life.hunger || 0) / 100);
+    statusDecor.thirst = Math.max(0, 1 - (life.thirst || 0) / 100);
+    statusDecor.fatigue = Math.min(1, (life.fatigue || 0) / 100);
+    statusDecor.injured = Math.min(1, (life.injuries ? Object.values(life.injuries).reduce((a,b)=>a+b,0) : 0) / 100);
+  }
+
+  // 画自己身上的状态装饰（在 drawSelf 之后调用）
+  function drawStatusDecor() {
+    if (!data.me) return;
+    const sx = data.me.x, sy = data.me.y;
+    const dx = sx - camera.x, dy = sy - camera.y;
+    const sx2 = canvas.width/2 + dx * camera.zoom + camera.panX;
+    const sy2 = canvas.height/2 + dy * camera.zoom + camera.panY;
+    // 饥饿红点（头上一个小红点）
+    if (statusDecor.hunger > 0.3) {
+      ctx.fillStyle = `rgba(220, 60, 60, ${0.3 + statusDecor.hunger * 0.5})`;
+      ctx.beginPath();
+      ctx.arc(sx2, sy2 - 20, 3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // 口渴蓝点
+    if (statusDecor.thirst > 0.3) {
+      ctx.fillStyle = `rgba(60, 120, 220, ${0.3 + statusDecor.thirst * 0.5})`;
+      ctx.beginPath();
+      ctx.arc(sx2 - 5, sy2 - 20, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // 受伤闪红
+    if (statusDecor.injured > 0.2 && Math.sin(data.frameIndex * 0.3) > 0.3) {
+      ctx.fillStyle = `rgba(220, 50, 50, ${statusDecor.injured * 0.3})`;
+      ctx.beginPath();
+      ctx.arc(sx2, sy2 - 3, 12, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // 疲劳：角色动画速度变慢（lerp 速度系数）
+    // 这个在外部 lerp 循环里处理
+  }
+
   // ========== 导出（app.js 通过 window.SceneEngine 调）==========
   window.SceneEngine = {
     init, start, stop, pause, resume,
     updateMe, updateRoster, updateReport, updateFires,
     addSoundRipple,
+    // 瞬态视觉效果
+    flashRed, fadeToGray, pulseHomeWarm, pulseAsh,
+    // 持续环境
+    setAmbience,
+    // 状态装饰
+    updateStatusDecor,
+    // 给渲染主循环调用的内部 hook
+    _drawTransientFX: drawTransientFX,
+    _drawStatusDecor: drawStatusDecor,
     resetCamera, setPan, resize,
     get active() { return active; },
     get camera() { return camera; }

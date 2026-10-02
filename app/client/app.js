@@ -918,6 +918,8 @@ function connect() {
     updateHomeStatus();
     // 活景主渲染引擎（v2 · 客户端扛视觉计算）
     if (typeof SceneEngine !== 'undefined') { SceneEngine.updateMe(player); SceneEngine.start(); }
+    // 感官层：角色状态装饰（饥饿红点/口渴蓝点/受伤闪红）
+    if (typeof Sensory !== 'undefined') Sensory.playerYou(player);
     if (!els.mapOverlay.hidden) drawMapWithCamera();
     // 分工后置（v0.7.17 P4）：未选活计的新角色，开局不谎报分工
     // 单人系统消息不显示名字（名字由族人日后称呼），统一第一人称
@@ -949,6 +951,8 @@ function connect() {
       if (data.marks) { me.marks = data.marks; if (!els.mapOverlay.hidden) drawMapWithCamera(); }
       // 活景主渲染引擎：report 里有 shelter/marks/life
       if (typeof SceneEngine !== 'undefined') SceneEngine.updateReport(data);
+      // 感官层：持续环境（昼夜切换 → overlay 渐变 + AudioEngine 环境音循环）
+      if (typeof Sensory !== 'undefined') Sensory.ambienceUpdate({ timeOfDay: data.life?.timeOfDay, season: data.life?.season });
     }
   });
 
@@ -1089,18 +1093,13 @@ function connect() {
     updateHomeStatus();
   });
 
-  // 荒原变迁（食物周期等）+ 动物主动发声（虎啸/狼嚎/象鸣——推送式声响感知）
+  // 荒原变迁 + 动物主动发声（虎啸/狼嚎/象鸣——推送式声响感知）
   socket.on('world:notice', (notice) => {
     if (notice.type === 'animal_sound') {
-      // 动物发声：终端里带方位高亮 + scene-engine 音波涟漪 + AudioEngine 程序化合成声音
+      // 终端文本 + 感官分发（音波涟漪 + 程序化合成声 + 触觉震动）
       const dir = notice.dir ? ` <span class="sound-dir">【${esc(notice.dir)}方 ${esc(notice.soundLabel || '')}】</span>` : '';
       termAdd(`<span class="sound-notice">${dir} ${esc(notice.text)}</span>`, 'notice');
-      if (typeof SceneEngine !== 'undefined') {
-        SceneEngine.addSoundRipple(notice.sourceX, notice.sourceY, notice.sourceRangePx);
-      }
-      if (typeof AudioEngine !== 'undefined') {
-        AudioEngine.play(notice.herdKind, notice.dir, notice.distPx, notice.sourceRangePx);
-      }
+      if (typeof Sensory !== 'undefined') Sensory.animalSound(notice);
     } else {
       termAdd(esc(notice.text), 'notice');
     }

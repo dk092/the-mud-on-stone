@@ -263,5 +263,157 @@
   function isEnabled() { return enabled; }
   function toggle() { setEnabled(!enabled); return enabled; }
 
-  window.AudioEngine = { play, setEnabled, isEnabled, toggle };
+  // ========== 瞬态音效（非动物发声）==========
+  function playImpact() {
+    if (!enabled || !ensureCtx()) return;
+    const now = ctx.currentTime;
+    // 低频冲击：方波 + 快速衰减 + 白噪声爆裂
+    const osc = ctx.createOscillator();
+    osc.type = 'square';
+    osc.frequency.setValueAtTime(80, now);
+    osc.frequency.exponentialRampToValueAtTime(30, now + 0.15);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.5, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+    osc.connect(g); g.connect(masterGain);
+    osc.start(now); osc.stop(now + 0.22);
+    // 白噪声爆裂
+    noiseBurst(ctx, masterGain, 0.2, 0.25);
+  }
+  function playFireOut() {
+    if (!enabled || !ensureCtx()) return;
+    const now = ctx.currentTime;
+    // "嘶——" 声：白噪声 + 低通 + 慢衰减
+    const bufSize = ctx.sampleRate * 0.6;
+    const buf = ctx.createBuffer(1, bufSize, ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < bufSize; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / bufSize);
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    const filt = ctx.createBiquadFilter();
+    filt.type = 'lowpass'; filt.frequency.value = 1500;
+    const g = ctx.createGain();
+    g.gain.value = 0.3;
+    src.connect(filt); filt.connect(g); g.connect(masterGain);
+    src.start(now);
+  }
+  function playDeath() {
+    if (!enabled || !ensureCtx()) return;
+    const now = ctx.currentTime;
+    // 低沉丧音：两个正弦波 + 慢速扫频向下
+    [80, 120].forEach((f0, i) => {
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(f0, now);
+      osc.frequency.exponentialRampToValueAtTime(f0 * 0.5, now + 2);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.15, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 2.5);
+      osc.connect(g); g.connect(masterGain);
+      osc.start(now); osc.stop(now + 2.6);
+    });
+  }
+  function playArrived() {
+    if (!enabled || !ensureCtx()) return;
+    const now = ctx.currentTime;
+    // 轻响到达音：3 声上升的短"叮"
+    [523, 659, 784].forEach((f, i) => {
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.value = f;
+      const g = ctx.createGain();
+      const t = now + i * 0.08;
+      g.gain.setValueAtTime(0, t);
+      g.gain.linearRampToValueAtTime(0.15, t + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.2);
+      osc.connect(g); g.connect(masterGain);
+      osc.start(t); osc.stop(t + 0.22);
+    });
+  }
+  function playDing(vol = 0.1) {
+    if (!enabled || !ensureCtx()) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.value = 880;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0, now);
+    g.gain.linearRampToValueAtTime(vol, now + 0.005);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+    osc.connect(g); g.connect(masterGain);
+    osc.start(now); osc.stop(now + 0.17);
+  }
+  function playChord() {
+    if (!enabled || !ensureCtx()) return;
+    const now = ctx.currentTime;
+    // 习得技能：大三和弦 C-E-G
+    [261.6, 329.6, 392].forEach((f, i) => {
+      const osc = ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.value = f;
+      const g = ctx.createGain();
+      const t = now + i * 0.04;
+      g.gain.setValueAtTime(0, t);
+      g.gain.linearRampToValueAtTime(0.12, t + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.5);
+      osc.connect(g); g.connect(masterGain);
+      osc.start(t); osc.stop(t + 0.52);
+    });
+  }
+  function noiseBurst(ctx, dest, dur, peakGain) {
+    const bufSize = ctx.sampleRate * dur;
+    const buf = ctx.createBuffer(1, bufSize, ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < bufSize; i++) data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / bufSize, 2);
+    const src = ctx.createBufferSource(); src.buffer = buf;
+    const g = ctx.createGain(); g.gain.value = peakGain;
+    src.connect(g); g.connect(dest);
+    src.start();
+  }
+
+  // ========== 环境音循环（昼夜切换）==========
+  // 不是一次性事件，是持续渲染参数变更
+  let ambientNodes = [];
+  function setAmbience(state) {
+    if (!enabled || !ensureCtx()) return;
+    const isNight = state && state.timeOfDay === 'night';
+    // 清理旧的
+    ambientNodes.forEach(n => { try { n.stop(); n.disconnect(); } catch(e) {} });
+    ambientNodes = [];
+    const now = ctx.currentTime;
+    if (isNight) {
+      // 夜间：低频嗡鸣（蟋蟀/风/远处兽群叫的氛围）+ 极轻的白噪声
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.value = 60;  // 极低的"大地呼吸"
+      const g = ctx.createGain(); g.gain.value = 0.04;
+      osc.connect(g); g.connect(masterGain);
+      osc.start(now);
+      ambientNodes.push(osc);
+      // 极轻白噪声（风）
+      const bufSize = ctx.sampleRate * 2;
+      const buf = ctx.createBuffer(1, bufSize, ctx.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < bufSize; i++) data[i] = (Math.random() * 2 - 1);
+      const src = ctx.createBufferSource(); src.buffer = buf; src.loop = true;
+      const filt = ctx.createBiquadFilter(); filt.type = 'lowpass'; filt.frequency.value = 400;
+      const ng = ctx.createGain(); ng.gain.value = 0.025;
+      src.connect(filt); filt.connect(ng); ng.connect(masterGain);
+      src.start(now);
+      ambientNodes.push(src);
+    }
+    // 白天：静默（原始人白天有鸟叫虫鸣，但那是另一个层级的音频——先不加，保持干净）
+  }
+  function stopAmbience() {
+    ambientNodes.forEach(n => { try { n.stop(); n.disconnect(); } catch(e) {} });
+    ambientNodes = [];
+  }
+
+  window.AudioEngine = {
+    play, setEnabled, isEnabled, toggle,
+    // 瞬态音效
+    playImpact, playFireOut, playDeath, playArrived, playDing, playChord,
+    // 持续环境音
+    setAmbience, stopAmbience
+  };
 })();
