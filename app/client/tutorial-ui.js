@@ -98,15 +98,15 @@
     if (phase === PHASE.BLACKOUT && step >= 1) {
       phase = PHASE.TERMINAL;
       setPhaseStyles();
-      // SceneEngine 延迟 2 秒淡入（让终端先有存在感）
-      if (!sceneStarted) {
-        sceneStartTimer = setTimeout(() => {
-          if (typeof window.SceneEngine !== 'undefined') {
-            window.SceneEngine.start();
-            sceneStarted = true;
-          }
-        }, 2000);
-      }
+      // 活景引擎已屏蔽（2026-10-02）——SceneEngine.start() 不再调用
+      // if (!sceneStarted) {
+      //   sceneStartTimer = setTimeout(() => {
+      //     if (typeof window.SceneEngine !== 'undefined') {
+      //       window.SceneEngine.start();
+      //       sceneStarted = true;
+      //     }
+      //   }, 2000);
+      // }
     }
 
     if (phase === PHASE.TERMINAL && step >= 3) {
@@ -164,11 +164,11 @@
         if (e.spotlight) e.spotlight.classList.remove('active');
         if (e.commandInput) { e.commandInput.disabled = false; e.commandInput.placeholder = '输入指令…'; }
         if (e.mapBtn) e.mapBtn.hidden = false;
-        // SceneEngine 还没 start 就立刻 start
-        if (!sceneStarted && typeof window.SceneEngine !== 'undefined') {
-          window.SceneEngine.start();
-          sceneStarted = true;
-        }
+        // 活景引擎已屏蔽——不再 SceneEngine.start()
+        // if (!sceneStarted && typeof window.SceneEngine !== 'undefined') {
+        //   window.SceneEngine.start();
+        //   sceneStarted = true;
+        // }
         break;
     }
   }
@@ -207,8 +207,19 @@
   function guardCommand(raw) {
     if (!tutorialActive) return true;
     if (phase === PHASE.BLACKOUT) {
-      typeEnqueue('（还别急——先看看周围有什么。）', 'system');
-      return false;
+      // ⛔ 死锁 bug（2026-10-02）：之前 BLACKOUT 一刀切拦截全部指令 → step 永远不推进 → phase 永远不切
+      //   SceneEngine.start() 屏蔽后，那个"延迟 2s 自动切 TERMINAL"的 escape hatch 也没了。
+      //   修复：BLACKOUT 阶段放行 step 1 的 triggers（'观察'/'查看周围'/'look'），让玩家能推进；
+      //   非 step 1 指令继续拦截 + 提示"先看看周围"。
+      const BLACKOUT_ALLOWED = ['观察', '查看周围', 'look'];
+      const trimmed = raw.trim().toLowerCase();
+      const ok = BLACKOUT_ALLOWED.some(t => trimmed.startsWith(t.toLowerCase()));
+      if (!ok) {
+        typeEnqueue('（还别急——先看看周围有什么。敲 「观察」 回车。）', 'system');
+        return false;
+      }
+      // 放行！但 phase 还是 BLACKOUT——等服务端 tutorial:update 到 step>=1 时自动切 TERMINAL
+      return true;
     }
     const allowed = JSON.parse(els().commandInput?.dataset.allowed || '[]');
     const trimmed = raw.trim();

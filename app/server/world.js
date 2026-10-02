@@ -1904,11 +1904,11 @@ function observe(playerId) {
   for (const lm of state.landmarks) {
     const d = explore.distancePx(player.x, player.y, lm.x + 8, lm.y + 8);
     if (d > rangePx) continue;
-    if (!player.marks.confirmed.some(m => m.id === lm.id)) {
-      player.marks.confirmed.push({
-        id: lm.id, type: 'landmark', x: lm.x, y: lm.y, name: lm.name,
-        desc: lm.desc, foodState: null, recordedAt: Date.now()
-      });
+    const isNew = recordDiscovery(player, {
+      id: lm.id, type: 'landmark', x: lm.x, y: lm.y, name: lm.name,
+      desc: lm.desc, foodState: null
+    });
+    if (isNew) {
       const recognized = confirmSuspected(player, lm.id);
       report.tactical.push(`${bearing.relativeBearingText(player.facing, player.x, player.y, lm.x + 8, lm.y + 8, { now: Date.now() })}：你来到了「${lm.name}」。${lm.desc || ''}`);
       if (recognized) report.survival.push(recognized);
@@ -1921,7 +1921,49 @@ function observe(playerId) {
           meta: { landmarkId: lm.id, landmarkName: lm.name, playerId: player.id }
         });
       } catch (err) { console.warn(`[world] 地标入史失败：${err.message}`); }
-      savePlayer(player);
+    }
+  }
+
+  // —— 自动发现兽群：视野内有兽群 → 记入 marks.confirmed（动态，时间戳会更新）——
+  if (fauna && fauna.state && Array.isArray(fauna.state.herds)) {
+    for (const h of fauna.state.herds) {
+      const d = explore.distancePx(player.x, player.y, h.x, h.y);
+      if (d > rangePx * 1.5) continue;  // 兽群动静大，比地标远一点也能觉察（1.5x 视野）
+      const speciesName = { mammoth: '象群', deer: '鹿群', rhino: '犀牛', horse: '野马' }[h.kind] || h.kind || '兽群';
+      const isNew = recordDiscovery(player, {
+        id: 'herd_' + h.id, type: 'herd', x: h.x, y: h.y,
+        name: speciesName, species: h.kind, desc: ''
+      });
+      if (isNew) {
+        // 首见：玩家感知到动静——用 home-relative 方位播报
+        const hrd = player.home
+          ? homeRelativeDirection(player.home.x, player.home.y, h.x, h.y)
+          : null;
+        const homeNote = hrd ? `（${hrd.text}，离家约 ${Math.round(hrd.px * explore.PX_PER_METER)}m）` : '';
+        const playerRel = bearing.relativeBearingText(player.facing, player.x, player.y, h.x, h.y, { now: Date.now() });
+        report.tactical.push(`${playerRel}：${speciesName}在活动${homeNote}。`);
+      }
+    }
+  }
+
+  // —— 自动发现火堆：视野内有火堆 → 记入 marks.confirmed ——
+  if (typeof smoke !== 'undefined' && smoke.fires) {
+    const fires = smoke.fires();
+    for (const f of fires) {
+      const d = explore.distancePx(player.x, player.y, f.x, f.y);
+      if (d > rangePx * 1.2) continue;  // 烟火可见性比地标稍强
+      const isNew = recordDiscovery(player, {
+        id: 'fire_' + f.id, type: 'fire', x: f.x, y: f.y,
+        name: '火堆', desc: f.owner ? `归 ${f.owner}` : '', species: null
+      });
+      if (isNew) {
+        const hrd = player.home
+          ? homeRelativeDirection(player.home.x, player.home.y, f.x, f.y)
+          : null;
+        const homeNote = hrd ? `（${hrd.text}）` : '';
+        const playerRel = bearing.relativeBearingText(player.facing, player.x, player.y, f.x, f.y, { now: Date.now() });
+        report.tactical.push(`${playerRel}：有火堆${homeNote}。`);
+      }
     }
   }
 
@@ -2102,20 +2144,74 @@ function labelOf(m) {
 /** 「地图」指令：按方位分组列出所有已知地点 */
 function cmdMyMap(player) {
   if (!player.marks) return { ok: false, error: '你还没记下过任何地方。' };
-  const confirmed = (player.marks.confirmed || []).filter(m => m.type !== 'landmark' || true); // 地标也算
-  const suspected = (player.marks.suspected || []);
-  const playerNotes = (player.marks.playerNotes || []);
-  if (!confirmed.length && !suspected.length && !playerNotes.length) {
+  const confirmed = player.marks.confirmed || [];
+  const suspected = player.marks.suspected || [];
+  const playerNotes = player.marks.playerNotes || [];
+
+  // 分拆：静态实体 vs 动态实体（兽群/火堆）
+  const STATIC_TYPES = ['cave', 'cave_half', 'landmark', 'spring', 'berry', 'wood', 'flint', 'fish', 'bush', 'river', 'terrain'];
+  const staticMarks = confirmed.filter(m => STATIC_TYPES.includes(m.type));
+  const dynamicMarks = confirmed.filter(m => m.type === 'herd' || m.type === 'fire');
+
+  if (!staticMarks.length && !dynamicMarks.length && !suspected.length && !playerNotes.length) {
     return { ok: false, error: '你还没记下过任何地方——走过、看过，慢慢就会在心里画出这片地。' };
   }
-  const seen = [...confirmed, ...playerNotes];
-  const groups = groupByBearing(player, seen);
+
   const lines = [];
-  for (const b of ALL_BEARINGS_SHORT) {
-    if (!groups[b].length) continue;
-    const items = groups[b].map(m => `${labelOf(m)}（${markDistanceWord(player, m.x, m.y)}）`);
-    lines.push(`${b}：${items.join('、')}`);
+
+  // —— 第一块：静态实体（玩家相对方位）——
+  if (staticMarks.length) {
+    const groups = groupByBearing(player, staticMarks);
+    for (const b of ALL_BEARINGS_SHORT) {
+      if (!groups[b] || !groups[b].length) continue;
+      const items = groups[b].map(m => `${labelOf(m)}（${markDistanceWord(player, m.x, m.y)}）`);
+      lines.push(`${b}：${items.join('、')}`);
+    }
   }
+
+  // —— 第二块：动态实体（家相对方位——只在有 home 时才出现）——
+  if (dynamicMarks.length && player.home && player.home.x !== undefined) {
+    lines.push('');
+    lines.push('【家在何方——以家为参照】');
+    // 按 homeRelativeDirection 分组
+    const homeGroups = {};
+    for (const m of dynamicMarks) {
+      const hrd = homeRelativeDirection(player.home.x, player.home.y, m.x, m.y);
+      const key = hrd.text;
+      if (!homeGroups[key]) homeGroups[key] = [];
+      homeGroups[key].push({ mark: m, hrd });
+    }
+    // 按 distance 排序（近处的先说）
+    const DIST_ORDER = ['不远处', '近处', '远处', '很远处'];
+    const sortedKeys = Object.keys(homeGroups).sort((a, b) => {
+      const da = DIST_ORDER.findIndex(d => a.includes(d));
+      const db = DIST_ORDER.findIndex(d => b.includes(d));
+      return da - db;
+    });
+    for (const key of sortedKeys) {
+      const entries = homeGroups[key];
+      const items = entries.map(({ mark, hrd }) => {
+        const age = Date.now() - (mark.recordedAt || 0);
+        let fresh = '';
+        if (mark.type === 'herd' || mark.type === 'fire') {
+          const mins = Math.round(age / 60000);
+          fresh = mins < 5 ? '（刚见着）' : mins < 60 ? `（${mins}分钟前见着）` : `（${Math.round(mins/60)}小时前见着）`;
+        }
+        return `${mark.name || mark.type}${fresh}`;
+      });
+      lines.push(`${key}：${items.join('、')}`);
+    }
+  } else if (dynamicMarks.length) {
+    // 没有 home → 退回玩家相对方位
+    const groups = groupByBearing(player, dynamicMarks);
+    for (const b of ALL_BEARINGS_SHORT) {
+      if (!groups[b] || !groups[b].length) continue;
+      const items = groups[b].map(m => `${m.name || m.type}`);
+      lines.push(`${b}：${items.join('、')}`);
+    }
+  }
+
+  // —— 第三块：道听途说（suspected）——
   if (suspected.length) {
     lines.push('');
     lines.push('【道听途说——还没亲眼见过】');
@@ -2123,6 +2219,8 @@ function cmdMyMap(player) {
       lines.push(`「${m.fragment || m.name}」——${markDistanceWord(player, m.x, m.y)}，听${m.from ? m.from + '说' : '传言'}的。`);
     }
   }
+
+  // —— 第四块：自己画的记号（playerNotes）——
   if (playerNotes.length) {
     lines.push('');
     lines.push('【自己记下的——我亲笔画的记号】');
@@ -2131,12 +2229,40 @@ function cmdMyMap(player) {
       lines.push(`${short}：${labelOf(m)}（${markDistanceWord(player, m.x, m.y)}）`);
     }
   }
+
   // 足迹路径
   const path = player.marks.path || [];
   if (path.length > 2) {
     lines.push('');
     lines.push(`你一路走过 ${path.length} 个脚印，轨迹通向${markRelBearing(player, path[path.length - 1].x, path[path.length - 1].y)}。`);
   }
+
+  // —— 第五块：引导足迹（tutorial 类型标记 + tutorial_next 提示）——
+  const tutorialMarks = confirmed.filter(m => m.type === 'tutorial');
+  const tutorialNext = confirmed.filter(m => m.type === 'tutorial_next');
+  if (tutorialMarks.length || tutorialNext.length) {
+    lines.push('');
+    lines.push('【走过的路——引导足迹】');
+    if (tutorialMarks.length) {
+      for (const m of tutorialMarks) {
+        const hrd = player.home
+          ? homeRelativeDirection(player.home.x, player.home.y, m.x, m.y)
+          : null;
+        const rel = markRelBearing(player, m.x, m.y);
+        const age = Date.now() - (m.recordedAt || 0);
+        const mins = Math.max(1, Math.round(age / 60000));
+        const timeLabel = mins < 5 ? '刚走过' : mins < 60 ? `${mins}分钟前` : `${Math.round(mins/60)}小时前`;
+        const distHome = hrd ? `（离${hrd.text}，约${Math.round(hrd.px * explore.PX_PER_METER)}m）` : '';
+        lines.push(`★ ${m.name}：你${timeLabel}走到的地方${distHome}——现在在${rel}。`);
+      }
+    }
+    if (tutorialNext.length) {
+      for (const m of tutorialNext) {
+        lines.push(`◇ ${m.name}：${m.desc || ''}`);
+      }
+    }
+  }
+
   return { ok: true, action: 'scout', title: '【心中地图】', lines };
 }
 
@@ -2890,6 +3016,54 @@ function command(playerId, text) {
     return { ok: true, action: 'gaze', ...observe(playerId), notice: '你向右转过身，重新看向另一面。' };
   }
 
+  // —— 设家：在当前位置设置一个家（可以是第一次设，也可以改现有家）——
+  //   「设家」/「设为家」/「标记这里为家」→ 在当前位置新建或覆盖 home
+  //   「设家 <名字>」→ 自定义家的名字（默认"家"）
+  //   如果当前位置 20px 内已有 playerNote 标记，也会同步加上 home 属性
+  if (/(设家|设为家|标记.*为家|这里.*家|把.*设.*家)(\s+(.+))?/.test(raw)) {
+    const suffix = RegExp.$3 ? String(RegExp.$3).trim() : '';
+    const homeName = suffix || '家';
+    // 检查 20px 内是否已有 home——有就更新，没有就新建
+    const existingHomes = player.homes || [];
+    const near = existingHomes.find(h =>
+      Math.abs(h.x - player.x) < 20 && Math.abs(h.y - player.y) < 20
+    );
+    if (near) {
+      near.name = homeName;
+      near.x = player.x; near.y = player.y;
+      player.home = { x: player.x, y: player.y };
+      savePlayer(player);
+      return { ok: true, action: 'scout',
+        title: '【家已更新】',
+        lines: [`你把「${homeName}」的位置重新定在了脚下。`]
+      };
+    }
+    // 新建设家
+    const newHomeId = (existingHomes.length + 1 === 1) ? 'home_1' : `home_${existingHomes.length + 1}`;
+    const newHome = { id: newHomeId, name: homeName, x: player.x, y: player.y };
+    existingHomes.push(newHome);
+    player.homes = existingHomes;
+    player.home = { x: player.x, y: player.y };
+    // 同步在 playerNotes 里也放一个 home 图标标记（如果玩家还没画）
+    if (!player.marks.playerNotes) player.marks.playerNotes = [];
+    if (!player.marks.playerNotes.find(n => n.symbol === 'home' && Math.abs(n.x - player.x) < 20)) {
+      player.marks.playerNotes.push({
+        id: 'pn_home_' + Date.now(), type: 'player_note',
+        x: player.x, y: player.y, name: homeName, note: '', symbol: 'home', ts: Date.now()
+      });
+    }
+    savePlayer(player);
+    const all = existingHomes.map((h, i) => `${i + 1}·${h.name}`).join('、');
+    return { ok: true, action: 'scout',
+      title: `【家已设好】`,
+      lines: [
+        `你在脚下设了一个家——「${homeName}」。`,
+        `现在你的落脚点：${all}。`,
+        `往后敲「回家」，就自动朝最近的一处走。`
+      ]
+    };
+  }
+
   // —— 回家（替代原"往回走"）：纯「回家」→ 选最近的已认识的洞；「回家 <后缀>」→ 按编号或名字 ——
   if (/(回家|回去|回洞)(\s+(.+))?/.test(raw)) {
     const suffix = RegExp.$3 ? String(RegExp.$3).trim() : '';
@@ -3421,22 +3595,22 @@ function recordNearby(playerId) {
   for (const res of state.resources) {
     const d = explore.distancePx(player.x, player.y, res.x + 8, res.y + 8);
     if (d > rangePx) continue;
-    if (player.marks.confirmed.some(m => m.id === res.id)) continue;
-    player.marks.confirmed.push({
+    const isNew = recordDiscovery(player, {
       id: res.id, type: res.subtype, x: res.x, y: res.y, name: res.name,
-      foodState: res.lifeCycle?.state || null,
-      recordedAt: Date.now()
+      foodState: res.lifeCycle?.state || null
     });
-    newly.push(res.name);
-    // —— 探索里程碑入史（T1）：首次亲手确认新资源点 ——
-    try {
-      chronicle.recordWorldEvent({
-        type: 'exploration_resource',
-        text: `在「${res.name}」记下了一处可用的所在，往后再不用瞎摸了。`,
-        ts: Date.now(),
-        meta: { resourceId: res.id, resourceName: res.name, subtype: res.subtype, playerId: player.id }
-      });
-    } catch (err) { console.warn(`[world] 资源入史失败：${err.message}`); }
+    if (isNew) {
+      newly.push(res.name);
+      // —— 探索里程碑入史（T1）：首次亲手确认新资源点 ——
+      try {
+        chronicle.recordWorldEvent({
+          type: 'exploration_resource',
+          text: `在「${res.name}」记下了一处可用的所在，往后再不用瞎摸了。`,
+          ts: Date.now(),
+          meta: { resourceId: res.id, resourceName: res.name, subtype: res.subtype, playerId: player.id }
+        });
+      } catch (err) { console.warn(`[world] 资源入史失败：${err.message}`); }
+    }
   }
   savePlayer(player);
   return {
@@ -4304,6 +4478,267 @@ function startGoHome(player, targetHome) {
   };
   savePlayer(player);
   return true;
+}
+
+/**
+ * 统一发现记录：自动把任何世界实体推入玩家 marks.confirmed。
+ * 所有指令（observe/explore/movement/gather/survey）看到的地标/资源/兽群/火堆/洞，
+ * 一律调这里，不许散落到各处自己 push——避免漏去重、漏时间戳、漏幂等。
+ *
+ * 幂等：按 id 去重；已存在则跳过。动态实体（兽群）用 timestamp 覆盖更新。
+ *
+ * @param {object} player  world 玩家对象
+ * @param {object} entity  { id, type, x, y, name, desc?, foodState?, species? }
+ */
+function recordDiscovery(player, entity) {
+  if (!player || !entity || !entity.id) return false;
+  if (!player.marks.confirmed) player.marks.confirmed = [];
+  const existing = player.marks.confirmed.find(m => m.id === entity.id);
+  if (existing) {
+    // 动态实体（兽群/火堆）允许更新时间戳——地图上显示"上次见着多久了"
+    if (entity.type === 'herd' || entity.type === 'fire') {
+      existing.recordedAt = Date.now();
+      if (typeof entity.x === 'number') existing.x = entity.x;
+      if (typeof entity.y === 'number') existing.y = entity.y;
+    }
+    return false;  // 不是新发现
+  }
+  player.marks.confirmed.push({
+    id: entity.id,
+    type: entity.type,
+    x: entity.x,
+    y: entity.y,
+    name: entity.name || '',
+    desc: entity.desc || '',
+    foodState: entity.foodState || null,
+    species: entity.species || null,
+    recordedAt: Date.now()
+  });
+  savePlayer(player);
+  return true;  // 新发现
+}
+
+/**
+ * 以家为中心的相对方位文字——不说坐标，只说"左侧远处"/"右侧近处"。
+ * 这是"玩家心中的地图"的说话方式：他只关心家在哪个方向、距离大概多远。
+ *
+ * 距离分档（像素 → 自然语言）：
+ *   near:  <200px  ≈ 100m  「脚下/不远处/几步就到」
+ *   mid:   200-600px ≈ 100-300m 「近处/不太远/走一阵就到」
+ *   far:   600-1500px ≈ 300-750m 「远处/挺远/得走好一段」
+ *   veryFar: >1500px ≈ 750m+ 「很远处/天边那片/没到过那么远」
+ *
+ * 方位分档（以 home → target 的方向为准，不是玩家 facing！）：
+ *   用 8 方位，但合并成 4 侧（左/右/前/后）更贴合口语：
+ *     正前方 + 左前方 + 右前方 → 「前方」（离家时的方向）
+ *     右手边 + 右后方          → 「右侧」
+ *     正后方 + 左后方          → 「身后/左侧」
+ *     左手边 + 左前方          → 「左侧」
+ *   但更自然的说法是 6 档：左侧/左前方/右侧/右前方/正前方/身后
+ *
+ * @returns {{side: string, distance: string, text: string, px: number}}
+ *   text 直接用："左侧远处"/"右前方近处"/"正前方不远处"
+ */
+function homeRelativeDirection(homeX, homeY, targetX, targetY) {
+  const dx = targetX - homeX, dy = targetY - homeY;
+  const px = Math.hypot(dx, dy);
+  if (px < 20) return { side: 'here', distance: 'here', text: '就在家附近', px };
+
+  // 距离分档
+  let distance;
+  if (px < 200) distance = '不远处';
+  else if (px < 600) distance = '近处';
+  else if (px < 1500) distance = '远处';
+  else distance = '很远处';
+
+  // 方位分档（以 home 为原点的绝对方位——北在上）
+  // atan2(dy, dx) 返回角度：0=右(E), 90=下(S), -90=上(N), 180/-180=左(W)
+  const bearingDeg = Math.atan2(dy, dx) * 180 / Math.PI;
+  // 玩家默认 facing=北（-90°），但 home-relative 不依赖 facing
+  // 用 8 方位合并成 6 侧（参考 bearing.relativeBearingText 的分档逻辑但不扣 facing）
+  const d = bearingDeg;
+  let side;
+  if (d < 22.5 && d >= -22.5) side = '右侧';
+  else if (d < 67.5 && d >= 22.5) side = '右前方';
+  else if (d < 112.5 && d >= 67.5) side = '正前方';
+  else if (d < 157.5 && d >= 112.5) side = '左前方';
+  else if (d >= 157.5 || d < -157.5) side = '左侧';
+  else if (d < -112.5 && d >= -157.5) side = '左后方';
+  else if (d < -67.5 && d >= -112.5) side = '身后';
+  else side = '右后方';
+
+  return { side, distance, text: `${side}${distance}`, px };
+}
+
+/**
+ * 引导步骤语义化标签 + 下一步 hint 目标资源类型。
+ * 完成某一步时：recordDiscovery 把当前位置推 confirmed + suspected 给下一步目标提示。
+ * typeFilter: 下一步大概率需要的资源类型（用于自动找最近的实例注入 suspected）。
+ */
+const TUTORIAL_STEP_META = {
+  observe:        { label: '初次观察',  typeFilter: null },
+  know_home:      { label: '认家记号',  typeFilter: null },  // 已经有 playerNote home
+  survey:         { label: '踏勘脚下',  typeFilter: null },
+  track:          { label: '观察兽迹',  typeFilter: null },
+  gather_wood:    { label: '捡柴处',    typeFilter: 'wood' },
+  find_food:      { label: '采果处',    typeFilter: 'berry' },
+  lookout:        { label: '瞭望点',    typeFilter: null },
+  find_water:     { label: '找水处',    typeFilter: 'spring' },
+  self_state:     { label: '自检处',    typeFilter: null },
+  make_fire:      { label: '点火处',    typeFilter: 'wood' },   // 还需要柴
+  filter_water:   { label: '滤水处',    typeFilter: 'spring' },
+  hosting_intro:  { label: '托管处',    typeFilter: null },
+  first_meat:     { label: '获肉处',    typeFilter: null },
+  pit_survey:     { label: '坑址',      typeFilter: null },
+};
+
+/**
+ * 引导步骤完成后调用：把完成地点推 confirmed（带 step 标签），
+ * 并给下一步注入 suspected 标记——让玩家在私有地图上能看到"上一步在哪、下一步往哪"。
+ *
+ * @param {object} player  world 玩家对象
+ * @param {string} doneStepId  刚完成的 step id（如 'observe', 'find_water'）
+ * @param {string} [nextStepId]  下一个 step id（用于 suspected hint）
+ */
+function recordTutorialStepLocation(player, doneStepId, nextStepId) {
+  if (!player || !doneStepId) return;
+
+  // 1. 把玩家当前位置记录为 tutorial 类型
+  const meta = TUTORIAL_STEP_META[doneStepId];
+  if (meta && player.x != null) {
+    recordDiscovery(player, {
+      id: 'tutorial_' + doneStepId,
+      type: 'tutorial',
+      x: player.x, y: player.y,
+      name: meta.label,
+      desc: '',
+      foodState: null,
+      species: null
+    });
+  }
+
+  // 2. 给下一步注入 suspected 标记（方向提示）
+  if (nextStepId && player.marks) {
+    const nextMeta = TUTORIAL_STEP_META[nextStepId];
+    if (nextMeta && nextMeta.typeFilter && state.resources) {
+      // 找最近的该 subtype 资源点（注意：资源 type 是高层分类，实际内容在 subtype）
+      let best = null, bestD = Infinity;
+      for (const r of state.resources) {
+        if (r.subtype !== nextMeta.typeFilter && r.type !== nextMeta.typeFilter) continue;
+        const d = explore.distancePx(player.x, player.y, r.x, r.y);
+        if (d < bestD) { bestD = d; best = r; }
+      }
+      if (best && player.marks.suspected) {
+        // 避免重复注入（同位置同 typeFilter 的 suspected 只留一条）
+        const dup = player.marks.suspected.find(s =>
+          s.type === 'tutorial_next' && s.fragment && s.fragment.includes(nextStepId));
+        if (!dup) {
+          const fragmentMap = {
+            wood:    '听说附近有枯木——要捡柴得往那边走',
+            berry:   '听说附近有浆果林——能吃的果实在那边',
+            spring:  '听说附近有泉眼/水洼——要找水往那边去',
+          };
+          const hrd = player.home
+            ? homeRelativeDirection(player.home.x, player.home.y, best.x, best.y)
+            : null;
+          const extra = hrd ? `（${hrd.text}）` : '';
+          player.marks.suspected.push({
+            id: 'tutorial_next_' + nextStepId + '_' + Date.now(),
+            type: 'tutorial_next',
+            x: best.x, y: best.y,
+            name: nextMeta.label,
+            fragment: (fragmentMap[nextMeta.typeFilter] || '听说那边有能用的东西') + extra,
+            from: '长者',
+            heardAt: Date.now(),
+            stepId: nextStepId,
+            filterType: nextMeta.typeFilter
+          });
+          // suspected 上限
+          while (player.marks.suspected.length > 60) player.marks.suspected.shift();
+          savePlayer(player);
+        }
+      }
+    } else if (nextMeta && !nextMeta.typeFilter) {
+      // 下一步不需要特定资源，但也是引导步骤——在玩家当前位置附近给个 generic hint
+      // 不注入 suspected 坐标（没目标），只在 confirmed 里给一个 tutorial_next 标注
+      recordDiscovery(player, {
+        id: 'tutorial_next_' + nextStepId,
+        type: 'tutorial_next',
+        x: player.x, y: player.y,
+        name: nextMeta.label + '（下一步）',
+        desc: '引导进行中——准备好做下一件事',
+        foodState: null, species: null
+      });
+    }
+  }
+}
+
+/**
+ * 新手引导 bootstrap：在玩家 marks.confirmed 里预填 home 周围的已知点。
+ * 让私有地图一打开就有"骨架"——家在哪里、附近有什么洞/地标。
+ * 只在 confirmed 还很空（≤2 条）时注入，避免覆盖玩家已有探索。
+ * 幂等：按 id 去重。
+ */
+function bootstrapPlayerMap(player) {
+  if (!player || !player.home) return;
+  if (!player.marks) player.marks = { confirmed: [], suspected: [], path: [], playerNotes: [], seenSpecies: [] };
+  if (!player.marks.confirmed) player.marks.confirmed = [];
+  // 只在 confirmed 很少时注入——说明玩家还没怎么探索
+  if (player.marks.confirmed.length > 2) return;
+
+  const hx = player.home.x, hy = player.home.y;
+  const RADIUS = 800; // 注入 800px 范围内的已知世界元素
+
+  // 1. 周边 shelter（洞）
+  for (const s of state.shelters) {
+    if (Math.abs(s.x - hx) > RADIUS || Math.abs(s.y - hy) > RADIUS) continue;
+    const cx = s.x + (s.width || 0) / 2, cy = s.y + (s.height || 0) / 2;
+    recordDiscovery(player, {
+      id: 'shelter_' + s.id, type: s.halfBuilt ? 'cave_half' : 'cave',
+      x: cx - 8, y: cy - 8,
+      name: s.name || (s.halfBuilt ? '半成品洞' : '洞'),
+      foodState: null
+    });
+  }
+  // 2. 周边 landmark
+  if (state.landmarks) {
+    for (const lm of state.landmarks) {
+      if (Math.abs(lm.x - hx) > RADIUS || Math.abs(lm.y - hy) > RADIUS) continue;
+      recordDiscovery(player, {
+        id: lm.id, type: 'landmark', x: lm.x, y: lm.y,
+        name: lm.name, desc: lm.desc || '',
+        foodState: null
+      });
+    }
+  }
+  // 3. 周边 resource 概览（只推最近的 3 个，别塞太多）
+  const resourceTypes = ['spring', 'berry', 'wood', 'flint', 'fish'];
+  let added = 0;
+  if (state.resources) {
+    const sorted = state.resources
+      .filter(r => resourceTypes.includes(r.type))
+      .map(r => ({ r, d: Math.hypot(r.x - hx, r.y - hy) }))
+      .sort((a, b) => a.d - b.d);
+    for (const { r } of sorted) {
+      if (added >= 3) break;
+      if (Math.hypot(r.x - hx, r.y - hy) > RADIUS * 1.2) break;
+      const isNew = recordDiscovery(player, {
+        id: r.id, type: r.type, x: r.x, y: r.y,
+        name: r.name || '', foodState: r.lifeCycle?.state || null
+      });
+      if (isNew) added++;
+    }
+  }
+  // 4. 确保 home 位置有 playerNote home 图标（如果玩家还没画）
+  if (!player.marks.playerNotes) player.marks.playerNotes = [];
+  if (!player.marks.playerNotes.find(n => n.symbol === 'home')) {
+    player.marks.playerNotes.push({
+      id: 'pn_home_' + player.id, type: 'player_note',
+      x: hx, y: hy, name: '家', note: '族人给我留的落脚点',
+      symbol: 'home', ts: Date.now()
+    });
+  }
+  savePlayer(player);
 }
 
 // ============ 多住所 helpers ============
@@ -7144,7 +7579,9 @@ module.exports = {
   completeHalfBuiltShelter, drainShelterNotices,
   nearestShelter, inCave, whichCave, shelterDist,
   // 多住所（v4）
-  registerHome, resolveHomeTarget, nearestKnownHome, startGoHome, ensureHomesRegistered,
+  registerHome, resolveHomeTarget, nearestKnownHome, startGoHome, ensureHomesRegistered, bootstrapPlayerMap,
+  // 私有地图自动发现 & 引导足迹
+  recordDiscovery, recordTutorialStepLocation, homeRelativeDirection,
   enterWorld, leaveWorld, observe, setRole,
   command, confirmEvent, cancelTask,
   tickDecay,

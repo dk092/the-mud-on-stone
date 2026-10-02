@@ -773,9 +773,10 @@ els.logOverlay.addEventListener('click', (e) => { if (e.target === els.logOverla
 els.logOnline.addEventListener('click', () => setTimeout(closeLogModal, 300));
 els.logOffline.addEventListener('click', () => setTimeout(closeLogModal, 300));
 
-// F10 标准地图（docs/10/05）：新标签页打开坐标 1:1 标准图
-const mapBtn = $('map-btn');
-if (mapBtn) mapBtn.addEventListener('click', () => window.open('/map-standard.svg', '_blank'));
+// F10 标准地图（docs/10/05）：老 SVG 地图已废弃，统一走私有地图编辑器
+// ⛔ 以下 click handler 已注释 —— 按钮复用为「🗺 我的地图」入口
+// const mapBtn = $('map-btn');
+// if (mapBtn) mapBtn.addEventListener('click', () => window.open('/map-standard.svg', '_blank'));
 
 // ============ Socket ============
 // 接通荒原遮罩：默认显示，连上后让位给登录/创建；连不上则摆出原因 + 重连按钮
@@ -840,6 +841,7 @@ function connect() {
       reconnection: true, reconnectionAttempts: 10, reconnectionDelay: 1500,
       transports: ['polling', 'websocket']
     });
+    window.socket = socket;  // 给 player-map.js 等外部模块访问
   } catch (e) {
     connLog('建立 Socket.IO 连接抛出异常：' + (e && e.message));
     showConnecting('接通初始化失败',
@@ -895,7 +897,8 @@ function connect() {
   socket.on('disconnect', () => {
     els.statusLed.className = 'status-led';
     els.statusText.textContent = '重连中……';
-    if (typeof SceneEngine !== 'undefined') SceneEngine.stop();
+    // 活景引擎已屏蔽（2026-10-02）——全屏 Canvas 视觉层暂不启用
+    // if (typeof SceneEngine !== 'undefined') SceneEngine.stop();
     if (!me) showConnecting('与荒原失去联系，正在重连……');
   });
 
@@ -917,8 +920,10 @@ function connect() {
   };
 
   // 角色信息
+  let _firstEnterShown = false;  // 只在**真正首次睁眼**时播叙事（重连/同步不再重复）
   socket.on('player:you', (player) => {
     me = player;
+    window.me = me;  // 给 player-map.js 等外部模块访问
     if (player.id) {
       playerId = player.id;
       localStorage.setItem('mud_player_id', player.id);
@@ -935,25 +940,29 @@ function connect() {
     els.playerBar.hidden = false;
     updateLife(player.life);
     updateHomeStatus();
-    // 活景主渲染引擎（v2 · 客户端扛视觉计算）
-    // ⚠️ 新手引导期间延迟 start — 先让终端打字机有存在感，2 秒后淡入活景
-    if (typeof SceneEngine !== 'undefined') {
-      SceneEngine.updateMe(player);
-      const inTutorial = typeof TutorialUI !== 'undefined' && TutorialUI.enterIfNeeded(player);
-      if (!inTutorial) SceneEngine.start();  // 老玩家 / 引导已完成 → 立即启动
-      // 新玩家引导中 → 由 TutorialUI 在 PHASE 1 自动 start（延迟 2s）
-    } else if (typeof TutorialUI !== 'undefined') {
-      TutorialUI.enterIfNeeded(player);
-    }
+    // 活景引擎已屏蔽（2026-10-02）
+    // SceneEngine.updateMe(player);
+    const inTutorial = typeof TutorialUI !== 'undefined' && TutorialUI.enterIfNeeded(player);
+    // if (!inTutorial) SceneEngine.start();  // 老玩家 / 引导已完成 → 立即启动
+    // 新玩家引导中 → 由 TutorialUI 在 PHASE 1 自动 start（延迟 2s）
     // 感官层：角色状态装饰（饥饿红点/口渴蓝点/受伤闪红）
     if (typeof Sensory !== 'undefined') Sensory.playerYou(player);
     // if (!els.mapOverlay.hidden) drawMapWithCamera(); // 老地图已屏蔽
-    // 分工后置（v0.7.17 P4）：未选活计的新角色，开局不谎报分工
-    // 单人系统消息不显示名字（名字由族人日后称呼），统一第一人称
-    if (player.roleChosen) {
-      termAdd(`你睁开了双眼。（分工：${esc(roleName(player.role))}）`, 'enter');
-    } else {
-      termAdd(`你睁开了双眼。荒原在眼前铺开，你两手空空，什么都得从头学。`, 'enter');
+    // ⛔ 只在**首次收到 player:you 且角色还没走任何引导步骤**时，播「睁眼」叙事。
+    //   此后任何 player:you 推送（重连、movement 后同步 marks 等）都不再重复。
+    //   之前没设 gate → movement/gaze/task_started 后都推 player:you → 终端被"睁眼"刷屏。
+    if (!_firstEnterShown) {
+      const isGenuinelyNew = !player.tutorial
+        || player.tutorial.completedSteps === undefined
+        || player.tutorial.completedSteps.length === 0;
+      if (isGenuinelyNew) {
+        if (player.roleChosen) {
+          termAdd(`你睁开了双眼。（分工：${esc(roleName(player.role))}）`, 'enter');
+        } else {
+          termAdd(`你睁开了双眼。荒原在眼前铺开，你两手空空，什么都得从头学。`, 'enter');
+        }
+      }
+      _firstEnterShown = true;
     }
   });
 
@@ -975,9 +984,14 @@ function connect() {
       if (data.shelter) me.shelter = data.shelter;
       els.logOnline.href = API_BASE + `/api/logs/${me.id}/online.txt`;
       els.logOffline.href = API_BASE + `/api/logs/${me.id}/offline.txt`;
-      if (data.marks) { me.marks = data.marks; /* 老地图已屏蔽：if (!els.mapOverlay.hidden) drawMapWithCamera(); */ }
-      // 活景主渲染引擎：report 里有 shelter/marks/life
-      if (typeof SceneEngine !== 'undefined') SceneEngine.updateReport(data);
+      if (data.marks) {
+        me.marks = data.marks;
+        window.me = me;  // 同步给 player-map.js
+        // 私有地图编辑器：marks 更新时自动刷新（观察/探索揭开迷雾）
+        if (typeof PlayerMap !== 'undefined') PlayerMap.scheduleRender();
+      }
+      // 活景引擎已屏蔽
+      // if (typeof SceneEngine !== 'undefined') SceneEngine.updateReport(data);
       // 感官层：持续环境（昼夜切换 → overlay 渐变 + AudioEngine 环境音循环）
       if (typeof Sensory !== 'undefined') Sensory.ambienceUpdate({ timeOfDay: data.life?.timeOfDay, season: data.life?.season });
     }
@@ -1115,8 +1129,9 @@ function connect() {
     termAdd(`你停下脚步。这${esc(distanceWord || '一段路')}终于到了头。`, 'arrived');
     // 抵达后把角色坐标刷新为真实落点（服务端在 world:arrived 里带上了 x/y）：
     // 否则冻结区「回家预计时间」永远停在出发时的估值、不会翻成「已到家」，地图镜头也不跟过来。
-    if (me && typeof x === 'number' && typeof y === 'number') { me.x = x; me.y = y; }
-    // drawMapWithCamera(); // 老地图已屏蔽
+    if (me && typeof x === 'number' && typeof y === 'number') { me.x = x; me.y = y; window.me = me; }
+    // 私有地图编辑器：到达后刷新（玩家位置变了 + path 可能更新）
+    if (typeof PlayerMap !== 'undefined') PlayerMap.scheduleRender();
     updateHomeStatus();
   });
 
@@ -1148,7 +1163,8 @@ function connect() {
       ? `同行 ${others}人 · 洞中休憩 ${offline}人`
       : `同行族人 ${others}人`;
     renderSideRoster(list);
-    if (typeof SceneEngine !== 'undefined') SceneEngine.updateRoster(list);
+    // 活景引擎已屏蔽
+    // if (typeof SceneEngine !== 'undefined') SceneEngine.updateRoster(list);
     if (me) {
       const self = list.find(p => p.id === me.id);
       if (self) { me.x = self.x; me.y = self.y; /* drawMapWithCamera(); // 老地图已屏蔽 */ updateHomeStatus(); }
@@ -1157,7 +1173,8 @@ function connect() {
 
   // 火堆/熏沟/熏房 位置广播（客户端 scene-engine 渲染可视范围光圈 + 火光 + 烟雾）
   socket.on('world:fires', (firesArr) => {
-    if (typeof SceneEngine !== 'undefined') SceneEngine.updateFires(firesArr);
+    // 活景引擎已屏蔽
+    // if (typeof SceneEngine !== 'undefined') SceneEngine.updateFires(firesArr);
   });
 
   // 称呼系统 · 出站事件（服务端 → 前端）
@@ -2366,40 +2383,18 @@ function initKeys() {
 // 启动
 setupLayout();
 initKeys();
-if (typeof SceneEngine !== 'undefined') {
-  SceneEngine.init();
-  // 浮动按钮：回到自己 / 切换活景显示
-  document.getElementById('scene-reset')?.addEventListener('click', () => SceneEngine.resetCamera());
-  document.getElementById('scene-toggle-engine')?.addEventListener('click', () => {
-    const c = document.getElementById('scene-canvas-container');
-    if (!c) return;
-    if (c.hidden) { c.hidden = false; SceneEngine.resume(); }
-    else { c.hidden = true; SceneEngine.pause(); }
-  });
-  // 地图大页展开时暂停活景（避免双 Canvas 渲染）
-  document.addEventListener('map:open', () => SceneEngine.pause());
-  document.addEventListener('map:close', () => SceneEngine.resume());
-
-  // 两套地图风格切换按钮：实用风（默认）↔ 藏宝图风
-  const mapStyleToggle = document.getElementById('btn-map-style-toggle');
-  const mapHolder = document.getElementById('map-canvas-holder');
-  if (mapStyleToggle && mapHolder) {
-    const STORAGE_KEY = 'mud.mapStyle';
-    const saved = localStorage.getItem(STORAGE_KEY);
-    let treasureMode = saved === 'treasure';
-    const applyMapStyle = () => {
-      mapHolder.classList.toggle('treasure-mode', treasureMode);
-      mapStyleToggle.textContent = treasureMode ? '🗺' : '📜';  // 🗺=实用 / 📜=藏宝图
-      mapStyleToggle.title = treasureMode ? '切回实用地图' : '切到藏宝图风';
-      localStorage.setItem(STORAGE_KEY, treasureMode ? 'treasure' : 'plain');
-    };
-    applyMapStyle();
-    mapStyleToggle.addEventListener('click', () => {
-      treasureMode = !treasureMode;
-      applyMapStyle();
-    });
-  }
-}
+// ⛔ 活景引擎已屏蔽（2026-10-02）——全屏 Canvas 视觉层暂不启用
+//   SceneEngine.init() / 浮动按钮 / map:open→pause / map:close→resume 全部注释
+// if (typeof SceneEngine !== 'undefined') {
+//   SceneEngine.init();
+//   document.getElementById('scene-reset')?.addEventListener('click', () => SceneEngine.resetCamera());
+//   document.getElementById('scene-toggle-engine')?.addEventListener('click', () => { ... });
+//   document.addEventListener('map:open', () => SceneEngine.pause());
+//   document.addEventListener('map:close', () => SceneEngine.resume());
+//   // 两套地图风格切换按钮（老地图，已随 drawMapWithCamera 一起屏蔽）
+//   const mapStyleToggle = document.getElementById('btn-map-style-toggle');
+//   ...
+// }
 if (typeof connLog === 'function') connLog('app.js 已加载，准备连接（若此行都没有，说明脚本未执行到末尾，可能是旧缓存）。');
 connect();
 

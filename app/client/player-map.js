@@ -204,6 +204,8 @@
 
     const w = state.canvas.width;
     const h = state.canvas.height;
+    // 先清空——之前老地图渲染遗留的色块全清掉
+    ctx.clearRect(0, 0, w, h);
     ctx.save();
 
     // 1. 羊皮纸底色
@@ -241,18 +243,94 @@
 
     // 5. confirmed（探索时自动解锁的点 → 小灰点）
     const confirmed = me.marks.confirmed || [];
-    ctx.fillStyle = 'rgba(180,168,144,0.5)';
     for (const m of confirmed) {
-      ctx.beginPath();
-      ctx.arc(m.x + 8, m.y + 8, 4 / cam.scale, 0, Math.PI * 2);
-      ctx.fill();
+      // 引导足迹类型（金色★ 大图标）—— 比普通 confirmed 更醒目
+      if (m.type === 'tutorial') {
+        ctx.save();
+        // 金色光晕（带 age 衰减：超过1小时变淡）
+        const age = Date.now() - (m.recordedAt || 0);
+        const fresh = age < 3600000 ? 1 : Math.max(0.3, 1 - (age - 3600000) / 3600000);
+        ctx.fillStyle = `rgba(255,200,60,${0.9 * fresh})`;
+        ctx.beginPath();
+        ctx.arc(m.x + 8, m.y + 8, 9 / cam.scale, 0, Math.PI * 2);
+        ctx.fill();
+        // 金色 ★ 字符
+        ctx.font = `${12 / cam.scale}px system-ui`;
+        ctx.fillStyle = `rgba(90,60,0,${fresh})`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('★', m.x + 8, m.y + 8);
+        // 名字
+        if (cam.scale > 0.4) {
+          ctx.font = `${9 / cam.scale}px system-ui`;
+          ctx.fillStyle = `rgba(255,220,130,${fresh})`;
+          ctx.fillText(m.name, m.x + 8, m.y + 22 / cam.scale);
+        }
+        ctx.restore();
+      } else if (m.type === 'tutorial_next') {
+        // 下一步提示（橙色◇ 半透明 + 虚线框）
+        ctx.save();
+        ctx.setLineDash([3 / cam.scale, 2 / cam.scale]);
+        ctx.strokeStyle = 'rgba(255,140,60,0.7)';
+        ctx.lineWidth = 1.5 / cam.scale;
+        ctx.beginPath();
+        ctx.arc(m.x + 8, m.y + 8, 10 / cam.scale, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.font = `${10 / cam.scale}px system-ui`;
+        ctx.fillStyle = 'rgba(255,180,80,0.8)';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('◇', m.x + 8, m.y + 8);
+        if (cam.scale > 0.5) {
+          ctx.font = `${9 / cam.scale}px system-ui`;
+          ctx.fillStyle = 'rgba(255,180,80,0.8)';
+          ctx.fillText(m.name, m.x + 8, m.y + 24 / cam.scale);
+        }
+        ctx.restore();
+      } else {
+        // 普通 confirmed → 小灰点
+        ctx.fillStyle = 'rgba(180,168,144,0.5)';
+        ctx.beginPath();
+        ctx.arc(m.x + 8, m.y + 8, 4 / cam.scale, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // 5.5 战争迷雾：已探索区圆形遮罩 + 未探索区深色覆盖
+    // 以 confirmed 点 + playerNote + 当前位置为中心画"已探索圈"，其余盖黑
+    const knownCenters = [];
+    for (const m of confirmed) knownCenters.push({ x: m.x + 8, y: m.y + 8 });
+    const notes = me.marks.playerNotes || [];
+    for (const n of notes) knownCenters.push({ x: n.x, y: n.y });
+    if (typeof me.x === 'number') knownCenters.push({ x: me.x, y: me.y });
+    if (knownCenters.length) {
+      ctx.save();
+      // 世界全黑覆盖
+      ctx.fillStyle = 'rgba(0,0,0,0.75)';
+      ctx.fillRect(0, 0, WORLD_W, WORLD_H);
+      // 用"目标外合成"挖出已探索区
+      ctx.globalCompositeOperation = 'destination-out';
+      // 每个中心画一个渐变圆（中心全透 → 边缘渐暗），模拟视野衰减
+      for (const c of knownCenters) {
+        const R = 180; // 探索半径（px），= 观察约 900m 范围
+        const grd = ctx.createRadialGradient(c.x, c.y, 0, c.x, c.y, R);
+        grd.addColorStop(0, 'rgba(0,0,0,1)');
+        grd.addColorStop(0.6, 'rgba(0,0,0,0.7)');
+        grd.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = grd;
+        ctx.beginPath();
+        ctx.arc(c.x, c.y, R, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
     }
 
     // 6. playerNotes（玩家手动标记 → 图标 + 名字）
-    const notes = me.marks.playerNotes || [];
+    const myNotes = me.marks.playerNotes || [];
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    for (const n of notes) {
+    for (const n of myNotes) {
       const sym = SYMBOLS.find(s => s.key === n.symbol) || SYMBOLS[11];
       // 背景圆
       ctx.fillStyle = 'rgba(74,61,45,0.85)';

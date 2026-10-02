@@ -639,7 +639,11 @@ io.on('connection', (socket) => {
         // 授予本步对应的技能 / 工艺知识（系统代族长）
         const doneStepId = player.tutorial.completedSteps[player.tutorial.completedSteps.length - 1];
         applyTutorialGrant(player, doneStepId);
-        // 引导收尾 → 提示选择分工（P4）
+        // 新手引导 bootstrap：step 2 完成时给玩家注入 home 周围的 confirmed 点
+        if (doneStepId === 'know_home') world.bootstrapPlayerMap(player);
+        // ✅ 每步完成 → 把当前位置推私有地图 confirmed + 给下一步注入 suspected 方向提示
+        const nextStepId = tutResult.step ? tutResult.step.id : null;
+        try { world.recordTutorialStepLocation(player, doneStepId, nextStepId); } catch (err) { console.warn(`[tutorial-map] record failed: ${err.message}`); }
         // ⚠️ 必须加 `!player.roleChosen`（v0.7.19）：引导**可以整段重走**（「请教 引导」，
         //   族中长者常驻）—— 没这道门，一个走了三趟荒原的老玩家重走一遍引导，
         //   照样会被当成新人再问一次"你在族里干什么"。分工是"定过就不该再问"的东西。
@@ -758,7 +762,7 @@ io.on('connection', (socket) => {
 
   // —— 私有地图编辑器：playerNotes 增删改 ——
   socket.on('player:mapNote', (payload = {}, ack) => {
-    const pid = socket.playerId;
+    const pid = socket.data.playerId;
     const player = pid ? world.state.players.get(pid) : null;
     if (!player) { if (typeof ack === 'function') ack({ ok: false, error: '还没进世界' }); return; }
     if (!player.marks.playerNotes) player.marks.playerNotes = [];
@@ -775,7 +779,7 @@ io.on('connection', (socket) => {
         ts: Date.now()
       };
       notes.push(note);
-      savePlayer(player);
+      world.savePlayer(player);
       if (typeof ack === 'function') ack({ ok: true, note });
       // —— 新手引导：放标记 = 完成 step 2（know_home）的替代触发 ——
       if (player.tutorial && !player.tutorial.finished) {
@@ -783,9 +787,10 @@ io.on('connection', (socket) => {
         if (tutResult.advanced) {
           const doneStepId = player.tutorial.completedSteps[player.tutorial.completedSteps.length - 1];
           applyTutorialGrant(player, doneStepId);
+          // GUI 放标记也可能完成 step 2
+          if (doneStepId === 'know_home') world.bootstrapPlayerMap(player);
           socket.emit('tutorial:update', {
             finished: false,
-            currentStep: tutResult.step ? { id: tutResult.step.id, step: tutResult.step.step, title: tutResult.step.title, hint: tutResult.step.hint } : null,
             rewardText: tutResult.rewardText,
             completedSteps: player.tutorial.completedSteps,
             totalSteps: tutorial.TUTORIAL_STEPS.length,
@@ -799,12 +804,12 @@ io.on('connection', (socket) => {
       if (payload.name) notes[idx].name = payload.name.trim().slice(0, 12);
       if (payload.note !== undefined) notes[idx].note = payload.note.trim().slice(0, 60);
       if (payload.symbol) notes[idx].symbol = payload.symbol;
-      savePlayer(player);
+      world.savePlayer(player);
       if (typeof ack === 'function') ack({ ok: true, note: notes[idx] });
     } else if (payload.action === 'delete') {
       const before = notes.length;
       player.marks.playerNotes = notes.filter(n => n.id !== payload.id);
-      if (player.marks.playerNotes.length < before) savePlayer(player);
+      if (player.marks.playerNotes.length < before) world.savePlayer(player);
       if (typeof ack === 'function') ack({ ok: true });
     } else {
       if (typeof ack === 'function') ack({ ok: false, error: '未知操作' });
