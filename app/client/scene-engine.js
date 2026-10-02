@@ -1,21 +1,31 @@
 /**
  * 活景主渲染引擎（v2 · 全屏 Canvas · 客户端重计算）
  *
- * 设计意图：
- *   - 零服务端新增事件：只消费 player:you / world:roster / world:report 三个已有事件
+ * ═══════════════════════════════════════════════════════════════
+ * 【核心设计哲学：视觉是象征，不是复刻】
+ * ═══════════════════════════════════════════════════════════════
+ *  ✅ 唯一精确的东西：玩家坐标、shelter/homes/landmarks 位置
+ *     —— 这些是服务端真值，必须准
+ *  ⚠️ 模糊的东西：天气、时辰、空间距离感、粒子数量、overlay 浓淡
+ *     —— 客户端自己算个大概，让人"感受到"就行
+ *  🎨 纯装饰的东西：精灵帧动画、闪烁、抖动、火光、水波
+ *     —— 不对应服务端任何状态变化，只为让画面"活"起来
+ *
+ *  用户端的地图和动画都是示意，不会实时跟用户互动。
+ *  只有地图是准确的——这符合真实人的感受：
+ *  你知道自己在地图上哪个位置，但风多大、天多冷、路有多远，都是模糊的。
+ * ═══════════════════════════════════════════════════════════════
+ *
+ * 实现要点：
+ *   - 零服务端新增事件：只消费 player:you / world:roster / world:report
  *   - 全屏 rAF 渲染（60fps），2.4GHz 手机 CPU 扛视觉计算
- *   - 客户端做：程序化地形 + lerp 插值 + 精灵帧动画 + 昼夜光线 + 粒子 + 视口裁剪
  *   - 服务端只发"真值数据"（纯数字坐标），不生任何视觉描述
+ *   - 客户端做 lerp 插值消除 tick 跳帧（这是技术手段，不是游戏逻辑）
  *
  * 数据流：
- *   world:roster → 所有在线玩家坐标 x/y → 客户端 lerp 插值 + 帧动画渲染
- *   player:you   → 自己的位置/朝向/状态 → 相机跟随 + 状态装饰
- *   world:report → shelter 矩形 + marks 地标坐标 → 地形锚点 + 实体
- *
- * 坐标映射：
- *   worldX/Y 服务端世界坐标（0-2400 × 0-1488）
- *   canvasX/Y 画布像素坐标（相机变换后）
- *   sceneX/Y 画布逻辑坐标（相机原点在画布中心）
+ *   world:roster → 所有在线玩家坐标 x/y（真值）→ 客户端 lerp + 装饰帧
+ *   player:you   → 自己的位置/朝向（真值）→ 相机跟随 + 装饰帧
+ *   world:report → shelter / homes / marks 坐标（真值）→ 锚点
  */
 (function () {
   'use strict';
@@ -402,27 +412,25 @@
   }
 
   // ========== HUD（画布角落固定位置）==========
+  // 原则：朝向/正在做什么 = 真值直接显示；距离是坐标算的但文案模糊化（"大概"）
   function drawHUD(w, h) {
     const me = data.me;
     if (!me) return;
-    // 左上：角色状态徽章
     const hudY = h - 28;
     ctx.fillStyle = 'rgba(0,0,0,0.4)';
     ctx.fillRect(8, hudY - 2, 180, 22);
     ctx.fillStyle = '#e0dcc8';
     ctx.font = '10px sans-serif';
     ctx.textAlign = 'left';
-    // 朝向
     const f = me.facing || '北';
     ctx.fillText(`面朝 ${f}`, 14, hudY + 12);
-    // 距离 + 家方向
     const home = me.home;
     if (home) {
+      // 距离是坐标真值算的，但显示成"大概多少步"——不是精确米数
       const d = Math.round(Math.hypot(home.x - me.x, home.y - me.y));
       ctx.fillStyle = '#d4a05a';
-      ctx.fillText(`距家 ${d}`, 80, hudY + 12);
+      ctx.fillText(`距家 ≈${d}步`, 80, hudY + 12);
     }
-    // 正在做什么（task）
     if (me.task && me.task.purpose) {
       ctx.fillStyle = '#9aa5b0';
       ctx.fillText(`→ ${me.task.purpose}`, 130, hudY + 12);
@@ -434,27 +442,28 @@
     ctx.fillText(`${camera.zoom.toFixed(1)}x`, w - 44, h - 15);
   }
 
-  // ========== 粒子系统（雨/雪/火堆光）==========
+  // ========== 粒子系统（纯装饰：让画面"活"起来，不对应服务端天气真值）==========
   let particleTimer = null;
   function startParticleTimer() {
     if (particleTimer) return;
     particleTimer = setInterval(() => {
       if (!active || !canvas) return;
-      // 每秒加一个新粒子（v1：只有雪地/雨天/火堆方向，按地形类型决定）
-      if (particles.length < 80) {
-        // 简化：永远加轻量雪粒子（服务端没给天气 → 客户端用昼夜近似）
+      // 象征性地加几个飘浮粒子——模糊、随机、从不精确
+      if (particles.length < 60) {
         const isNight = data.report?.life?.timeOfDay === 'night';
+        // 夜晚粒子偏冷、偏慢（感觉上像雪/露）；白天粒子偏暖、偏快（感觉上像尘/风）
+        // 但数值是"大概"——不是精确的天气模拟
         particles.push({
           x: Math.random() * canvas.width,
           y: -5,
-          vx: isNight ? 0.3 : 0.1,
-          vy: isNight ? 0.8 : 1.2,
-          size: isNight ? 1.5 : 0.8,
-          alpha: 0.4 + Math.random() * 0.3,
-          type: isNight ? 'snow' : 'dust'
+          vx: isNight ? 0.3 : 0.15,
+          vy: isNight ? 0.7 : 1.1,
+          size: isNight ? 1.5 : 0.9,
+          alpha: 0.35 + Math.random() * 0.35,
+          tint: isNight ? '215,225,240' : '165,155,105'
         });
       }
-    }, 120);
+    }, 130);
   }
   function stopParticleTimer() { if (particleTimer) { clearInterval(particleTimer); particleTimer = null; } particles.length = 0; }
 
@@ -463,7 +472,7 @@
       const p = particles[i];
       p.x += p.vx; p.y += p.vy;
       if (p.y > h + 5 || p.x < -5 || p.x > w + 5) { particles.splice(i, 1); continue; }
-      ctx.fillStyle = `rgba(${p.type === 'snow' ? '220,230,240' : '160,150,100'}, ${p.alpha})`;
+      ctx.fillStyle = `rgba(${p.tint}, ${p.alpha})`;
       ctx.fillRect(p.x, p.y, p.size, p.size);
     }
   }
