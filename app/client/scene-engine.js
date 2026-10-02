@@ -60,6 +60,40 @@
 
   // 粒子系统（雨雪）
   const particles = [];
+  // 音波涟漪（动物主动发声的纯装饰动画——只让用户"看到"声音从哪来，不是真有声波）
+  const ripples = [];
+  function addSoundRipple(x, y, rangePx) {
+    ripples.push({ x, y, rangePx, born: performance.now(), maxAge: 3000 });
+  }
+  function drawRipples() {
+    if (!ripples.length) return;
+    const now = performance.now();
+    for (let i = ripples.length - 1; i >= 0; i--) {
+      const r = ripples[i];
+      const age = now - r.born;
+      if (age > r.maxAge) { ripples.splice(i, 1); continue; }
+      const t = age / r.maxAge;
+      const curR = r.rangePx * (0.3 + t * 0.7);  // 从小到大扩散
+      const alpha = (1 - t) * 0.3;                // 逐渐淡出
+      const cx = camera.x * camera.zoom - canvas.width/2 + camera.panX + canvas.width/2 - (camera.x - r.x) * camera.zoom;
+      const cy = camera.y * camera.zoom - canvas.height/2 + camera.panY + canvas.height/2 - (camera.y - r.y) * camera.zoom;
+      // 裁剪视口外（服务端已在范围内广播，基本都能看见）
+      ctx.strokeStyle = `rgba(200, 200, 220, ${alpha})`;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(r.x, r.y, curR, 0, Math.PI * 2);
+      ctx.stroke();
+      // 第二圈（稍小、稍亮）
+      const t2 = Math.max(0, t - 0.15);
+      if (t2 > 0) {
+        ctx.strokeStyle = `rgba(220, 220, 240, ${(1 - t2) * 0.25})`;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(r.x, r.y, r.rangePx * (0.3 + t2 * 0.7), 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+  }
 
   // ========== 初始化 ==========
   function init() {
@@ -177,6 +211,7 @@
     drawFires();
     drawHomes();
     drawLandmarks();
+    drawRipples();        // 音波涟漪（动物主动发声的纯装饰，在世界变换里画）
     drawOtherPlayers();
     drawSelf();
 
@@ -594,6 +629,7 @@
   window.SceneEngine = {
     init, start, stop, pause, resume,
     updateMe, updateRoster, updateReport, updateFires,
+    addSoundRipple,
     resetCamera, setPan, resize,
     get active() { return active; },
     get camera() { return camera; }

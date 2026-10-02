@@ -1600,6 +1600,67 @@ function spawnMigrationHerds(now = Date.now()) {
   return { spawned, skipped: null };
 }
 
+// ============ 偶发主动发声：推送给范围内玩家 ============
+// 每种动物发声不同：范围不同、文案不同、频率不同
+const SOUND_PROFILE = {
+  // soundRangePx: 声响能传多远（老虎吼≈400px=2km，鹿鸣≈80px=400m）
+  mammoth:   { soundRangePx: 200,  text: '象鸣',     templates: [
+    '低沉的象鸣从{dir}方传来——像是那头老公象在警告同类。',
+    '远处传来象鼻卷起的隆隆声，间或有树枝折断的脆响。',
+    '一声长吼穿过草海，{dir}方的空气都在震——象群在宣示地盘。',
+  ]},
+  deer:      { soundRangePx: 80,   text: '鹿鸣',     templates: [
+    '几声短促的鹿鸣从{dir}方传来，像是一头公鹿在找母鹿。',
+    '枯枝被踩断的轻响{dir}方传来——鹿群在走动。',
+  ]},
+  rhino:     { soundRangePx: 120,  text: '犀哼',     templates: [
+    '粗重的鼻息声{dir}方传来——披毛犀在啃苔藓。',
+    '一声低沉的哼鸣，{dir}方的犀群像在互相打招呼。',
+  ]},
+  wild_horse:{ soundRangePx: 160,  text: '马嘶',     templates: [
+    '野马的嘶鸣从{dir}方传来，空旷草原上显得格外清透。',
+    '哒哒的蹄声混着一声长嘶，{dir}方的马群在奔。',
+  ]},
+  wild_ass:  { soundRangePx: 100,  text: '驴叫',     templates: [
+    '野驴短促的嘶鸣{dir}方传来，像是那头老驴在喊同伴。',
+  ]},
+  antelope:  { soundRangePx: 90,   text: '羚鸣',     templates: [
+    '羚羊的短促鸣叫{dir}方传来，草丛里有群小东西在动。',
+  ]},
+  wolf:      { soundRangePx: 300,  text: '狼嚎',     templates: [
+    '一声悠长的狼嚎从{dir}方的山脊传来，夜空中带着颤音——是狼王在巡猎。',
+    '几头狼此起彼伏地嚎叫，{dir}方的空气里都是紧张的味道。',
+  ]},
+  cave_bear: { soundRangePx: 250,  text: '熊啸',     templates: [
+    '一声低沉的熊啸从{dir}方的岩缝里传出来，震得头皮发麻——洞里的主儿在示威。',
+    '粗重的喘息和偶尔的咆哮，{dir}方有头洞熊在守着什么。',
+  ]},
+  tiger:     { soundRangePx: 400,  text: '虎啸',     templates: [
+    '一声虎啸从{dir}方传来——震得周围的空气都在嗡鸣，方圆两公里内的鹿都要跑光。',
+    '低沉的呜吼从{dir}方飘来，像是那头剑齿虎在领地上划边界。',
+  ]},
+};
+
+/** 生成一个发声 notice（推到 pendingNotices，index.js 用 emitToRangeScaled 广播） */
+function generateSoundNotice(herd, cfg) {
+  const profile = SOUND_PROFILE[herd.kind];
+  if (!profile) return null;  // 没有定义发声——不生成
+  // 只让"活着的"兽群发声（灭绝种群沉默）
+  const totalAlive = herd.ages ? (herd.ages.adult || 0) + (herd.ages.adolescent || 0) + (herd.ages.elder || 0) : herd.count;
+  if (!totalAlive || totalAlive <= 0) return null;
+
+  const text = profile.templates[Math.floor(Math.random() * profile.templates.length)];
+  return {
+    type: 'animal_sound',    // 让 index.js 知道这是需要范围广播的声响
+    herdKind: herd.kind,
+    herdName: herd.name,
+    x: Math.round(herd.x), y: Math.round(herd.y),
+    soundRangePx: profile.soundRangePx,
+    textTemplate: text,        // index.js 会填充方位 {dir} 并按距离调文案细节
+    soundLabel: profile.text,  // 简短标签（给客户端 scene-engine 音波装饰用）
+  };
+}
+
 function stepToward(h, speedPxMin, dtMin) {
   const dx = h.targetX - h.x;
   const dy = h.targetY - h.y;
@@ -1810,6 +1871,15 @@ function tick(now = Date.now(), onlinePlayers = []) {
         }
         changed = true;
       }
+    }
+    // —— 偶发主动发声（推送给范围内玩家，不是等玩家走过去才听到）——
+    // 每 tick 每只存活兽群 ≈5% 几率发声（tick=60s，平均≈15 分钟发一次）
+    // 防刷屏：每次发声后 5-10 分钟冷却
+    const cd = h.soundCooldown || 0;
+    if (now >= cd && Math.random() < 0.05) {
+      h.soundCooldown = now + 300000 + Math.random() * 300000;
+      const ev = generateSoundNotice(h, cfg);
+      if (ev) state.pendingNotices.push(ev);
     }
   }
   // —— 外来迁徙象群刷新（Level B-2：每 intervalMin 评估一次，30 分钟节流）——

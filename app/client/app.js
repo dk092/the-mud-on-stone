@@ -1089,9 +1089,18 @@ function connect() {
     updateHomeStatus();
   });
 
-  // 荒原变迁（食物周期等）
+  // 荒原变迁（食物周期等）+ 动物主动发声（虎啸/狼嚎/象鸣——推送式声响感知）
   socket.on('world:notice', (notice) => {
-    termAdd(esc(notice.text), 'notice');
+    if (notice.type === 'animal_sound') {
+      // 动物发声：终端里带方位高亮 + 传给 scene-engine 做音波涟漪装饰
+      const dir = notice.dir ? ` <span class="sound-dir">【${esc(notice.dir)}方 ${esc(notice.soundLabel || '')}】</span>` : '';
+      termAdd(`<span class="sound-notice">${dir} ${esc(notice.text)}</span>`, 'notice');
+      if (typeof SceneEngine !== 'undefined') {
+        SceneEngine.addSoundRipple(notice.sourceX, notice.sourceY, notice.sourceRangePx);
+      }
+    } else {
+      termAdd(esc(notice.text), 'notice');
+    }
   });
 
   // 族人聊天（说 xxx）——口耳相传的唯一渠道

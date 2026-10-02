@@ -794,6 +794,17 @@ select {
   font-weight: 600;
 }
 
+/* 动物主动发声 notice（虎啸/狼嚎/象鸣）：终端里方位高亮 + 整体带点氛围色 */
+.sound-notice {
+  color: #c8b890;       /* 比普通 notice 更沉一点的色调 */
+  font-style: italic;
+}
+.sound-dir {
+  color: #e8a040;       /* 橙金色高亮方位标签 */
+  font-weight: 600;
+  font-style: normal;
+}
+
 /* 滚动条样式 */
 ::-webkit-scrollbar {
   width: 6px;

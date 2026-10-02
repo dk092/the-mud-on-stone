@@ -790,6 +790,20 @@ io.on('connection', (socket) => {
       if (dx * dx + dy * dy <= 30 * 30) p.socket.emit(event, payload);
     }
   }
+  // 给范围内玩家发事件——**接受任意 rangePx**（虎啸=400px≈2km，鹿鸣=80px≈400m）
+  // 用于动物发声广播（原始人耳朵能听到几公里外的虎啸，但鹿鸣只能闻到身边几百米）
+  function emitToRangeScaled(target, rangePx, event, makePayload) {
+    const r2 = rangePx * rangePx;
+    for (const p of world.state.players.values()) {
+      if (!p.online || !p.socket) continue;
+      const dx = p.x - target.x, dy = p.y - target.y;
+      if (dx * dx + dy * dy <= r2) {
+        // makePayload 允许按目标玩家位置自定义 payload（填充方位 {dir}）
+        const payload = typeof makePayload === 'function' ? makePayload(p, Math.hypot(dx, dy)) : makePayload;
+        if (payload) p.socket.emit(event, payload);
+      }
+    }
+  }
 
   // 推荐称呼：基于目标的观察特征 + 词源池给 3-5 个候选
   socket.on('name:recommend', ({ targetId } = {}, ack) => {
@@ -884,6 +898,20 @@ function loadPlayerSafe(id) {
     return JSON.parse(require('fs').readFileSync(f, 'utf8'));
   } catch (e) { return null; }
 }
+
+// —— 把 (dx, dy) 转成相对方位词（左/右/前/后）——
+// 玩家面向 me.facing，兽群在玩家的哪个方位
+function dirFromDxdy(dx, dy, facing = null) {
+  // 先算绝对方位
+  const angle = Math.atan2(dy, dx) * 180 / Math.PI;
+  // dx=dy=0 → 没方向
+  if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return '';
+  // 简化版：按 8 扇区返回方位词（不依赖玩家 facing——因为声响是环境音，不说"你左边"，说"XX 方"）
+  const dirs = ['东', '东南', '南', '西南', '西', '西北', '北', '东北'];
+  const idx = Math.round((angle + 360) / 45) % 8;
+  return dirs[idx];
+}
+
 function roster() {
   return [...world.state.players.values()].map(p => ({
     id: p.id, name: p.name, role: p.role,
@@ -1034,8 +1062,42 @@ tickDispatcher.start('60s:world+flush', 60000, () => {
   //   开启后也只评估记录、不翻档（autoAdvance=false 基调）。先喂在线人数作活跃信号。
   try { eraAdvance.tick(Date.now(), { onlinePlayers: onlinePlayers.length }); } catch (e) {}
   fauna.tick(Date.now(), onlinePlayers);
-  // 兽群世界事件（如象群灭绝）→ 全服广播（社会后果：不点名，靠共享命运约束）
-  try { for (const nt of fauna.drainNotices()) io.emit('world:notice', nt); } catch (e) {}
+  // 兽群世界事件（如象群灭绝）→ 全服广播
+  // 但动物主动发声（animal_sound）→ 按 soundRangePx 范围广播（虎啸传 2km，鹿鸣只传 400m）
+  try {
+    const notices = fauna.drainNotices();
+    for (const nt of notices) {
+      if (nt.type === 'animal_sound') {
+        const dx = Math.round(Math.cos(0) * 20);  // 占位，实际方向在 makePayload 里算
+        emitToRangeScaled({ x: nt.x, y: nt.y }, nt.soundRangePx, 'world:notice',
+          (player, distPx) => {
+            if (!player) return null;
+            // 填充方位 {dir}：按玩家相对于兽群的位置算出方位
+            const hdx = player.x - nt.x, hdy = player.y - nt.y;
+            const dir = dirFromDxdy(hdx, hdy);
+            const text = nt.textTemplate.replace(/\{dir\}/g, dir);
+            // 距离分级：远→"隐约传来" / 中→"清楚听到" / 近→"震耳"
+            const distMeters = Math.round(distPx * 5);
+            let distHint = '';
+            if (distMeters < 200) distHint = '（很近，可能就在{dir}方几百步内）';
+            else if (distMeters < 800) distHint = '（大约{dir}方一两公里）';
+            else distHint = '（远处，{dir}方好几公里外）';
+            return {
+              type: 'animal_sound', ts: Date.now(),
+              herdKind: nt.herdKind, herdName: nt.herdName,
+              soundLabel: nt.soundLabel,
+              text: text + distHint,
+              dir, distPx: Math.round(distPx),
+              // 给客户端 scene-engine 音波涟漪用
+              sourceX: nt.x, sourceY: nt.y, sourceRangePx: nt.soundRangePx
+            };
+          }
+        );
+      } else {
+        io.emit('world:notice', nt);  // 其他（灭绝/迁徙等）照旧全服广播
+      }
+    }
+  } catch (e) {}
   // 尸体与粮仓按真实时间+气温衰败（自然死落尸也在这一步）；变质事件全服广播
   try {
     for (const ev of world.tickDecay(Date.now())) {
