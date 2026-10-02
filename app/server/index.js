@@ -437,6 +437,10 @@ io.on('connection', (socket) => {
   //      同时补"漏提示"的兜底：只要引导已收尾且还没定过分工，睁眼 / 读完报告 / 任一指令后都会补一次。
   //      roleChosen 一旦落定就再也不会问（「转职」走另一条线，不受这个开关影响）。
   function maybePromptRole(sock, player) {
+    // ⛔ 临时禁掉引导收尾的分工选择弹窗：职业选择 UI 有 bug 待修
+    //    恢复时：删掉下面这行 return false，让条件判断继续走
+    return false;
+    // --- 原逻辑（禁掉） ---
     if (!player || player.roleChosen) return false;
     if (!(player.tutorial && player.tutorial.finished)) return false;
     if (sock.data && sock.data.rolePrompted) return false;
@@ -713,14 +717,15 @@ io.on('connection', (socket) => {
       io.emit('world:roster', roster());
     }
     // 分工选择提示（P4）：转职 / 引导收尾置位后，推前端弹出分工选择
+    // ⛔ 临时禁掉：职业选择 UI 有 bug 待修。roleChosen 标记仍落盘，恢复时取消注释 emit
     if (player && player._promptRole) {
       player._promptRole = false;
       world.savePlayer(player);
-      socket.emit('role:prompt', { current: player.role });
+      // socket.emit('role:prompt', { current: player.role });  // 临时禁掉
       if (socket.data) socket.data.rolePrompted = true;
     } else {
       // 兜底：引导已收尾却没定过分工（末步若由神经元 / 世界推进完成，就走不到上面那条线）→ 补一次
-      maybePromptRole(socket, player);
+      maybePromptRole(socket, player);  // 已在函数内 return false 禁掉
     }
     // 门禁自愈：指令被门禁挡下时，把"当前该读的那份"重新推一次。
     //   否则遮罩一旦被关掉（重连兜底 / 漏收事件），玩家没有任何入口把报告读完，

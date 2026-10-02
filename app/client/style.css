@@ -933,6 +933,7 @@ select {
 .login-overlay {
   position: fixed;
   inset: 0;
+  z-index: 202;         /* 最高层——登录/弹窗/分工选择 必须盖在一切遮罩之上（含 tutorial-spotlight 199） */
   /* 自然山川主题：冷蓝底叠岩壁纹理 */
   background-color: #0f1a26;
   background-image:
