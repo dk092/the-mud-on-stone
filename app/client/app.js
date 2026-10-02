@@ -1092,11 +1092,14 @@ function connect() {
   // 荒原变迁（食物周期等）+ 动物主动发声（虎啸/狼嚎/象鸣——推送式声响感知）
   socket.on('world:notice', (notice) => {
     if (notice.type === 'animal_sound') {
-      // 动物发声：终端里带方位高亮 + 传给 scene-engine 做音波涟漪装饰
+      // 动物发声：终端里带方位高亮 + scene-engine 音波涟漪 + AudioEngine 程序化合成声音
       const dir = notice.dir ? ` <span class="sound-dir">【${esc(notice.dir)}方 ${esc(notice.soundLabel || '')}】</span>` : '';
       termAdd(`<span class="sound-notice">${dir} ${esc(notice.text)}</span>`, 'notice');
       if (typeof SceneEngine !== 'undefined') {
         SceneEngine.addSoundRipple(notice.sourceX, notice.sourceY, notice.sourceRangePx);
+      }
+      if (typeof AudioEngine !== 'undefined') {
+        AudioEngine.play(notice.herdKind, notice.dir, notice.distPx, notice.sourceRangePx);
       }
     } else {
       termAdd(esc(notice.text), 'notice');
