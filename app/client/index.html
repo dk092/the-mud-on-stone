@@ -8,6 +8,15 @@
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
+  <!-- 活景主渲染引擎（v2 · 全屏 Canvas · 客户端扛视觉计算） -->
+  <div class="scene-canvas-container" id="scene-canvas-container" hidden>
+    <canvas id="scene-canvas" aria-label="活景渲染画布"></canvas>
+    <div class="scene-floating-controls">
+      <button id="scene-reset" title="回到自己">⌂</button>
+      <button id="scene-toggle-engine" title="显示/隐藏活景">👁</button>
+    </div>
+  </div>
+
   <!-- 顶部 Slogan 区（手机端收缩成一行） -->
   <header class="slogan-bar" id="slogan-bar">
     <div class="slogan-block">
@@ -419,6 +428,7 @@
   <!-- Socket.IO 客户端（由服务端 /socket.io/ 路径提供） -->
   <script src="device.js"></script>
   <script src="keys.js"></script>
+  <script src="scene-engine.js"></script>
   <script src="socket.io/socket.io.js"></script>
   <script src="app.js"></script>
 </body>

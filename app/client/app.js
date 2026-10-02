@@ -437,31 +437,45 @@ function updateLife(life) {
 }
 
 /**
- * 冻结区：显示回家预计时间 + 步速。
- * 从 me 对象读 x/y/home（由 player:you 下发），前端按固定步速 0.2222 px/s 计算。
+ * 冻结区：显示回家预计时间 + 步速 + 已认识的落脚点数量。
+ * 从 me 对象读 x/y/home/homes（由 player:you 下发），前端按固定步速 0.2222 px/s 计算。
  */
 const WALK_PACE_PX_PER_SEC = 0.2222; // 兜底默认值；服务端会在 player:you 下发真实步速 me.walkPacePxPerSec
 function updateHomeStatus() {
   if (!me || !els.pbHome || !els.pbSpeed) return;
   const pace = me.walkPacePxPerSec || WALK_PACE_PX_PER_SEC; // 步速单一来源：服务端 config.newbie.walkPacePxPerSec
   els.pbSpeed.textContent = `🚶 ${pace.toFixed(2)}px/s`;
-  const home = me.home;
-  if (!home) {
+  // 多住所：优先从 homes 列表选最近的；老档 fallback 到 me.home
+  const homes = me.homes || [];
+  let target = null;
+  if (homes.length) {
+    // 选最近的
+    let best = null, bestD = Infinity;
+    for (const h of homes) {
+      const d = Math.hypot(h.x - (me.x || 0), h.y - (me.y || 0));
+      if (d < bestD) { bestD = d; best = h; }
+    }
+    target = best;
+  } else if (me.home) {
+    target = { x: me.home.x, y: me.home.y, name: '家' };
+  }
+  if (!target) {
     els.pbHome.textContent = '🏠 家未知';
     return;
   }
-  const dx = home.x - (me.x || 0), dy = home.y - (me.y || 0);
+  const dx = target.x - (me.x || 0), dy = target.y - (me.y || 0);
   const dist = Math.hypot(dx, dy);
+  const homeName = homes.length > 1 ? `🏠×${homes.length} → ${target.name || '家'}` : '🏠';
   if (dist < 5) {
-    els.pbHome.textContent = '🏠 已到家';
+    els.pbHome.textContent = `${homeName} 已到家`;
     return;
   }
   const sec = dist / pace;
   if (sec < 60) {
-    els.pbHome.textContent = `🏠 约 ${Math.round(sec)} 秒`;
+    els.pbHome.textContent = `${homeName} 约 ${Math.round(sec)} 秒`;
   } else {
     const min = sec / 60;
-    els.pbHome.textContent = `🏠 约 ${min.toFixed(1)} 分钟`;
+    els.pbHome.textContent = `${homeName} 约 ${min.toFixed(1)} 分钟`;
   }
 }
 
@@ -475,15 +489,16 @@ function openMap() {
   if (els.mapOverlay.hidden === false) return;
   els.mapOverlay.hidden = false;
   els.mapCanvasHolder.appendChild(els.canvas);
-  // 刚展开时：如果有 me 就定位到我；否则全图视图
   if (me && me.x) camera.focusOnMe();
   else camera.focusAll();
   drawMapWithCamera();
+  document.dispatchEvent(new CustomEvent('map:open'));
 }
 function closeMap() {
   if (els.mapOverlay.hidden) return;
   els.mapOverlay.hidden = true;
   els.canvasHidden.appendChild(els.canvas);
+  document.dispatchEvent(new CustomEvent('map:close'));
 }
 function toggleMap() {
   if (els.mapOverlay.hidden) openMap(); else closeMap();
@@ -861,6 +876,7 @@ function connect() {
   socket.on('disconnect', () => {
     els.statusLed.className = 'status-led';
     els.statusText.textContent = '重连中……';
+    if (typeof SceneEngine !== 'undefined') SceneEngine.stop();
     if (!me) showConnecting('与荒原失去联系，正在重连……');
   });
 
@@ -900,6 +916,8 @@ function connect() {
     els.playerBar.hidden = false;
     updateLife(player.life);
     updateHomeStatus();
+    // 活景主渲染引擎（v2 · 客户端扛视觉计算）
+    if (typeof SceneEngine !== 'undefined') { SceneEngine.updateMe(player); SceneEngine.start(); }
     if (!els.mapOverlay.hidden) drawMapWithCamera();
     // 分工后置（v0.7.17 P4）：未选活计的新角色，开局不谎报分工
     // 单人系统消息不显示名字（名字由族人日后称呼），统一第一人称
@@ -929,6 +947,8 @@ function connect() {
       els.logOnline.href = API_BASE + `/api/logs/${me.id}/online.txt`;
       els.logOffline.href = API_BASE + `/api/logs/${me.id}/offline.txt`;
       if (data.marks) { me.marks = data.marks; if (!els.mapOverlay.hidden) drawMapWithCamera(); }
+      // 活景主渲染引擎：report 里有 shelter/marks/life
+      if (typeof SceneEngine !== 'undefined') SceneEngine.updateReport(data);
     }
   });
 
@@ -1090,6 +1110,7 @@ function connect() {
       ? `同行 ${others}人 · 洞中休憩 ${offline}人`
       : `同行族人 ${others}人`;
     renderSideRoster(list);
+    if (typeof SceneEngine !== 'undefined') SceneEngine.updateRoster(list);
     if (me) {
       const self = list.find(p => p.id === me.id);
       if (self) { me.x = self.x; me.y = self.y; drawMapWithCamera(); updateHomeStatus(); }
@@ -1289,9 +1310,10 @@ function renderReportGate(g) {
     // 未完成：只在 banner 还没插过时才插（避免每次推进都重写）
     if (!existing) {
       const curStep = tut.currentStep?.step || completedCount + 1;
+      const totalMin = tut.allSteps ? Math.round(tut.allSteps.length * 1.4) : 20; // 粗估：每步约 1.4 分钟
       const html = `
         <div class="tutorial-banner started" id="tutorial-banner">
-          <div class="tut-banner-title">🌟 新手引导已开启（${curStep}/${totalSteps}，不可跳过）</div>
+          <div class="tut-banner-title">🌟 新手引导已开启（${curStep}/${totalSteps}，不可跳过 · 全程约二十分钟）</div>
           族中长者会一步步带你入门 —— 跟着终端里的指引敲指令。想停下或重走？走到岩洞火塘边敲「<b>请教 引导</b>」。
         </div>`;
       const t = els.terminal;
@@ -2261,6 +2283,20 @@ function initKeys() {
 // 启动
 setupLayout();
 initKeys();
+if (typeof SceneEngine !== 'undefined') {
+  SceneEngine.init();
+  // 浮动按钮：回到自己 / 切换活景显示
+  document.getElementById('scene-reset')?.addEventListener('click', () => SceneEngine.resetCamera());
+  document.getElementById('scene-toggle-engine')?.addEventListener('click', () => {
+    const c = document.getElementById('scene-canvas-container');
+    if (!c) return;
+    if (c.hidden) { c.hidden = false; SceneEngine.resume(); }
+    else { c.hidden = true; SceneEngine.pause(); }
+  });
+  // 地图大页展开时暂停活景（避免双 Canvas 渲染）
+  document.addEventListener('map:open', () => SceneEngine.pause());
+  document.addEventListener('map:close', () => SceneEngine.resume());
+}
 if (typeof connLog === 'function') connLog('app.js 已加载，准备连接（若此行都没有，说明脚本未执行到末尾，可能是旧缓存）。');
 connect();
 

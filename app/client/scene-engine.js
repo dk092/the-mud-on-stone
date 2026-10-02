@@ -1,0 +1,485 @@
+/**
+ * 活景主渲染引擎（v2 · 全屏 Canvas · 客户端重计算）
+ *
+ * 设计意图：
+ *   - 零服务端新增事件：只消费 player:you / world:roster / world:report 三个已有事件
+ *   - 全屏 rAF 渲染（60fps），2.4GHz 手机 CPU 扛视觉计算
+ *   - 客户端做：程序化地形 + lerp 插值 + 精灵帧动画 + 昼夜光线 + 粒子 + 视口裁剪
+ *   - 服务端只发"真值数据"（纯数字坐标），不生任何视觉描述
+ *
+ * 数据流：
+ *   world:roster → 所有在线玩家坐标 x/y → 客户端 lerp 插值 + 帧动画渲染
+ *   player:you   → 自己的位置/朝向/状态 → 相机跟随 + 状态装饰
+ *   world:report → shelter 矩形 + marks 地标坐标 → 地形锚点 + 实体
+ *
+ * 坐标映射：
+ *   worldX/Y 服务端世界坐标（0-2400 × 0-1488）
+ *   canvasX/Y 画布像素坐标（相机变换后）
+ *   sceneX/Y 画布逻辑坐标（相机原点在画布中心）
+ */
+(function () {
+  'use strict';
+
+  const WORLD_W = 2400;
+  const WORLD_H = 1488;
+
+  // ========== 模块状态 ==========
+  let canvas = null, ctx = null, el = null;
+  let active = false, rafId = null;
+
+  // 世界数据快照
+  const data = {
+    me: null,             // player:you 最新值
+    roster: [],           // world:roster 完整数组
+    report: null,         // world:report 最新 payload
+    lastTickAt: 0,        // 上次 world:roster / world:report 到达时间
+    prevPos: new Map(),   // 实体上次 tick 位置 Map<key, {x,y}>
+    frameIndex: 0,        // 动画帧计数器（每 80ms +1）
+    terrainCache: null    // 程序化地形纹理（懒生成 + 缓存）
+  };
+
+  // 相机
+  const camera = {
+    x: 1200, y: 744,      // 中心世界坐标
+    zoom: 1.0,
+    panX: 0, panY: 0,     // 手动平移覆盖
+    targetX: 1200, targetY: 744,
+    lerpFactor: 0.08
+  };
+
+  // 粒子系统（雨雪）
+  const particles = [];
+
+  // ========== 初始化 ==========
+  function init() {
+    el = document.getElementById('scene-canvas-container');
+    canvas = document.getElementById('scene-canvas');
+    if (!canvas || !el) { console.warn('[SceneEngine] 容器不存在，跳过初始化'); return; }
+    ctx = canvas.getContext('2d', { alpha: false });
+    resize();
+    window.addEventListener('resize', resize);
+    // 相机控制
+    el.addEventListener('wheel', onWheel, { passive: false });
+    let dragging = false, dragStart = null;
+    el.addEventListener('mousedown', e => { dragging = true; dragStart = { x: e.clientX, y: e.clientY, cx: camera.panX, cy: camera.panY }; });
+    window.addEventListener('mousemove', e => { if (!dragging) return; camera.panX = dragStart.cx + (e.clientX - dragStart.x); camera.panY = dragStart.cy + (e.clientY - dragStart.y); });
+    window.addEventListener('mouseup', () => { dragging = false; });
+    // 触屏
+    let touchStart = null;
+    el.addEventListener('touchstart', e => { if (e.touches.length === 1) touchStart = { x: e.touches[0].clientX, y: e.touches[0].clientY, cx: camera.panX, cy: camera.panY }; }, { passive: true });
+    el.addEventListener('touchmove', e => { if (!touchStart || e.touches.length !== 1) return; camera.panX = touchStart.cx + (e.touches[0].clientX - touchStart.x); camera.panY = touchStart.cy + (e.touches[0].clientY - touchStart.y); }, { passive: true });
+    el.addEventListener('touchend', () => { touchStart = null; });
+  }
+  function resize() {
+    if (!canvas) return;
+    const rect = el.getBoundingClientRect();
+    canvas.width = rect.width;
+    canvas.height = rect.height;
+  }
+  function onWheel(e) { e.preventDefault(); const d = e.deltaY > 0 ? 0.9 : 1.1; camera.zoom = Math.max(0.3, Math.min(2.5, camera.zoom * d)); }
+  function resetCamera() { camera.panX = 0; camera.panY = 0; camera.zoom = 1.0; }
+
+  // ========== 生命周期 ==========
+  function start() {
+    if (!canvas) init();
+    if (active) return;
+    active = true;
+    if (el) { el.hidden = false; el.classList.remove('hidden'); }
+    resize();
+    loop();
+    startParticleTimer();
+  }
+  function stop() {
+    active = false;
+    if (rafId) { cancelAnimationFrame(rafId); rafId = null; }
+    if (el) { el.hidden = true; el.classList.add('hidden'); }
+    stopParticleTimer();
+  }
+  function pause() { if (!active) return; cancelAnimationFrame(rafId); rafId = null; }
+  function resume(){ if (!active) return; loop(); }
+
+  // ========== 数据更新（由 app.js socket handler 调）==========
+  function updateMe(player) {
+    data.lastTickAt = performance.now();
+    savePrevPos('me', data.me);
+    data.me = player;
+    // 相机跟随自己（被拖拽过就不自动跟）
+    if (camera.panX === 0 && camera.panY === 0) {
+      camera.targetX = player?.x ?? camera.targetX;
+      camera.targetY = player?.y ?? camera.targetY;
+    }
+  }
+  function updateRoster(rosterArr) {
+    data.lastTickAt = performance.now();
+    // 保存上一 tick 的位置（只 merge 新位置，不整体替换——否则会丢 'me' 键）
+    const old = data.prevPos || new Map();
+    for (const p of data.roster) old.set(p.id, { x: p.x, y: p.y });
+    data.prevPos = old;
+    data.roster = rosterArr || [];
+  }
+  function updateReport(report) {
+    data.lastTickAt = performance.now();
+    data.report = report;
+  }
+
+  function savePrevPos(key, oldPlayer) {
+    if (oldPlayer?.x != null) {
+      if (!data.prevPos) data.prevPos = new Map();
+      data.prevPos.set(key, { x: oldPlayer.x, y: oldPlayer.y });
+    }
+  }
+
+  // ========== 渲染主循环 60fps ==========
+  function loop() {
+    if (!active || !ctx) return;
+    draw();
+    rafId = requestAnimationFrame(loop);
+  }
+
+  function draw() {
+    const w = canvas.width, h = canvas.height;
+    ctx.imageSmoothingEnabled = false;  // 像素画锐利
+
+    // 相机跟随插值（smoothing）
+    camera.x += (camera.targetX - camera.x) * camera.lerpFactor;
+    camera.y += (camera.targetY - camera.y) * camera.lerpFactor;
+
+    // 清屏
+    ctx.fillStyle = '#2a2a1a';
+    ctx.fillRect(0, 0, w, h);
+
+    // 世界变换
+    const zoom = camera.zoom;
+    const ox = w/2 - (camera.x * zoom) + camera.panX;
+    const oy = h/2 - (camera.y * zoom) + camera.panY;
+    ctx.save();
+    ctx.translate(ox, oy);
+    ctx.scale(zoom, zoom);
+
+    // 层次：地形 → shelter → 地标 → homes → 玩家(他人) → 自己 → 昼夜 overlay → HUD
+    drawTerrain();
+    drawShelters();
+    drawHomes();
+    drawLandmarks();
+    drawOtherPlayers();
+    drawSelf();
+
+    ctx.restore();
+
+    // 全屏 overlay：昼夜 + HUD（在世界变换之外，全屏固定）
+    drawDayNightOverlay(w, h);
+    drawHUD(w, h);
+    drawParticles(w, h);
+  }
+
+  // ========== 程序化地形 ==========
+  function drawTerrain() {
+    const w = WORLD_W, h = WORLD_H;
+    // 底色：荒原灰褐色
+    ctx.fillStyle = '#3a3828';
+    ctx.fillRect(0, 0, w, h);
+    // 粗纹理：大块深色/浅色斑点（伪随机但确定性，基于区域坐标 hash）
+    const step = 40;
+    const startX = Math.max(0, Math.floor((camera.x - canvas.width/2 / camera.zoom) / step) * step - step);
+    const startY = Math.max(0, Math.floor((camera.y - canvas.height/2 / camera.zoom) / step) * step - step);
+    const endX = Math.min(w, camera.x + canvas.width/2 / camera.zoom + step);
+    const endY = Math.min(h, camera.y + canvas.height/2 / camera.zoom + step);
+    for (let y = startY; y < endY; y += step) {
+      for (let x = startX; x < endX; x += step) {
+        const hash = (Math.sin(x * 12.9898 + y * 78.233) * 43758.5453) % 1;
+        const noise = hash < 0 ? hash + 1 : hash; // abs
+        // shelter 附近 → 草地；远处 → 岩石/沙地
+        const nearShelter = distToNearestShelter(x + step/2, y + step/2) < 200;
+        if (nearShelter) {
+          ctx.fillStyle = noise > 0.5 ? '#4a5a3a' : '#3d4e30';
+        } else {
+          ctx.fillStyle = noise > 0.7 ? '#4a4838' : noise > 0.4 ? '#353322' : '#2a281a';
+        }
+        ctx.fillRect(x, y, step, step);
+      }
+    }
+    // 世界边界（岩石墙）
+    ctx.fillStyle = '#1a1810';
+    ctx.fillRect(0, 0, w, 4); ctx.fillRect(0, h-4, w, 4);
+    ctx.fillRect(0, 0, 4, h); ctx.fillRect(w-4, 0, 4, h);
+  }
+
+  function distToNearestShelter(x, y) {
+    const sh = data.report?.shelter;
+    if (!sh) return 9999;
+    const cx = sh.x + sh.width/2, cy = sh.y + sh.height/2;
+    return Math.hypot(cx - x, cy - y);
+  }
+
+  // ========== Shelter（灰色岩石矩形 + 洞口）==========
+  function drawShelters() {
+    const sh = data.report?.shelter;
+    if (!sh) return;
+    // 洞壁：深灰填充 + 岩石纹理边框
+    ctx.fillStyle = '#1a1a22';
+    ctx.fillRect(sh.x, sh.y, sh.width, sh.height);
+    ctx.fillStyle = '#4a4a52';
+    ctx.fillRect(sh.x, sh.y, sh.width, 4);
+    ctx.fillRect(sh.x, sh.y, 4, sh.height);
+    ctx.fillRect(sh.x + sh.width - 4, sh.y, 4, sh.height);
+    ctx.fillRect(sh.x, sh.y + sh.height - 4, sh.width, 4);
+    // 洞口开口（金色火光暗示有人在）
+    const fireInside = data.me && distToRect(data.me.x, data.me.y, sh) < 0;
+    ctx.fillStyle = fireInside ? '#ffcc33' : '#3a3a42';
+    const cx = sh.x + sh.width/2;
+    const cy = sh.y + sh.height - 2;
+    ctx.fillRect(cx - 8, cy, 16, 4);
+    // 火光粒子（极轻量，在 shelter 洞口上方画 3 个闪烁像素）
+    if (fireInside) {
+      const t = data.frameIndex * 0.3;
+      ctx.fillStyle = `rgba(255, 180, 60, ${0.3 + 0.3 * Math.abs(Math.sin(t))})`;
+      ctx.fillRect(cx - 3, sh.y - 6, 6, 6);
+    }
+  }
+
+  function distToRect(x, y, rect) {
+    const dx = Math.max(rect.x - x, 0, x - (rect.x + rect.width));
+    const dy = Math.max(rect.y - y, 0, y - (rect.y + rect.height));
+    return Math.hypot(dx, dy);
+  }
+
+  // ========== Homes（多住所锚点）==========
+  function drawHomes() {
+    const homes = data.me?.homes || [];
+    if (!homes.length) return;
+    for (let i = 0; i < homes.length; i++) {
+      const h = homes[i];
+      const isMain = i === 0 || h.id === 'home_1';
+      // 小房子：基座 + 三角屋顶
+      ctx.fillStyle = isMain ? '#d4a05a' : '#8899aa';
+      ctx.fillRect(h.x - 8, h.y - 6, 16, 12);
+      ctx.fillStyle = isMain ? '#b88840' : '#6a7a8a';
+      ctx.beginPath();
+      ctx.moveTo(h.x - 10, h.y - 6);
+      ctx.lineTo(h.x, h.y - 14);
+      ctx.lineTo(h.x + 10, h.y - 6);
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+
+  // ========== Landmarks（已确认地标）==========
+  function drawLandmarks() {
+    const marks = (data.report?.marks?.confirmed) || (data.me?.marks?.confirmed) || [];
+    for (const m of marks) {
+      const mx = m.x, my = m.y;
+      if (mx == null || my == null) continue;
+      // 裁剪：视口外跳过
+      const cx = camera.x * camera.zoom - canvas.width/2;
+      const cy = camera.y * camera.zoom - canvas.height/2;
+      if (mx * camera.zoom < cx - 50 || mx * camera.zoom > cx + canvas.width/camera.zoom + 50) continue;
+      if (my * camera.zoom < cy - 50 || my * camera.zoom > cy + canvas.height/camera.zoom + 50) continue;
+      // 根据 type 选形状
+      ctx.fillStyle = m.type === 'water'    ? '#4a90d9'
+                    : m.type === 'resource' ? '#4a9050'
+                    : m.type === 'fire'     ? '#ff8833'
+                    : '#9966cc';
+      ctx.beginPath();
+      ctx.arc(mx, my, 4, 0, Math.PI * 2);
+      ctx.fill();
+      // 名称（小字）
+      if (m.name) {
+        ctx.fillStyle = 'rgba(220,220,180,0.6)';
+        ctx.font = '6px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(m.name.length > 6 ? m.name.slice(0,6) : m.name, mx, my - 7);
+      }
+    }
+  }
+
+  // ========== 其他在线玩家（world:roster 里的 x/y/avatar）==========
+  function drawOtherPlayers() {
+    const roster = data.roster || [];
+    for (const p of roster) {
+      if (!p.online) continue;
+      if (p.id === data.me?.id) continue; // 自己单独画
+      const pos = lerpPos(p.id, p.x, p.y);
+      drawPlayerSprite(pos.x, pos.y, p.avatar || 'walker', false, data.frameIndex);
+    }
+  }
+
+  // ========== 自己 ==========
+  function drawSelf() {
+    const me = data.me;
+    if (!me) return;
+    const pos = lerpPos('me', me.x, me.y);
+    drawPlayerSprite(pos.x, pos.y, me.avatar || 'walker', true, data.frameIndex);
+    // 朝向指示
+    drawFacingArrow(pos.x, pos.y, me.facing);
+    // 状态装饰
+    drawLifeDecor(pos.x, pos.y, me.life);
+  }
+
+  function drawPlayerSprite(x, y, avatar, isSelf, frameIdx) {
+    const bobY = Math.sin(frameIdx * 0.25) * 0.5; // 行走上下抖动（极轻）
+    // 身体颜色按 avatar
+    const bodyColor = avatar === 'hunter'   ? '#c85a3a'
+                    : avatar === 'gatherer' ? '#4a9050'
+                    : avatar === 'walker'   ? '#8a6a3a'
+                    : '#6a5a3a';
+    // 躯干
+    ctx.fillStyle = bodyColor;
+    ctx.fillRect(x - 4, y - 2 + bobY, 8, 9);
+    // 头
+    ctx.fillStyle = isSelf ? '#f0d090' : '#d0b070';
+    ctx.beginPath();
+    ctx.arc(x, y - 5 + bobY, 4, 0, Math.PI * 2);
+    ctx.fill();
+    // 腿（两帧交替 = 走路动画）
+    const legOffset = Math.floor(frameIdx / 15) % 2 === 0 ? 1 : -1;
+    ctx.fillStyle = bodyColor;
+    ctx.fillRect(x - 3, y + 7 + bobY, 2, 4 + legOffset);
+    ctx.fillRect(x + 1, y + 7 + bobY, 2, 4 - legOffset);
+  }
+
+  function drawFacingArrow(x, y, facing) {
+    const angle = facingToAngle(facing);
+    if (angle == null) return;
+    const ax = Math.cos(angle) * 10;
+    const ay = Math.sin(angle) * 10;
+    ctx.strokeStyle = '#ffcc33';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(x, y - 4);
+    ctx.lineTo(x + ax, y - 4 + ay);
+    ctx.stroke();
+  }
+
+  function drawLifeDecor(x, y, life) {
+    if (!life) return;
+    let badgeX = x - 12;
+    const marks = [];
+    if (life.hunger === 'starving')  marks.push({ c: '#ff3333', s: '饿' });
+    if (life.thirst === 'dehydrated') marks.push({ c: '#3399ff', s: '渴' });
+    if (life.temperature === 'cold' || life.temperature === 'freezing') marks.push({ c: '#aaddee', s: '冷' });
+    if (marks.length) {
+      for (const m of marks) {
+        ctx.fillStyle = m.c;
+        ctx.fillRect(badgeX, y - 16, 3, 3);
+        badgeX += 4;
+      }
+    }
+  }
+
+  // ========== 坐标 lerp（服务器 5s tick → 客户端 60fps 平滑）==========
+  function lerpPos(key, curX, curY) {
+    const prev = data.prevPos?.get(key);
+    if (!prev) return { x: curX, y: curY };
+    const elapsed = performance.now() - data.lastTickAt;
+    const t = Math.min(1, Math.max(0, elapsed / 5000));
+    return {
+      x: prev.x + (curX - prev.x) * t,
+      y: prev.y + (curY - prev.y) * t
+    };
+  }
+
+  function facingToAngle(f) {
+    const m = { '北': -Math.PI/2, '南': Math.PI/2, '东': 0, '西': Math.PI,
+                '东北': -Math.PI/4, '西北': -3*Math.PI/4, '东南': Math.PI/4, '西南': 3*Math.PI/4 };
+    return m[f] != null ? m[f] : null;
+  }
+
+  // ========== 昼夜 overlay（全屏蓝紫色渐变）==========
+  function drawDayNightOverlay(w, h) {
+    const life = data.report?.life || data.me?.life;
+    const isNight = life && (life.timeOfDay === 'night' || life.night === true);
+    if (!isNight) return;
+    const grad = ctx.createLinearGradient(0, 0, 0, h);
+    grad.addColorStop(0, 'rgba(20, 30, 60, 0.45)');
+    grad.addColorStop(1, 'rgba(10, 15, 30, 0.55)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, w, h);
+    // 月光
+    ctx.fillStyle = 'rgba(200, 210, 240, 0.12)';
+    ctx.beginPath();
+    ctx.arc(w - 80, 60, 30, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // ========== HUD（画布角落固定位置）==========
+  function drawHUD(w, h) {
+    const me = data.me;
+    if (!me) return;
+    // 左上：角色状态徽章
+    const hudY = h - 28;
+    ctx.fillStyle = 'rgba(0,0,0,0.4)';
+    ctx.fillRect(8, hudY - 2, 180, 22);
+    ctx.fillStyle = '#e0dcc8';
+    ctx.font = '10px sans-serif';
+    ctx.textAlign = 'left';
+    // 朝向
+    const f = me.facing || '北';
+    ctx.fillText(`面朝 ${f}`, 14, hudY + 12);
+    // 距离 + 家方向
+    const home = me.home;
+    if (home) {
+      const d = Math.round(Math.hypot(home.x - me.x, home.y - me.y));
+      ctx.fillStyle = '#d4a05a';
+      ctx.fillText(`距家 ${d}`, 80, hudY + 12);
+    }
+    // 正在做什么（task）
+    if (me.task && me.task.purpose) {
+      ctx.fillStyle = '#9aa5b0';
+      ctx.fillText(`→ ${me.task.purpose}`, 130, hudY + 12);
+    }
+    // 右下：缩放指示
+    ctx.fillStyle = 'rgba(0,0,0,0.4)';
+    ctx.fillRect(w - 50, h - 28, 42, 18);
+    ctx.fillStyle = '#9aa5b0';
+    ctx.fillText(`${camera.zoom.toFixed(1)}x`, w - 44, h - 15);
+  }
+
+  // ========== 粒子系统（雨/雪/火堆光）==========
+  let particleTimer = null;
+  function startParticleTimer() {
+    if (particleTimer) return;
+    particleTimer = setInterval(() => {
+      if (!active || !canvas) return;
+      // 每秒加一个新粒子（v1：只有雪地/雨天/火堆方向，按地形类型决定）
+      if (particles.length < 80) {
+        // 简化：永远加轻量雪粒子（服务端没给天气 → 客户端用昼夜近似）
+        const isNight = data.report?.life?.timeOfDay === 'night';
+        particles.push({
+          x: Math.random() * canvas.width,
+          y: -5,
+          vx: isNight ? 0.3 : 0.1,
+          vy: isNight ? 0.8 : 1.2,
+          size: isNight ? 1.5 : 0.8,
+          alpha: 0.4 + Math.random() * 0.3,
+          type: isNight ? 'snow' : 'dust'
+        });
+      }
+    }, 120);
+  }
+  function stopParticleTimer() { if (particleTimer) { clearInterval(particleTimer); particleTimer = null; } particles.length = 0; }
+
+  function drawParticles(w, h) {
+    for (let i = particles.length - 1; i >= 0; i--) {
+      const p = particles[i];
+      p.x += p.vx; p.y += p.vy;
+      if (p.y > h + 5 || p.x < -5 || p.x > w + 5) { particles.splice(i, 1); continue; }
+      ctx.fillStyle = `rgba(${p.type === 'snow' ? '220,230,240' : '160,150,100'}, ${p.alpha})`;
+      ctx.fillRect(p.x, p.y, p.size, p.size);
+    }
+  }
+
+  // ========== 帧计数器（全局 80ms 节奏）==========
+  setInterval(() => { if (active) data.frameIndex++; }, 80);
+
+  // ========== 滚动平移辅助 ==========
+  function setPan(dx, dy) { camera.panX = dx; camera.panY = dy; }
+
+  // ========== 导出（app.js 通过 window.SceneEngine 调）==========
+  window.SceneEngine = {
+    init, start, stop, pause, resume,
+    updateMe, updateRoster, updateReport,
+    resetCamera, setPan, resize,
+    get active() { return active; },
+    get camera() { return camera; }
+  };
+})();
