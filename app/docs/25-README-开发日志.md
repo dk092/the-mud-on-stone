@@ -11,6 +11,49 @@
 
 ## 十三、开发日志（Changelog）
 
+### v0.8.13 · 2026-10-02 · 私有地图自动发现 + 引导足迹自动标记 + 家相对方位叙事 + 3 个 Bug 修复
+
+> **commit `93b9f91`** · 5 文件 / +646 / -120 · 服务器端 14/14 引导流程端到端测试通过
+> 核心需求：观察到的地标/兽群/火堆自动进私有地图；引导每步完成位置自动进私有地图；不说绝对坐标只说"家左侧远处有象群"
+
+**① 私有地图自动发现系统（world.js）**
+- `recordDiscovery(player, entity)` 统一发现函数：所有 observe/explore 看到的地标/资源/兽群/火堆/洞 → 自动推 `marks.confirmed`，幂等去重。动态实体（兽群/火堆）时间戳刷新，地图显示"X分钟前见着"
+- observe 自动发现兽群（15 种，视野 1.5x）+ 火堆（视野 1.2x），附带 home-relative 方位播报
+- 散落 `confirmed.push` 全部重构：observe L1908 + recordNearby L3514 + bootstrapPlayerMap 三处统一走 recordDiscovery
+- 注意：资源实体 subtype≠type，gather_wood/filter_water 等 find_next 需按 `r.subtype === typeFilter` 匹配
+
+**② 家相对方位叙事（world.js）**
+- `homeRelativeDirection(homeX, homeY, tx, ty)` → `{side, distance, text, px}`。8 方位 × 4 距离档（200/600/1500/∞ px）。不说 (x,y)，只说"左侧远处""右前方近处"
+- cmdMyMap 拆成五块：① 静态实体（玩家相对）② 动态实体（家相对 + 时间戳"X分钟前见着"）③ 道听途说 ④ 自己画的记号 ⑤ 引导足迹
+- 静态/动态分开叙事：探索时玩家关心"我面朝哪边有什么"；规划远征时关心"离家多远"——两套独立方位系统
+
+**③ 引导足迹自动标记（world.js + index.js）**
+- `TUTORIAL_STEP_META`：14 步 → 语义标签 + 下一步 typeFilter（如 step 4 track → next gather_wood → typeFilter='wood'）
+- `recordTutorialStepLocation(player, doneStepId, nextStepId)`：每步完成推 confirmed `type:tutorial`（如"初次观察"→"踏勘脚下"→"捡柴处"→"坑址"）+ 下一步 suspected `type:tutorial_next`（home-relative 方位提示）
+- index.js L644：每步推进自动调（try/catch 兜底）
+- player-map.js 渲染：金色★大圆圈 + 年龄衰减（超1小时 100%→30%）+ 橙色◇虚线 + 半透明
+
+**④ 3 个 Bug 修复**
+| Bug | 根因 | 修复 |
+|---|---|---|
+| 睁眼叙事刷屏 | player:you 每次推送（包括 movement 后同步 marks）都无条件输出 | `_firstEnterShown` + `isGenuinelyNew`（completeSteps 为空才播）|
+| BLACKOUT 死锁 | SceneEngine 屏蔽后，BLACKOUT 一刀切拦截全部指令 → step 永远不推进 | BLACKOUT 放行 step 1 triggers（观察/查看周围/look），非 step 1 继续拦截 |
+| player:mapNote 返回"还没进世界" | handler 写了 `socket.playerId`（undefined） | 改 `socket.data.playerId` |
+
+**工作任务（留档）**
+- [ ] 客户端完整浏览器测试：走完 14 步引导 → 每步后打开地图验证金色★累积 + 橙色◇消失（下一步完成后应该消，现实现是 suspected 累积未清理）
+- [ ] cmdMyMap 终端输出：测试 suspected tutorial_next 清理逻辑（步骤 4 完成后 step 11 filter_water 注入的 suspected 不应一直残留）
+- [ ] bootstrapPlayerMap：引导走完后 confirmed 应 ≥ 24（4 静态 + 14 引导足迹 + 6 兽群），需写 verify 断言
+- [ ] 玩家首次引导走完后私有地图画布渲染：金色★ age 衰减 1 小时后变淡，需截图验证
+- [ ] 动态实体（兽群）移动后：confirmed 里的 type:herd 是快照位置还是实时更新？当前实现是快照 + 时间戳刷新，未随兽群游荡移动
+
+**文件清单**
+- app/server/world.js  (+499) recordDiscovery / homeRelativeDirection / recordTutorialStepLocation / TUTORIAL_STEP_META + observe 兽群火堆自动发现 + cmdMyMap 五块结构 + 散落 push 重构
+- app/server/index.js  每步推进调 recordTutorialStepLocation + socket.data.playerId 修复
+- app/client/app.js    睁眼 gate + window.me/socket 全局挂载
+- app/client/player-map.js  tutorial★/◇ 专用渲染 + age 衰减
+- app/client/tutorial-ui.js BLACKOUT 放行 step 1
+
 ### v0.8.12 · 2026-09-25 · H1：知识驱动行为读口切换（象群绕行从 mem.dangers 切到 trap_location 知识项）
 
 > 子线索 H1（`docs/38`）交付：把 C2 的"镜像写"升级为**知识项驱动真实行为**——象群绕行读口不再只读 fauna 本地 `h.memory.dangers`，改由统一知识层 `trap_location` 知识项**门控**。状态【待评审】。依据 `docs/36`（行为读口暂未切，本文切它）、`docs/32 §五`、铁律 4/8。
