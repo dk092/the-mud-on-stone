@@ -74,8 +74,8 @@ ok('「first_meat」认默认「搜索」（只认收着版会把人卡死在末
 ok('「first_meat」无 neuronTrigger（挂了会顶掉 find_food 的 food_gather 映射）',
   FIRST_MEAT.neuronTrigger === null || FIRST_MEAT.neuronTrigger === undefined,
   '实际=' + String(FIRST_MEAT.neuronTrigger));
-ok('step8(find_food) 仍持有 food_gather 映射（末步没顶掉它）',
-  STEPS[7].id === 'find_food' && STEPS[7].neuronTrigger === 'food_gather');
+ok('step6(find_food) 仍持有 food_gather 映射（末步没顶掉它）',
+  STEPS[5].id === 'find_food' && STEPS[5].neuronTrigger === 'food_gather');
 
 // 教学要点必须在**提示**里（提示在玩家动手之前给），不在回报里（动手之后才给）。
 const HINT_AND_REWARD = FIRST_MEAT.hint + '\n' + FIRST_MEAT.rewardText;
@@ -148,26 +148,24 @@ ok('全部引导文案（title/hint/字符串 rewardText）不含阿拉伯数字
 
 // 完整推进：两条路都要能走到引导结束（不卡死）
 console.log('\n--- ⑤ 完整推进：两条路都要能出师 ---');
-const cmds11 = ['观察', '查看地图', '踏勘', '观察兽迹', '瞭望', '找泉眼', '生命状态', '采集浆果', '点火', '托管', '明白了'];
-// 【QQ-6 订正】引导已不是 11 步：第 11 步（得一份肉）之后还有第 12 步 `pit_survey`（踏勘挖坑地）。
-//   ⇒ 「出师」不再由第 11 步决定。旧断言按「末步 = 第 11 步、敲完即 finished」写，QQ-6 之后失效。
-//   现在分两拍断言：第 11 步推进到第 12 步且未结束；做到第 12 步才 finished。
+// v4 新 14 步流程（末步是 pit_survey）
+const cmds = ['观察', '查看地图', '踏勘', '观察兽迹', '捡枯枝', '采集浆果', '瞭望', '找泉眼', '生命状态', '点火', '过滤储备清水', '托管'];
 for (const [label, last] of [['「搜索 收着」收着存下', '搜索 收着'], ['「搜索」当场吃掉', '搜索']]) {
   const t = tut.initTutorial();
   let stuck = null;
-  for (const c of cmds11) tut.onCommand(t, c);
+  for (const c of cmds) tut.onCommand(t, c);
   const r = tut.onCommand(t, last);
   // ★ 判据落在**当前步的 id** 上，不落在 currentStep 这个数字上（数字会随步数增删漂）
   const atNext = tut.getCurrentStep(t);
   if (!r.advanced || t.finished || !atNext || atNext.id !== 'pit_survey') {
-    stuck = `finished=${t.finished} 当前步=${atNext ? atNext.id : 'null'}（应停在第 12 步 pit_survey，等「踏勘挖坑地」）`;
+    stuck = `finished=${t.finished} 当前步=${atNext ? atNext.id : 'null'}（应停在 pit_survey，等「踏勘挖坑地」）`;
   }
-  ok(`第 11 步敲「${last}」（${label}）→ 推进到第 12 步且未结束`, !stuck, stuck || '');
+  ok(`前置全走完 + 敲「${last}」（${label}）→ 推进到 pit_survey 且未结束`, !stuck, stuck || '');
   if (stuck) continue;
   const r2 = tut.onCommand(t, '踏勘挖坑地');
   const stuck2 = (!r2.advanced || !t.finished)
     ? `currentStep=${t.currentStep} finished=${t.finished}` : '';
-  ok(`接着做到第 12 步（踏勘挖坑地）→ 引导正常结束`, !stuck2, stuck2 || '');
+  ok(`接着做到 pit_survey → 引导正常结束`, !stuck2, stuck2 || '');
   if (r2.advanced && typeof r2.rewardText === 'string' && r2.rewardText.trim()) {
     ok(`  └ 有回报文案（${label}）`, true);
   }

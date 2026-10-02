@@ -1208,11 +1208,32 @@ function flushAllState() {
     ['指令审计', () => audit.flush()]
   ];
   flushAllState.stepCount = steps.length;  // 供日志报数——⛔ 别在日志/注释里写死模块数量（会漂，AGENTS.md §3.5）
+
+  // P4 flush 成本实测（docs/00-定档与spec/P4）：config 打开时逐步打印耗时
+  const _doTiming = !!(CONFIG && CONFIG.persistence && CONFIG.persistence.flushTiming);
+  const _timings = _doTiming ? [] : null;
+
   const failed = [];
   for (const [name, fn] of steps) {
     // 逐个隔离：一个模块存不下来，不该带崩整轮关机
-    try { fn(); } catch (e) { failed.push(`${name}(${e.message})`); }
+    if (_doTiming) {
+      const t0 = Date.now();
+      try { fn(); } catch (e) { failed.push(`${name}(${e.message})`); }
+      const dt = Date.now() - t0;
+      _timings.push({ name, dt });
+    } else {
+      try { fn(); } catch (e) { failed.push(`${name}(${e.message})`); }
+    }
   }
+
+  if (_doTiming) {
+    const total = _timings.reduce((s, t) => s + t.dt, 0);
+    // 只打印 >1ms 的项（噪音比）；全量压测时用 MUD_DATA_DIR 沙箱跑 _verify_flush_bench.js
+    const hot = _timings.filter(t => t.dt >= 1);
+    console.log(`[flushTiming] 总计 ${total}ms（${flushAllState.stepCount} 步）——${hot.length} 步 ≥1ms`);
+    for (const t of hot) console.log(`  [flushTiming] ${t.name}: ${t.dt}ms`);
+  }
+
   if (failed.length) console.error('[shutdown] 以下模块保存失败：' + failed.join('、'));
   return failed;
 }

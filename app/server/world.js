@@ -50,6 +50,7 @@ const lutTables = require('./lutTables'); // H10 表注册表（require 即注�
 const sessionReport = require('./report');   // 「这一趟 · 交代」（主动下线卡片 + 「报告」回看）；纯函数，无环
 const { SEED_PLAYER } = require('./seed');
 const { dataRoot } = require('./_dataRoot');
+const cmdRegistry = require('./commands/registry'); // P0-4 指令近邻匹配：兜底报错时提示"你是不是想敲 xxx"
 
 // ============ 相对方位：方向解析 / 距离措辞（P2）============
 // 内部仍用 explore.DIRECTIONS 八方向向量；这里只负责把"玩家说的话"和"给玩家看的词"翻译。
@@ -972,6 +973,9 @@ function savePlayer(player) {
     //   漏了它，重启/重连后载入的 player.home 为 undefined，startGoHome 回退到 nearestShelter()
     //   会抓错洞 → 归家目标跑偏、冻结栏变「家未知」。载入时若缺失，enterWorld 会用 config.newbie.home 兜底。
     home: player.home || null,
+    // 多住所列表（v4 新增）：玩家走到任一 shelter 范围内即自动注册（幂等）。
+    //   「回家」纯指令 → 选最近的；「回家 2」/「回家 洞名」→ 按编号或名字匹配。
+    homes: player.homes || [],
     life: player.life, marks: player.marks, materials: player.materials || { pebble: 0, flint: 0, wood: 0, rope: 0, shell: 0, lime: 0, fiber: 0, clay: 0, mortar: 0 },
     inventory: player.inventory || [],
     // 已踏足过的区域名列表（首次抵达入史用；只增不减，幂等）
@@ -1235,6 +1239,18 @@ function enterWorld(socket, { playerId, avatar, gender, token, name } = {}) {
         if (s) exist.home = { x: s.x + s.width / 2, y: s.y + s.height / 2 };
       }
     }
+    // 老角色兼容：补 homes 数组（v4 新增），从 home 推导首个默认家
+    if (!Array.isArray(exist.homes) || exist.homes.length === 0) {
+      if (exist.home) {
+        exist.homes = [{
+          id: 'home_1',
+          name: '家',
+          x: exist.home.x, y: exist.home.y
+        }];
+      } else {
+        exist.homes = [];
+      }
+    }
     if (exist.online) {
       // 重连/多标签页顶替：旧连接解除角色绑定，避免旧连接断开时误触离场
       if (exist.socket?.data) exist.socket.data.playerId = null;
@@ -1484,6 +1500,11 @@ function enterWorld(socket, { playerId, avatar, gender, token, name } = {}) {
       //   "回家"指令直接朝 home 坐标走；"到家时间" = 距离 / 步速。
       //   老角色（无 home 字段）兼容：在首次 observe 时从最近 shelter 推导。
       home: CONFIG.config.newbie?.home ? { ...CONFIG.config.newbie.home } : null,
+      // 新手默认有一所家（配置的 home 锚点）；走别的洞会自动注册到 homes
+      homes: CONFIG.config.newbie?.home ? [{
+        id: 'home_1', name: '家',
+        x: CONFIG.config.newbie.home.x, y: CONFIG.config.newbie.home.y
+      }] : [],
       life: life.createLifeState({ startAgeMs: randomSpawnAgeMs() }),
       marks: {
         confirmed: initialConfirmed,
@@ -1765,6 +1786,10 @@ function observe(playerId) {
 
   const night = explore.isNight();
   const shelter = player.life.inShelter || inCave(player.x, player.y);
+
+  // 【v4 多住所 mechanic】玩家在 shelter 范围内 → 自动注册为落脚点（幂等）
+  //   触发条件：inCave() 判定在洞内 / 或最近 shelter 的距离 < 50px
+  ensureHomesRegistered(player);
 
   // 复用 explore 的基础报告（天色/资源方位/地形/技巧）—— 方位一律按相对玩家身体翻译
   const rel = {
@@ -2591,30 +2616,48 @@ function command(playerId, text) {
     return { ok: true, action: 'move', ...observe(playerId), notice: '你向右转过身，重新看向另一面。' };
   }
 
-  // —— 回家（替代原"往回走"）：自动朝 home 坐标走，走到为止 ——
-  if (/(回家|回去|往回走|回家去|回洞)/.test(raw)) {
-    const home = player.home || (() => {
-      // 老角色兼容：从最近的 shelter 推导 home
-      const s = nearestShelter(player.x, player.y).shelter;
-      return s ? { x: s.x + s.width / 2, y: s.y + s.height / 2 } : null;
-    })();
-    if (!home) {
-      return { ok: false, error: '你似乎还不知道家在哪。先「观察」一眼，找找你身后那片崖壁的方向。' };
+  // —— 回家（替代原"往回走"）：纯「回家」→ 选最近的已认识的洞；「回家 <后缀>」→ 按编号或名字 ——
+  if (/(回家|回去|回洞)(\s+(.+))?/.test(raw)) {
+    const suffix = RegExp.$3 ? String(RegExp.$3).trim() : '';
+    const target = resolveHomeTarget(player, suffix);
+    if (!target) {
+      if (suffix) {
+        const known = (player.homes || []).map((h, i) => `${i + 1}·${h.name}`).join('、');
+        return { ok: false, error: `没听过这处落脚点——你认得的：${known || '（还没认到任何洞）'}。` };
+      }
+      return { ok: false, error: '你似乎还没认到任何落脚点。先走到一个洞跟前，它就会记在你心里。' };
     }
-    const dx = home.x - player.x, dy = home.y - player.y;
+    const dx = target.x - player.x, dy = target.y - player.y;
     if (Math.abs(dx) < 5 && Math.abs(dy) < 5) {
-      return { ok: true, action: 'move', ...observe(playerId), notice: '你已经在家了——那片背风的崖壁就在跟前。' };
+      return { ok: true, action: 'move', ...observe(playerId), notice: `你已经在${target.name}了。` };
     }
-    startGoHome(player);
+    startGoHome(player, target);
     const etaMin = Math.round((player.task.durationMs * TIME_SCALE) / 60000);
     const etaText = etaMin >= 1 ? `约 ${etaMin} 分钟` : '一两分钟';
-    return { ok: true, action: 'move', notice: `你朝家的方向走去——${etaText}能到。`, ...observe(playerId) };
+    const dest = target.id === 'home_1' ? '家' : target.name;
+    return { ok: true, action: 'move', notice: `你朝${dest}走去——${etaText}能到。`, ...observe(playerId) };
   }
 
   // 启动归家托管：见模块级 startGoHome()（「回家」指令与「新角色进入引导」共用，故提升到模块作用域）。
 
   const direction = resolveDirection(raw, player);
-  if (!direction) return { ok: false, error: '我没听懂你要往哪走。可以说「往前走」「往左走」「往太阳升起的方向走」，或「往某处标志走」——别用东/南/西/北这类罗盘词。' };
+  if (!direction) {
+    // P0-4 兜底改进：近邻匹配（编辑距离 ≤2 或前缀匹配）提示玩家可能想敲的真名
+    // —— 先问指令注册表 ——
+    const hint = cmdRegistry.suggest(raw);
+    let errMsg;
+    if (hint == null) {
+      errMsg = '我没听懂你要往哪走。可以说「往前走」「往左走」「往太阳升起的方向走」，或「往某处标志走」——别用东/南/西/北这类罗盘词。';
+    } else if (typeof hint === 'string') {
+      errMsg = `我没听懂你要往哪走——你是不是想敲「${hint}」？`;
+    } else if (hint.multi && hint.multi.length > 0) {
+      const list = hint.multi.map(h => '「' + h + '」').join('、');
+      errMsg = `我没听懂你要往哪走——你是不是想敲 ${list}？`;
+    } else {
+      errMsg = '我没听懂你要往哪走。可以说「往前走」「往左走」「往太阳升起的方向走」，或「往某处标志走」——别用东/南/西/北这类罗盘词。';
+    }
+    return { ok: false, error: errMsg };
+  }
   const durationMs = explore.parseDuration(raw);
   const purpose = explore.parsePurpose(raw);
   const is托管 = raw.includes('托管') || durationMs > 0;
@@ -3907,18 +3950,19 @@ function cancelTask(playerId) {
 }
 
 // ============ 归家托管（模块级）：「回家」指令与「新角色进入引导」共用 ============
-// 朝 home 坐标自动走，走到为止。返回 true=已启动；false=无家坐标 / 已在家（无需走）。
-// ⚠️ 必须放在模块作用域：enterWorld（新角色进引导时自动归家）与 command() 里的「回家」指令都要调用，
-//    若嵌套在 command() 内，enterWorld 会因作用域不可见而抛 ReferenceError（被 try/catch 吞掉 → 归家静默失效）。
-function startGoHome(player) {
-  const home = player.home || (() => {
-    const s = nearestShelter(player.x, player.y).shelter;
-    return s ? { x: s.x + s.width / 2, y: s.y + s.height / 2 } : null;
-  })();
+// 朝指定 home 坐标自动走，走到为止。返回 true=已启动；false=无目标 / 已在家。
+// ⚠️ 必须放在模块作用域：enterWorld（新角色进引导时自动归家）与 command() 里的「回家」指令都要调用。
+function startGoHome(player, targetHome) {
+  // 目标优先使用传入（玩家手动指定的家），否则回退到默认 player.home → homes 最近
+  let home = targetHome || player.home;
+  if (!home) {
+    const nearest = nearestKnownHome(player);
+    if (nearest) home = nearest;
+  }
   if (!home) return false;
   const dx = home.x - player.x, dy = home.y - player.y;
   if (Math.abs(dx) < 5 && Math.abs(dy) < 5) return false;
-  const direction = bearing.goHomeDirection(player) || explore.angleToDirection(Math.atan2(dy, dx) * 180 / Math.PI);
+  const direction = bearing.goHomeDirection(player, home) || explore.angleToDirection(Math.atan2(dy, dx) * 180 / Math.PI);
   const distPx = Math.hypot(dx, dy);
   const pace = CONFIG.config.newbie?.walkPacePxPerSec || 0.2222;
   const durationMs = Math.max(1000, (distPx / pace) * 1000);
@@ -3934,9 +3978,6 @@ function startGoHome(player) {
     distanceMeters: Math.round(distPx * explore.PX_PER_METER),
     dragging: false, loaded: false,
     eventConfirm: null,
-    // ✅ 补齐 tickTasks 推进所需的字段：缺失 status/startedAt/foundIds 时任务会卡在
-    //    `task.status !== 'moving'` 分支永远不前进，系统托管归家就失效了（玩家走不到家，
-    //    冻结区「回家预计时间」也永远翻不成「已到家」）。
     startedAt: Date.now(),
     lastLogKey: -1,
     foundIds: [],
@@ -3944,6 +3985,76 @@ function startGoHome(player) {
   };
   savePlayer(player);
   return true;
+}
+
+// ============ 多住所 helpers ============
+/** 解析「回家」指令的目标：空 → 最近已认识的洞；后缀数字 → 按编号；后缀文字 → 按名字模糊匹配 */
+function resolveHomeTarget(player, suffix) {
+  const homes = player.homes || [];
+  if (!homes.length) {
+    // 兜底：从 player.home 或 nearestShelter 造一个临时目标
+    if (player.home) return { id: 'home_1', name: '家', ...player.home };
+    const s = nearestShelter(player.x, player.y).shelter;
+    if (s) return { id: 'auto', name: s.name || '最近的洞', x: s.x + s.width / 2, y: s.y + s.height / 2 };
+    return null;
+  }
+  if (!suffix) {
+    // 空后缀 → 选最近的
+    return nearestKnownHome(player, homes) || homes[0];
+  }
+  // 数字后缀 → 按编号（1-based）
+  const num = parseInt(suffix, 10);
+  if (!isNaN(num) && num >= 1 && num <= homes.length) {
+    return homes[num - 1];
+  }
+  // 文字后缀 → 按名字模糊匹配
+  const match = homes.find(h => h.name === suffix || h.name.includes(suffix) || suffix.includes(h.name));
+  return match || null;
+}
+
+/** 从 player.homes 里选距离玩家最近的那个 */
+function nearestKnownHome(player, homes) {
+  const list = homes || player.homes || [];
+  if (!list.length) return null;
+  let best = null, bestD = Infinity;
+  for (const h of list) {
+    const d = Math.hypot(h.x - player.x, h.y - player.y);
+    if (d < bestD) { bestD = d; best = h; }
+  }
+  return best;
+}
+
+/** 注册一处落脚点到 player.homes（幂等：同坐标不重复加） */
+function registerHome(player, shelter) {
+  if (!player || !shelter) return null;
+  player.homes = player.homes || [];
+  const cx = shelter.x + shelter.width / 2;
+  const cy = shelter.y + shelter.height / 2;
+  // 幂等：已有坐标差异 < 20px 的就不重复加
+  const existing = player.homes.find(h => Math.abs(h.x - cx) < 20 && Math.abs(h.y - cy) < 20);
+  if (existing) return existing;
+  const newHome = {
+    id: shelter.id ? `home_${player.homes.length + 1}_${shelter.id}` : `home_${player.homes.length + 1}`,
+    name: shelter.name || `落脚点 ${player.homes.length + 1}`,
+    x: cx, y: cy
+  };
+  player.homes.push(newHome);
+  // 如果还没有默认家，设为默认
+  if (!player.home) player.home = { x: cx, y: cy };
+  savePlayer(player);
+  return newHome;
+}
+
+/** 观察时自动注册：玩家当前若在任何 shelter 范围内，且该 shelter 未在 homes 列表 → 加入 */
+function ensureHomesRegistered(player) {
+  if (!player || !Array.isArray(state.shelters)) return;
+  for (const sh of state.shelters) {
+    // 完整洞 + 半成品洞都能认作落脚点（半成品算"认到了，以后修成完整的就是家"）
+    const d = shelterDist(player.x, player.y, sh);
+    if (d < 60) {
+      registerHome(player, sh);
+    }
+  }
 }
 
 function taskView(t) {
@@ -6713,6 +6824,8 @@ module.exports = {
   getHalfBuiltShelters: () => state.shelters.filter(s => s.halfBuilt),
   completeHalfBuiltShelter, drainShelterNotices,
   nearestShelter, inCave, whichCave, shelterDist,
+  // 多住所（v4）
+  registerHome, resolveHomeTarget, nearestKnownHome, startGoHome, ensureHomesRegistered,
   enterWorld, leaveWorld, observe, setRole,
   command, confirmEvent, cancelTask,
   tickDecay,

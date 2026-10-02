@@ -64,14 +64,14 @@ const config = {
     //   ⚠️ 单一来源：player:you 会把它下发给前端（walkPacePxPerSec 字段），前端不再硬编码。
     walkPacePxPerSec: 0.2222,
     // 外面指令（边走边学，到家时正好学完）：每步分配的"学习时长"（分钟，真实时间）。
-    //   键 = tutorial 步 id；合计 ≈ 18.2 分钟。半径由此自动推导。
+    //   v4 新增 gather_wood（捡枯枝）+ find_food 提前到路上；合计 ≈ 20.2 分钟。半径由此自动推导。
     outsideStepMinutes: {
       observe: 2.0, know_home: 1.5, survey: 2.5, track: 2.5,
-      lookout: 2.5, find_water: 2.5, self_state: 2.0, find_food: 2.7
+      gather_wood: 2.0, find_food: 2.7, lookout: 2.5, find_water: 2.5, self_state: 2.0
     },
     // 诞生区半径（px）：由步速 × 总时长推导并固化；新角色在此圈内随机诞生。
-    //   数值由 module.exports 前的重算覆盖（= 0.2222 × 18.2 × 60 ≈ 243）。
-    spawnRadiusPx: 243
+    //   数值由 module.exports 前的重算覆盖（v4：≈ 269px）。
+    spawnRadiusPx: 269
   },
 
   // ============ 一之五、学习与教学（S1：状态机 + 面对面传授）============
@@ -598,7 +598,12 @@ const config = {
     //   与 Phase 1a 的"定期 flush"关系：flush 每 10 分钟跑，快照每 keyframeIntervalSec 跑——
     //   意味着一份快照包含了 N 次 flush 的累积。
     keyframeIntervalSec: 1800,  // 30 分钟一份
-    maxKeyframes: 12            // 保留最近 12 份（约 6 小时）；0 = 不删
+    maxKeyframes: 12,           // 保留最近 12 份（约 6 小时）；0 = 不删
+
+    // ============ P4 flush 成本实测开关（docs/00-定档与spec/P4）============
+    //   true = flushAllState() 每步打印耗时（ms），便于定位瓶颈
+    //   常态保持 false —— 日志不该变吵；压测/诊断时临时打开
+    flushTiming: false
   },
 
   // ============ 数据回流：匿名神经元训练数据回流（F3 · docs/33）============

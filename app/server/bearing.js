@@ -147,15 +147,18 @@ function parseRelativeDirection(text, ctx = {}) {
 }
 
 /**
- * 计算从玩家当前位置到其 home 坐标的世界方向名（DIRECTIONS 键）。
+ * 计算从玩家当前位置到目标 home 坐标的世界方向名（DIRECTIONS 键）。
  * @param {object} player  { x, y, home: { x, y } | null }
- * @returns {string|null} DIRECTIONS 键（如 '西'），或 null（无 home 字段）
+ * @param {object} [target] 可选覆盖目标 { x, y } —— 不传则用 player.home
+ * @returns {string|null} DIRECTIONS 键（如 '西'），或 null（无目标 / 已到达）
  */
-function goHomeDirection(player) {
-  if (!player || !player.home) return null;
-  const dx = player.home.x - player.x;
-  const dy = player.home.y - player.y;
-  if (dx === 0 && dy === 0) return null; // 已在家
+function goHomeDirection(player, target) {
+  if (!player) return null;
+  const home = target || player.home;
+  if (!home) return null;
+  const dx = home.x - player.x;
+  const dy = home.y - player.y;
+  if (dx === 0 && dy === 0) return null;
   const angle = Math.atan2(dy, dx) * 180 / Math.PI;
   return explore.angleToDirection(angle);
 }
