@@ -1117,6 +1117,11 @@ function connect() {
     }
   });
 
+  // 火堆/熏沟/熏房 位置广播（客户端 scene-engine 渲染可视范围光圈 + 火光 + 烟雾）
+  socket.on('world:fires', (firesArr) => {
+    if (typeof SceneEngine !== 'undefined') SceneEngine.updateFires(firesArr);
+  });
+
   // 称呼系统 · 出站事件（服务端 → 前端）
   // 有人喊你 → 顶部通知条，认领 / 否认
   socket.on('name:proposed', ({ fromId, fromAvatar, fromGender, name, observation }) => {

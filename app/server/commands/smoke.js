@@ -25,8 +25,40 @@ module.exports = function dispatch(raw, playerId, world) {
   if (raw === '添柴' || raw === '加柴' || raw === '加火' || raw === '续火' ||
       /^添柴\s*\d*$/.test(raw) || /^加柴\s*\d*$/.test(raw)) {
     player.materials = player.materials || { pebble: 0, flint: 0, wood: 0, rope: 0 };
-    const p = smoke.nearby(player.x, player.y, 20, ['fire', 'house']);
-    if (!p) return { ok: false, error: '近旁没有火塘（也没有熏房灶膛）——先「生火」，或走到火边添。' };
+    let p = smoke.nearby(player.x, player.y, 20, ['fire', 'house']);
+    if (!p) {
+      // 附近没火 → 自动找全服最近的火堆（或熏沟/灶膛），触发托管寻路
+      const nearest = smoke.nearestFireOrTrough(player.x, player.y);
+      if (!nearest) {
+        return { ok: false, error: '野地里连一堆火都没有——先「生火」。' };
+      }
+      // 已有 task 就不打断（正在做别的事）
+      if (player.task && player.task.status === 'moving' && !player.task.cancelled) {
+        return { ok: false, error: '你正忙着，先停下再去找火添柴。' };
+      }
+      const dx = nearest.x - player.x, dy = nearest.y - player.y;
+      const dist = Math.round(Math.hypot(dx, dy));
+      const durationMs = Math.max(2000, (dist / (world.CONFIG?.config?.newbie?.walkPacePxPerSec || 0.2222)) * 1000);
+      if (player.task) player.task = null;
+      player.task = {
+        direction: explore.angleToDirection(Math.atan2(dy, dx) * 180 / Math.PI),
+        purpose: `找火添柴（距火 ≈${dist}步）`,
+        durationMs,
+        startX: player.x, startY: player.y,
+        endX: nearest.x, endY: nearest.y,
+        targetId: nearest.id,
+        targetType: nearest.type,
+        startedAt: Date.now(),
+        lastTickAt: 0,
+        lastLogKey: -1,
+        foundIds: []
+      };
+      life.addFatigue(player.life, 0.5);
+      savePlayer(player);
+      const what = nearest.type === 'house' ? '熏房灶膛' : nearest.type === 'trench' ? '熏沟' : '火塘';
+      const lines = [`近旁没火——你朝全服最近的${what}走去，大约${Math.round(durationMs/1000)}秒到。`, `（到了会自动停下，再发一道「添柴」就行。）`];
+      return { ok: true, action: 'scout', title: '【找火添柴】', lines, ...observe(playerId) };
+    }
     const m = /(\d+)/.exec(raw);
     let want = m ? Math.max(1, parseInt(m[1], 10)) : 1;
     const have = player.materials.wood || 0;

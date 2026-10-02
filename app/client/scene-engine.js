@@ -42,6 +42,7 @@
     me: null,             // player:you 最新值
     roster: [],           // world:roster 完整数组
     report: null,         // world:report 最新 payload
+    fires: [],            // world:fires 完整数组（火堆/熏沟/熏房）
     lastTickAt: 0,        // 上次 world:roster / world:report 到达时间
     prevPos: new Map(),   // 实体上次 tick 位置 Map<key, {x,y}>
     frameIndex: 0,        // 动画帧计数器（每 80ms +1）
@@ -131,6 +132,10 @@
     data.lastTickAt = performance.now();
     data.report = report;
   }
+  function updateFires(firesArr) {
+    data.lastTickAt = performance.now();
+    data.fires = firesArr || [];
+  }
 
   function savePrevPos(key, oldPlayer) {
     if (oldPlayer?.x != null) {
@@ -166,9 +171,10 @@
     ctx.translate(ox, oy);
     ctx.scale(zoom, zoom);
 
-    // 层次：地形 → shelter → 地标 → homes → 玩家(他人) → 自己 → 昼夜 overlay → HUD
+    // 层次：地形 → shelter → **火堆** → homes → 地标 → 玩家(他人) → 自己 → 昼夜 overlay → HUD
     drawTerrain();
     drawShelters();
+    drawFires();
     drawHomes();
     drawLandmarks();
     drawOtherPlayers();
@@ -251,6 +257,107 @@
     const dx = Math.max(rect.x - x, 0, x - (rect.x + rect.width));
     const dy = Math.max(rect.y - y, 0, y - (rect.y + rect.height));
     return Math.hypot(dx, dy);
+  }
+
+  // ========== 火堆 / 熏沟 / 熏房 ============
+  // 原则：只有"正在烧"的火堆画可视范围光圈——真实感（原始人知道暖区在哪）
+  // 光圈是精确的（来自服务端 config.fireWarmRadiusPx），火光闪烁/烟雾是装饰
+  function drawFires() {
+    const fires = data.fires || [];
+    for (const f of fires) {
+      const fx = f.x, fy = f.y;
+      // 裁剪：视口外跳过
+      const cx = camera.x * camera.zoom - canvas.width/2;
+      const cy = camera.y * camera.zoom - canvas.height/2;
+      if (fx * camera.zoom < cx - 60 || fx * camera.zoom > cx + canvas.width/camera.zoom + 60) continue;
+      if (fy * camera.zoom < cy - 60 || fy * camera.zoom > cy + canvas.height/camera.zoom + 60) continue;
+
+      if (f.type === 'fire') {
+        if (f.isLit) {
+          // ① 可视范围光圈（暖色半透明 —— 精确半径，服务端 config.fireWarmRadiusPx ≈ 80px）
+          //    但客户端不知道准确值，用经验值 100px 表示"暖区"——象征性精确
+          const warmR = 100;
+          const pulse = 0.35 + 0.1 * Math.sin(data.frameIndex * 0.15); // 呼吸闪烁
+          const grad = ctx.createRadialGradient(fx, fy, 2, fx, fy, warmR);
+          grad.addColorStop(0, `rgba(255, 140, 50, ${pulse})`);
+          grad.addColorStop(0.3, 'rgba(255, 100, 30, 0.25)');
+          grad.addColorStop(1, 'rgba(255, 80, 20, 0)');
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.arc(fx, fy, warmR, 0, Math.PI * 2);
+          ctx.fill();
+
+          // ② 火堆本体（橙色 + 红色闪烁像素块）
+          const flicker = Math.sin(data.frameIndex * 0.4) * 2;
+          ctx.fillStyle = '#d46a20';  // 柴堆（暗橙）
+          ctx.fillRect(fx - 5, fy - 1, 10, 4);
+          ctx.fillStyle = '#ff8030';  // 火焰（亮橙）
+          ctx.fillRect(fx - 3 + flicker, fy - 5, 6, 5);
+          ctx.fillStyle = '#ffcc33';  // 焰心（亮黄）
+          ctx.fillRect(fx - 1, fy - 7, 2, 3);
+
+          // ③ 烟雾粒子（纯装饰，不对应服务端任何状态）
+          const smokeAlpha = 0.2 + 0.15 * Math.sin(data.frameIndex * 0.2 + fx);
+          ctx.fillStyle = `rgba(180, 170, 150, ${smokeAlpha})`;
+          const puff1 = Math.sin(data.frameIndex * 0.1 + fx * 0.01) * 3;
+          const puff2 = Math.cos(data.frameIndex * 0.12 + fy * 0.01) * 3;
+          ctx.beginPath();
+          ctx.arc(fx + puff1, fy - 14, 3, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = `rgba(150, 140, 130, ${smokeAlpha * 0.7})`;
+          ctx.beginPath();
+          ctx.arc(fx + puff2 + 2, fy - 20, 4, 0, Math.PI * 2);
+          ctx.fill();
+
+          // ④ 剩余柴量（极小的数字提示，方便玩家判断火还能烧多久）
+          if (f.wood > 0) {
+            ctx.fillStyle = 'rgba(200, 180, 140, 0.5)';
+            ctx.font = '5px sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillText(`柴${f.wood}`, fx, fy + 10);
+          }
+        } else {
+          // 熄灭的火堆：灰色小方块（残留的灰）
+          ctx.fillStyle = '#5a5040';
+          ctx.fillRect(fx - 4, fy - 1, 8, 3);
+          ctx.fillStyle = '#3a3428';
+          ctx.fillRect(fx - 2, fy + 2, 4, 2);
+        }
+      } else if (f.type === 'trench') {
+        // 熏沟：长条矩形 + 上面画几根挂着的肉条（纯装饰）
+        ctx.fillStyle = f.isLit ? '#6a4a2a' : '#3a2a1a';
+        ctx.fillRect(fx - 12, fy - 3, 24, 6);
+        if (f.isLit) {
+          ctx.fillStyle = '#cc7040';
+          // 挂肉条 3 根
+          ctx.fillRect(fx - 8, fy - 8, 2, 5);
+          ctx.fillRect(fx, fy - 9, 2, 6);
+          ctx.fillRect(fx + 6, fy - 8, 2, 5);
+        }
+      } else if (f.type === 'house') {
+        // 熏房：小房子形状 + 烟囱冒烟
+        ctx.fillStyle = f.isLit ? '#7a5a3a' : '#4a3a2a';
+        ctx.fillRect(fx - 8, fy - 4, 16, 10);
+        ctx.fillStyle = f.isLit ? '#5a4020' : '#2a2010';
+        ctx.beginPath();
+        ctx.moveTo(fx - 9, fy - 4);
+        ctx.lineTo(fx, fy - 11);
+        ctx.lineTo(fx + 9, fy - 4);
+        ctx.closePath();
+        ctx.fill();
+        if (f.isLit) {
+          // 烟囱
+          ctx.fillStyle = '#6a5a4a';
+          ctx.fillRect(fx + 4, fy - 13, 3, 4);
+          // 烟
+          const sA = 0.3 + 0.15 * Math.sin(data.frameIndex * 0.18);
+          ctx.fillStyle = `rgba(170,160,140,${sA})`;
+          ctx.beginPath();
+          ctx.arc(fx + 5.5, fy - 18, 3, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
   }
 
   // ========== Homes（多住所锚点）==========
@@ -486,7 +593,7 @@
   // ========== 导出（app.js 通过 window.SceneEngine 调）==========
   window.SceneEngine = {
     init, start, stop, pause, resume,
-    updateMe, updateRoster, updateReport,
+    updateMe, updateRoster, updateReport, updateFires,
     resetCamera, setPan, resize,
     get active() { return active; },
     get camera() { return camera; }

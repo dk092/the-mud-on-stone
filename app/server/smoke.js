@@ -163,6 +163,20 @@ function litFireNear(x, y, rangePx = null) {
   return pool.sort((a, b) => dist2(a, { x, y }) - dist2(b, { x, y }))[0] || null;
 }
 
+/** 全服范围内离 (x,y) 最近的一处**正在燃烧**的火塘（添柴/回去找火用，无限 range） */
+function nearestBurningFire(x, y) {
+  const pool = state.points.filter(p => p.type === 'fire' && (p.burnLeftSec > 0 || p.wood > 0));
+  if (!pool.length) return null;
+  return pool.sort((a, b) => dist2(a, { x, y }) - dist2(b, { x, y }))[0];
+}
+
+/** 全服范围内离 (x,y) 最近的一处火塘或熏沟灶膛（不管着没着，添柴都能用） */
+function nearestFireOrTrough(x, y) {
+  const pool = state.points.filter(p => p.type === 'fire' || p.type === 'trench' || p.type === 'house');
+  if (!pool.length) return null;
+  return pool.sort((a, b) => dist2(a, { x, y }) - dist2(b, { x, y }))[0];
+}
+
 /** 火塘里还能烧多久（秒，含未点的柴） */
 function fireSecLeft(p) {
   if (!p || p.type !== 'fire') return 0;
@@ -556,7 +570,7 @@ function noticeFor(ev) {
 module.exports = {
   state, save, restore,
   all, get, fires, nearby, nearbyAll,
-  isLit, isWarmAt, litFireNear, fireSecLeft,
+  isLit, isWarmAt, litFireNear, nearestBurningFire, nearestFireOrTrough, fireSecLeft,
   ignite, feed,
   registerTrench, registerHouse, ensureSmokePoint,
   capacityOf, inputTotal, outputTotal, freeCapacity, inputSummary, outputSummary,

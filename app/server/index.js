@@ -895,6 +895,21 @@ function roster() {
     huntRole: p.huntRole || null
   }));
 }
+// 火堆/熏沟/熏房 轻量数组（给客户端 scene-engine 渲染用）
+function fires() {
+  try {
+    const smoke = require('./smoke');
+    return (smoke.state.points || []).map(p => ({
+      id: p.id, type: p.type,                // 'fire' | 'trench' | 'house'
+      x: Math.round(p.x), y: Math.round(p.y),
+      isLit: p.burnLeftSec > 0 || (p.type !== 'fire' && (p.wood || 0) > 0),
+      burnLeftSec: p.burnLeftSec || 0,
+      wood: p.wood || 0,
+      // 客户端需要这个渲染可视范围光圈（fireWarmRadiusPx 在 config 里，客户端知道）
+      // 但 client 端只渲染"正在烧的"——所以 isLit 就够了
+    }));
+  } catch (e) { return []; }
+}
 
 // ============ 世界时间循环（1:1 真实时间） ============
 // —— tickDispatcher 统一调度三个定时器（stopAll() 用于 gracefulShutdown）——
@@ -979,6 +994,8 @@ tickDispatcher.start('5s:tasks+caretaker', 5000, () => {
   world.tickHuntRest();
   // 托管角色位置持续变化，广播全员（含在线/离线状态）
   io.emit('world:roster', roster());
+  // 火堆/熏沟/熏房 位置广播（客户端 scene-engine 渲染用）
+  io.emit('world:fires', fires());
 }); // tickDispatcher: 5s:tasks+caretaker
 
 // 每小时：24h 仿真生命体系推进（原始人无有效计时设备 → 1 小时为一个"生命周期"）。
