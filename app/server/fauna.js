@@ -70,6 +70,20 @@ const HERD_THRIVING = 16, HERD_STABLE = 9, HERD_STRESSED = 4;  // status 阈值�
 const CALF_WINDOW_MS = 90 * 24 * 3600 * 1000;   // 幼崽依赖期（约一个季节）：此窗口内叙事显示"有新生崽"
 const ELDER_MORT = { calm: 1 / 300, stressed: 1 / 120 };  // 老象月死亡率（无天敌 → 主要死于寿终）
 
+// —— E1：显式分档自然死亡率（每月概率；age-structure 直接驱动，幼体存活率 < 成体）——
+// 背景死亡：野外无天敌时仍有"夭折/寿尽"。要求 calf/juvenile 自然死亡率**高于** adult
+// （幼崽夭折率高）；elder 寿终速率与原 ELDER_MORT **完全一致**（calm 1/300、stressed 1/120），
+// 故把 elder 并入此表后既有老象寿终行为不回归。stressed（逃亡/狩猎压力）整体上调。
+// 可调位置：本常量（fauna.js 顶部）。玩家文案绝不出现这些数字，status 只驱动叙事。
+const HERD_NATURAL_MORT = {
+  calm:     { calf: 0.020, juvenile: 0.008, adolescent: 0.003, adult: 0.002, elder: 1 / 300 },
+  stressed: { calf: 0.050, juvenile: 0.020, adolescent: 0.008, adult: 0.005, elder: 1 / 120 }
+};
+// —— E1：季节承载系数（K 与季节联动，种群在 K 附近振荡而非单向恒灭）——
+// 冬季草料凋零 K 收缩、春夏水草丰美 K 回升（保守 ±15%）。birth 只在 spring 触发，
+// spring 取 1.0 ⇒ 既有"满 K 不出生"口径不变；冬/夏只给密度反馈加季节扰动。可调位置：本常量。
+const SEASON_CAPACITY_MULT = { spring: 1.0, summer: 1.05, autumn: 0.95, winter: 0.85 };
+
 // —— 年龄结构（无天敌、处于承载力 K 时的稳定分布）——
 const AGE_BANDS = ['calf', 'juvenile', 'adolescent', 'adult', 'elder'];  // 幼/少/青/成/老
 const AGE_BAND_MONTHS = { calf: 24, juvenile: 96, adolescent: 120, adult: 240 }; // 升档所需月数（越老越慢）
@@ -1236,9 +1250,12 @@ function evaluateLifecycleStep(h, stepDate) {
     h.ages = migrateAges(h.ages);
 
   if (!h.accum) h.accum = {};
-  if (!h.accum.sex) h.accum.sex = { female: {}, male: {} };  // 分性别累积器
+  if (!h.accum.sex) h.accum.sex = { female: {}, male: {} };  // 分性别累积器（老化升档用）
 
-  const K = h.capacity || HERD_CAPACITY.mammoth;
+  // E1：季节承载系数——冬缩春升（spring=1.0，birth 只在 spring 触发 → 满 K 不出生口径不变）。
+  //   只乘在"密度反馈用 K"上，不改 h.capacity 本身（h.capacity 仍由 grasslandRatio 决定，
+  //   既有 _verify_herd_k_dynamic 的固定 K 断言不受影响）。
+  const K = (h.capacity || HERD_CAPACITY.mammoth) * (SEASON_CAPACITY_MULT[season] || 1.0);
   const density = Math.max(0, Math.min(1, 1 - h.count / K));  // 1=满载 → 0=几乎没了（繁殖 rate 用）
   const popDensity = Math.max(0, Math.min(1, h.count / K));   // 实际种群密度（K-选择用）
 
@@ -1274,20 +1291,28 @@ function evaluateLifecycleStep(h, stepDate) {
     }
   }
 
-  // 2) 自然死亡：老象寿终（无天敌 → 主要死因）；失去母象时幼崽失哺饿毙
+  // 2) 自然死亡（E1：显式分档自然死亡率，age-structure 直接驱动）
+  //    每档按月概率累积（小数 accum → floor 取整），幼体(calf/juvenile)死亡率 > 成体(adult)；
+  //    elder 寿终速率 == 原 ELDER_MORT（calm 1/300 / stressed 1/120），老象寿终行为不回归。
+  //    老化升档在上面 1) 已完成 → 这里按"升档后的各档现存头数"逐月扣背景死亡。
   let deaths = 0;
-  const elderMort = stressed ? ELDER_MORT.stressed : ELDER_MORT.calm;
-
-  // 老象死亡（分性别累积）
+  let births = 0;   // E1：本步新生头数（供验证器/运营观察；既有调用方不读返回值，向后兼容）
+  const mortTable = stressed ? HERD_NATURAL_MORT.stressed : HERD_NATURAL_MORT.calm;
+  if (!h.accum.mort) h.accum.mort = { female: {}, male: {} };
+  const mortByBand = { calf: 0, juvenile: 0, adolescent: 0, adult: 0, elder: 0 };
   for (const sex of ['female', 'male']) {
-    const elderN = h.ages[sex].elder || 0;
-    if (!h.accum.sex[sex]) h.accum.sex[sex] = {};
-    h.accum.sex[sex].death = (h.accum.sex[sex].death || 0) + elderN * elderMort;
-    const ddSex = Math.floor(h.accum.sex[sex].death);
-    if (ddSex > 0) {
-      h.accum.sex[sex].death -= ddSex;
-      h.ages[sex].elder = Math.max(0, h.ages[sex].elder - ddSex);
-      deaths += ddSex;
+    if (!h.accum.mort[sex]) h.accum.mort[sex] = {};
+    for (const band of AGE_BANDS) {
+      const n = h.ages[sex][band] || 0;
+      if (n <= 0) continue;
+      h.accum.mort[sex][band] = (h.accum.mort[sex][band] || 0) + n * mortTable[band];
+      const dd = Math.floor(h.accum.mort[sex][band]);
+      if (dd > 0) {
+        h.accum.mort[sex][band] -= dd;
+        h.ages[sex][band] = Math.max(0, h.ages[sex][band] - dd);
+        deaths += dd;
+        mortByBand[band] += dd;
+      }
     }
   }
 
@@ -1331,6 +1356,7 @@ function evaluateLifecycleStep(h, stepDate) {
       const bb = Math.floor(h.accum.birth);
       if (bb > 0) {
         h.accum.birth -= bb;
+        births = bb;
         // 幼崽按 50/50 分配性别（出生时 1:1，符合生物学）
         const femaleCalf = Math.round(bb * AGE_SEX_RATIO.calf);
         h.ages.female.calf += femaleCalf;
@@ -1344,9 +1370,11 @@ function evaluateLifecycleStep(h, stepDate) {
   if (deaths > 0) dropOldestDanger(h);
   // 自然死亡 → 在象群当前位置留一具尸体（现代人的"拾荒"对象；一步最多记一具，避免世界堆满）
   if (deaths > 0) {
+    // E1：分档死亡后死的不只有老象——补一条幼崽夭折的叙事，免得把"小象死了"谎报成"老象寿终"。
     const dc = [
       '一头老象倒在草场上，牙口磨尽，是寿终的样子',
-      '一头年迈的母象再没能跟上队伍，倒在半道'
+      '一头年迈的母象再没能跟上队伍，倒在半道',
+      '一头小象没能熬过寒冽的长夜，倒在河畔的风里'
     ];
     state.naturalDeaths.push({
       kind: 'mammoth',
@@ -1372,6 +1400,10 @@ function evaluateLifecycleStep(h, stepDate) {
     const climateContribution = (1 - grasslandRatio) * (1 - popDensity);
     state.global.pressure.climate += climateContribution;
   } catch (e) { /* ecology 可能还没初始化，跳过 */ }
+
+  // E1：返回本步收支摘要（births/deaths/mortByBand）——既有调用方（tickLifecycle）不读返回值，向后兼容；
+  //   验证器据此断言"出生进 calf 档 / 分档自然死亡且幼体>成体"。
+  return { births, deaths, mortByBand, stepDate, season };
 }
 
 /** 依赖期窗口内（lastBirthAt 距今 < CALF_WINDOW_MS）视为"群里有新生崽"，驱动叙事 */
@@ -2732,6 +2764,9 @@ module.exports = {
   // —— 象群生命周期（v0.4.8 起；v0.4.9 加年龄结构 + 性别；v0.7.0 加 K-选择恢复曲线）——
   tickLifecycle,
   evaluateLifecycleStep,
+  // —— E1：显式出生率+分档自然死亡率模型（年龄结构驱动）——
+  HERD_NATURAL_MORT,
+  SEASON_CAPACITY_MULT,
   recentHuntingPressure,
   onHerdLoss,
   spawnMigrationHerds,
