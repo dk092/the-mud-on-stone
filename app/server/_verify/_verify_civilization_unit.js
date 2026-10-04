@@ -103,7 +103,7 @@ console.log('=== 4. 落盘：units 容器 + 默认单元投影，旧字段仍可
 // 翻一下默认单元档，让 save 写出 v2 全量
 civ.setUnitStage('default', 2, 'verify: 保持默认 stage=2', T0);
 const onDisk = JSON.parse(_vdFs.readFileSync(civ.FILE, 'utf8'));
-ok('落盘 schemaVersion = 2', onDisk.schemaVersion === 2, 'v=' + onDisk.schemaVersion);
+ok('落盘 schemaVersion = 3（v3 + playerLegacy/eraFrozenAt）', onDisk.schemaVersion === 3, 'v=' + onDisk.schemaVersion);
 ok('落盘 units 容器含三个单元',
   onDisk.units && onDisk.units['old-branch'] && onDisk.units['new-city'] && onDisk.units['default']);
 ok('落盘 units.new-city.stage = 3', onDisk.units['new-city'].stage === 3);

@@ -37,6 +37,7 @@ const CFG = require('./config');
 
 const WORLD_DIR = path.join(dataRoot(), 'world');
 const FILE = path.join(WORLD_DIR, 'civilization-level.json');
+const LEGACY_FILE = path.join(WORLD_DIR, 'civilization-legacy.json'); // L2：时代更迭冻结档案（只读）
 
 /** 默认单元 id：旧的"服务器全局文明阶段"就是它。所有无 id 的旧调用都落在它身上。 */
 const DEFAULT_ID = 'default';
@@ -47,8 +48,10 @@ const DEFAULT_ID = 'default';
 //   pending     { toStage, since, days, ready } —— 达标评估（未翻档）
 //   history     [{ stage, at, reason }] —— 可追溯（截断 50 条）
 const state = {
-  schemaVersion: 2,
-  units: Object.create(null)
+  schemaVersion: 3, // v3：+ playerLegacy / eraFrozenAt（L2 时代更迭冻结移交）
+  units: Object.create(null),
+  playerLegacy: Object.create(null), // 玩家行为遗产（守夜/研究/掌权），P-D 行为管线写入，冻结时进档案
+  eraFrozenAt: null                  // 已冻结时刻（1 对 1：一份文明档案，冻结后只读）
 };
 
 // ======================================================================
@@ -106,12 +109,14 @@ function save() {
     //   单份真相在 units.default；这里只是镜像，供旧读者（旧验证器 / 老运维脚本）继续读顶层字段。
     //   每次 save 都重写，不会双源漂移。
     const payload = {
-      schemaVersion: 2,
+      schemaVersion: 3,
       stage: d.stage,
       stageSince: d.stageSince,
       pending: d.pending,
       history: d.history,
-      units: state.units
+      units: state.units,
+      playerLegacy: state.playerLegacy,
+      eraFrozenAt: state.eraFrozenAt
     };
     persist.writeJsonAtomic(FILE, payload, '[civilization] 文明阶段');
   } catch (e) {
@@ -134,6 +139,8 @@ function restore() {
     if (!fs.existsSync(FILE)) { seed(); }
     else {
       const raw = persist.readJson(FILE, '[civilization] 文明阶段') || {};
+      if (raw && raw.playerLegacy && typeof raw.playerLegacy === 'object') state.playerLegacy = raw.playerLegacy;
+      if (raw && raw.eraFrozenAt) state.eraFrozenAt = raw.eraFrozenAt;
       if (raw && raw.units && typeof raw.units === 'object') {
         // v2：单元容器
         state.units = Object.create(null);
@@ -228,6 +235,92 @@ function createUnit(id, opts = {}) {
 }
 
 // ======================================================================
+// L2 · 文明档案冻结移交（docs/00-服务器史诗/文明落地方案 §3）
+//   时代更迭 = 运营手动下达（world:era_switch），冻结当前世界状态为
+//   world/civilization-legacy.json，作为春秋段引擎启动基线（只读，1 对 1）。
+// ======================================================================
+/** 玩家行为遗产写入接口（P-D 行为管线调用：守夜 / 研究 / 掌权 → playerLegacy）。 */
+function setPlayerLegacy(key, value) {
+  if (!key) return { ok: false, error: '缺 key' };
+  state.playerLegacy[key] = value;
+  save();
+  return { ok: true, key, value };
+}
+
+/** 读玩家行为遗产（冻结前可查；只读拷贝）。 */
+function playerLegacy() {
+  return { ...state.playerLegacy };
+}
+
+/** 是否已冻结（时代更迭后 legacy 只读，1 对 1 铁律）。 */
+function eraFrozen() { return state.eraFrozenAt; }
+
+/** 读已冻结的文明档案（只读；未冻结返回 null）。 */
+function readLegacy() {
+  try {
+    if (!fs.existsSync(LEGACY_FILE)) return null;
+    return persist.readJson(LEGACY_FILE, '[civilization] 文明档案') || null;
+  } catch (e) {
+    console.error('[civilization] 读文明档案失败：', e.message);
+    return null;
+  }
+}
+
+/** 组装 legacy 档案（§3.1 结构；按玩家文明进度决定完整版 / 默认档案兜底）。 */
+function buildLegacy(reason, nowMs) {
+  const cal = require('./calendar');
+  const d = getUnitRaw(DEFAULT_ID) || freshUnit(DEFAULT_ID);
+  const complete = d.stage >= 3; // 已到农耕（历法诞生）→ 完整版；否则默认档案（伏羲传说版）兜底
+  return {
+    legacy: {
+      era: complete ? '农耕初期' : '旧石器狩猎',
+      serverId: 'server-01',
+      calendar: {
+        system: '双轨历',
+        civilTrackDays: cal.Y,
+        lunarTrackDays: cal.M,
+        driftPerYear: cal.DRIFT,
+        metonicYears: 19,
+        ropeYear12: 12,
+        ropeYear13: 13
+      },
+      observation: {
+        duskOpen: true,
+        dawnElite: true,
+        twoTalentTracks: ['日间记录者', '夜间校验者']
+      },
+      authority: complete
+        ? { holder: '畴人', power: '决定今年发绳之数', knowledgeLayers: ['公开层-解绳', '研究层-漂移/十九年表'] }
+        : { holder: '伏羲（传说）', power: '斗柄定季·月相计月', knowledgeLayers: ['公开层-解绳'] },
+      playerLegacy: { ...state.playerLegacy }
+    },
+    frozenAt: nowMs,
+    reason: reason || '运营手动时代更迭',
+    stage: d.stage,
+    complete
+  };
+}
+
+/**
+ * 冻结当前文明状态为文明档案（时代更迭移交）。
+ * @param {string} reason 切换原因（写进档案，可追溯）
+ * @param {{force?:boolean}} [opts] force=true 允许覆盖已冻结档案（默认拒绝，1 对 1 铁律）
+ * @returns {{ ok:boolean, file:string, complete:boolean, reason:string }}
+ */
+function freezeLegacy(reason, opts = {}) {
+  if (state.eraFrozenAt && !opts.force) {
+    return { ok: false, file: LEGACY_FILE, reason: '已冻结（一份文明档案，一对一铁律）；force 可覆盖' };
+  }
+  const nowMs = Date.now();
+  const payload = buildLegacy(reason, nowMs);
+  if (!fs.existsSync(WORLD_DIR)) fs.mkdirSync(WORLD_DIR, { recursive: true });
+  persist.writeJsonAtomic(LEGACY_FILE, payload, '[civilization] 文明档案冻结');
+  state.eraFrozenAt = nowMs;
+  save();
+  return { ok: true, file: LEGACY_FILE, complete: payload.complete, reason: payload.reason };
+}
+
+// ======================================================================
 // 评估：够不够格进阶（**只评估，默认不翻档**）—— 可按单元
 // ======================================================================
 /**
@@ -312,10 +405,12 @@ module.exports = {
   restore, save,
   stage, unlocked, since, pending, history,
   evaluate, setStage,
-  FILE,
+  FILE, LEGACY_FILE,
   // —— B1 单元级容器 ——
   DEFAULT_ID,
   listUnits, getUnit, createUnit,
   unitStage, unitUnlocked, unitSince, unitPending, unitHistory,
-  setUnitStage, evaluateUnit
+  setUnitStage, evaluateUnit,
+  // —— L2 文明档案冻结移交 ——
+  setPlayerLegacy, playerLegacy, eraFrozen, readLegacy, freezeLegacy
 };

@@ -135,6 +135,48 @@ function leapSide(now, worldEpoch) {
   return frac > 0.5 ? 'planting' : 'winter';
 }
 
+// —— L3：12/13 绳年判定 + 缓冲绳机制（§3.3 / 准则七）——
+/** 该年是否发 12 绳（平年）。 */
+function ropeYear12(now, worldEpoch) { return ropeYear(now, worldEpoch).ropes === 12; }
+/** 该年是否发 13 绳（置闰年）。 */
+function ropeYear13(now, worldEpoch) { return ropeYear(now, worldEpoch).ropes === 13; }
+/**
+ * 缓冲绳判定（§3.3）：
+ *   · 置闰月落耕种侧 → 多挂 1 根无小结缓冲绳（解完即止，无任务）——extra=true, side='planting'
+ *   · 置闰月落不耕种侧 → 冬长叙事（13 个月全在冬季"堆掉"，农民无感）——extra=false, side='winter'
+ *   · 平年 → extra=false, side='none'
+ * @returns {{ year:number, extra:boolean, side:'planting'|'winter'|'none', leap:boolean }}
+ */
+function bufferedRope(now, worldEpoch) {
+  const y = yearIndex(now, worldEpoch);
+  const r = leapAtYear(y);
+  const side = leapSide(now, worldEpoch);
+  return { year: y, leap: r.leap, side, extra: r.leap && side === 'planting' };
+}
+/**
+ * 当年漂移累积（天）——"今年冬长"叙事信号数值（§3.3：历法漂移在冬季被吞掉；
+ * >0 即冬季比往年长）。只出数字，文案归上层（L7）。
+ */
+function winterDrift(now, worldEpoch) {
+  const y = yearIndex(now, worldEpoch);
+  return driftAtYear(y);
+}
+/**
+ * 19 年绳表 + 缓冲绳标注（准则七：模型输出即数值权威）。
+ * @returns [{ year, ropes, leap, boundary, side, extra }]
+ */
+function ropePattern19(worldEpoch) {
+  const rows = ropeTable19();
+  const e = worldEpoch || Date.now();
+  return rows.map(r => {
+    const y = r.year;
+    // 用"该年正中间"判定侧位（避开年界模糊）
+    const mid = e + (y - 0.5) * Y_MS;
+    const side = r.leap ? leapSide(mid, e) : 'none';
+    return { ...r, side, extra: r.leap && side === 'planting' };
+  });
+}
+
 // —— 19 年绳表（§2.1 全表复算，验证用）——
 function ropeTable19() {
   const rows = [];
@@ -152,5 +194,7 @@ module.exports = {
   DAY_MS, Y, M, DRIFT, M12, LEAP_THRESHOLD, BOUNDARY_EPS, CHEN_DEG, OMEGA, Y_MS, M_MS,
   epochFor, monthIndex, lunarPhase, yearIndex, yearFrac,
   driftAtYear, leapAtYear, ropeYear,
-  dipperDeltaDeg, offsetReading, chenIndex, dualCheck, leapSide, ropeTable19
+  dipperDeltaDeg, offsetReading, chenIndex, dualCheck, leapSide, ropeTable19,
+  // L3：绳年判定 + 缓冲绳
+  ropeYear12, ropeYear13, bufferedRope, winterDrift, ropePattern19
 };

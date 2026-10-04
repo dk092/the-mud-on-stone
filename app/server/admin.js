@@ -578,6 +578,13 @@ function opAutoAdvance(on) {
   return { ok: true, autoAdvance: !!on };
 }
 
+/** L2 · 时代更迭：运营手动下达，冻结石器段世界状态为 civilization-legacy.json（1 对 1 铁律）。 */
+function opEraSwitch(reason) {
+  const r = civilization.freezeLegacy(reason || '运营手动时代更迭');
+  audit('era_switch', { ok: r.ok, complete: r.complete, reason: r.reason || r.error });
+  return r;
+}
+
 function opKick(id) {
   const p = world.state.players.get(id);
   if (!p) return { ok: false, error: '没有这个角色' };
@@ -593,6 +600,7 @@ const OPS = {
   policy: (a) => opPolicy(a.value),
   stage: (a) => opStage(a.value),
   autoAdvance: (a) => opAutoAdvance(a.value),
+  eraSwitch: (a) => opEraSwitch(a.reason),
   kick: (a) => opKick(a.playerId),
   snapshotCapture: () => {
     try {
