@@ -7691,5 +7691,13 @@ module.exports = {
   get HELP_TEXT() { return HELP_TEXT; },
   describeFoodState, addFoodToBag,
   saveResources, savePlayer, saveCompletedShelters,
-  SEED_PLAYER_ID: SEED_PLAYER.id
+  SEED_PLAYER_ID: SEED_PLAYER.id,
+  // AI 侦察图层（Phase 1，契约 docs/53-ai-phase0-契约1）：只读投影，三层隔离。
+  //   scoutView(pid, { acceptSchema }) → 侦察 JSON | { ok:false, error:'schema_mismatch', current }
+  scoutView: (pid, vopts) => {
+    const player = state.players.get(pid);
+    if (!player) return { ok: false, error: 'no_such_player' };
+    return require('./scout-view').buildScout(
+      { player, players: [...state.players.values()], regionName, now: Date.now() }, vopts || {});
+  }
 };
