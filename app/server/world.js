@@ -7706,5 +7706,7 @@ module.exports = {
   get aiHost() {
     if (!_aiHost) _aiHost = require('./ai-host').createAiHost();
     return _aiHost;
-  }
+  },
+  // 历法模块（L1 数据层，docs/02-时代规则/历法-19年置闰与十字架刻度几何）：常数+双时钟只读查询。
+  get calendar() { return require('./calendar'); }
 };
