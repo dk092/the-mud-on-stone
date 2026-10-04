@@ -26,6 +26,44 @@ function ensureObservation(player) {
   return player.observation;
 }
 
+// —— 私人命名（玩家手动命名，覆盖系统 token；只对非人对象开放）——
+//   名字只进自己心里（observation.renames，随角色存档）：别人观察仍用系统 token。
+const { filterName } = require('./nameFilter');
+
+/**
+ * 玩家给对象起专属名字（覆盖系统"认定依据"）。
+ *   名字须过 nameFilter（防现代侮辱词 / 时代错位 / 两到六个汉字 / 纯汉字）；
+ *   族人（tribe:）不走此通道——人物称呼有认领共识流程，避免绕过。
+ * @param {object} player 命名者
+ * @param {string} key    对象 key（'herd:h_1' / 'resource:r_x' / 'terrain:北境' …）
+ * @param {string} name   想叫的名字
+ * @returns {{ok:boolean, error?:string, name?:string}}
+ */
+function renameObject(player, key, name) {
+  if (!player || !key) return { ok: false, error: '找不着要记名的东西。' };
+  if (String(key).startsWith('tribe:')) return { ok: false, error: '族人的名字要按族里的规矩来——观察他、给他起称呼，等他认领。' };
+  const trimmed = String(name || '').trim();
+  const f = filterName(trimmed);
+  if (!f.ok) {
+    return { ok: false, error: {
+      insult: '这名字不好听——换个像族人会叫的。',
+      anachronism: '这词荒原上没人听得懂——换个像族人会叫的。',
+      length: '名字要两到六个字，口口相传才记得住。',
+      format: '名字只用汉字，别夹数字、洋字码或记号。'
+    }[f.reason] || '这名字不成。' };
+  }
+  ensureObservation(player);
+  if (!player.observation.renames) player.observation.renames = Object.create(null);
+  player.observation.renames[key] = trimmed;
+  return { ok: true, name: trimmed };
+}
+
+/** 只读：玩家的私人命名（无则 null）。 */
+function privateName(player, key) {
+  if (!player || !player.observation || !player.observation.renames) return null;
+  return player.observation.renames[key] || null;
+}
+
 /**
  * 认定依据：读/生成/复用目标 token。
  * @param {object} player 观察者
@@ -160,5 +198,6 @@ module.exports = {
   COOLDOWN_MS,
   ensureObservation, tokenFor, dedupLine, dedupLines,
   tribesmanToken, AVATAR_TOKEN, GENDER_TOKEN,
-  meaningfulDefault, objectToken, peekToken
+  meaningfulDefault, objectToken, peekToken,
+  renameObject, privateName
 };

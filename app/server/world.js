@@ -41,6 +41,7 @@ const detailCards = require('./detailCards'); // F1 状态机详情卡注册表�
 const physics = require('./physics'); // H8 落石/石矛物理对应（纯函数无环：抛体积分 + 滚石能量积分 + 初速/动能/伤害）
 const naming = require('./naming');     // 命名系统：观察—称呼—认领（创建角色不输入名字，由族人称呼）
 const observeDedup = require('./observe-dedup'); // 观察去重与认定依据（"心里的名字"+冷却窗口去重）
+const { filterName } = require('./nameFilter');  // 命名安全过滤（防现代侮辱词/时代错位/长度/格式）
 const nameSemantics = require('./nameSemantics'); // 称呼结构化拆词 + 训练样本（方案 A，不做向量化）
 
 // —— 实体销毁事件总线（观察 token 生命周期）——
@@ -776,8 +777,80 @@ const state = {
   shelters: [],   // 多岩洞数组：从 map.json 所有 cave/shelter 元素解析
   shelter: null,  // 主洞别名（shelters 里 has_hearth=true 或第一个），向后兼容
   playerHomes: new Map(), // playerId -> home shelter id（离线归洞的"家"，可由玩家选择/分配）
-  players: new Map()  // 在线玩家 playerId -> player
+  players: new Map(),  // 在线玩家 playerId -> player
+  objectNames: {},     // 族群命名共识：key -> { name, voters:[], effective:boolean }（非人对象）
 };
+
+// ============ 族群命名共识（非人对象）============
+//   玩家「记名 … 族群」投票：voters 过半（或族群仅一人）→ 生效；
+//   生效后全族观察输出用族群名（私人命名仍优先）。
+const OBJECT_NAMES_FILE = path.join(dataRoot(), 'world', 'object-names.json');
+function saveObjectNames() {
+  ensureDirs();
+  persist.writeJsonAtomic(OBJECT_NAMES_FILE, { savedAt: Date.now(), objectNames: state.objectNames }, '[world] 族群命名');
+}
+function restoreObjectNames() {
+  if (!fs.existsSync(OBJECT_NAMES_FILE)) { saveObjectNames(); return; }
+  try {
+    const data = persist.readJson(OBJECT_NAMES_FILE, '[world] 族群命名') || {};
+    if (data.objectNames && typeof data.objectNames === 'object') state.objectNames = data.objectNames;
+  } catch (e) { console.error('[world] 族群命名恢复失败：', e.message); }
+}
+
+/**
+ * 族群命名：给非人对象投"族群公认名"。voters 过半（或族群仅一人）→ 生效。
+ * @returns {{ok:boolean, effective:boolean, name?:string, voters?:number, needed?:number, error?:string}}
+ */
+function proposeClanName(player, key, name) {
+  if (!player || !key) return { ok: false, error: '找不着要记名的东西。' };
+  if (String(key).startsWith('tribe:')) return { ok: false, error: '族人的名字走认领——「记名」只给草木兽禽用。' };
+  const trimmed = String(name || '').trim();
+  const f = filterName(trimmed);
+  if (!f.ok) {
+    return { ok: false, error: {
+      insult: '这名字不好听——换个像族人会叫的。',
+      anachronism: '这词荒原上没人听得懂——换个像族人会叫的。',
+      length: '名字要两到六个字，口口相传才记得住。',
+      format: '名字只用汉字，别夹数字、洋字码或记号。'
+    }[f.reason] || '这名字不成。' };
+  }
+  // 族群规模：现阶段单族，取在线活人（同族=全服）
+  let n = 0;
+  for (const p of state.players.values()) if (p.online && !(p.life && p.life.dead)) n++;
+  if (n < 1) return { ok: false, error: '眼下族里没人应声——等人齐了再记。' };
+
+  let rec = state.objectNames[key];
+  if (!rec) {
+    rec = { name: trimmed, voters: [], effective: false };
+    state.objectNames[key] = rec;
+  }
+  if (rec.name === trimmed) {
+    if (!rec.voters.includes(player.id)) rec.voters.push(player.id);
+    // 过半（或族群仅一人）→ 生效；首建同样按此判定（n=2 时一人即达半数）
+    if (rec.voters.length >= Math.ceil(n * 0.5)) rec.effective = true;
+  } else {
+    return { ok: false, error: `族里已经有人给它起了名字——「${rec.name}」。这回先记成自己心里的名，等族里改口再说。` };
+  }
+  saveObjectNames();
+  const needed = Math.max(1, Math.ceil(n * 0.5));
+  return { ok: true, effective: !!rec.effective, name: trimmed, voters: rec.voters.length, needed };
+}
+
+/** 族群生效名（只读）：无则 null。 */
+function clanEffectiveName(key) {
+  const rec = state.objectNames[key];
+  return rec && rec.effective ? rec.name : null;
+}
+
+/**
+ * 观察输出用名：私人命名 > 族群生效名 > 系统 token（族人保持认领/系统名）。
+ */
+function effectiveNameFor(player, key, systemToken) {
+  const priv = observeDedup.privateName(player, key);
+  if (priv) return priv;
+  if (String(key).startsWith('tribe:')) return systemToken;
+  return clanEffectiveName(key) || systemToken;
+}
 
 // ============ 地图加载 ============
 // 已开凿完成的半成品洞 id（持久化到 .data/world/shelters_done.json，重启不丢）
@@ -1934,7 +2007,7 @@ function observe(playerId) {
       const recognized = confirmSuspected(player, lm.id);
       report.tactical.push(`${bearing.relativeBearingText(player.facing, player.x, player.y, lm.x + 8, lm.y + 8, { now: Date.now() })}：你来到了「${lm.name}」。${lm.desc || ''}`);
       if (recognized) report.survival.push(recognized);
-      objects.push({ kind: 'landmark', key: 'lm:' + lm.id, token: lm.name, meaningful: true });
+      objects.push({ kind: 'landmark', key: 'lm:' + lm.id, token: effectiveNameFor(player, 'lm:' + lm.id, lm.name), meaningful: true });
       // —— 探索里程碑入史（T1）：首次亲到命名地标 ——
       try {
         chronicle.recordWorldEvent({
@@ -1971,7 +2044,7 @@ function observe(playerId) {
       const hRel = bearing.relativeBearingText(player.facing, player.x, player.y, h.x, h.y, { now: Date.now() });
       const hFeature = hRel.replace(/方$/, '');
       const hTok = observeDedup.objectToken(player, 'herd', h.id, speciesName, hFeature + '的');
-      objects.push({ kind: 'herd', key: 'herd:' + h.id, token: hTok.token, meaningful: true, rel: hRel });
+      objects.push({ kind: 'herd', key: 'herd:' + h.id, token: effectiveNameFor(player, 'herd:' + h.id, hTok.token), meaningful: true, rel: hRel });
     }
   }
 
@@ -1997,7 +2070,7 @@ function observe(playerId) {
       const fRel = bearing.relativeBearingText(player.facing, player.x, player.y, f.x, f.y, { now: Date.now() });
       const fFeature = fRel.replace(/方$/, '');
       const fTok = observeDedup.objectToken(player, 'fire', f.id, '火堆', fFeature + '的');
-      objects.push({ kind: 'fire', key: 'fire:' + f.id, token: fTok.token, meaningful: true, rel: fRel });
+      objects.push({ kind: 'fire', key: 'fire:' + f.id, token: effectiveNameFor(player, 'fire:' + f.id, fTok.token), meaningful: true, rel: fRel });
     }
   }
 
@@ -2043,7 +2116,7 @@ function observe(playerId) {
       const stateWord = info.state === 'ripe' ? '熟了的' : info.state === 'eaten' ? '被啃光的' : info.state === 'active' ? '活泛的' : '';
       const resFeature = (resDir.replace(/方$/, '') + stateWord).trim();
       const resTok = observeDedup.objectToken(player, 'resource', res.id, resBase, resFeature + '的');
-      objects.push({ kind: 'resource', key: 'resource:' + res.id, token: resTok.token, meaningful: true, rel: resDir });
+      objects.push({ kind: 'resource', key: 'resource:' + res.id, token: effectiveNameFor(player, 'resource:' + res.id, resTok.token), meaningful: true, rel: resDir });
       const mark = player.marks.confirmed.find(m => m.id === res.id);
       if (mark && mark.foodState !== res.lifeCycle.state) {
         mark.foodState = res.lifeCycle.state; // 褪色（此处已空）与复亮都靠这个字段
@@ -2167,7 +2240,7 @@ function observe(playerId) {
   try {
     const rn = regionName(player.y);
     const shortTag = rn.includes('北境') ? '北境' : rn.includes('南境') ? '南境' : '中部荒原';
-    objects.push({ kind: 'terrain', key: 'terrain:' + shortTag, token: '这片' + shortTag, meaningful: false });
+    objects.push({ kind: 'terrain', key: 'terrain:' + shortTag, token: effectiveNameFor(player, 'terrain:' + shortTag, '这片' + shortTag), meaningful: false });
   } catch (e) {}
   report.objects = objects;
 
@@ -2910,6 +2983,47 @@ function detailCardCmd(name) {
   return { ok: true, action: 'detail', card };
 }
 
+/**
+ * 记名指令：玩家手动命名非人对象。
+ *   「记名 <对象引用> <名字>」→ 私人命名（覆盖系统 token，只自己看到）
+ *   「记名 <对象引用> <名字> 族群」→ 族群命名（投票共识，过半/单族生效）
+ * 对象引用：与视野内 report.objects 的 token 前缀匹配（站在跟前才认得准）。
+ */
+function renameObjectCmd(playerId, raw) {
+  const player = state.players.get(playerId);
+  if (!player) return { ok: false, error: 'not_in_world' };
+  let text = raw.replace(/^记名\s+/, '').trim();
+  let clanMode = false;
+  const mClan = text.match(/^(.*?)\s+族群$/);
+  if (mClan) { clanMode = true; text = mClan[1].trim(); }
+  if (!text) return { ok: false, error: '得给它起个名字——「记名 象群 红牙」这样。' };
+
+  // 解析对象：视野内 objects，按 token 前缀最长匹配
+  const { report } = observe(playerId);
+  const objects = (report && report.objects) || [];
+  let hit = null;
+  for (const o of objects) {
+    if (o.kind === 'tribe') continue;          // 族人不走记名（认领流程）
+    if (text.startsWith(o.token) && (!hit || o.token.length > hit.token.length)) hit = o;
+  }
+  if (!hit) return { ok: false, error: '眼前没有你能认准的草木兽禽——先观察（敲「观察」），看见了再记名。' };
+  const name = text.slice(hit.token.length).trim().replace(/^的/, '').trim();
+  if (!name) return { ok: false, error: '得给它起个名字——「记名 象群 红牙」这样。' };
+
+  if (clanMode) {
+    const r = proposeClanName(player, hit.key, name);
+    if (!r.ok) return { ok: false, error: r.error };
+    return { ok: true, action: 'message',
+      message: r.effective
+        ? `族里都这么叫了——往后看见它，大家说的是「${r.name}」。`
+        : `「${r.name}」记下了（${r.voters}/${r.needed} 族人点头）。等更多人这么叫，它就成族里公认的名。` };
+  }
+  const r = observeDedup.renameObject(player, hit.key, name);
+  if (!r.ok) return { ok: false, error: r.error };
+  savePlayer(player);
+  return { ok: true, action: 'message', message: `你心里给它记下了新名字「${r.name}」——往后只你一个人这么叫。` };
+}
+
 function command(playerId, text) {
   const player = state.players.get(playerId);
   if (!player) return { ok: false, error: 'not_in_world' };
@@ -3016,6 +3130,11 @@ function command(playerId, text) {
   //    ⇒ 任何**带自由文本**的指令都必须在这里提前 return，别掉到方向解析里去。
   if (raw === '说') return chat(playerId, '');
   if (/^说\s+/.test(raw)) return chat(playerId, raw.replace(/^说\s+/, ''));
+
+  // ===== 记名（玩家手动命名，自由文本指令，必须早于方向解析）=====
+  //   「记名 象群 红牙」= 私人命名（只自己心里记）
+  //   「记名 象群 红牙 族群」= 族群命名（投票共识，过半生效，全族共用）
+  if (/^记名\s+/.test(raw)) return renameObjectCmd(playerId, raw);
 
   // ===== 侦查指令组：commands/scout.js 已接管
   // ===== 陷阱修复（复用工序指令名 修整坑壁/夯实土层/覆土伪装/试机关）：
@@ -5336,6 +5455,7 @@ function init() {
   loadMap();
   ensureDirs();
   restoreResources();
+  restoreObjectNames(); // 族群命名共识（非人对象公认名）
   fauna.init();
   loadAllPlayers();
   ensureSeedPlayer();
@@ -7673,6 +7793,8 @@ module.exports = {
   tickTasks, tickCaretaker, tickLife, finalizeDeath, judgeDeath, rebirthRestrictionText, nightPatrol, advanceResources, flushOnlinePlayers,
   // Token 生命周期：实体销毁事件总线（onEntityDestroy 订阅 / emitEntityDestroy 触发）
   onEntityDestroy, emitEntityDestroy,
+  // 玩家手动命名：族群命名共识（「记名 … 族群」）与输出用名（私人>族群>系统）
+  proposeClanName, clanEffectiveName, effectiveNameFor,
   // 沙箱/验证用：内部生态模块实例（与 world 同源同数据目录；勿在生产路径依赖）
   get fauna() { return fauna; },
   // 离线许可（S4 §3.7）：线上无门槛 / 线下需许可。导出是为了 _verify 能直接驱动判定，也让
