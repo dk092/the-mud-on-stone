@@ -229,6 +229,7 @@ console.log('\n[7] 行为：捆绑料任选其一，且只扣先满足的那一�
   const boot = (mat) => {
     const P = world.enterWorld({ emit() {} }, { name: '绑料' + Math.random().toString(36).slice(2, 6), role: 'member' });
     const P2 = world.state.players.get(P.player.id);
+    P2.task = null;   // 清除自动归家引导任务（startGoHome）
     P2.materials = Object.assign({ pebble: 0, flint: 0, wood: 0, rope: 0, bark: 0, fat: 0, sinew: 0 }, mat);
     P2.inventory = [Object.assign({}, axe)];
     return P2;

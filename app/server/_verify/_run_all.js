@@ -18,9 +18,13 @@ const files = [
 let fail = 0;
 for (const { dir: d, f } of files) {
   const r = spawnSync(node, [path.join(d, f)], { encoding: 'utf8' });
-  const ok = r.status === 0 && !/FAIL/.test(r.stdout + r.stderr);
+  // P0 加固（分诊暴露）：原来只匹配大写 FAIL——小写 "fail" / "✗" 会漏判，但也不能简单 i 匹配
+  //   （大量脚本末行是 "N passed, 0 failed"，failed 统计词会误伤）。统一失败标记 = "✗ FAIL" 与 "FAILED"。
+  const outText = (r.stdout || '') + '\n' + (r.stderr || '');
+  const ok = r.status === 0 && !/✗ FAIL|FAILED/.test(outText);
   if (!ok) fail++;
-  const line = (r.stdout.split('\n').pop() || '').trim() || (r.stderr.split('\n').pop() || '').trim();
+  const lines = outText.split('\n').filter(s => s.trim());
+  const line = (lines.pop() || '').trim();
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${f}  ::  ${line}`);
 }
 const playersDir = path.join(require('../_dataRoot').dataRoot(), 'world', 'players');

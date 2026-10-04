@@ -40,6 +40,7 @@ const p = world.state.players.get(id);
 // 每次子测试把玩家状态归零，避免互相污染
 function reset(mats, withAxe) {
   p.craft = null;
+  p.task = null;  // enterWorld 现在会设移动任务，打制需要站着不动
   p.inventory = withAxe ? [{ type: 'stone_axe', quality: 'fair', edge: 'x', wear: 0 }] : [];
   p.materials = Object.assign(
     { pebble: 0, flint: 0, wood: 0, rope: 0, bark: 0, fat: 0, sinew: 0 },

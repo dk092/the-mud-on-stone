@@ -23,6 +23,7 @@ let _cache = null;
 function _extractRawEquals(src) {
   const out = new Set();
   // 单引号和双引号两种
+  // digit-ok: 正则反向引用 \1 是语法不是数字，行内无玩家文案
   const re = /raw\s*===\s*(['"])((?:(?!\1)[^\\]|\\.)*)\1/g;
   let m;
   while ((m = re.exec(src))) {

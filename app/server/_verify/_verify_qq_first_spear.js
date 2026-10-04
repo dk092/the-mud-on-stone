@@ -52,6 +52,7 @@ function newPlayer(role, name) {
   const r = world.enterWorld({ emit() {} }, { name, role });
   if (!r || !r.ok) throw new Error('进不去世界：' + JSON.stringify(r));
   const P = world.state.players.get(r.player.id);
+  P.task = null;   // 清除新角色自动归家引导任务（startGoHome）——测试场景玩家已就位
   // ⚠️ `enterWorld` 会把 role 一律写成 'member'（它只认创建选项里的分工，不认 member/scout）
   //    ⇒ 双档验证必须在这里手动切 voice，否则两档跑出来是同一句话，断言假绿。
   P.role = role;

@@ -26,7 +26,9 @@ function ok(label, cond, detail) {
 const fakeSocket = { data: {}, emit() {} };
 const newPlayer = (name, role) => {
   const r = world.enterWorld(fakeSocket, { name, role });
-  return world.state.players.get(r.player.id);
+  const P = world.state.players.get(r.player.id);
+  P.task = null;   // 清除自动归家引导任务（startGoHome）
+  return P;
 };
 
 // 找一块能成功定址的平缓荒地

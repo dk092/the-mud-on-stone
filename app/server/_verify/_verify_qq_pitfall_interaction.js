@@ -121,6 +121,7 @@ section('3. 两个调用点真的按 role 选档');
   // 造一头近旁的困兽：checkPitCmd 走 20px 那条分支（world.js:5718）
   const P = world.enterWorld({ emit() {} }, { name: '探坑', role: 'member' });
   const p = world.state.players.get(P.player.id);
+  p.task = null;   // 清除自动归家引导任务（startGoHome）
   const T0 = Date.now();
   const herd = {
     id: 'qq8_herd', kind: 'mammoth', name: '试猎象群', x: 5000, y: 5000,
@@ -170,6 +171,7 @@ section('4. 空坑文案：分档，且不再说"不知道是逃了还是已经�
 {
   const P = world.enterWorld({ emit() {} }, { name: '看坑', role: 'member' });
   const p = world.state.players.get(P.player.id);
+  p.task = null;   // 清除自动归家引导任务（startGoHome）
   p.marks = { confirmed: [{ id: 'qq8_empty', name: '猎象陷坑', x: p.x + 3, y: p.y + 3 }] };
 
   const runAs = (role) => {

@@ -51,6 +51,7 @@ const DAY = 24 * 3600 * 1000;
 const r = world.enterWorld({ name: '熏', role: 'member' });
 const id = r.player.id;
 const p = world.state.players.get(id);
+p.task = null;   // 清除自动归家引导任务（startGoHome）
 p.life.fatigue = 0;
 
 // #28：dried_meat 现为「需被教 + 文明门禁」工艺；验证前先解锁（与「请教」入口一致）

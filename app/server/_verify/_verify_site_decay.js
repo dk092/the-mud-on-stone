@@ -44,6 +44,7 @@ try {
 console.log('== 2. 指令路径：开工 → 停建 → 半成品状态 ==');
 const r = world.enterWorld(fakeSocket, { name: '测风化', role: 'scout' });
 const p = world.state.players.get(r.player.id);
+p.task = null;   // 清除自动归家引导任务（startGoHome）
 let surveyed = false;
 for (const [x, y] of [[100, 250], [120, 260], [150, 240], [80, 280]]) {
   p.x = x; p.y = y;

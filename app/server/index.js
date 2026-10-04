@@ -1486,6 +1486,7 @@ function flushAllState() {
   if (_doTiming) {
     const total = _timings.reduce((s, t) => s + t.dt, 0);
     // 只打印 >1ms 的项（噪音比）；全量压测时用 MUD_DATA_DIR 沙箱跑 _verify_flush_bench.js
+    // digit-ok: 服务端调试日志（非玩家文案），毫秒数是性能数据，不脱敏
     const hot = _timings.filter(t => t.dt >= 1);
     console.log(`[flushTiming] 总计 ${total}ms（${flushAllState.stepCount} 步）——${hot.length} 步 ≥1ms`);
     for (const t of hot) console.log(`  [flushTiming] ${t.name}: ${t.dt}ms`);

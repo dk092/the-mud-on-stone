@@ -32,6 +32,7 @@ const fakeSocket = { data: {}, emit() {} };
 const entry = world.enterWorld(fakeSocket, { name: '石禾', role: 'member' });
 const P = world.state.players.get(entry.player.id);
 const pid = P.id;
+P.task = null;   // 清除自动归家引导任务（startGoHome）
 P.x = 300; P.y = 300;
 
 // 1) 自然死亡 carcass 出肉打折（×0.6）

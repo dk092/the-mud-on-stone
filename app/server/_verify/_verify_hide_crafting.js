@@ -40,6 +40,7 @@ const r = world.enterWorld({ name: '皮匠', role: 'member' });
 const id = r.player.id;
 const p = world.state.players.get(id);
 assert(!!p, '测试角色进入世界');
+p.task = null;   // 清除自动归家引导任务（startGoHome）
 p.life.fatigue = 0;
 
 // —— 附近放一具鹿尸（给剥皮/刮脂/剥筋用）——

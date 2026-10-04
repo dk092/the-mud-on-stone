@@ -43,6 +43,7 @@ const DAY = 24 * 3600 * 1000;
 const r = world.enterWorld({ name: '藏', role: 'member' });
 const id = r.player.id;
 const p = world.state.players.get(id);
+p.task = null;   // 清除自动归家引导任务（startGoHome）
 p.life.fatigue = 0;
 
 const bagMeat = () => (p.inventory || []).filter(i => i.type === 'food' && i.kind === 'meat').reduce((s, i) => s + i.portions, 0);

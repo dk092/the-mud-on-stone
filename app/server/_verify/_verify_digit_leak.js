@@ -65,6 +65,23 @@ function stringLiterals(src) {
   while (i < src.length) {
     const ch = src[i];
     if (ch === '\n') { line++; i++; continue; }
+    if (ch === '\\') { i += 2; continue; }
+    // 正则字面量整体跳过（/…/flags）——其中的 ['"] 字符类与 \1 反向引用不是字符串，
+    // 不跳过会把正则当字符串提取出跨行假字面量（P0 分诊发现，见 docs/p0-fail-triage.md）
+    if (ch === '/' && src[i + 1] !== '/' && src[i + 1] !== '*' && isRegexStart(src, i)) {
+      let j = i + 1, inCls = false;
+      while (j < src.length) {
+        const c = src[j];
+        if (c === '\\') { j += 2; continue; }
+        if (c === '\n') { line++; j++; continue; }
+        if (c === '[') inCls = true;
+        else if (c === ']') inCls = false;
+        else if (c === '/' && !inCls) break;
+        j++;
+      }
+      while (j < src.length && /[a-z]/i.test(src[j])) j++;   // flags
+      i = j + 1; continue;
+    }
     if (ch === '/' && src[i + 1] === '/') { while (i < src.length && src[i] !== '\n') i++; continue; }
     if (ch === '/' && src[i + 1] === '*') {
       i += 2;
@@ -87,6 +104,26 @@ function stringLiterals(src) {
     i++;
   }
   return out;
+}
+
+/**
+ * 判断 src[i] 的 '/' 是否开启**正则字面量**（而非除法）。
+ * 启发式：往前看第一个非空白字符；若是标识符/数字/闭括号 → 除法（a/b）；
+ * 若是关键字（return/case/typeof/…）或运算符/开括号 → 正则。
+ */
+function isRegexStart(src, i) {
+  let k = i - 1;
+  while (k >= 0 && /\s/.test(src[k])) k--;
+  if (k < 0) return true;
+  const prev = src[k];
+  if (/[A-Za-z0-9_$\])]/.test(prev)) {
+    let s = k;
+    while (s >= 0 && /[A-Za-z0-9_$]/.test(src[s])) s--;
+    const word = src.slice(s + 1, k + 1);
+    if (['return', 'case', 'typeof', 'instanceof', 'in', 'of', 'new', 'delete', 'void', 'do', 'else', 'yield', 'await'].includes(word)) return true;
+    return false;
+  }
+  return true;
 }
 
 /**

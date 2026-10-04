@@ -35,6 +35,10 @@ const PREY_CHANCE        = 0.60;   // 触发后：捕获成功率（对小猎物
 const MISFIRE_CHANCE     = 0.20;   // 触发后：误触发空响占比（余下表受伤挣脱）
 const MEAT_HARE          = 18;     // 雪兔肉量（内部，feed 到 hunger 0~100）
 const MEAT_BADGER        = 26;     // 肥獾肉量
+// GAP-1：玩家误踩自己布设的机关（非致死，和夜袭同尺度）
+const PLAYER_TRIP_PX     = 12;     // 走多近算"踩到绊线"
+const PLAYER_TRIP_P      = 0.0008;  // 每 5s 一拍，走着路过时自己触发的概率（极罕见，一两个月踩一次）
+const PLAYER_BRUISE_HP   = 8;      // 砸一下扣的健康值（非致死，健康下限 0）
 
 const isScout = (p) => !!(p && p.role === 'scout');
 function linesFor(player, member, scout) {
@@ -136,9 +140,37 @@ function tickDeadfall(players, resources) {
 
       // 附近小猎物活跃度 → 逐拍触发概率
       const activity = countPreyActivity(m.x, m.y, resources);
-      if (activity <= 0) continue;
-      const triggerP = Math.min(MAX_TRIGGER_P, activity * TRIGGER_PER_ACTIVE);
-      if (Math.random() >= triggerP) continue; // 这拍没踩中
+      const triggerP = activity > 0 ? Math.min(MAX_TRIGGER_P, activity * TRIGGER_PER_ACTIVE) : 0;
+      const preyHit = Math.random() < triggerP;
+
+      if (!preyHit) {
+        // GAP-1：这一拍猎物没踩中，才看玩家有没有自己路过踩到绊线。
+        //   玩家正在移动 + 走得极近 → 极罕见（0.08%/5s）自己触发，砸伤自己（非致死）。
+        //   站着不动检查陷阱时不会触发（眼睛盯着路呢）；赶路、天黑、拖东西时才容易出事。
+        const dOwner = explore.distancePx(p.x, p.y, m.x, m.y);
+        const isMoving = p.task && p.task.status === 'moving';
+        if (isMoving && dOwner <= PLAYER_TRIP_PX && Math.random() < PLAYER_TRIP_P) {
+          m.trapState = 'misfired';
+          traps.updateTrapState(m.id, 'misfired');
+          p.life.health = Math.max(0, p.life.health - PLAYER_BRUISE_HP);
+          life.addFatigue(p.life, 15);
+          life.refresh(p.life, { night: explore.isNight() });
+          out.push({
+            player: p,
+            title: '【自己绊了自己】',
+            lines: isScout(p)
+              ? [
+                  '【误触发观测】',
+                  '绊线被自己脚面带脱，肘节脱扣',
+                  '巨石沿滑槽落下，擦着自己肩背砸实',
+                  '机关已塌，无捕获',
+                  '> 摔得不轻，歇会儿再走。'
+                ]
+              : ['你一脚踢在绊线上——"轰隆"一声，石头擦着后背砸下来，半边身子麻了半天。自己布的机关自己踩，这嘴你张不开。']
+          });
+        }
+        continue; // 这拍猎物没踩中，结束
+      }
 
       // 触发！roll 结局
       const r = Math.random();

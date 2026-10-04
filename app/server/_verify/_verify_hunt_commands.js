@@ -59,11 +59,14 @@ function makeHerd(id, count = 12) {
 // —— 玩家：主角（带石矛）+ 11 名可调位的同伴 ——
 const r = world.enterWorld({ name: '岩额', role: 'member' });
 const SELF = world.state.players.get(r.player.id);
+SELF.task = null;   // 清除自动归家引导任务（startGoHome）
 SELF.inventory = [{ type: 'stone_spear', quality: 'fair', wear: 0 }];
 const MATES = [];
 for (const nm of ['甲', '乙', '丙', '丁', '戊', '己', '庚', '辛', '壬', '癸', '甲长']) {
   const rr = world.enterWorld({ name: nm, role: 'member' });
-  MATES.push(world.state.players.get(rr.player.id));
+  const m = world.state.players.get(rr.player.id);
+  m.task = null;   // 同上
+  MATES.push(m);
 }
 
 // 把主角与《近旁》的同伴摆到象群边上；其余赶到远角

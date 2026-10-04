@@ -40,6 +40,7 @@ console.log('== 1. 捕获结局（prey，member 视角，雪兔）==');
 {
   const r = world.enterWorld(fakeSocket, { name: '测落主', role: 'member' });
   const p = world.state.players.get(r.player.id);
+  p.task = null;   // 清除自动归家引导任务（startGoHome）
   p.x = bx; p.y = by;
   const m = pushArmed(p, 'prey');
   const hungerBefore = p.life.hunger;
@@ -70,6 +71,7 @@ console.log('== 2. 误触发结局（misfired，scout 视角）==');
 {
   const r = world.enterWorld(fakeSocket, { name: '测落追', role: 'scout' });
   const p = world.state.players.get(r.player.id);
+  p.task = null;   // 清除自动归家引导任务（startGoHome）
   p.x = bx; p.y = by;
   const m = pushArmed(p, 'mis');
   q = [0, 0.7]; // call#1 触发, call#2=0.7 in [0.6,0.8) misfired
@@ -88,6 +90,7 @@ console.log('== 3. 受伤逃脱结局（wounded，member 视角，血迹 mark �
 {
   const r = world.enterWorld(fakeSocket, { name: '测落伤', role: 'member' });
   const p = world.state.players.get(r.player.id);
+  p.task = null;   // 清除自动归家引导任务（startGoHome）
   p.x = bx; p.y = by;
   const m = pushArmed(p, 'wnd');
   q = [0, 0.9]; // call#1 触发, call#2=0.9>=0.8 wounded
@@ -110,6 +113,7 @@ console.log('== 4. armed 未触发：检查=空，收=劝留 ==');
 {
   const r = world.enterWorld(fakeSocket, { name: '测落备', role: 'member' });
   const p = world.state.players.get(r.player.id);
+  p.task = null;   // 清除自动归家引导任务（startGoHome）
   p.x = bx; p.y = by;
   const m = pushArmed(p, 'arm');
   // 这一拍不触发：Math.random 恒 0.999 >= triggerP

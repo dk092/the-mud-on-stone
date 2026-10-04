@@ -73,7 +73,7 @@ const rC = world.enterWorld({ data: {}, emit() {} }, { name: '赶熊丙', role: 
 const A = world.state.players.get(rA.player.id);
 const B = world.state.players.get(rB.player.id);
 const C = world.state.players.get(rC.player.id);
-for (const p of [A, B, C]) { p.online = true; p.pendingRead = false; }
+for (const p of [A, B, C]) { p.online = true; p.pendingRead = false; p.task = null; }   // task=null：清除自动归家引导任务
 
 // 站位：洞边（矩形边缘外 driveStandPx 内）
 const cx = cave.x + cave.width / 2, cy = cave.y + cave.height / 2;

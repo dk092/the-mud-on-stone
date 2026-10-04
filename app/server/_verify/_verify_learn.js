@@ -61,7 +61,9 @@ function uniqName() {
 const FAKE_SOCK = () => ({ data: {}, emit() {} });
 function mkPlayer(name) {
   const r = world.enterWorld(FAKE_SOCK(), { name, role: 'member' });
-  return world.state.players.get(r.player.id);
+  const P = world.state.players.get(r.player.id);
+  P.task = null;   // 清除自动归家引导任务（startGoHome）
+  return P;
 }
 /** 造一个"到场且物料充足"的角色 */
 function at(x, y) {

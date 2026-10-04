@@ -145,8 +145,12 @@ const badFields = badEmits('world:report', e => /life:/.test(e.payload) && /mark
 ok('world:report 每处都补了 life / marks / shelter',
   badFields.length === 0, badFields.join(' | '));
 
-ok("player:you 带的是 result.player（= 含 life/marks 的 publicPlayer）",
-  badEmits('player:you', e => /result\.player/.test(e.payload)).length === 0);
+// player:you 有两种（P0 分诊修正口径）：
+//   ① 全量下发（登录/读毕报告）—— 必须由 `...result.player` 展开（含 life/marks/shelter）；
+//   ② 坐标同步型（移动/观察/task_started 后）—— 只带轻量字段（id/x/y/facing/task/shelter）。
+//   ⛔ 不允许的形态：既不展开 result.player、又不是轻量坐标同步（如漏字段/形状漂移）。
+ok("player:you 全量下发走 result.player；坐标同步型只带轻量字段",
+  badEmits('player:you', e => /result\.player/.test(e.payload) || /^\{ id: pAfter/.test(e.payload)).length === 0);
 ok('world:help 同时带 text 与 menu',
   badEmits('world:help', e => /text:/.test(e.payload) && /menu/.test(e.payload)).length === 0);
 ok('world:scout 带 title 与 lines',

@@ -85,6 +85,7 @@ const fakeSocket = { data: {}, emit() {} };
 const entered = world.enterWorld(fakeSocket, { name: '泥痕', role: 'member' });
 const pid = entered.player.id;
 const p = state.players.get(pid);
+p.task = null;   // 清除自动归家引导任务（startGoHome）——否则托管开局先"归家"而非补给
 
 // 放到 shelter 中心
 p.x = cx; p.y = cy;

@@ -24,6 +24,7 @@ const fs = require('fs');
 const path = require('path');
 
 const softTag = require('./soft-tag');
+const store = require('./store');   // 写盘一律走 store 原语（原子写 + 全库统一口径，_verify_store 盯着）
 const GOLDEN_PATH = path.join(__dirname, '_verify', 'golden', 'tag_soft_golden.json');
 const VALID_CATEGORIES = ['HINDSIGHT', 'SYSTEM_PLAN', 'MODERN_VALUE', 'RISK_PERCEPT'];
 
@@ -80,8 +81,8 @@ function mergeReviewedSamples(newSamples, file = GOLDEN_PATH) {
     added++;
   }
   g.updatedAt = Date.now();
-  g.note = g.note || '金标样本集（docs/52 §4.5）';
-  fs.writeFileSync(file, JSON.stringify(g, null, 2) + '\n', 'utf8');
+  g.note = g.note || '金标样本集（docs五二 章节四·五）';   // 汉字段零裸数（_verify_digit_leak）
+  store.writeJsonAtomic(file, g, '[golden-curator] 金标集写盘');
   return { added, skipped, total: g.samples.length };
 }
 

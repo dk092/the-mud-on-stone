@@ -79,6 +79,7 @@ const fake = () => ({ data: {}, emit() {} });
 function mk(name) {
   const e = world.enterWorld(fake(), { name: name, role: 'member' });
   const p = world.state.players.get(e.player.id);
+  p.task = null;   // 清除自动归家引导任务（startGoHome）——否则赶路许可被算进 dropped
   p.x = 700; p.y = 700;
   return p;
 }
@@ -183,6 +184,11 @@ console.log('== 5. 离线门禁：歇下之后世界层不再受理指令 ==');
 {
   const p = mk('门甲');
   world.command(p.id, '托付族里');
+  // C 类时序（P0 分诊）：歇下与回归若落在同一毫秒，offlineMs=0 → 生存日志不生成
+  //   → 门禁只剩"上一趟交代"一段，advanceReportGate('briefing') 无 next → 偶发飘红。
+  //   拨早离线起点，模拟"真离线过一会儿"，保证 pendingRead = session + briefing 两段。
+  if (p.offlineSince) p.offlineSince -= 60000;
+  else if (p.lastSeen) p.lastSeen -= 60000;
   const r1 = world.command(p.id, '观察');
   ok(r1.ok === false && /歇下/.test(r1.error), '歇下后「观察」→ 被拒', r1.error);
   const r2 = world.command(p.id, '托付族里');

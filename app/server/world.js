@@ -7615,7 +7615,15 @@ module.exports = {
   }),
   defense,
   tickDeadfall: (players) => trapTrigger.tickDeadfall(players, state.resources),
-  tickTrapped: () => fauna.tickTrapped(),
+  tickTrapped: () => {
+    // 【QQ-11 收尾·守坑牵制】把在线玩家坐标传给 fauna：坑边有人守着 → 象群救援×0.1，
+    //   否则单人围困必败（愤怒期 6h 刺杀≈0 命中，救援 2h 成功）。玩家离场后照旧全力救援。
+    const guards = [];
+    for (const p of state.players.values()) {
+      if (p.online && typeof p.x === 'number' && typeof p.y === 'number') guards.push({ x: p.x, y: p.y });
+    }
+    return fauna.tickTrapped(Date.now(), guards);
+  },
   tickHuntRest,
   HUNT_ROLES,
   checkHerdPitCollisions,

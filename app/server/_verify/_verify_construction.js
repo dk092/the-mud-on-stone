@@ -23,6 +23,7 @@ function assert(cond, msg) {
 // 1) 新角色 scout
 const r = world.enterWorld(fakeSocket, { name: '测坑', role: 'scout' });
 const p = world.state.players.get(r.player.id);
+p.task = null;   // 清除自动归家引导任务（startGoHome）
 console.log('== 1. 踏勘挖坑地 ==');
 // 找一个不在洞里、坡缓的落点：随机试几个坐标
 let surveyed = false;
@@ -66,6 +67,7 @@ assert(!evs.some(e => e.mark), '挖坑阶段不应写地图 mark（mark 只在�
 console.log('== 5. 死档表注册 & deadfall 选址 ==');
 const member = world.enterWorld(fakeSocket, { name: '测阱', role: 'member' });
 const q = world.state.players.get(member.player.id);
+q.task = null;   // 清除自动归家引导任务（startGoHome）
 q.x = 250; q.y = 300;
 const surv = world.command(q.id, '看坡设阱');
 console.log('  看坡设阱 ok=', surv.ok, '| building=', q.building && q.building.type, '| 文案:', surv.lines[0]);

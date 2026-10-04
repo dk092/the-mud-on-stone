@@ -82,8 +82,12 @@ function trapFromHerd(herd, pit, impact) {
 /**
  * 推进所有被困个体的阶段
  * @param {number} now
+ * @param {Array<{x:number,y:number}>} [guards] 在线玩家坐标列表（world.js 每 tick 传入）。
+ *   用于「守坑牵制」（QQ-11 收尾）：坑边 30px 内有玩家守着时，象群不敢全力填土救援，
+ *   救援速率 ×0.1——否则单人围困必败（愤怒期 6h 无法刺杀，救援 2h 就成功）。
+ *   ⛔ 默认 undefined = 无人守坑，照旧全力救援（玩家离场/托管 = 象群恢复救援）。
  */
-function tickTrapped(now = Date.now()) {
+function tickTrapped(now = Date.now(), guards = []) {
   let changed = false;
   for (const t of trapped) {
     if (t.dead || t.escaped) continue;
@@ -131,7 +135,13 @@ function tickTrapped(now = Date.now()) {
         if (dist <= 15) {
           // 象群在坑边 → 推进救援
           // 愤怒期被困个体挣扎有力，救援更快；绝望期没力气配合，救援慢
-          const rescueRate = t.stage === 'angry' ? 0.8 : (t.stage === 'exhausted' ? 0.3 : 0.1); // 每分钟进度%
+          const baseRate = t.stage === 'angry' ? 0.8 : (t.stage === 'exhausted' ? 0.3 : 0.1); // 每分钟进度%
+          // 守坑牵制（QQ-11 收尾）：坑边 30px 内有玩家守着 → 象群不敢全力填土，速率 ×0.1。
+          //   否则单人围困死结：愤怒期 6h 内刺杀命中≈0，而救援 2h 就成功 ⇒ 单人必败。
+          const guarded = guards.some(g =>
+            g && typeof g.x === 'number' && typeof g.y === 'number' &&
+            explore.distancePx(g.x, g.y, t.x, t.y) <= 30);
+          const rescueRate = guarded ? baseRate * 0.1 : baseRate;
           const progressGain = rescueRate * (dtMs / 60000);
           t.rescueProgress = Math.min(100, t.rescueProgress + progressGain);
           if (t.rescueProgress >= 100) {
