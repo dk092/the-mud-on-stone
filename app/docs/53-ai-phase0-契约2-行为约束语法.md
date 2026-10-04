@@ -1,7 +1,7 @@
 # AI Phase0 契约 2：原始人行为约束语法
 
-> 状态：**契约草稿 v0.1**（九项拍板 ⑥⑨：API 先行、最小字段集）
-> 归属：AI 附加模块 · Phase 0
+> 状态：**v0.1 已实现**（Phase 2，2026-10-04；实现 `server/constraint.js` + `server/actions.js`，验证器 `_verify/_verify_constraint.js` 20 断言，全量 177 PASS / 0 FAIL）
+> 归属：AI 附加模块 · Phase 0/2
 > 目标：给 LLM 一份**声明式、可被状态机校验**的行为边界——AI 托管替玩家操作时，
 > **不能突破石器时代的能力上限**（反向约束：现代人思维 × 原始人操作界限）。
 
