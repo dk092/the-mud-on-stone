@@ -175,6 +175,17 @@
 | **计费模型与服务器容量规划（F2）** | ✅ 方案已交付（待评审；⛔ 定价已搁浅） | `docs/31`：**容量规划表**（S0 种子 1核2G → S2 分片档位）× **点卡 / 月卡成本结构对比与盈亏平衡框架**（**不填定价**）× **压测计划**（像真数据 + P4 判据）；三个量级分开记账（同时在线 / 常驻活跃 / 同时托管，最容易混算）；单服单实例（`docs/27 §3.4`），分片后一列 **【依赖 B2 实机压测验证】**。**定价是作者决策，⛔ 已搁浅**（作者 2026-09-25 定——不影响玩法开发，方案保留备查，解锁见 `docs/38` I3）。详见 `docs/31` |
 | **匿名训练数据回流（F3 合规管道）** | ⏳ 骨架已落（v0.8.4，待评审） | `server/data-backfill.js`：把 L0 behavior-log 中**已单独授权**的记录做去标识化后落成离线 staging 文件——四约束（docs/19 §六）：**单独授权**（`backfill-consent.json` 逐 pid 登记/可撤销）/ **默认关闭**（`config.dataBackfill.enabled=false`，env `MUD_DATA_BACKFILL=1` 才开）/ **去标识化**（pid→HMAC 假名、ts→日桶、字段白名单+隐私黑名单双保险）/ **服务器不跑游戏 tick**（无 setInterval、不 require world/tickDispatcher，导出只能离线脚本显式调）。★不记输入原文（与 behavior-log 同源）。D1 扩展位 `D1_EXTRA_WHITELIST` 预留。**玩家授权 UI / 出站通道未接（→ H2，待评审）**。详见 `docs/33`。验证 `_verify/_verify_data_compliance.js` |
 
+### AI 附加模块（⏳ 待开发：Phase 4）
+
+> **Phase 0–3 已完成**（2026-10-04，commit a4e57f3）：三份契约定稿（`docs/53-ai-phase0-*`）+ 侦察图层 `server/scout-view.js`（契约 1）+ 行为约束校验器 `server/constraint.js`/`server/actions.js`（契约 2）+ AI 托管宿主 `server/ai-host.js`（契约 3，**默认 enabled=false，不触网不产生费用**）。
+
+| 待开发项 | 前置条件 | 落点 |
+|---|---|---|
+| **Phase 4 · AI 托管上线（配额/熔断开启）** | ① 火山方舟 API key 与计费授权（`world.aiHost.enable({apiKey,model})`）；② 回归简报 v2 真实 AI（GAP-10，`source:'llm'`）评审通过；③ 行为日志 AI 分区落盘（`ai-host` 内存日志接持久化） | `server/ai-host.js` + `server/life.js` |
+| **Phase 4 · 数据回流与训练管线**（拍板 ⑧：与 Phase 4 绑定交付） | ① F3 匿名数据回流出站通道与**玩家授权 UI**（P1-④ 已解除暂缓，随本项交付）；② 行为日志 AI 分区 + 成本核算落盘；③ 观察报告接通（行为异常标记 → 玩家侧申诉） | `server/data-backfill.js` + 前端授权 UI + `_verify_ai_quota.js` |
+
+> **决策边界**：Phase 4 是 AI 模块最后一个阶段，**不阻塞游戏主线开发**；上线时机由作者拍板（需真实 API key 与费用预算）。
+
 ### 开发文档索引（v0.7 体系 · v0.8 第二阶段扩充）
 
 | 文档 | 回答什么 | 位置 |
