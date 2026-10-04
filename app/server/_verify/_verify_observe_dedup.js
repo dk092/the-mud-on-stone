@@ -101,7 +101,50 @@ console.log('== 4. world.js observe() 接入（族人 tactical 行 token 引用 
   ok('others 数据仍在（前端细节卡不受影响）', (r2.report.others || []).length >= 1);
 }
 
-console.log('== 5. 数字纪律（模块无中文+阿拉伯数字混合文案）==');
+console.log('== 5. 认定依据 → 认领确认（自动提议）==');
+{
+  const world = require('../world');
+  const naming = require('../naming');
+  const fakeSocket = { data: {}, emit() {} };
+  const a = world.enterWorld(fakeSocket, { name: '认领甲', avatar: 'spear', gender: 'male', role: 'member' });
+  const b = world.enterWorld(fakeSocket, { name: '认领乙', avatar: 'gather', gender: 'female', role: 'member' });
+  const idA = a.player.id, idB = b.player.id;
+  for (const id of [idA, idB]) { const pp = world.state.players.get(id); if (pp) pp.task = null; }
+  const pa = world.state.players.get(idA);
+  const pb = world.state.players.get(idB);
+  if (!pa || !pb) { ok('沙箱建人（认领流程）', false); return; }
+  pb.x = pa.x + 6; pb.y = pa.y;
+
+  const ro = world.observe(idA);                       // 首见 → 自动提议
+  const nmB = pb.naming;
+  ok('首见自动提议：目标 pending 含观察者提议',
+    !!(nmB && nmB.pending.some(p => p.fromId === idA && p.name.length >= 2)),
+    JSON.stringify(nmB && nmB.pending));
+  ok('pendingForMe 对提议者为 true',
+    (ro.report.others.find(o => o.playerId === idB) || {}).pendingForMe === true);
+
+  // 目标认领 → 后续观察短指代化
+  const token = nmB.pending[0].name;
+  const claim = naming.claimName(pb, idA, token);
+  ok('目标认领成功', claim.ok === true && claim.name === token, JSON.stringify(claim));
+  const rAfter = world.observe(idA);
+  const oAfter = rAfter.report.others.find(o => o.playerId === idB);
+  ok('认领后 description 短指代（不再整段特征描述）',
+    oAfter && oAfter.description === `「${token}」`, JSON.stringify(oAfter && oAfter.description));
+  ok('认领后 claimedName 生效', oAfter && oAfter.claimedName === token);
+  // 新观察者（无冷却状态）首见认领后的目标 → tactical 行直接用认领名
+  const c = world.enterWorld(fakeSocket, { name: '新观察者', avatar: 'scout', gender: 'male', role: 'member' });
+  const idC = c.player.id;
+  const pc = world.state.players.get(idC);
+  pc.task = null;
+  pc.x = pb.x - 6; pc.y = pb.y;
+  const rC = world.observe(idC);
+  ok('新观察者首见 → tactical 直接用认领名（短指代）',
+    rC.report.tactical.some(l => l.includes(token) && l.includes('在那边')),
+    rC.report.tactical.filter(l => l.includes('在那边')).join(' | '));
+}
+
+console.log('== 6. 数字纪律（模块无中文+阿拉伯数字混合文案）==');
 {
   let src = fs.readFileSync(path.join(__dirname, '..', 'observe-dedup.js'), 'utf8');
   src = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');

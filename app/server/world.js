@@ -2024,8 +2024,23 @@ function observe(playerId) {
     if (other.life && other.life.dead) continue;
     const d = explore.distancePx(player.x, player.y, other.x, other.y);
     if (d <= 10) {
-      const desc = describeOtherPlayer(player, other);
+      // 【认定依据 → 认领确认】首见生成"心里的名字"（token）时，自动向目标发起称呼提议
+      //   ——名字需要目标确认，确认后双方都知道这名字指代谁；观察语句随之短指代化。
+      //   proposeName 内部有距离/安全过滤/去重/上限；特征名超长被拒则静默（观察者个人指代保留）。
       const tk = observeDedup.tokenFor(player, 'tribe:' + other.id, observeDedup.tribesmanToken(other));
+      if (tk.fresh && !(other.naming && other.naming.claimedName)) {
+        try { naming.proposeName(player, other, tk.token); } catch (e) {}
+      }
+      // 【短指代】已认领 → 观察语句用认领名（大幅缩减）；未认领 → 完整特征描述
+      const claimed = other.naming && other.naming.claimedName;
+      let desc;
+      if (claimed) {
+        const L = other.life || {};
+        const stateWord = L.wounded ? '像是受了伤' : (L.fatigue || 0) > 60 ? '一脸疲惫' : (L.hunger ?? 100) < 30 ? '饿着' : null;
+        desc = stateWord ? `${claimed}，${stateWord}` : `「${claimed}」`;
+      } else {
+        desc = describeOtherPlayer(player, other);
+      }
       const pendingForMe = !!(other.naming && other.naming.pending.some(p => p.fromId === player.id));
       report.others.push({
         playerId: other.id,
