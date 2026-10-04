@@ -381,6 +381,30 @@ const FOOD_TYPES = new Set(['berry', 'fish']);
 // 鱼汛周期：受惊散去后 2 小时回游（文字事件，无数值）
 const FISH_SCARED_MS = 2 * 3600 * 1000;
 
+// —— E2（资源刷新联动季节 + 生物采食压力）——
+// 把食物生命周期挂到「春生夏熟 / 秋敛冬枯」，并让草食兽群对成熟浆果产生采食压力。
+// 全部参数集中于此，保守默认（相对原周期的乘数）；调参只动本表/本块。
+//   可调位置：BERRY_SEASON / BERRY_WINTER_STALL_MS / GRAZE_* / FISH_DRY_EXTEND_MS（本块）。
+const BERRY_SEASON = {
+  // 生长期（青果何时转熟；即 eaten/rotten/depleted→growing 时排的 nextAt）乘数：
+  // 春正常、夏长得快、秋转慢、冬几乎停摆。
+  growMult:    { spring: 1.0, summer: 0.85, autumn: 1.2, winter: 3.0 },
+  // 成熟窗口（ripe 挂枝时长）乘数：秋冬天短易落，窗口收紧。
+  ripeMult:    { spring: 1.0, summer: 1.0, autumn: 0.7, winter: 0.5 },
+  // 耗竭后恢复期乘数：冬枯，来春再发。
+  recoverMult: { spring: 1.0, summer: 0.9, autumn: 1.2, winter: 2.5 },
+};
+// 冬枯：growing 到点仍不转熟（青果挂枝过冬），停摆这么久后按当时季节再判一次——春来了才熟。
+const BERRY_WINTER_STALL_MS = 10 * 24 * 3600 * 1000;
+// 草食兽群采食压力：成熟浆果丛半径内有活的草食兽群时，被啃食(eaten)概率在 HARE_EATEN_RATE 上叠加。
+const GRAZER_KINDS = new Set(['deer', 'aurochs', 'wild_horse', 'wild_ass', 'mammoth', 'rhino']);
+const GRAZE_PRESSURE_PX = 140;      // 采食影响半径（像素，按 tick 采样位置，不做精确路径）
+const GRAZE_EATEN_BOOST = 0.30;     // 兽群在侧时 eaten 概率额外加成（与野兔啃食叠加）
+const GRAZE_EATEN_CAP   = 0.95;     // 叠加后 eaten 概率上限（留点自然腐烂概率）
+// 鱼汛季节：枯水季（秋冬）受惊的鱼群迟迟不回游，续挂 FISH_DRY_EXTEND_MS 后按当时季节再判；
+// 汛期（春夏）受惊后照常回游。
+const FISH_DRY_EXTEND_MS = 6 * 3600 * 1000;
+
 // 灌木搜索冷却：同一片灌木被搜过后 1 小时内安静
 const BUSH_COOLDOWN_MS = 1 * 3600 * 1000;
 
@@ -1333,42 +1357,79 @@ function advanceResources(now = Date.now(), silent = false) {
   if (changed) saveResources();
 }
 
+/** E2：成熟浆果附近是否有活的草食兽群在啃食（按 tick 采样位置，不做精确路径追踪）。 */
+function herdGrazePressureAt(x, y) {
+  if (!fauna || !fauna.state || !Array.isArray(fauna.state.herds)) return false;
+  const r2 = GRAZE_PRESSURE_PX * GRAZE_PRESSURE_PX;
+  for (const h of fauna.state.herds) {
+    if (!h || h.status === 'gone') continue;
+    if (!GRAZER_KINDS.has(h.kind)) continue;
+    if ((h.count || 0) <= 0) continue;
+    const dx = (h.x || 0) - (x || 0), dy = (h.y || 0) - (y || 0);
+    if (dx * dx + dy * dy <= r2) return true;
+  }
+  return false;
+}
+
 function transitionResource(res, now) {
   const sc = TIME_SCALE;
   const lc = res.lifeCycle;
-  // 鱼汛：scared → 2 小时后回游（active 后不再自动跃迁，nextAt=null）
+  const season = (fauna && fauna.seasonOf) ? fauna.seasonOf(now) : 'summer';
+  // 鱼汛：scared → active（汛期回游）。
+  //   E2：枯水季（秋冬）受惊的鱼群不立刻回游——续挂 FISH_DRY_EXTEND_MS 后按当时季节再判，
+  //       等汛期（春夏）才回到 active；active 后 nextAt=null，不再自动跃迁（行为同前）。
   if (res.subtype === 'fish') {
+    if (season === 'autumn' || season === 'winter') {
+      lc.state = 'scared';
+      lc.since = now;
+      lc.nextAt = now + FISH_DRY_EXTEND_MS * sc;
+      return;
+    }
     lc.state = 'active';
     lc.since = now;
     lc.nextAt = null;
     return;
   }
   switch (lc.state) {
-    case 'growing':
+    case 'growing': {
+      // 冬枯：青果跨冬不结果，停摆到开春再判（state 仍是 growing，文案沿用"青果缀枝"）
+      if (season === 'winter') {
+        lc.state = 'growing';
+        lc.since = now;
+        lc.nextAt = now + BERRY_WINTER_STALL_MS * sc;
+        res.stock = 0;
+        break;
+      }
       lc.state = 'ripe';
       lc.since = now;
-      lc.nextAt = now + BERRY_RIPE_WIN_MS * sc;
+      lc.nextAt = now + BERRY_RIPE_WIN_MS * sc * ((BERRY_SEASON.ripeMult[season] != null) ? BERRY_SEASON.ripeMult[season] : 1);
       res.stock = res.maxStock || 5;
       break;
-    case 'ripe':
-      // 成熟窗口结束：被野兔啃食或自然腐烂
-      if (Math.random() < HARE_EATEN_RATE) {
-        lc.state = 'eaten';
-      } else {
-        lc.state = 'rotten';
-      }
+    }
+    case 'ripe': {
+      // 成熟窗口结束：被（野兔 + 附近草食兽群）啃食，或自然腐烂。
+      //   E2：兽群在侧时 eaten 概率在 HARE_EATEN_RATE 上叠加 GRAZE_EATEN_BOOST（封顶）。
+      const pressured = herdGrazePressureAt(res.x, res.y);
+      let eatenProb = HARE_EATEN_RATE;
+      if (pressured) eatenProb = Math.min(GRAZE_EATEN_CAP, eatenProb + GRAZE_EATEN_BOOST);
+      lc.state = (Math.random() < eatenProb) ? 'eaten' : 'rotten';
       lc.since = now;
-      lc.nextAt = now + BERRY_RECOVER_MS * sc;
+      // 恢复期随季节；兽群啃食+践踏后恢复略慢（×1.3）。
+      const recMult = (BERRY_SEASON.recoverMult[season] != null) ? BERRY_SEASON.recoverMult[season] : 1;
+      lc.nextAt = now + BERRY_RECOVER_MS * sc * recMult * (pressured ? 1.3 : 1.0);
       res.stock = 0;
       break;
+    }
     case 'eaten':
     case 'rotten':
-    case 'depleted':
+    case 'depleted': {
       lc.state = 'growing';
       lc.since = now;
-      lc.nextAt = now + BERRY_GROW_MS * sc;
+      const growMult = (BERRY_SEASON.growMult[season] != null) ? BERRY_SEASON.growMult[season] : 1;
+      lc.nextAt = now + BERRY_GROW_MS * sc * growMult;
       res.stock = 0;
       break;
+    }
   }
 }
 
@@ -7833,6 +7894,9 @@ module.exports = {
   // L1/L2 完备化：换季突变强度（SEASONAL_SHIFT dendrite 的数据源，供 _verify 直接断言）
   seasonalShiftAt,
   tickTasks, tickCaretaker, tickLife, finalizeDeath, judgeDeath, rebirthRestrictionText, nightPatrol, advanceResources, flushOnlinePlayers,
+  describeFoodState,   // E2：导出供 _verify 直接断言状态文案（数字纪律）
+  herdGrazePressureAt, // E2：导出供 _verify 直接断言兽群采食压力判定
+  BERRY_SEASON_GETTER: () => BERRY_SEASON,
   // Token 生命周期：实体销毁事件总线（onEntityDestroy 订阅 / emitEntityDestroy 触发）
   onEntityDestroy, emitEntityDestroy,
   // 玩家手动命名：族群命名共识（「记名 … 族群」）与输出用名（私人>族群>系统）
