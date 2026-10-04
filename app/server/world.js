@@ -1898,6 +1898,10 @@ function observe(playerId) {
     relativize: (ex, ey) => bearing.relativeBearingText(player.facing, player.x, player.y, ex, ey, { now: Date.now() })
   };
   const report = explore.generateVisibleReport(player.x, player.y, state.resources, state.regions, { night, shelter }, rel);
+  // 【对象认定依据】本次观察到的命名对象清单（人/兽群/资源/火堆/地标/地形）：
+  //   每项带"心里的名字"（token）；有意义（可食/可猎/有人/文化）→ 特征名，
+  //   没意义 → 通用名。前端可据此短指代渲染（"你心里记着：溪边的象群、那丛浆果……"）。
+  const objects = [];
 
   const rangeM = explore.visibleRangeM({ night, shelter });
   const rangePx = rangeM / explore.PX_PER_METER * 2;
@@ -1914,6 +1918,7 @@ function observe(playerId) {
       const recognized = confirmSuspected(player, lm.id);
       report.tactical.push(`${bearing.relativeBearingText(player.facing, player.x, player.y, lm.x + 8, lm.y + 8, { now: Date.now() })}：你来到了「${lm.name}」。${lm.desc || ''}`);
       if (recognized) report.survival.push(recognized);
+      objects.push({ kind: 'landmark', key: 'lm:' + lm.id, token: lm.name, meaningful: true });
       // —— 探索里程碑入史（T1）：首次亲到命名地标 ——
       try {
         chronicle.recordWorldEvent({
@@ -1945,6 +1950,11 @@ function observe(playerId) {
         const playerRel = bearing.relativeBearingText(player.facing, player.x, player.y, h.x, h.y, { now: Date.now() });
         report.tactical.push(`${playerRel}：${speciesName}在活动${homeNote}。`);
       }
+      // 【对象认定依据】可视兽群进清单：有意义（猎物）→ 特征名（方位+种类，如"北边的象群"）
+      const hRel = bearing.relativeBearingText(player.facing, player.x, player.y, h.x, h.y, { now: Date.now() });
+      const hFeature = hRel.replace(/方$/, '');
+      const hTok = observeDedup.objectToken(player, 'herd', h.id, speciesName, hFeature + '的');
+      objects.push({ kind: 'herd', key: 'herd:' + h.id, token: hTok.token, meaningful: true, rel: hRel });
     }
   }
 
@@ -1966,6 +1976,11 @@ function observe(playerId) {
         const playerRel = bearing.relativeBearingText(player.facing, player.x, player.y, f.x, f.y, { now: Date.now() });
         report.tactical.push(`${playerRel}：有火堆${homeNote}。`);
       }
+      // 【对象认定依据】火堆进清单：有意义（有人）→ 特征名
+      const fRel = bearing.relativeBearingText(player.facing, player.x, player.y, f.x, f.y, { now: Date.now() });
+      const fFeature = fRel.replace(/方$/, '');
+      const fTok = observeDedup.objectToken(player, 'fire', f.id, '火堆', fFeature + '的');
+      objects.push({ kind: 'fire', key: 'fire:' + f.id, token: fTok.token, meaningful: true, rel: fRel });
     }
   }
 
@@ -2005,6 +2020,13 @@ function observe(playerId) {
         if (info.state === 'eaten') report.survival.push('地上的兔子粪还潮着——有兔，说不定能抓着。');
         if (info.state === 'active' && res.subtype === 'fish') report.survival.push('这波鱼正好下手，悄悄蹲下来伸手试试。');
       }
+      // 【对象认定依据】食物资源进清单：有意义（可食）→ 状态特征名（"熟了的那丛浆果"）
+      const resDir = bearing.relativeBearingText(player.facing, player.x, player.y, res.x + 8, res.y + 8, { now: Date.now() });
+      const resBase = res.name || (res.subtype === 'fish' ? '鱼窝' : '浆果丛');
+      const stateWord = info.state === 'ripe' ? '熟了的' : info.state === 'eaten' ? '被啃光的' : info.state === 'active' ? '活泛的' : '';
+      const resFeature = (resDir.replace(/方$/, '') + stateWord).trim();
+      const resTok = observeDedup.objectToken(player, 'resource', res.id, resBase, resFeature + '的');
+      objects.push({ kind: 'resource', key: 'resource:' + res.id, token: resTok.token, meaningful: true, rel: resDir });
       const mark = player.marks.confirmed.find(m => m.id === res.id);
       if (mark && mark.foodState !== res.lifeCycle.state) {
         mark.foodState = res.lifeCycle.state; // 褪色（此处已空）与复亮都靠这个字段
@@ -2053,6 +2075,7 @@ function observe(playerId) {
         claimedName: (other.naming && other.naming.claimedName) || null,
         pendingForMe,
       });
+      objects.push({ kind: 'tribe', key: 'tribe:' + other.id, token: tk.token, meaningful: true });
       // tactical 短句：引用"认定依据"；去重统一由 observe() 收尾 dedupLines 处理
       //   （跨观察同文本冷却窗口内重复 → 过滤，不刷屏）
       const rel = bearing.relativeBearingText(player.facing, player.x, player.y, other.x, other.y, { now: _now });
@@ -2122,6 +2145,14 @@ function observe(playerId) {
   const nowD = Date.now();
   report.tactical = observeDedup.dedupLines(player, report.tactical, nowD);
   report.survival = observeDedup.dedupLines(player, report.survival, nowD);
+  // —— 对象认定依据清单：本次观察到的命名对象（"心里的名字"）——
+  //   地形（树林/道路/开阔地）：无意义默认通用名"这片+短区域"；有意义与否由玩家后续赋予。
+  try {
+    const rn = regionName(player.y);
+    const shortTag = rn.includes('北境') ? '北境' : rn.includes('南境') ? '南境' : '中部荒原';
+    objects.push({ kind: 'terrain', key: 'terrain:' + shortTag, token: '这片' + shortTag, meaningful: false });
+  } catch (e) {}
+  report.objects = objects;
 
   return { report, life: life.describeLife(player.life), marks: player.marks };
 }

@@ -144,7 +144,55 @@ console.log('== 5. 认定依据 → 认领确认（自动提议）==');
     rC.report.tactical.filter(l => l.includes('在那边')).join(' | '));
 }
 
-console.log('== 6. 数字纪律（模块无中文+阿拉伯数字混合文案）==');
+console.log('== 6. 对象认定依据（树林/道路/植物/动物/火堆）==');
+{
+  const p = { id: 'o1' };
+  // 有意义：特征名
+  const h1 = od.objectToken(p, 'herd', 'h9', '象群', '北边的');
+  ok('兽群（有意义）→ 特征名"北边的象群"', h1.token === '北边的象群' && h1.meaningful === true, h1.token);
+  // 复用：同对象再次观察同 token
+  const h2 = od.objectToken(p, 'herd', 'h9', '象群', '北边的');
+  ok('同对象二次观察复用同 token', h2.fresh === false && h2.token === '北边的象群');
+  // 没意义：通用名
+  const t1 = od.objectToken(p, 'terrain', '林', '那片林子', '');
+  ok('树林（无意义）→ 通用名"那片林子"', t1.token === '那片林子' && t1.meaningful === false, t1.token);
+  const t2 = od.objectToken(p, 'terrain', '林', '那片林子', '');
+  ok('通用名也复用（心里记着这片林子）', t2.fresh === false && t2.token === '那片林子');
+  // 资源（有意义）
+  const r1 = od.objectToken(p, 'resource', 'b1', '浆果丛', '熟了的那丛');
+  ok('浆果丛（有意义）→ "熟了的那丛浆果丛"', r1.token === '熟了的那丛浆果丛' && r1.meaningful === true);
+  // meaningfulDefault
+  ok('meaningfulDefault：兽群/资源/火堆/地标=true，地形=false',
+    od.meaningfulDefault('herd') === true && od.meaningfulDefault('resource') === true &&
+    od.meaningfulDefault('fire') === true && od.meaningfulDefault('landmark') === true &&
+    od.meaningfulDefault('terrain') === false);
+}
+
+console.log('== 7. world.js：report.objects 清单（含族人/地形）==');
+{
+  const world = require('../world');
+  const fakeSocket = { data: {}, emit() {} };
+  const a = world.enterWorld(fakeSocket, { name: '清单甲', avatar: 'spear', gender: 'male', role: 'member' });
+  const b = world.enterWorld(fakeSocket, { name: '清单乙', avatar: 'fire', gender: 'female', role: 'member' });
+  const idA = a.player.id, idB = b.player.id;
+  for (const id of [idA, idB]) { const pp = world.state.players.get(id); if (pp) pp.task = null; }
+  const pa = world.state.players.get(idA);
+  const pb = world.state.players.get(idB);
+  if (!pa || !pb) { ok('沙箱建人（对象清单）', false); return; }
+  pb.x = pa.x + 6; pb.y = pa.y;
+
+  const r = world.observe(idA);
+  const objs = r.report.objects || [];
+  ok('objects 数组存在', Array.isArray(objs) && objs.length >= 1);
+  ok('含族人对象（token 非空）', objs.some(o => o.kind === 'tribe' && o.token && o.token.length >= 2), JSON.stringify(objs));
+  ok('含地形对象（无意义通用名"这片…"）', objs.some(o => o.kind === 'terrain' && o.meaningful === false && o.token.startsWith('这片')), JSON.stringify(objs.filter(o => o.kind === 'terrain')));
+  ok('对象字段齐（kind/key/token/meaningful）', objs.every(o => o.kind && o.key && o.token && typeof o.meaningful === 'boolean'));
+  // 二次观察：objects 仍在（数据面不受文本去重影响）
+  const r2 = world.observe(idA);
+  ok('二次观察 objects 仍输出', (r2.report.objects || []).length >= 1);
+}
+
+console.log('== 8. 数字纪律（模块无中文+阿拉伯数字混合文案）==');
 {
   let src = fs.readFileSync(path.join(__dirname, '..', 'observe-dedup.js'), 'utf8');
   src = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');

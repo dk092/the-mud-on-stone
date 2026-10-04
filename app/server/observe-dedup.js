@@ -113,8 +113,37 @@ function roleNameOf(r) {
   return { scout: '追踪者', crafter: '工匠', spearer: '矛手', leader: '首领', member: '族人' }[r] || '族人';
 }
 
+// —— 对象认定依据（非人：树林/道路/植物/动物/火堆/地标）——
+/**
+ * 意义信号：兽群/火堆/地标/资源默认有意义（可食/可猎/有人/文化）；
+ * 地形等默认无意义——名字由玩家"赋予"才有意义（feature 非空 ⇔ 有意义）。
+ */
+function meaningfulDefault(kind) {
+  if (kind === 'herd' || kind === 'fire' || kind === 'landmark' || kind === 'resource') return true;
+  return false;
+}
+
+/**
+ * 对象 token：观察者心里给对象起的"名字"。
+ *   · 有意义（feature 非空）→ 特征名 `${feature}${base}`（如"溪边的象群""北坡那丛浆果"）
+ *   · 没意义（feature 空）→ 通用名 base（如"那片林子""一条土路"）
+ * @param {object} player 观察者
+ * @param {string} kind   'herd'|'resource'|'fire'|'landmark'|'terrain'|'road'
+ * @param {string} key    对象键（res.id / h.id / lm.id …）
+ * @param {string} base   类型名（"象群""浆果丛""火堆""林子"）
+ * @param {string} [feature] 特征/意义词（方位、数量、状态；空 ⇒ 无意义通用名）
+ * @returns {{ token:string, fresh:boolean, meaningful:boolean, since:number }}
+ */
+function objectToken(player, kind, key, base, feature) {
+  const meaningful = !!(feature && String(feature).trim());
+  const freshName = meaningful ? `${feature}${base}` : base;
+  const t = tokenFor(player, kind + ':' + key, freshName);
+  return { ...t, meaningful };
+}
+
 module.exports = {
   COOLDOWN_MS,
   ensureObservation, tokenFor, dedupLine, dedupLines,
-  tribesmanToken, AVATAR_TOKEN, GENDER_TOKEN
+  tribesmanToken, AVATAR_TOKEN, GENDER_TOKEN,
+  meaningfulDefault, objectToken
 };
