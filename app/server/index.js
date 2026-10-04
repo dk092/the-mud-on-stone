@@ -236,6 +236,27 @@ app.get('/research', (_req, res) => {
   res.sendFile(path.join(__dirname, '..', 'client', 'research-dashboard.html'));
 });
 
+// ===== 自动实验简报（docs/52 P3-②；report-draft.js 只读匿名）=====
+// 返回 markdown 文本；鉴权同科研看板（x-admin-token / 回环）。
+const reportDraft = require('./report-draft');
+app.get('/api/tags/report', async (req, res) => {
+  const auth = researchAuth(req);
+  if (!auth.allow) return res.status(403).json({ ok: false, error: 'auth_required', reason: auth.reason });
+  try {
+    const filter = {
+      tag: req.query.tag,
+      groupId: req.query.groupId,
+      since: req.query.since ? Number(req.query.since) : undefined,
+      until: req.query.until ? Number(req.query.until) : undefined,
+      limit: req.query.limit
+    };
+    const md = await reportDraft.draftExperimentReport(filter);
+    res.type('text/markdown; charset=utf-8').send(md);
+  } catch (err) {
+    res.status(500).json({ ok: false, error: String(err.message || err).slice(0, 200) });
+  }
+});
+
 // 运营后台：页面 /admin + 只读快照 /api/admin/:view + 令牌保护的高危操作 /api/admin/op
 // 令牌：环境变量 MUD_ADMIN_TOKEN；未配置时只允许本机回环访问。详见 server/admin.js
 const admin = require('./admin');
