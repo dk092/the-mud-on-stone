@@ -16,10 +16,10 @@ const explore = require('./explore');
 const life = require('./life');
 
 /**
- * @param {object} deps  { state, observe, isVeteranScout, savePlayer }
+ * @param {object} deps  { state, observe, isVeteranScout, savePlayer, emitItemDestroy }
  */
 module.exports = function createWorldMedical(deps) {
-  const { state, observe, isVeteranScout, savePlayer } = deps;
+  const { state, observe, isVeteranScout, savePlayer, emitItemDestroy } = deps;
 
 // ============ 医疗指令（mud-commands v0.2 §七）============
 
@@ -73,7 +73,10 @@ function bandageWoundCmd(playerId) {
         it.portions -= 1;
         if (it.portions <= 0) {
           const idx = player.inventory.indexOf(it);
-          player.inventory.splice(idx, 1);
+          if (idx >= 0) {
+            (emitItemDestroy || function () {})(it);   // M02：条目用尽移除前 → token 失效
+            player.inventory.splice(idx, 1);
+          }
         }
         break;
       }
@@ -109,7 +112,10 @@ function applyFatCmd(playerId) {
   fatItem.portions -= 1;
   if (fatItem.portions <= 0) {
     const idx = player.inventory.indexOf(fatItem);
-    player.inventory.splice(idx, 1);
+    if (idx >= 0) {
+      (emitItemDestroy || function () {})(fatItem);   // M02：条目用尽移除前 → token 失效
+      player.inventory.splice(idx, 1);
+    }
   }
   const r = life.healWound(player.life, 'fat');
   life.addFatigue(player.life, 1.0);

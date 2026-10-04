@@ -43,6 +43,8 @@ const naming = require('./naming');     // 命名系统：观察—称呼—认�
 const observeDedup = require('./observe-dedup'); // 观察去重与认定依据（"心里的名字"+冷却窗口去重）
 const { filterName } = require('./nameFilter');  // 命名安全过滤（防现代侮辱词/时代错位/长度/格式）
 const nameSemantics = require('./nameSemantics'); // 称呼结构化拆词 + 训练样本（方案 A，不做向量化）
+const itemTokens = require('./itemTokens');      // 物品命名 Token 层（M02：uid 幂等赋值 + 系统默认名；导出面冻结勿改）
+const ensureItemUid = itemTokens.ensureItemUid;  // 注入别名：切分模块（worldHide）工厂按裸标识符收依赖
 
 // —— 实体销毁事件总线（观察 token 生命周期）——
 //   实体消亡（玩家死亡/资源耗尽/兽群灭绝）→ emitEntityDestroy → 订阅方
@@ -59,6 +61,18 @@ function emitEntityDestroy(entityKey, kind) {
 onEntityDestroy((entityKey) => {
   try { naming.markTokenInvalid(entityKey); } catch (e) {}
 });
+
+// —— 物品 token 生命周期助手（M02：物品 key = 'item:' + item.uid）——
+//   emitItemDestroy：条目从背包移除（吃空/腐坏/打制扣料/石斧崩坏/生皮腐败）前调用；
+//   无 uid 的老夹具条目自动跳过（契约：无 uid 条目不进 token 体系）。
+//   backfillItemUids：老档加载后逐条幂等补 uid（已有 uid 保留）。
+function emitItemDestroy(item) {
+  if (item && item.uid) emitEntityDestroy('item:' + item.uid, 'item');
+}
+function backfillItemUids(inv) {
+  if (Array.isArray(inv)) for (const it of inv) itemTokens.ensureItemUid(it);
+  return inv;
+}
 const lut = require('./lut');           // H10 离散度查表系统（预计算网格：命中查表免实时计算，表外实时补表）
 const lutTables = require('./lutTables'); // H10 表注册表（require 即注册：boulder_roll/spear_throw/scare_atten/terrain_slope）
 // ⚠️ 别名 `sessionReport` 而不是 `report`：本文件 `observe()` 里有一个**同名的局部量**
@@ -1549,7 +1563,7 @@ function enterWorld(socket, { playerId, avatar, gender, token, name } = {}) {
       beastTrail: saved.beastTrail || { samples: [], confirmed: false, bends: [], trail: [], herdId: null },
       pendingConfirm: null,
       task: null,
-      inventory: saved.inventory || [],
+      inventory: backfillItemUids(saved.inventory || []),   // M02：老档逐条幂等补 uid（已有保留）
       building: saved.building || null,
       craft: saved.craft || null,
       manualCraft: saved.manualCraft || null,
@@ -2242,6 +2256,15 @@ function observe(playerId) {
     const shortTag = rn.includes('北境') ? '北境' : rn.includes('南境') ? '南境' : '中部荒原';
     objects.push({ kind: 'terrain', key: 'terrain:' + shortTag, token: effectiveNameFor(player, 'terrain:' + shortTag, '这片' + shortTag), meaningful: false });
   } catch (e) {}
+  // —— 行囊物品入观察清单（M02：物品命名 token 打通）——
+  //   只收带 uid 的条目（老夹具/旧验证脚本未回填的条目天然跳过）；
+  //   token 走 effectiveNameFor 全链：私人名 > 族群生效名 > 系统默认名（itemTokens.systemItemLabel）。
+  try {
+    for (const it of (player.inventory || [])) {
+      if (!it || !it.uid) continue;
+      objects.push({ kind: 'item', key: 'item:' + it.uid, token: effectiveNameFor(player, 'item:' + it.uid, itemTokens.systemItemLabel(it)), meaningful: true });
+    }
+  } catch (e) {}
   report.objects = objects;
 
   return { report, life: life.describeLife(player.life), marks: player.marks };
@@ -2544,7 +2567,7 @@ const { listDeceasedCmd, conflictCmd, throwStoneCmd, intimidateCmd, sabotageTrap
 const {
   examineWoundCmd, bandageWoundCmd, applyFatCmd,
   findTools, inspectToolCmd, repairSpearCmd, regrindEdgeCmd
-} = require('./worldMedical')({ state, observe, isVeteranScout, savePlayer });
+} = require('./worldMedical')({ state, observe, isVeteranScout, savePlayer, emitItemDestroy });
 
 // ============ 文字指令 ============
 // ============ 族中长者 · 教学入口（v0.7.19）============
@@ -4103,6 +4126,7 @@ function clearSpoiledFood(player, now = Date.now()) {
     for (const it of player.inventory) {
       if (it && it.type === 'food' && life.isFoodSpoiled(it.kind, it.storedAt, now, opts)) {
         removed += (it.portions || 0);
+        emitItemDestroy(it);   // M02：行囊馊肉被清掉 → token 失效（store/larder 段无 uid 条目不在此列）
       } else kept.push(it);
     }
     player.inventory = kept;
@@ -4224,9 +4248,12 @@ function addFoodToBag(player, kind, label, n = 1, storedAt) {
     fresh.portions += n;
     // 合并时取**更早**的时间戳：就低不就高，绝不因为合并而变新鲜
     if (stamp < (fresh.storedAt || stamp)) fresh.storedAt = stamp;
+    // 新鲜批次本就带 uid（创建时已赋）；防御性补一次——老夹具批次缺失时不致匿名入观察
+    itemTokens.ensureItemUid(fresh);
     return fresh;
   }
   const item = { type: 'food', kind, label: label || FOOD_LABEL[kind] || '食物', portions: n, storedAt: stamp };
+  itemTokens.ensureItemUid(item);   // M02：新物品幂等赋 uid（key = 'item:'+uid），push 前
   player.inventory.push(item);
   return item;
 }
@@ -4383,7 +4410,10 @@ function eatFromBag(playerId, want) {
   //   所以文案分两档：不是"系统不说"，是**这个人当时确实不知道**。
   if (life.isFoodSpoiled(item.kind, item.storedAt, now, spoilOpts(player))) {
     item.portions -= 1;
-    if (item.portions <= 0) player.inventory.splice(player.inventory.indexOf(item), 1);
+    if (item.portions <= 0) {
+      emitItemDestroy(item);   // M02：条目吃空移除前 → token 失效
+      player.inventory.splice(player.inventory.indexOf(item), 1);
+    }
     player.life.illness = true;
     player.life.health = Math.max(0, player.life.health - 12);
     const knewIt = skills.knowsFoodSafety(player);
@@ -4399,6 +4429,7 @@ function eatFromBag(playerId, want) {
   item.portions -= 1;
   if (item.portions <= 0) {
     const idx = player.inventory.indexOf(item);
+    emitItemDestroy(item);   // M02：条目吃空移除前 → token 失效
     player.inventory.splice(idx, 1);
   }
   savePlayer(player);
@@ -4450,7 +4481,7 @@ const {
   filterWater, drinkWater, viewLifeStatus, markResource,
   listHostingTasks, todayLog, stopCurrentWork, startCraftFromHosting
 } = require('./worldOps')({ readLogBody, CRAFTS, state, savePlayer, observe, addFoodToBag,
-                           startCraft, hostAllocate, stopAllocate });
+                           startCraft, hostAllocate, stopAllocate, emitItemDestroy });
 
 // ============ 高阶勘探：从观测里提取哪片缓坡黏地能挖阱、旁边有什么料（双档）============
 // 实现已搬到 server/worldScout.js（world.js 切分 · 第 2 刀，2026-09-24；纪律见 AGENTS.md §2.1）。
@@ -5159,7 +5190,7 @@ const {
   tickHideSpoilage, nightPatrol, confirmEvent, flushOnlinePlayers
 } = require('./worldHostingTick')({ state, BERRY_RECOVER_MS, TIME_SCALE, WOLF_EVENT_RATE,
                                      drink, harvest, inCave, observe, recordNearby,
-                                     savePlayer, saveResources, stewardAllowed });
+                                     savePlayer, saveResources, stewardAllowed, emitItemDestroy });
 // ============ 随机起始年龄（新角色从其他部落出来探索） ============
 // 分布：青年 12-17 岁 15% / 壮年 18-45 岁 70% / 老年 50-69 岁 15%
 // 1:1 真实时间，不生小孩，新角色出生即为可独立行动的族人
@@ -5604,6 +5635,7 @@ function loadAllPlayers() {
       startCaretakerIfAllowed(saved);
     }
     freezeWorkDuringOffline(saved, offlineMs); // 不论上线/离线，停机期间进度冻结
+    backfillItemUids(saved.inventory);   // M02：离线/在线老档入世界前逐条幂等补 uid
     state.players.set(saved.id, saved);
     loaded++;
   }
@@ -5620,7 +5652,10 @@ function twistRope(playerId) {
   const meatItem = player.inventory.find(i => i.type === 'food' && MEAT_FOOD.has(i.kind));
   if (!meatItem) return { ok: false, error: '腰间没有肉。得先猎一份小兽，取它的皮筋，才搓得出皮绳。' };
   meatItem.portions -= 1;
-  if (meatItem.portions <= 0) player.inventory.splice(player.inventory.indexOf(meatItem), 1);
+  if (meatItem.portions <= 0) {
+    emitItemDestroy(meatItem);   // M02：肉条用尽移除前 → token 失效
+    player.inventory.splice(player.inventory.indexOf(meatItem), 1);
+  }
   player.materials = player.materials || { pebble: 0, flint: 0, wood: 0, rope: 0, shell: 0, lime: 0, fiber: 0, clay: 0, mortar: 0 };
   player.materials.rope = (player.materials.rope || 0) + 1;
   life.addFatigue(player.life, 3);
@@ -5891,6 +5926,7 @@ function startCraft(playerId, craftType) {
     axe.wear = Math.min(100, (axe.wear || 0) + 5);
     if ((axe.wear || 0) >= 75 && Math.random() < 0.3) {
       const idx = player.inventory.indexOf(axe);
+      emitItemDestroy(axe);   // M02：石斧崩坏移除前 → token 失效
       player.inventory.splice(idx, 1);
       savePlayer(player);
       return { ok: false, error: '你抡起石斧刚劈了两下，"咔"的一声——斧头从木柄上飞了出去，摔成两半。这斧子早该修了。（石斧已毁）' };
@@ -5948,6 +5984,7 @@ function startCraft(playerId, craftType) {
         const it = inv[i];
         if (it.type !== req.type) continue;
         if (req.kind && it.kind !== req.kind) continue;
+        emitItemDestroy(it);   // M02：打制扣原料移除前 → token 失效
         inv.splice(i, 1); want--;
       }
     }
@@ -5963,6 +6000,7 @@ function startCraft(playerId, craftType) {
       if (life.isFoodSpoiled(it.kind, it.storedAt, Date.now(), spoilOpts(player))) continue;
       const take = Math.min(want, it.portions || 0);
       it.portions -= take; want -= take;
+      if (it.portions <= 0) emitItemDestroy(it);   // M02：条目被熏料扣空移除前 → token 失效
     }
     player.inventory = (player.inventory || []).filter(i => (i.portions || 0) > 0);
   }
@@ -6069,6 +6107,7 @@ function finishCraft(player, now, events, result) {
       const item = prod
         ? { type: prod.type, kind: prod.kind, label: prod.label, craftedAt: now, quality, edge: cfg.edge[quality], wear: 0 }
         : { type: c.type, craftedAt: now, quality, edge: cfg.edge[quality], wear: 0 };
+      itemTokens.ensureItemUid(item);   // M02：打制成品 push 前幂等赋 uid
       player.inventory = player.inventory || [];
       player.inventory.push(item);
     }
@@ -6284,6 +6323,7 @@ function dispatchManualCraft(playerId, raw) {
             const it = inv[i];
             if (it.type !== req.type) continue;
             if (req.kind && it.kind !== req.kind) continue;
+            emitItemDestroy(it);   // M02：分步打制扣原料移除前 → token 失效
             inv.splice(i, 1); want--;
           }
         }
@@ -6358,6 +6398,7 @@ function dispatchManualCraft(playerId, raw) {
       const item = prod
         ? { type: prod.type, kind: prod.kind, label: prod.label, craftedAt: Date.now(), quality, edge: cfg.edge[quality] }
         : { type: craftType, craftedAt: Date.now(), quality, edge: cfg.edge[quality] };
+      itemTokens.ensureItemUid(item);   // M02：分步打制成品 push 前幂等赋 uid
       player.inventory = player.inventory || [];
       player.inventory.push(item);
     }
@@ -7656,7 +7697,8 @@ const {
   c_kindLabel, scavengeCmd, ensurePileHere,
   storeToLarderCmd, takeFromLarderCmd, inspectLarderCmd
 } = require('./worldHide')({ state, savePlayer, inCave, whichCave, observe,
-                             BAG_FOOD_CAP, FOOD_LABEL, bagFoodPortions, addFoodToBag, storeAt });
+                             BAG_FOOD_CAP, FOOD_LABEL, bagFoodPortions, addFoodToBag, storeAt,
+                             ensureItemUid });
 
 // ============ 火塘 / 熏沟 / 熏房（v0.6.0）============
 // 现代人的思路：火不只是取暖与做熟——**火就是"时间"**。

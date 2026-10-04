@@ -25,11 +25,11 @@ const quant = require('./quant');
 
 /**
  * @param {object} deps  { state, savePlayer, inCave, whichCave, observe,
- *                         BAG_FOOD_CAP, FOOD_LABEL, bagFoodPortions, addFoodToBag, storeAt }
+ *                         BAG_FOOD_CAP, FOOD_LABEL, bagFoodPortions, addFoodToBag, storeAt, ensureItemUid }
  */
 module.exports = function createWorldHide(deps) {
   const { state, savePlayer, inCave, whichCave, observe,
-          BAG_FOOD_CAP, FOOD_LABEL, bagFoodPortions, addFoodToBag, storeAt } = deps;
+          BAG_FOOD_CAP, FOOD_LABEL, bagFoodPortions, addFoodToBag, storeAt, ensureItemUid } = deps;
 
 // ===== 兽皮副产品：剥皮 / 刮脂 / 剥筋（v0.7.0）=====
 
@@ -91,12 +91,14 @@ function flayHideCmd(playerId) {
       const spoilHours = inCave_ ? 72 : 24; // 岩洞可存 3 天，露天只 1 天
       const spoilAt = now + spoilHours * 3600000;
       player.inventory = player.inventory || [];
-      player.inventory.push({
+      const hideItem = {
         type: 'hide', kind: 'raw_hide',
         label: c_kindLabel(state.players.get(playerId)), // 简化：用通用名
         spoilAt, storedAt: now,
         size: 'full'
-      });
+      };
+      if (ensureItemUid) ensureItemUid(hideItem);   // M02：剥下生皮 push 前幂等赋 uid
+      player.inventory.push(hideItem);
     },
     feedback(c) {
       const inCave_ = inCave(state.players.get(playerId).x, state.players.get(playerId).y);
@@ -265,8 +267,10 @@ function takeFromLarderCmd(playerId, arg) {
   const anySpoiled = (r.batches || []).some(b => b.spoiled);
   if (anySpoiled) {
     // 保留"已馊"事实：单列一批过期时间戳，避免被并入新鲜批次洗白
-    player.inventory.push({ type: 'food', kind: r.kind, label, portions: r.portions,
-      storedAt: Date.now() - (life.FOOD_SPOIL_MS[r.kind] || 0) * 2 });
+    const spoiltItem = { type: 'food', kind: r.kind, label, portions: r.portions,
+      storedAt: Date.now() - (life.FOOD_SPOIL_MS[r.kind] || 0) * 2 };
+    if (ensureItemUid) ensureItemUid(spoiltItem);   // M02：取窖新批次 push 前幂等赋 uid
+    player.inventory.push(spoiltItem);
   } else {
     // 保留原批次的收储时刻：出仓不等于换新，否则反复存取就能无限保鲜
     const oldest = (r.batches || []).reduce((m, b) => ((b.storedAt && b.storedAt < m) ? b.storedAt : m), Date.now());

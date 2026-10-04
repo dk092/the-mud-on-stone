@@ -14,6 +14,7 @@ const explore = require('./explore');
 const life = require('./life');
 const fauna = require('./fauna');
 const observeDedup = require('./observe-dedup'); // 只读复用玩家"心里的名字"（peekToken，不写存档）
+const itemTokens = require('./itemTokens');     // 物品显示名（私人名 > 系统名），纯只读叶子，不分配 uid
 
 const CURRENT_SCHEMA = 'scout.v0.1';
 
@@ -38,13 +39,25 @@ function dayPhase(now) {
 }
 
 // —— 库存聚合：按 type 汇总（不吐条目明细/磨损/品质）——
-function inventorySummary(inv) {
-  const m = new Map();
+//   【M02 物品命名】每条带 name = 该 type 代表物品的对外显示名（私人名 > 系统默认名）。
+//   代表条目：该 type 下第一条"有私人名"的物品优先，否则该 type 第一条物品。
+//   ⛔ 纯只读：itemDisplayName 不分配 uid、不写 observation（侦察无副作用铁律）。
+function inventorySummary(player, inv) {
+  const m = new Map(); // type -> { count, rep, repHasPriv }
   for (const i of (inv || [])) {
     if (!i || !i.type) continue;
-    m.set(i.type, (m.get(i.type) || 0) + 1);
+    const cur = m.get(i.type) || { count: 0, rep: null, repHasPriv: false };
+    cur.count += 1;
+    const hasPriv = !!(i.uid && observeDedup.privateName(player, 'item:' + i.uid));
+    // 一旦锁定"有私人名"的代表就不再让位；尚无代表时收下第一条。
+    if (!cur.rep || (hasPriv && !cur.repHasPriv)) { cur.rep = i; cur.repHasPriv = hasPriv; }
+    m.set(i.type, cur);
   }
-  return [...m.entries()].map(([kind, count]) => ({ kind, count }));
+  return [...m.entries()].map(([kind, v]) => ({
+    kind,
+    count: v.count,
+    name: itemTokens.itemDisplayName(player, v.rep)
+  }));
 }
 
 // —— 近旁实体：距离档位 / 数量档位 / 威胁档位 ——
@@ -122,7 +135,7 @@ function buildScout({ player, players, regionName, now = Date.now() }, vopts = {
       warmthBand: warmthBand(lf.temperature ?? 25),
       hungerBand: hungerBand(lf.hunger ?? 100),
       thirstBand: thirstBand(lf.thirst ?? 100),
-      inventory: inventorySummary(player.inventory),
+      inventory: inventorySummary(player, player.inventory),
       task: player.task && player.task.status === 'moving'
         ? { status: 'moving', purpose: player.task.purpose || null }
         : null,

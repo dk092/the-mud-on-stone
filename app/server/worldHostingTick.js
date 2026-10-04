@@ -22,12 +22,12 @@ const smoke = require('./smoke');
 /**
  * @param {object} deps  { state, BERRY_RECOVER_MS, TIME_SCALE, WOLF_EVENT_RATE,
  *                         drink, harvest, inCave, observe, recordNearby,
- *                         savePlayer, saveResources, stewardAllowed }
+ *                         savePlayer, saveResources, stewardAllowed, emitItemDestroy }
  */
 module.exports = function createWorldHostingTick(deps) {
   const { state, BERRY_RECOVER_MS, TIME_SCALE, WOLF_EVENT_RATE,
           drink, harvest, inCave, observe, recordNearby,
-          savePlayer, saveResources, stewardAllowed } = deps;
+          savePlayer, saveResources, stewardAllowed, emitItemDestroy } = deps;
 
 // ============ 离线托管推进（5 秒 tick） ============
 /** 托管饮水回调：到达泉眼后补满润泽（写入育婴日志） */
@@ -117,6 +117,7 @@ function tickHideSpoilage(player, now, events) {
     if (it.type !== 'hide' || it.kind !== 'raw_hide') continue;
     if (it.spoilAt && it.spoilAt <= now) {
       spoiledHides.push(it);
+      if (emitItemDestroy) emitItemDestroy(it);   // M02：生皮腐败弃置移除前 → token 失效
       inv.splice(i, 1);
       changed = true;
     }

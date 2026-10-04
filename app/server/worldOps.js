@@ -29,11 +29,11 @@ const haul = require('./haul');
 
 /**
  * @param {object} deps  { readLogBody, CRAFTS, state, savePlayer, observe, addFoodToBag,
- *                         startCraft, hostAllocate, stopAllocate }
+ *                         startCraft, hostAllocate, stopAllocate, emitItemDestroy }
  */
 module.exports = function createWorldOps(deps) {
   const { readLogBody, CRAFTS, state, savePlayer, observe, addFoodToBag,
-          startCraft, hostAllocate, stopAllocate } = deps;
+          startCraft, hostAllocate, stopAllocate, emitItemDestroy } = deps;
 
 function filterWater(playerId) {
   const player = state.players.get(playerId);
@@ -57,7 +57,10 @@ function drinkWater(playerId) {
   if (!item) return { ok: false, error: '皮囊里没净水了——去「过滤储备清水」取两份。' };
   const eaten = life.applyFood(player.life, 'spring');
   item.portions -= 1;
-  if (item.portions <= 0) player.inventory.splice(player.inventory.indexOf(item), 1);
+  if (item.portions <= 0) {
+    if (emitItemDestroy) emitItemDestroy(item);   // M02：净水喝尽移除前 → token 失效
+    player.inventory.splice(player.inventory.indexOf(item), 1);
+  }
   savePlayer(player);
   return { ok: true, action: 'message', message: `你拿起皮囊咕嘟灌了一口——清凉。${eaten.text}`, ...observe(playerId) };
 }

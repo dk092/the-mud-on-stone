@@ -28,6 +28,7 @@ const CONFIG = require('./config');
 const quant = require('./quant');
 const permit = require('./permit');
 const chronicle = require('./chronicle');  // T2：托管卸料入史（按石球堆 id 节流；无环）
+const itemTokens = require('./itemTokens'); // M02：物品 uid 幂等赋值（叶子模块，无环）
 const { dataRoot } = require('./_dataRoot');
 
 // T2：石球归堆完工入史——托管卸料真把球卸进某一堆时调一次。
@@ -137,7 +138,10 @@ function take(player, want) {
   const n = Math.max(1, Math.min(have, want > 0 ? Math.floor(want) : have));
   const got = c.items.splice(c.items.length - n, n);
   player.inventory = player.inventory || [];
-  for (const b of got) player.inventory.push(b);
+  for (const b of got) {
+    itemTokens.ensureItemUid(b);   // M02：石球从堆里取回入袋（转移既有条目，幂等保留原 uid）
+    player.inventory.push(b);
+  }
   const left = countOf(c);
   if (left <= 0) { state.caches.splice(state.caches.indexOf(c), 1); save(); }   // 空堆不占地方
   else save();
