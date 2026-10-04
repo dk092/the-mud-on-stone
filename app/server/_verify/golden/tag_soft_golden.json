@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": 1791103628778,
+  "updatedAt": 1791105896717,
   "note": "软标签金标样本集（docs五二 章节四·五）。首期每类至少八条（正/负/边界覆盖）；样本按 category 分组。golden 是人工标注的正确答案；校验脚本只统计 reviewed=true 的样本（未复核样本不参与 P/R 门槛，避免种子集作者未过目就下结论）。",
   "categories": [
     "HINDSIGHT",

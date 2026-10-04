@@ -40,6 +40,7 @@ const elder = require('./elder');     // 族中长者（**布景**，不是角�
 const detailCards = require('./detailCards'); // F1 状态机详情卡注册表（docs/06：key → 文本块，不弹数字）
 const physics = require('./physics'); // H8 落石/石矛物理对应（纯函数无环：抛体积分 + 滚石能量积分 + 初速/动能/伤害）
 const naming = require('./naming');     // 命名系统：观察—称呼—认领（创建角色不输入名字，由族人称呼）
+const observeDedup = require('./observe-dedup'); // 观察去重与认定依据（"心里的名字"+冷却窗口去重）
 const nameSemantics = require('./nameSemantics'); // 称呼结构化拆词 + 训练样本（方案 A，不做向量化）
 const lut = require('./lut');           // H10 离散度查表系统（预计算网格：命中查表免实时计算，表外实时补表）
 const lutTables = require('./lutTables'); // H10 表注册表（require 即注册：boulder_roll/spear_throw/scare_atten/terrain_slope）
@@ -2015,14 +2016,16 @@ function observe(playerId) {
   // 追加：其他玩家踪迹（共享世界）
   //   【命名系统】d<=10：看得见人 → tactical 只留一行短句（不提名），详细描述走 report.others 数组；
   //   d<=40：只看见脚印。被观察的人若无名字，描述基于 avatar/gender/role/状态/场景生成。
+  //   【观察去重】tactical 行引用"认定依据"（心里给的特征名）；同句冷却窗口内重复 → 过滤，不刷屏。
   report.others = [];
+  const _now = Date.now();
   for (const other of state.players.values()) {
     if (other.id === player.id) continue;
     if (other.life && other.life.dead) continue;
     const d = explore.distancePx(player.x, player.y, other.x, other.y);
     if (d <= 10) {
       const desc = describeOtherPlayer(player, other);
-      report.tactical.push('不远处有族人。');
+      const tk = observeDedup.tokenFor(player, 'tribe:' + other.id, observeDedup.tribesmanToken(other));
       const pendingForMe = !!(other.naming && other.naming.pending.some(p => p.fromId === player.id));
       report.others.push({
         playerId: other.id,
@@ -2031,9 +2034,14 @@ function observe(playerId) {
         role: other.role,
         distance: Math.round(d),
         description: desc,
+        token: tk.token,               // 认定依据：重复观察时的引用名（"扛矛的汉子"）
         claimedName: (other.naming && other.naming.claimedName) || null,
         pendingForMe,
       });
+      // tactical 短句：引用"认定依据"；去重统一由 observe() 收尾 dedupLines 处理
+      //   （跨观察同文本冷却窗口内重复 → 过滤，不刷屏）
+      const rel = bearing.relativeBearingText(player.facing, player.x, player.y, other.x, other.y, { now: _now });
+      report.tactical.push(`${rel}：${tk.token}在那边。`);
     } else if (d <= 40) {
       const footBearing = Math.atan2(other.y - player.y, other.x - player.x) * 180 / Math.PI;
       report.tactical.push(`地上有新鲜的人类足迹，通向${bearing.sideWord(player.facing, footBearing)}。`);
@@ -2094,6 +2102,11 @@ function observe(playerId) {
     const prem = life.woundPremonition(player.life, isVeteranScout(player));
     if (prem) report.survival.push(prem);
   }
+
+  // —— 观察去重（收尾）：同一文本在冷却窗口内重复 → 过滤，不刷屏（覆盖地形/兽群/火堆等）——
+  const nowD = Date.now();
+  report.tactical = observeDedup.dedupLines(player, report.tactical, nowD);
+  report.survival = observeDedup.dedupLines(player, report.survival, nowD);
 
   return { report, life: life.describeLife(player.life), marks: player.marks };
 }

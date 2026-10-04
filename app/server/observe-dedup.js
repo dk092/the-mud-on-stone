@@ -1,0 +1,120 @@
+'use strict';
+// observe-dedup.js —— 观察去重与认定依据（约束观察输出：省页面、严谨）
+// ----------------------------------------------------------------------
+// 【为什么有它】原始人观察人/动物/物品，会按特征在心里起一个"认定依据"
+//   （现代说法叫名字，本质是识别特征）。此前观察输出会重复刷屏：
+//   "前方树林、前方树林、前方树林"（地形/兽群/族人整段重复）——浪费页面空间且不严谨。
+// 【两条约束】
+//   1. 认定依据（token）：首次观察目标 → 基于特征生成/复用一句"心中的名字"
+//      （族人：认领称呼优先，否则"特征+身份"如"扛矛的汉子"；兽群/地形：类型+方位），
+//      后续观察引用该 token，不再重复整段描述。
+//   2. 冷却去重：同一文本在冷却窗口（默认 3 分钟）内重复出现 → 过滤，不重复输出；
+//      窗口外或文本变化 → 重新输出。
+// 【纪律】纯数据/文本层：不落盘额外文件（token 随 player 存档序列化）；
+//   不产生阿拉伯数字文案（铁律 8 无数值化）。
+'use strict';
+
+const COOLDOWN_MS = 3 * 60 * 1000;   // 观察冷却窗口（默认 3 分钟）
+
+// —— 状态容器（挂在 player.observation 上，随角色存档持久化）——
+function ensureObservation(player) {
+  if (!player.observation || typeof player.observation !== 'object') {
+    player.observation = { tokens: Object.create(null), lastSeen: Object.create(null) };
+  }
+  if (!player.observation.tokens) player.observation.tokens = Object.create(null);
+  if (!player.observation.lastSeen) player.observation.lastSeen = Object.create(null);
+  return player.observation;
+}
+
+/**
+ * 认定依据：读/生成/复用目标 token。
+ * @param {object} player 观察者
+ * @param {string} key 目标键（'tribe:pid' / 'herd:hid' / 'spot:resId' …）
+ * @param {string} fresh 首次生成的 token 文本
+ * @returns {{ token:string, fresh:boolean, since:number }}
+ */
+function tokenFor(player, key, fresh) {
+  const obs = ensureObservation(player);
+  const now = Date.now();
+  const t = obs.tokens[key];
+  if (t && t.token) return { token: t.token, fresh: false, since: t.since };
+  obs.tokens[key] = { token: fresh, since: now };
+  return { token: fresh, fresh: true, since: now };
+}
+
+/**
+ * 冷却去重：同一文本在冷却窗口内重复 → 过滤（不重复输出）。
+ * @param {object} player 观察者
+ * @param {string} line 报告行文本
+ * @param {number} now
+ * @param {number} [cooldownMs]
+ * @returns {{ report:boolean, count:number }} report=false → 调用方过滤此行
+ */
+function dedupLine(player, line, now = Date.now(), cooldownMs = COOLDOWN_MS) {
+  const obs = ensureObservation(player);
+  const sig = String(line == null ? '' : line).replace(/\s+/g, ' ').trim();
+  if (!sig) return { report: false, count: 0 };
+  const last = obs.lastSeen[sig];
+  if (last && now - last.at < cooldownMs) {
+    last.count = (last.count || 1) + 1;
+    return { report: false, count: last.count };
+  }
+  obs.lastSeen[sig] = { at: now, count: 1 };
+  return { report: true, count: 1 };
+}
+
+/**
+ * 整组去重：逐条过滤冷却内重复，保持顺序。
+ * @returns {string[]} 过滤后的行
+ */
+function dedupLines(player, lines, now = Date.now(), cooldownMs = COOLDOWN_MS) {
+  if (!Array.isArray(lines)) return [];
+  const out = [];
+  for (const line of lines) {
+    if (dedupLine(player, line, now, cooldownMs).report) out.push(line);
+  }
+  return out;
+}
+
+// —— 认定依据生成（族人）——
+/** 头像 → 特征词（与 naming.js AVATAR_NAME 语义一致，词根更短，作"心里的名字"用） */
+const AVATAR_TOKEN = {
+  spear: '扛矛', gather: '采果', grind: '磨石',
+  fire: '守火', scout: '望风', walker: '负重',
+};
+const GENDER_TOKEN = { male: '汉子', female: '女子' };
+
+/**
+ * 族人的认定依据（"心里的名字"）：
+ *   · 已认领称呼 → 认领名（族群共识优先）
+ *   · 未认领 → 特征压缩："扛矛的汉子 / 采果的女子 / 负伤的守火者"
+ * @returns {string}
+ */
+function tribesmanToken(other) {
+  if (!other) return '那个族人';
+  if (other.naming && other.naming.claimedName) return other.naming.claimedName;
+  const feat = AVATAR_TOKEN[other.avatar] || '行走';
+  const gender = GENDER_TOKEN[other.gender] || '族人';
+  const L = other.life || {};
+  let status = '';
+  if (L.wounded) status = '负伤的';
+  else if ((L.fatigue || 0) > 60) status = '疲惫的';
+  else if ((L.hunger ?? 100) < 30) status = '饿着的';
+  // role 分工：首领/矛手/追踪者/工匠 值得进名字；普通族人省略
+  const role = other.role;
+  let idPart = `${feat}的${gender}`;
+  if (role && role !== 'member') {
+    idPart = `${feat}的${gender}（${roleNameOf(role)}）`;
+  }
+  return status ? `${status}${idPart}` : idPart;
+}
+
+function roleNameOf(r) {
+  return { scout: '追踪者', crafter: '工匠', spearer: '矛手', leader: '首领', member: '族人' }[r] || '族人';
+}
+
+module.exports = {
+  COOLDOWN_MS,
+  ensureObservation, tokenFor, dedupLine, dedupLines,
+  tribesmanToken, AVATAR_TOKEN, GENDER_TOKEN
+};
