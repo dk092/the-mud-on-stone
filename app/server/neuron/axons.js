@@ -83,6 +83,20 @@ const AXONS = {
   SEED_CURIOUS_GO:        'seed_curious_go',        // 脚边冒出没见过的芽 → 想试试能不能种（叙事；eraGate:2 当前 dormant）
   SHELTER_REPAIR_SUGGEST: 'shelter_repair_suggest', // 洞口缺口大 → 该补了（只提点，⛔ 不代动手）
   MEDICAL_TREAT_SUGGEST:  'medical_treat_suggest',  // 洞里有伤员/病人 → 该采药敷药了（只提点，⛔ 不代治）
+
+  // ============ A2 · 战斗神经元族（eraGate:2，stage1 恒 dormant）============
+  //  ⚠️ 这些 kind 早在 v0.8.2 就注册了，但 AXONS 对象里**从没定义过**——
+  //     KIND_TO_AXONS 引用的是 undefined，pickFor 也返回 undefined。
+  //     当前 battle_* 六族恒 dormant（stage1 不解锁）所以不发作；
+  //     一旦 eraGate 升到 stage2，firing 出来的就是 undefined ⇒ 静默失败。
+  //     现在补是零风险（dormant 永不 firing），解除 dormant 再补就是线上事故。
+  BATTLE_SCOUT_GO:     'battle_scout_go',      // 派人去探敌情
+  BATTLE_ALERT_STAND:  'battle_alert_stand',   // 弱档：警惕起来（还没到硬刚）
+  BATTLE_ALERT_HIGH:   'battle_alert_high',    // 强档：敌众/贴脸，高度戒备
+  BATTLE_ATTACK_GO:    'battle_attack_go',     // 该出手了
+  BATTLE_PURSUE_GO:    'battle_pursue_go',     // 追击败敌
+  BATTLE_RETREAT_GO:   'battle_retreat_go',    // 撤
+  BATTLE_RALLY_GO:     'battle_rally_go',      // 聚过来
 };
 
 const KIND_TO_AXONS = {

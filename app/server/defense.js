@@ -22,6 +22,10 @@ const smoke = require('./smoke');
 const larder = require('./larder');
 const carcass = require('./carcass');
 const { dataRoot } = require('./_dataRoot');
+// D5：knowledge.emit 生产发射点——夜袭触发时发 threat_warning 知识项，
+//   让 tribe_vigilant 神经元真正活起来（C3 知识反哺链路）。
+let knowledgeMod = null;
+try { knowledgeMod = require('./knowledge'); } catch (e) { /* knowledge 不可用不影响夜袭主流程 */ }
 
 const WORLD_DIR = path.join(dataRoot(), 'world');
 const DEFENSE_FILE = path.join(WORLD_DIR, 'defense.json');
@@ -348,6 +352,21 @@ function tickNight(now = Date.now(), ctx = {}) {
       // 全员离线：直接结算——工事/火挡一挡，可能被叼走点存粮（非致死）
       out.notices.push(...resolveOfflineRaid(sh, fort, fire, att, now));
     }
+    // D5：夜袭触发 ⇒ 发 threat_warning 知识项，洞里的人都是携带者。
+    //   幂等：同 shelter 重复夜袭按 topic 合并载体，不重复建项。
+    //   try/catch 兜底：知识账本登记失败不影响夜袭主流程。
+    try {
+      if (knowledgeMod && occupants.length) {
+        knowledgeMod.emit({
+          kind: knowledgeMod.KIND.THREAT_WARNING,
+          topic: 'raid:' + sh.id,
+          payload: { shelterId: sh.id, at: now },
+          carriers: occupants.map(p => ({ kind: 'player', id: String(p.id) })),
+          propagation: { scope: knowledgeMod.SCOPE.LOCAL, latencyMs: 0, trigger: knowledgeMod.TRIGGER.EVENT_SEEN },
+          nowMs: now
+        });
+      }
+    } catch (e) { /* 知识登记失败不影响夜袭 */ }
     save();
   }
   return out;
@@ -485,11 +504,54 @@ function stealFromLarder(x, y, n, now = Date.now()) {
   return true;
 }
 
+// ============ 程序化加固接口（neuron/constraints.js 自动加固用）============
+//  ⚠️ 与指令路径 `buildObstacle` 的区别：
+//    - 不找资源（神经元是"托管族人摸出洞抱柴"的叙事，不再走"附近有没有枯木"的判定）
+//    - 不返回叙事文案（notice 由 constraints.js 拼好）
+//    - 不做疲劳上限检查（神经元触发时已经过 camp_defense 的 gate，
+//      且托管角色的疲劳由 tickLife 自然恢复；这里只做轻量扣减）
+//    - ⛔ 仍然扣疲劳、仍然落盘——和手动堆枝/搬石头是同一份工事账本
+/**
+ * 给指定洞口加一件枯枝工事（neuron 自动加固）。
+ * @param {object} player 干活的托管族人
+ * @param {string} shelterId 岩洞 id
+ * @param {object} [ctx] { world? } — world.savePlayer(p) 可选
+ */
+function addBranches(player, shelterId, ctx = {}) {
+  if (!player || !shelterId) return false;
+  const fort = fortFor(shelterId);
+  fort.branches.push({ hp: BRANCH_HP, addedAt: Date.now() });
+  life.addFatigue(player.life, 2);  // 比手动(4)轻：托管摸黑抱柴，不往返
+  life.refresh(player.life, { night: explore.isNight() });
+  save();
+  if (ctx.world && ctx.world.savePlayer) ctx.world.savePlayer(player);
+  return true;
+}
+
+/**
+ * 给指定洞口加一件石头工事（neuron 自动加固）。
+ * @param {object} player 干活的托管族人
+ * @param {string} shelterId 岩洞 id
+ * @param {object} [ctx] { world? } — world.savePlayer(p) 可选
+ */
+function addStones(player, shelterId, ctx = {}) {
+  if (!player || !shelterId) return false;
+  const fort = fortFor(shelterId);
+  fort.stones.push({ hp: STONE_HP, addedAt: Date.now() });
+  life.addFatigue(player.life, 4);  // 比手动(8)轻
+  life.refresh(player.life, { night: explore.isNight() });
+  save();
+  if (ctx.world && ctx.world.savePlayer) ctx.world.savePlayer(player);
+  return true;
+}
+
 module.exports = {
   dispatch, tickNight, resolveRaid,
   setShelters, getShelters, findNearbyShelter, fortFor, meatAttraction,
   load, save,
   // 掩埋核心（托管自动掩埋与指令 `掩埋尸体` 共用同一套守卫）
   buryCarcassCore,
+  // 程序化加固接口（neuron/constraints.js 自动加固用）
+  addBranches, addStones,
   FILE: DEFENSE_FILE
 };

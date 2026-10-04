@@ -33,9 +33,13 @@ const persist = require('./store');
 const { dataRoot } = require('./_dataRoot');
 const behaviorLog = require('./behavior-log'); // L0 行为采集（神经元管线：knowledge_view 埋点）
 const correction = require('./behavior-correction'); // L4 知识校正（C1 认知对齐埋点，只写日志不改权重）
+const consensus = require('./behavior-consensus'); // L3 共识引擎（D4：算学科共识率，过低记偏差）
 // C2 · 统一知识层：L4 学科条目 ⇄ lore_subject 知识项。knowledge.js 纯模型层不 require world，无环。
 //   玩家查阅一门学问 ⇒ 该玩家作为载体挂上这条显式知识（"谁知道"= carriers）；B1 部落单元落地后升级为 unit 载体。
 let knowledgeMod = null;
+
+// D4 节流：每学科每天最多记一条 deviation（避免同一 subject 被反复刷校正日志）
+const _deviationLoggedToday = new Set();
 try { knowledgeMod = require('./knowledge'); } catch (e) { /* 不可用则不登记，不影响查阅主流程 */ }
 const MAP_FILE = path.join(__dirname, 'map.json');
 
@@ -639,6 +643,20 @@ function knowledgeView(player, subjectId, now) {
   // L4 C1 认知对齐：记一条"玩家查阅了这门学问"的对齐信号（只写校正日志，不改神经元权重；
   //   try/catch 兜底——校正模块任何异常都不许影响主流程）
   try { correction.markAligned(player.id, subjectId, 'knowledge_view', 'inferred'); } catch {}
+  // D4：markDeviation 生产调用点——共识率过低（没什么人查这门学问）时记一条 below 偏差。
+  //   节流：每学科每天最多记一条，避免同一个 subject 被反复刷。
+  try {
+    const rate = consensus.knowledgeViewConsensus(subjectId);  // 0-100
+    if (rate > 0 && rate < 15) {
+      const today = new Date().toDateString();
+      const key = subjectId + '|' + today;
+      if (!_deviationLoggedToday.has(key)) {
+        _deviationLoggedToday.add(key);
+        correction.markDeviation('knowledge_view', { subject: subjectId },
+          rate / 100, 0.30 /* 基线：期望 30% 玩家查过 */, 'inferred', 'below');
+      }
+    }
+  } catch {}
   // C2 · L4 显式条目 ⇄ 知识项：玩家查阅这门学问 ⇒ 作为载体挂上 lore_subject 知识项。
   //   同 subject 幂等合并（emit 按 topic 'lore:<subjectId>' 合并 carriers）；传播 scope=cultural（代际教学）。
   //   ⛔ try/catch 兜底：知识账本登记失败绝不影响查阅主流程与返回值。
