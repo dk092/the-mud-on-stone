@@ -188,6 +188,7 @@ const COMMAND_DISPATCHERS = require('./commands/index');
 // 世界尺寸从 map.json 动态读取（loadMap 里覆写），此处给测试/兜底初值
 let WORLD_W = 800;
 let WORLD_H = 496;
+let _aiHost = null; // AI 托管宿主单例（Phase 3；默认 off，Phase 4 再 enable）
 // 多岩洞：初始空，loadMap 解析所有 cave/shelter 元素后填充。
 // state.shelter 保留为"主洞"（第一个或 has_hearth=true 的），作为向后兼容别名
 let CAVE_AREA = null; // { x, y, width, height } 主洞
@@ -7699,5 +7700,11 @@ module.exports = {
     if (!player) return { ok: false, error: 'no_such_player' };
     return require('./scout-view').buildScout(
       { player, players: [...state.players.values()], regionName, now: Date.now() }, vopts || {});
+  },
+  // AI 托管宿主（Phase 3，契约 docs/53-ai-phase0-契约3）：
+  //   ⛔ 默认 enabled=false，不调用任何外部 API；Phase 4 上线时 world.aiHost.enable({...}) 再开。
+  get aiHost() {
+    if (!_aiHost) _aiHost = require('./ai-host').createAiHost();
+    return _aiHost;
   }
 };
