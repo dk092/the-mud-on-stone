@@ -141,9 +141,24 @@ function objectToken(player, kind, key, base, feature) {
   return { ...t, meaningful };
 }
 
+/**
+ * 只读查询：玩家已给该对象起过的"心里的名字"（无则 null）。
+ *   供 AI 侦察等**只读**消费方使用——不初始化、不写 observation（观察动作才记名）。
+ * @param {object} player 观察者（存有 observation 的玩家）
+ * @param {string} key    token key（'herd:h_1' / 'tribe:p_x' …）
+ * @returns {string|null}
+ */
+function peekToken(player, key) {
+  if (!player || !key) return null;
+  const obs = player.observation;
+  if (!obs || !obs.tokens) return null;
+  const rec = obs.tokens[key];
+  return rec && rec.token ? rec.token : null;
+}
+
 module.exports = {
   COOLDOWN_MS,
   ensureObservation, tokenFor, dedupLine, dedupLines,
   tribesmanToken, AVATAR_TOKEN, GENDER_TOKEN,
-  meaningfulDefault, objectToken
+  meaningfulDefault, objectToken, peekToken
 };

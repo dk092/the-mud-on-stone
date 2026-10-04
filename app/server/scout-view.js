@@ -13,8 +13,13 @@
 const explore = require('./explore');
 const life = require('./life');
 const fauna = require('./fauna');
+const observeDedup = require('./observe-dedup'); // 只读复用玩家"心里的名字"（peekToken，不写存档）
 
 const CURRENT_SCHEMA = 'scout.v0.1';
+
+// 兽群种类名（与 world 观察叙事同词表；侦察兜底名）
+const SPECIES_NAME = { mammoth: '象群', deer: '鹿群', rhino: '犀牛', horse: '野马' };
+function speciesNameOf(kind) { return SPECIES_NAME[kind] || kind || '兽群'; }
 
 // —— 生命数值 → 档位词（枚举，AI 可消费；与玩家叙事同源不同词表）——
 function healthBand(v) { return v >= 70 ? 'high' : v >= 40 ? 'medium' : v >= 20 ? 'low' : 'critical'; }
@@ -77,8 +82,12 @@ function buildScout({ player, players, regionName, now = Date.now() }, vopts = {
     if (h.status === 'gone') continue;   // 已灭绝兽群不进侦察（token 生命周期）
     const d = explore.distancePx(player.x, player.y, h.x, h.y);
     if (d > 400) continue;
+    // 【命名打通】玩家观察过该兽群 → 复用他心里起的名字（如"北边的象群"）；
+    //   未观察 → 物种名兜底。peekToken 只读，不替 AI 记名。
+    const herdName = observeDedup.peekToken(player, 'herd:' + h.id) || speciesNameOf(h.kind);
     nearby.push({
       kind: (h.kind === 'mammoth' ? 'mammoth_herd' : h.kind + '_herd'),
+      name: herdName,
       zone,
       distanceBand: distanceBand(d),
       countBand: countBand(h.count || 0),
@@ -87,7 +96,7 @@ function buildScout({ player, players, regionName, now = Date.now() }, vopts = {
   }
   for (const s of (fauna.state.springs || [])) {
     const d = explore.distancePx(player.x, player.y, s.x, s.y);
-    if (d <= 200) nearby.push({ kind: 'spring', zone, distanceBand: distanceBand(d), threat: 'safe' });
+    if (d <= 200) nearby.push({ kind: 'spring', name: '泉眼', zone, distanceBand: distanceBand(d), threat: 'safe' });
   }
 
   const skills = [

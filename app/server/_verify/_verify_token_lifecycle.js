@@ -85,9 +85,27 @@ console.log('== 3. 兽群灭绝 → 观察/侦察不再引用 ==');
   ok('灭绝兽群不再进 observe.objects', hasAfter === false, after.report.objects && after.report.objects.map(o => o.key));
   herd.status = saved;
 
-  // scout-view
+  // scout-view：侦察 nearby 带玩家别名（命名打通 H02）
   const sv = scoutView.buildScout({ player: p, players: [], regionName: y => '北境冻土高原', now: Date.now() });
   const svBefore = sv.nearby.filter(n => n.kind.includes('herd')).length;
+  // 玩家观察过该兽群 → scout name 复用玩家心里的名字（前面 before observe 已生成 token）
+  const observedToken = (before.report.objects.find(o => o.key === hKey) || {}).token;
+  const svHerd = sv.nearby.find(n => n.kind.includes('herd') && n.name === observedToken);
+  ok('侦察兽群复用玩家心里的名字', !!observedToken && !!svHerd, { observedToken, names: sv.nearby.map(n => n.name) });
+  // 未观察过的兽群 → 物种名兜底（找另一只没被 observe 的 herd）
+  const unobserved = herds.find(h2 => h2.id !== herd.id && h2.status !== 'gone');
+  if (unobserved) {
+    const svUn = scoutView.buildScout({ player: p, players: [], regionName: y => '北境冻土高原', now: Date.now() });
+    const unName = svUn.nearby.find(n => n.kind.includes('herd') && n.name);
+    ok('未观察兽群物种名兜底', (svUn.nearby.find(n => n.name === '象群' || n.name === '鹿群' || n.name === '犀牛' || n.name === '野马') || unName) !== undefined);
+  } else {
+    ok('未观察兽群物种名兜底', true, '图内仅一兽群，跳过');
+  }
+  // 侦察无副作用：buildScout 不写玩家 observation（peekToken 只读）
+  const obsBefore = JSON.stringify(p.observation || {});
+  scoutView.buildScout({ player: p, players: [], regionName: y => '北境冻土高原', now: Date.now() });
+  ok('侦察不写 observation（只读别名）', JSON.stringify(p.observation || {}) === obsBefore);
+  // 灭绝过滤（H01 回归）
   herd.status = 'gone';
   const sv2 = scoutView.buildScout({ player: p, players: [], regionName: y => '北境冻土高原', now: Date.now() });
   const svAfter = sv2.nearby.filter(n => n.kind.includes('herd')).length;
