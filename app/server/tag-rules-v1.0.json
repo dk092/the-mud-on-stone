@@ -1,0 +1,22 @@
+{
+  "version": "v1.0",
+  "note": "硬标签判定阈值与清单（docs/52 §二）。版本变更必须连带跑 _verify_tag_hard_smoke.js + boundary + privacy；与 fauna.GENERATION_CARDS 的 size 标注保持同步维护。",
+  "thresholds": {
+    "shortage.hunger": 20,
+    "shortage.consecutive": 3,
+    "risky.largeMinCrew": 4,
+    "vote.minPlayers": 2,
+    "rotate.minTimes": 2,
+    "retry.failThreshold": 2,
+    "protect.excludeFatigue": 90,
+    "meta.expLightHours": 1,
+    "meta.expHeavyHours": 20,
+    "trade.crossUnit": true,
+    "record.viewOnly": true
+  },
+  "smallPreyKinds": ["deer", "rabbit", "fowl", "boar"],
+  "largePreyKinds": ["mammoth", "woolly_rhino"],
+  "trapCraftKinds": ["pit_trap", "deadfall_trap", "trap_component"],
+  "astronomyObserveKinds": ["star", "big_dipper", "star_post"],
+  "researchSubjects": ["calendar", "agriculture", "animal_husbandry", "astronomy"]
+}

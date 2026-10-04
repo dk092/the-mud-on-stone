@@ -180,6 +180,62 @@ app.get('/api/seed', (_req, res) => {
   res.json({ ok: true, playerId: world.SEED_PLAYER_ID, name: '燧' });
 });
 
+// ===== 科研侧标签查询后台（docs/52 P2-④；tag-query.js 只读，匿名输出）=====
+// 查询参数：tag / unit / since / until / action / limit / includeSoft
+// 安全：输出 pid 一律匿名哈希；不含坐标真值、不含玩家输入原文。
+const tagQuery = require('./tag-query');
+function tagEngineRulesVersion() {
+  try { return require('./tag-engine').rulesVersion(); } catch (e) { return 'unknown'; }
+}
+app.get('/api/tags/meta', (_req, res) => {
+  res.json({ ok: true, version: tagEngineRulesVersion(), tags: tagQuery.availableTags() });
+});
+app.get('/api/tags/query', async (req, res) => {
+  try {
+    const r = await tagQuery.query(req.query);
+    res.json(r);
+  } catch (err) {
+    res.status(500).json({ ok: false, error: String(err.message || err).slice(0, 200) });
+  }
+});
+
+// ===== 科研看板聚合统计 + 低置信样本抽样（docs/52 P3；tag-stats.js 只读匿名）=====
+// 鉴权复用 admin.js 决策（MUD_ADMIN_TOKEN / 回环）；前端看板传 x-admin-token 头。
+const tagStats = require('./tag-stats');
+function researchAuth(req) {
+  try { return admin.decideAuth(admin.authInput(req)); } catch (e) { return { allow: false, reason: 'no-admin' }; }
+}
+app.get('/api/tags/stats', async (req, res) => {
+  const auth = researchAuth(req);
+  if (!auth.allow) return res.status(403).json({ ok: false, error: 'auth_required', reason: auth.reason });
+  try {
+    const filter = {
+      tag: req.query.tag,
+      groupId: req.query.groupId,
+      since: req.query.since ? Number(req.query.since) : undefined,
+      until: req.query.until ? Number(req.query.until) : undefined,
+      limit: req.query.limit
+    };
+    res.json({ ok: true, data: await tagStats.aggregateTagStats(filter) });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: String(err.message || err).slice(0, 200) });
+  }
+});
+app.get('/api/tags/sample-review', async (req, res) => {
+  const auth = researchAuth(req);
+  if (!auth.allow) return res.status(403).json({ ok: false, error: 'auth_required', reason: auth.reason });
+  try {
+    const n = Math.min(Number(req.query.limit || 20), 50);
+    res.json({ ok: true, data: await tagStats.sampleLowConfidenceRecords(n) });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: String(err.message || err).slice(0, 200) });
+  }
+});
+// 科研看板页（静态托管在 client/research-dashboard.html）
+app.get('/research', (_req, res) => {
+  res.sendFile(path.join(__dirname, '..', 'client', 'research-dashboard.html'));
+});
+
 // 运营后台：页面 /admin + 只读快照 /api/admin/:view + 令牌保护的高危操作 /api/admin/op
 // 令牌：环境变量 MUD_ADMIN_TOKEN；未配置时只允许本机回环访问。详见 server/admin.js
 const admin = require('./admin');
@@ -622,9 +678,33 @@ io.on('connection', (socket) => {
     //   audit 是运维排障用（带原文），behavior-log 是神经元分析用（只记动作类型+情境指纹）。
     //   D1：action 经 mapWorldAction 把宽伞 'scout' 按 title 二级分流成规范枚举；
     //   失败时只透传 ≤40 字短码（record 内白名单截断，不抄 message 全文）。
+    //   D2：补 nearby 情境指纹——之前 p.nearby 恒 undefined ⇒ nearbyOf 全 false。
+    //       现在每次指令时现算（浆果/水源/兽群/火堆在不在身边），不存盘、不进 savePlayer。
     try {
+      const _bp = world.state.players.get(playerId);
+      if (_bp) {
+        // —— nearby 指纹（粗粒度空间查询，半径取"几步内"）——
+        const R_NEAR = 30;  // px ≈ 150m
+        const _nx = _bp.x || 0, _ny = _bp.y || 0;
+        // 浆果/灌木
+        const _berry = (world.state.resources || []).some(r =>
+          (r.subtype === 'berry' || r.subtype === 'bush') &&
+          (r.stock == null || r.stock > 0) &&
+          Math.hypot((r.x || 0) - _nx, (r.y || 0) - _ny) <= R_NEAR);
+        // 泉水
+        const _spring = (world.state.resources || []).some(r =>
+          r.subtype === 'spring' &&
+          Math.hypot((r.x || 0) - _nx, (r.y || 0) - _ny) <= R_NEAR);
+        // 兽群（1.5x 半径——动静大）
+        const _herd = !!(fauna.state && Array.isArray(fauna.state.herds) &&
+          fauna.state.herds.some(h => !h.gone && h.count > 0 &&
+            Math.hypot((h.x || 0) - _nx, (h.y || 0) - _ny) <= R_NEAR * 1.5));
+        // 火堆
+        const _fire = smoke.nearby(_nx, _ny, R_NEAR, ['fire']).length > 0;
+        _bp.nearby = { berry: _berry, herd: _herd, spring: _spring, fire: _fire };
+      }
       behaviorLog.record(
-        world.state.players.get(playerId),
+        _bp,
         behaviorLog.mapWorldAction(result),
         !!result.ok,
         { err: result.ok ? '' : String(result.error || '') }
