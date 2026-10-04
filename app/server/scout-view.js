@@ -74,6 +74,7 @@ function buildScout({ player, players, regionName, now = Date.now() }, vopts = {
   // 近旁：兽群（含落坑救援） + 水源
   const nearby = [];
   for (const h of (fauna.state.herds || [])) {
+    if (h.status === 'gone') continue;   // 已灭绝兽群不进侦察（token 生命周期）
     const d = explore.distancePx(player.x, player.y, h.x, h.y);
     if (d > 400) continue;
     nearby.push({

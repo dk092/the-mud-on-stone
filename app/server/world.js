@@ -42,6 +42,22 @@ const physics = require('./physics'); // H8 落石/石矛物理对应（纯函�
 const naming = require('./naming');     // 命名系统：观察—称呼—认领（创建角色不输入名字，由族人称呼）
 const observeDedup = require('./observe-dedup'); // 观察去重与认定依据（"心里的名字"+冷却窗口去重）
 const nameSemantics = require('./nameSemantics'); // 称呼结构化拆词 + 训练样本（方案 A，不做向量化）
+
+// —— 实体销毁事件总线（观察 token 生命周期）——
+//   实体消亡（玩家死亡/资源耗尽/兽群灭绝）→ emitEntityDestroy → 订阅方
+//   （naming 失效注册表等）把对应 key 标记失效；观察与侦察层据此不再引用已消失对象。
+//   纯内存订阅：不落盘、不持久化（世界重启后实体本就重建，旧失效无意义）。
+const _destroyHandlers = [];
+function onEntityDestroy(handler) {
+  if (typeof handler === 'function') _destroyHandlers.push(handler);
+}
+function emitEntityDestroy(entityKey, kind) {
+  for (const h of _destroyHandlers) { try { h(entityKey, kind); } catch (e) {} }
+}
+// 一次性接线：销毁事件 → 失效注册表
+onEntityDestroy((entityKey) => {
+  try { naming.markTokenInvalid(entityKey); } catch (e) {}
+});
 const lut = require('./lut');           // H10 离散度查表系统（预计算网格：命中查表免实时计算，表外实时补表）
 const lutTables = require('./lutTables'); // H10 表注册表（require 即注册：boulder_roll/spear_throw/scare_atten/terrain_slope）
 // ⚠️ 别名 `sessionReport` 而不是 `report`：本文件 `observe()` 里有一个**同名的局部量**
@@ -1934,6 +1950,7 @@ function observe(playerId) {
   // —— 自动发现兽群：视野内有兽群 → 记入 marks.confirmed（动态，时间戳会更新）——
   if (fauna && fauna.state && Array.isArray(fauna.state.herds)) {
     for (const h of fauna.state.herds) {
+      if (h.status === 'gone') continue;   // 兽群已灭绝：不再进观察输出（token 生命周期）
       const d = explore.distancePx(player.x, player.y, h.x, h.y);
       if (d > rangePx * 1.5) continue;  // 兽群动静大，比地标远一点也能觉察（1.5x 视野）
       const speciesName = { mammoth: '象群', deer: '鹿群', rhino: '犀牛', horse: '野马' }[h.kind] || h.kind || '兽群';
@@ -3616,6 +3633,8 @@ function harvest(playerId, opts = {}) {
     target.lifeCycle.since = Date.now();
     target.lifeCycle.nextAt = Date.now() + BERRY_RECOVER_MS * TIME_SCALE;
     exhausted = true;
+    // 【Token 生命周期】资源耗尽 → 观察 token（resource:{id}）标记失效
+    emitEntityDestroy('resource:' + target.id, 'resource');
     saveResources();
   }
   savePlayer(player);
@@ -5263,6 +5282,10 @@ function rebirthRestrictionText(reason) {
  */
 function finalizeDeath(p) {
   if (!p || !p.life || !p.life.dead) return false;
+  // 【Token 生命周期】玩家消亡 → 观察 token（tribe:{pid}）标记失效：
+  //   其他族人后续观察不再引用已故者（observe 族人段本就跳过 dead，注册表供
+  //   侦察/AI/历史引用层做统一判定）。
+  emitEntityDestroy('tribe:' + p.id, 'human');
   const sock = p.socket || null;
   // 失去踪迹的方向：以主洞为原点。人是从家里出发的 ⇒ "往哪边去了"本来就该这么量。
   const home = state.shelter
@@ -7648,6 +7671,10 @@ module.exports = {
   // L1/L2 完备化：换季突变强度（SEASONAL_SHIFT dendrite 的数据源，供 _verify 直接断言）
   seasonalShiftAt,
   tickTasks, tickCaretaker, tickLife, finalizeDeath, judgeDeath, rebirthRestrictionText, nightPatrol, advanceResources, flushOnlinePlayers,
+  // Token 生命周期：实体销毁事件总线（onEntityDestroy 订阅 / emitEntityDestroy 触发）
+  onEntityDestroy, emitEntityDestroy,
+  // 沙箱/验证用：内部生态模块实例（与 world 同源同数据目录；勿在生产路径依赖）
+  get fauna() { return fauna; },
   // 离线许可（S4 §3.7）：线上无门槛 / 线下需许可。导出是为了 _verify 能直接驱动判定，也让
   //   construction / trap_repair 侧不必各自 require 一遍（它们各自 require permit 也成，无环）。
   permit,

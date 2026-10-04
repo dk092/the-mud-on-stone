@@ -303,8 +303,26 @@ function observerNameSignals(observer, players) {
   return { NAME_RECOGNIZED: 100, NAME_SEMANTIC_MATCH: Math.min(100, match) };
 }
 
+// —— 实体失效注册表（实体消亡 → 对应命名/观察 token 失效）——
+//   由 world 层在实体消亡（玩家死亡/资源耗尽/兽群灭绝）时 mark；
+//   观察与 AI 侦察层查询 isTokenInvalid 后不再引用已消失对象。
+//   只存 key（如 'tribe:p_xxx' / 'resource:r_xxx' / 'herd:h_xxx'），与 observe-dedup 的
+//   tokenFor/objectToken 的 key 命名一致；不随存档落盘（世界重启后实体本就重建）。
+const _invalidKeys = new Set();
+
+function markTokenInvalid(entityKey) {
+  if (entityKey) _invalidKeys.add(entityKey);
+}
+function isTokenInvalid(entityKey) {
+  return !!entityKey && _invalidKeys.has(entityKey);
+}
+function clearTokenInvalid(entityKey) {
+  if (entityKey) _invalidKeys.delete(entityKey);
+}
+
 module.exports = {
   initNaming, proposeName, recommendNames, claimName, denyName,
   checkConsensus, getDisplayName, save, restore, observerNameSignals,
   AVATAR_NAME, GENDER_NAME, describeTargetBrief,
+  markTokenInvalid, isTokenInvalid, clearTokenInvalid,
 };
