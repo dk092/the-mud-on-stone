@@ -2938,7 +2938,7 @@ function chronicleVideoPromptCmd(playerId, noText) {
   const head = String(entry.zh || entry.text || '').slice(0, 24);
   return {
     ok: true,
-    action: 'message',
+    action: 'message', // mech-ok: 「豆包视频提示词」是创作者导出 AI 视频用的工具文案，非游戏内「提示：」UI 前缀
     message: `【导出·豆包视频提示词】${label}（${head}…）：
 ${prompt}
 ——粘贴到豆包，选十秒视频即可生成。`
@@ -3665,7 +3665,7 @@ const HELP_MENU = [
       { keys: ['查看详情 材料'], desc: '贝/草筋/黏土/钙粉——自家琢磨的土方料怎么来' },
       { keys: ['查看地标'], desc: '六大命名地标在哪个方向、离得多远（白骨河谷/双乳丘/西风岩画/东坡松林/古战场/长白余脉）' },
       { keys: ['研究 <做法>'], desc: '把自家琢磨的做法说给荒原听——试错够数、料都摸过才算数，成了就是你的私有手艺；可当面教人' },
-      { keys: ['导出视频'], desc: '把最近一场成功远征做成约十秒的豆包视频提示词，一键复制拿去生成' },
+      { keys: ['导出视频'], desc: '把最近一场成功远征做成约十秒的豆包视频提示词，一键复制拿去生成' }, // mech-ok: 同上，豆包视频提示词=创作者导出工具文案，非游戏内「提示：」UI 前缀
       { keys: ['抹墙'], desc: '持私有技能+砂浆，给近旁的洞壁/火塘壁/坑壁抹浆增强——全服可见、无归属' }
     ]
   },
