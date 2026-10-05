@@ -99,7 +99,7 @@ function scoutEcology(playerId) {
     lines.push(`  · ${label}：X${q.x} Y${q.y}｜${q.dir}｜约 ${q.m}m`);
   }
   if (herd) { const q = fmt(herd.h, herd.d); lines.push(`  · 兽群「${herd.h.name}」：X${q.x} Y${q.y}｜${q.dir}｜约 ${q.m}m`); }
-  lines.push('— 原始测绘，是否在此挖阱、往哪取材自行综合判断 —');
+  lines.push('— 风从哪边来、土往哪边软，都在上头了——挖不挖、往哪儿取料，你自己掂量 —');
   return { ok: true, action: 'scout', title: '【地势料点测绘】', lines, ...observe(playerId) };
 }
 
@@ -153,7 +153,7 @@ function scoutSurvey(playerId) {
     `最近水源：${nearWater ? `约 ${nearSpringM}m` : '300m 内未见水源'}`, // digit-ok: scout 双档原始观测（铁律 3：给读数、结论自拼）
     `地势：${valley ? '低洼谷地，易汇水' : '坡上或高台，不易存水'}`,
     `背风：北侧地势较高，冬季北风可挡`,
-    '— 原始地形数据，是否设阱需结合土层、坡度、水源、兽道自行判断 —'
+    '— 坡怎么斜、土怎么软、水在哪儿，都在上头了——设不设阱，你自己掂量 —'
   ];
   // 共享物理层：60m 内报地面异常；有象群知识者可推断用途（仍不知 owner）
   const visPx = 60 / pxPerM;
@@ -283,7 +283,7 @@ function scoutWind(playerId) {
     `你的气息${smellTo}飘散，最大传播约 300 米`, // digit-ok: scout 双档原始观测（铁律 3：气味传播半径）
     `若目标在${smellTo}方向，350m 内会嗅到你；逆风靠近则安全` // digit-ok: scout 双档原始观测（铁律 3）
   ] : [`现在刮${wind}。如果你朝${smellTo}方向靠近猎物，气味容易被察觉。`];
-  return { ok: true, action: 'scout', title: isVeteranScout(player) ? '【风向环境面板】' : '【风向】', lines, ...observe(playerId) };
+  return { ok: true, action: 'scout', title: isVeteranScout(player) ? '【风向 · 四下里的气息】' : '【风向】', lines, ...observe(playerId) };
 }
 
 function scoutStealth(playerId, arg) {

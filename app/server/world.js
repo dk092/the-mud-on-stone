@@ -3488,12 +3488,12 @@ const HELP_TEXT = [
   '往前 走 1小时 托管 目的 找水 —— 按真实速度自动赶路（可以说：往前 / 往左 / 往太阳升起的方向 / 往某处标志）', // digit-ok: 指令语法示例（玩家照打的格式，非体感数值）
   '采集 —— 采食附近成熟浆果',
   '捕鱼 —— 在南境河湾/暖水潭捕鱼（鱼群受惊后会散去一段时间）',
-  '搜索 —— 搜索附近灌木，碰碰雪兔或獾的运气（有概率扑空）',
+  '搜索 —— 搜索附近灌木，碰碰雪兔或獾的运气（十有八九要落空）',
   '踏勘 —— 查看脚下地形土层；追踪者只给原始观测，自行判断能否设阱',
   '观察兽迹 —— 辨认蹄印的物种、新旧、方向',
   '勘察兽道 —— 连续多个昼夜察看象群饮水兽道，确认转弯处（陷阱要卡在转弯处）',
   '感知风向 —— 查看风向与气味传播，靠近猎物别顺风',
-  '潜行 —— 压低身形移动，降低被发现概率（耗体力）',
+  '潜行 —— 压低身形移动，兽鼻子就没那么灵了（耗体力）',
   '瞭望 [方向] —— 登高远望，夜间效果差',
   '探查水源 [方向] —— 按方向探水；追踪者只给原始观测，需自行多方向综合判断',
   '跟踪象群 —— 长时间潜行尾随（数小时，耗饱腹与体力；先吃饱再出发）',
@@ -3572,13 +3572,13 @@ const HELP_TEXT = [
   '请教 —— 开口问长者；他会把你还没学会的入门技能与手艺数给你听（也会告诉你哪样已学会）',
   '请教 <名目> —— 跟他学一样入门技能或手艺：他把门道演示一遍，动手做仍是你自己的事',
   '请教 引导 —— 新手引导从头再走一遍（族中长者一直在，这一步什么时候都作数）',
-  '提示：长者只教，不代工——他从不替你做哪怕一锤子；手艺只能当面学，隔着荒原本事传不过去。',
+  '长者只教，不代工——他从不替你做哪怕一锤子；手艺只能当面学，隔着荒原本事传不过去。',
   '【歇下 · 交代】',
   '托付族里 —— 主动歇下：把这一摊（活计 / 火 / 仓里的粮）交代给族里，随后离线由族人照看；想回荒原随时回来',
   '报告 —— 翻看上一次歇下时留下的交代：这一趟做了什么、留了哪些活计、往后谁替你张罗',
   '当日日志 / 查看日志 —— 把今天的亲手记录与托管记录并成一份，按时辰排好',
   '帮助 —— 显示本指南',
-  '提示：食物有荣枯周期，兽群会迁徙，入夜后有洞狼；你不记录，世界不会替你记住。'
+  '果子有熟有落，兽群说走就走，天一黑洞狼就出来了——你不往心里记，荒原不会替你记。'
 ].join('\n');
 
 // 结构化命令菜单（前端渲染成折叠分组）
@@ -3601,7 +3601,7 @@ const HELP_MENU = [
       { keys: ['观察兽迹', '看足迹'], desc: '辨认蹄印的物种、新旧、方向' },
       { keys: ['勘察兽道'], desc: '连续多昼夜察看象群饮水兽道，确认转弯处' },
       { keys: ['感知风向'], desc: '查看风向与气味传播，靠近猎物别顺风' },
-      { keys: ['潜行'], desc: '压低身形移动，降低被发现概率（耗体力）' },
+      { keys: ['潜行'], desc: '压低身形移动，兽鼻子就没那么灵了（耗体力）' },
       { keys: ['跟踪象群'], desc: '长时间潜行尾随（数小时，耗饱腹与体力）' },
       { keys: ['停止跟踪'], desc: '结束尾随' }
     ]
@@ -3687,7 +3687,7 @@ const HELP_MENU = [
     commands: [
       { keys: ['采集'], desc: '采食附近成熟浆果' },
       { keys: ['捕鱼'], desc: '在河湾/暖水潭捕鱼（鱼群受惊后会散去）' },
-      { keys: ['搜索', '搜索灌木'], desc: '碰碰雪兔或獾的运气（有概率扑空）' },
+      { keys: ['搜索', '搜索灌木'], desc: '碰碰雪兔或獾的运气（十有八九要落空）' },
       { keys: ['饮水'], desc: '饮用附近泉眼的水' },
       { keys: ['吃肉', '吃野果', '进食'], desc: '从背包里取出一份吃了' },
       { keys: ['背包', '行囊'], desc: '查看腰间别着什么、怀里揣着几份肉和野果' }
@@ -4513,7 +4513,7 @@ function igniteOrFeed(playerId, n = 1) {
   const wood = (player.materials && player.materials.wood) || 0;
   if (wood < woodNeed) {
     return { ok: false, action: 'error',
-      error: `柴不够——添一把 ${woodNeed} 根枯枝，现在只有 ${wood} 根。` };
+      error: `怀里那点枯枝抱不成一堆，火起不来（${quant.fuelWord(wood)}）——再去林子里多抱些。` };
   }
   player.materials.wood -= woodNeed;
   smoke.feed(fire, n);
@@ -4617,7 +4617,7 @@ function scoutLook(playerId, arg) {
   ] : [far ? `你朝${dir}眺望，远处好像有巨兽的影子，距离太远看不太清。` : `你朝${dir}眺望，视野里只有空旷的荒原。`];
   // 登高望远：看得见象群此刻的姿态（且不受己方气味影响，因为你在高处远看）
   lines.push(...postureLines(player, isVeteranScout(player)));
-  return { ok: true, action: 'scout', title: isVeteranScout(player) ? '【远距离瞭望面板】' : '【瞭望】', lines, ...observe(playerId) };
+  return { ok: true, action: 'scout', title: isVeteranScout(player) ? '【登高远望】' : '【瞭望】', lines, ...observe(playerId) };
 }
 
 function scoutWater(playerId, arg) {
@@ -4685,7 +4685,7 @@ function scoutWater(playerId, arg) {
 
 function chat(playerId, text) {
   const player = state.players.get(playerId);
-  if (!text) return { ok: false, error: '想说什么？（用法：说 东边三里有泉眼）' };
+  if (!text) return { ok: false, error: '你张了张嘴，却没出声——要喊什么？比方说：东边三里有泉眼。' };
   // 【命名系统】玩家间交互显示称呼（认领后的称呼，未认领则"一个族人"）；单人系统消息不显示名
   const fromName = naming.getDisplayName(player);
   const payload = { from: player.name, fromName, text, ts: Date.now() };
@@ -5939,7 +5939,7 @@ function startCraft(playerId, craftType) {
   const player = state.players.get(playerId);
   // 须先被教（v0.7.17 · P5）：部分工艺不是凭本能能做的（如缝制水囊），得有人先教过 / 演示过
   if (cfg.requireTaught && !skills.hasCraftKnowledge(player, craftType)) {
-    return { ok: false, error: `你得先有人教你怎么做${cfg.label}——族中长者会在新手引导里把这些教给你。` };
+    return { ok: false, error: `这${cfg.label}你还没见过谁人手把手做过一遍——先有人教，去火塘边找长者，他会教你。` };
   }
   // 文明门禁（#28）：挂了 eraGate 的工序，"这个年月还没想到"就拦截（认知边界：原始人脑子里还没有"存肉"这回事）
   if (cfg.eraGate && !CONFIG.eraUnlocked(cfg.eraGate)) {
@@ -6206,10 +6206,10 @@ function craftFailureLines(player, st) {
   const f = cfg.fail && cfg.fail[st.name];
   if (f) return { title: f.title || '【出岔子了】', lines: [isScout ? f.scout : f.member] };
   const redoText = st.redo && Object.keys(st.redo).length
-    ? `返工补耗：${Object.entries(st.redo).map(([k,v])=>`${quant.cnNum(v)} ${MATERIAL_LABEL[k] || k}`).join('、')}。`
-    : '材料损失，需补料。';
+    ? `这一砸白费了，${Object.entries(st.redo).map(([k,v])=>`${quant.cnNum(v)}${MATERIAL_LABEL[k] || k}`).join('、')}都白搭了进去——得重新备料再来。`
+    : '料也赔进去了，得再去寻。';
   const text = isScout
-    ? `【废品记录】${st.name}：操作失当，此步作废。${redoText}`
+    ? `【废品记录】${st.name}：这一下走手了，打出来的东西废了。${redoText}`
     : `糟糕，${st.name}这步没做好——废掉了。${redoText}`;
   return { title: '【出岔子了】', lines: [text] };
 }
@@ -6217,7 +6217,11 @@ function craftStatusLine(player) {
   const cfg = CRAFTS[player.craft.type];
   const names = cfg.stages.map(s => s.name).concat([cfg.finalStageLabel || '装柄']);
   const stageName = names[Math.min(player.craft.stage, names.length - 1)];
-  return `你正坐在石壁下打这${cfg.label}，眼下在${stageName}。崩过 ${player.craft.failures} 次。`;
+  // 崩次用 quant.timesWord 词化（铁律 1：不报「崩过 N 次」）；刃口随崩次改口，零次不说崩缺
+  const edgeWord = (player.craft.failures || 0) > 0
+    ? `${quant.timesWord(player.craft.failures)}，刃口上留着几处崩缺。`
+    : '到眼下为止一锤没崩，刃口还算齐整。';
+  return `你正坐在石壁下打这${cfg.label}，眼下在${stageName}——${edgeWord}`;
 }
 function craftFinishLines(player, result, quality) {
   const cfg = CRAFTS[player.craft?.type] || CRAFTS.stone_axe;
@@ -7793,7 +7797,7 @@ function startFireCmd(playerId, opts = {}) {
   const woodNeed = Math.max(1, opts.woodNeed || CONFIG.config.smoke.fireIgniteWood || 1);
   if ((player.materials.wood || 0) < woodNeed) {
     const haveWood = player.materials.wood || 0;
-    return { ok: false, error: `身上柴不够——生这堆火得 ${quant.cnNum(woodNeed)} 根枯木，还差 ${quant.cnNum(Math.max(0, woodNeed - haveWood))} 根。` };
+    return { ok: false, error: `怀里柴不够——这堆火引不着（${quant.fuelWord(haveWood)}），再去林子里拾些枯木回来。` };
   }
   player.materials.wood -= woodNeed;
   const dur = CONFIG.config.smoke.fireIgniteMs || 10 * 60 * 1000;

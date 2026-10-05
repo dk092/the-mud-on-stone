@@ -129,10 +129,10 @@ function tickHideSpoilage(player, now, events) {
   if (spoiledHides.length > 0) {
     const labels = spoiledHides.map(h => h.label || '生兽皮');
     const text = player.role === 'scout'
-      ? `【腐败观测】你身上 ${labels.join('、')} 已过保鲜期——生皮发馊发黑，油脂渗出来糊满手指，不能再鞣了。弃置。`
+      ? `【腐败观测】你身上 ${labels.join('、')} 搁得太久，味儿已经不对了——生皮发馊发黑，油脂渗出来糊满手指，不能再鞣了。弃置。`
       : `你翻了翻身上——${spoiledHides.length === 1 ? '那张生兽皮' : '几张生兽皮'}已经发馊发黑，油脂糊满手指，不能再鞣了。你叹气把它丢在地上。`;
     events.push({ player, type: 'system', title: '【生皮坏了】', lines: [text], ...observe(player.id) });
-    life.recordLifeEvent(player.life, 'event', `生皮腐败，弃置。${spoiledHides.length} 张。`);
+    life.recordLifeEvent(player.life, 'event', '生皮腐败，弃置。');
   }
 }
 

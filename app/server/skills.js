@@ -104,7 +104,7 @@ function requireSkill(player, raw) {
   if (player.skills && hasSkill(player, key)) return null;
   return {
     ok: false,
-    error: `你还不懂得如何${SKILLS[key].label}——得先有人教你。（完成新手引导，族中长者自会把这些教给你）`
+    error: `你还没摸着怎么${SKILLS[key].label}的门道——得有人当面做一遍给你看，长者会教。`
   };
 }
 

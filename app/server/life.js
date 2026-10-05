@@ -474,9 +474,7 @@ function healWound(life, dressingType) {
  */
 function describeWound(life, isScout) {
   if (!life || !life.wounded) return '没伤口。';
-  const sev = life.woundSeverity;
   const prog = life.woundProgress;
-  const pct = Math.round(prog * 100);
   const dressingType = life.woundDressings && life.woundDressings.length
     ? life.woundDressings[life.woundDressings.length - 1].type : null;
   const dressingLabel = dressingType ? WOUND_HEAL_BUFF[dressingType].label : null;
@@ -488,7 +486,11 @@ function describeWound(life, isScout) {
     else if (prog < 0.7) base = '血一直渗，撑不了太久——得拖回火堆。';
     else base = '气息奄奄，血渗得止不住，再不拖回火堆就要没了。';
   } else {
-    base = `伤口状态：${sev === 'grave' ? '重伤' : sev === 'light' ? '轻伤' : '伤'}，危急度 ${pct}%。`;
+    // 处境词，不报危急度百分比（铁律 1：体感数值不落数字）
+    if (prog < 0.2) base = '破皮伤，血流已经缓了，歇一歇就撑得住。';
+    else if (prog < 0.45) base = '伤在身子上，血还在渗——不能再动了。';
+    else if (prog < 0.7) base = '血一直渗，撑不了太久——得拖回火堆。';
+    else base = '人已经发虚，血止不住——再拖就来不及了。';
   }
   const parts = [base];
   // 【认知边界】只描述**身体在发生什么**，不出现"感染/细菌"这类现代范畴，也不用 Markdown 粗体

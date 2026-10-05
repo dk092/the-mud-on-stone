@@ -117,7 +117,7 @@ function parsePurpose(text) {
 function parseCommand(text) {
   const raw = text.trim();
   const direction = parseDirection(raw);
-  if (!direction) return { error: '未识别方向，请使用：东/南/西/北/东南/东北/西南/西北' };
+  if (!direction) return { error: '你四下张望，辨不出该朝哪儿迈腿——说个方向吧：东、南、西、北，或东南、东北、西南、西北。' };
 
   const durationMs = parseDuration(raw);
   const purpose = parsePurpose(raw);
