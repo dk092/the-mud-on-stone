@@ -11,6 +11,76 @@
 //
 // 职责边界：本模块只做"决策 + 移动"；吃喝动作由 world 注入（复用资源状态机与持久化），
 // 避免循环依赖与重复实现。托管保证角色不死（v1 约束：非致死）。
+//
+// ============================================================================
+// 【BE-5 · 托管期决策与在线 neuron 的关系：有意降级，不追求逐条对齐】
+// ============================================================================
+// 一句话：**在线角色的"念头"由 neuron 驱动；离线托管的"念头"由本模块自己判。**
+// 两者共用同一套需求（life.thirst / hunger / fatigue）与同一个物理世界，
+// 但**决策器是两套**。这是设计上的有意分家，不是漏接线的 bug，请勿"顺手对齐"。
+//
+// 【先纠正一个常见误解】托管期**并没有**完全绕过 neuron——
+//   · neuron/index.js:401 `defaultPlayerSignals` 对离线角色照样喂 `HOSTED = 100`；
+//   · neuron/index.js:240 `ensurePlayerCareNeurons` 对**所有**未死角色注册照料神经元
+//     （不看 online），所以 `water_seeker` / `food_gather` 在托管期**照样积分、照样 firing**；
+//   · 只是它们的轴突被 `neuron/constraints.js` 显式降级为**只出叙事、不出动作**
+//     （`WATER_SEEK_GO` / `FOOD_GATHER_GO` 返回 `action: null`），
+//     并在 constraints.js:219 留了一句"找水是移动指令，由 caretaker 在后续 tick 里接管"。
+//   ⇒ 也就是说：**托管期"想不想喝水"的念头确实来自 neuron，但"去不去、走到哪"由本模块决定。**
+//     两者是"同一个念头的两截"，不是"有/无念头"的分叉。
+//
+// 【降级边界：以下四条是刻意的，不是待办】
+//   ① **触发判据不同（最主要的一处）。**
+//      neuron 侧是连续积分 + 门控 + 衰减 + 冷却：`water_seeker` 门控 `THIRST ≥ 1`
+//      （dendrite 已翻正成"需求度"= 100 − 润泽度，见 dendrites.js:194-198）、
+//      阈值 70、decay 0.004、cooldown 10min、minInterval 15min；
+//      本模块是**固定标量 + 固定巡检**：`life.thirst < THIRST_TRIGGER`（见下方常量），
+//      且只在洞内每 CHECK_INTERVAL_MS 巡检一次。
+//      ⇒ 两者本就不可能"同一时刻想到同一件事"，阈值口径也没有对齐的义务。
+//   ② **目标池不同，且这一条是原则性的、绝不能对齐。**
+//      neuron 侧 `getPlayerSignals`（worldTick.js:465-472）遍历 `state.resources`
+//      全局算最近泉眼/浆果——**那是上帝视角**；
+//      本模块 `pickTarget` 只从 `player.marks.confirmed / suspected` 里挑
+//      ——**那是角色自己记录过的知识**。
+//      ⇒ 若改成消费 neuron 的目标信号，等于让离线角色"记起"它从没记过的地方，
+//        直接踩 AGENTS 铁律 8 第一类（真实但不被认知）与《需求-响应回路补全》
+//        的认知边界。**这条差异是保护，不是缺陷。**
+//   ③ **远足能力（§4.9 兜底边界）只在本模块里。**
+//      `MAX_SEEK_NO_RATIONS_PX` / `MAX_SEEK_WITH_RATIONS_PX` 表达的是
+//      "没有肉干只敢去近旁、有肉干才敢远足"——这是**移动能力约束**（消耗品 + 距离），
+//      不是**念头**。neuron 的 `food_gather` 只管"饿不饿、附近有没有果"，
+//      它不知道也不该知道背包里有没有肉干。⇒ 这一截留在移动侧是分工，不是重复实现。
+//   ④ **睡眠/归洞在 neuron 侧只有旁证，没有接管。**
+//      `player_sleep` 会为托管角色 firing（权重含 `HOSTED`），但本模块的
+//      `resting` / `returning` 是**无条件兜底**：上线即离洞、任务毕即归洞、归洞即休息，
+//      不看睡眠度、不看阈值。这是 v1"托管保证角色不死"约束的兜底实现，
+//      刻意做成无门槛——在线期"有人看着，允许试错"的那套门控在托管期不适用。
+//
+// 【还有两处刻意的口径差异，一并记在此处免得以后被当 bug 报】
+//   · **只吃无毒浆果**：`caretakerEat`（worldHostingTick.js:50）明确不碰毒果，
+//     而 neuron 的 `food_gather` 只看 `BERRY_NEARBY`（300px 内有果），不辨毒。
+//     托管期不做"辨食"这道认知判断（铁律 8 第一类：没有这个知识就没有这个行为）。
+//   · **`EAT_UNTIL`（下方）是死常量**：真正的"吃到七成饱"判定在
+//     `worldHostingTick.js` 的 `caretakerEat`（`while hunger < 70`）里，
+//     且那里的 70 是**就地和玩家采集共用的口径**、不读本模块常量。
+//     保留此常量仅为口径可查；**不要**以为改它能改变托管进食行为。
+//
+// 【为什么选"文档化降级"而不是"让 caretaker 消费 neuron tick"】
+//   路径 A（对齐）要把上面 ① 的判据换成积分制、② 的目标池换成上帝视角——
+//   而 ② 一旦换上就是**功能回退**（破坏认知边界），① 一旦换上就是**行为改写**
+//   （托管期补给节奏、饿死概率、回归简报回放内容全变）。 caretaker 是线上稳定逻辑，
+//   收益（口径统一）远小于风险（认知边界破坏 + 托管行为漂移）。故按项目一贯口径：
+//   **降级是结论，把边界写清楚就是交付。**
+//
+// 【将来若真要对齐（作者拍板后）】四步，顺序不能颠倒：
+//   ① 先由作者拍板"托管期是否允许知道没记过的水源"（认知边界问题，代码层无权自决）；
+//   ② 由 neuron 侧**新增**一个"只喂已记录目标"的信号口径（不要改 getPlayerSignals 的全局口径，
+//      它同时服务在线玩家与生态族）；
+//   ③ caretaker 只**旁路消费**该信号做优先级排序，`moveToward` / `pickTarget` 的移动与
+//      远足边界保持不动（移动永远归移动）；
+//   ④ 跑 `_verify/_verify_neuron_registered.js`（dormant ≤ 20% 哨兵）与
+//      `_verify/_verify_hosting_policy.js`（政策档位），确认台账与行为都还绿。
+// ============================================================================
 
 const explore = require('./explore');
 const life = require('./life');
@@ -30,9 +100,14 @@ const MAX_SEEK_WITH_RATIONS_PX = 600; // 有肉干敢去 ≤300m（≈10min 单�
 const MEAT_KIND_RATIONS = new Set(['dried_meat', 'half_dried']);   // 能当远足口粮的（鲜肉不耐放，不算）
 
 // 补给触发阈值（预留足够往返余量）与吃到饱的停止线
+// ⚠️ 口径说明（BE-5）：这三个阈值是**本模块自有的固定标量**，与 neuron/schemes.js 里
+//   `water_seeker`/`food_gather` 的"积分 + 衰减 + 冷却"判据**刻意不同口径**。
+//   离线角色的念头确实会由 neuron 积分出来（离线也喂 HOSTED=100、也照常 firing），
+//   但"去不去"由这里定 ⇒ 不要拿 schemes 的阈值来"校准"这几个常量，反之亦然。
+//   详见文件头部【BE-5 · 有意降级】§①。
 const THIRST_TRIGGER = 35;
 const HUNGER_TRIGGER = 35;
-const EAT_UNTIL = 70;
+const EAT_UNTIL = 70;          // ⚠️ 死常量：实际进食判定在 worldHostingTick.caretakerEat（和到 70）
 const CHECK_INTERVAL_MS = 60 * 1000;   // 洞内阈值检查频率（1 分钟）
 
 function inCave(x, y) {
@@ -126,6 +201,13 @@ function modeText(mode) {
  * 水 → 最近的泉眼；食物 → 最近的"成熟且有余量"的浆果
  * §4.9 边界：没肉干 → 只从 confirmed 挑 + 近旁（≤300px）；有肉干 → confirmed+suspected + 允许远足（≤600px）
  * 没有合格目标 → 返回 null（忍着，非致死）
+ *
+ * 【BE-5 · 认知边界，勿动】候选池**只**来自 `player.marks`（角色自己记录过的知识），
+ *   刻意**不**复用 neuron 侧 `getPlayerSignals`（worldTick.js:465-472）那套全局
+ *   `state.resources` 最近距离——那是上帝视角。若改吃 neuron 的目标信号，
+ *   离线角色会"记起"从没记过的地方，直接踩铁律 8 第一类（真实但不被认知）。
+ *   同理这里不辨**毒**果（托管期不做"辨食"这道认知判断，毒果由 caretakerEat 兜底过滤）。
+ *   详见文件头部【BE-5 · 有意降级】§②。
  */
 function pickTarget(player, ctx, type, opts = {}) {
   const hasRations = opts.hasRations || false;
@@ -180,6 +262,8 @@ function step(player, dtMs, ctx) {
   };
 
   // ===== 洞内休息：每分钟检查渴/饿 =====
+  // 【BE-5】刻意**无门槛**：不看 neuron `player_sleep` 的睡眠度/阈值就休息。
+  //   托管休息是 v1"保证角色不死"的兜底，不是"睡够了才睡"的生理模拟。
   if (c.mode === 'resting') {
     player.life.inShelter = true;
     c.lastCheck += dtMs;
