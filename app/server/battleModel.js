@@ -1,5 +1,23 @@
 // server/battleModel.js —— 代差战斗模型（A2 · docs/19 §3.3/3.4）
 // ============================================================================
+// 【⛔ DORMANT · 当前未接线（dormant）—— 勿误判为"已接线"】
+//   本模块的 compare() / computeSidePower() 目前**没有任何生产调用方**（零活调用）。
+//   唯一 require 出现在测试脚本 _verify/_verify_battle_model.js，不构成接线。
+//   其他文件（neuron/dendrites.js、neuron/schemes.js、huntBattle.js）只在**注释**里
+//   引用"数值在 battleModel.js"，并非真实调用。
+//
+//   【为什么冻结】D7 伤亡规则未接（casualtyRule 仍为 null，伤亡记账待作者拍板后接
+//   battleRuntime 钩子）；D6 指挥模式仅有 COMMAND_MODE_STUB 占位。故整模块有意
+//   冻结，不参与线上对局—— 写了不等于接了。
+//
+//   【与 neuron 台账的关系】对抗层 battle_* 六族在 neuron/registry（schemes.js）已标
+//   dormant，本模块与之呼应。dormant 占比哨兵见 _verify/_verify_neuron_registered.js
+//   （须 ≤ 20%）。
+//
+//   【将来接线时】① 先由作者拍板 D6/D7，② 接入 battleRuntime 的 casualtyRule 钩子，
+//   ③ 再把 neuron/registry 里对应 battle_* 的 dormant 标记摘掉（双向契约：接了线就
+//   回来改台账），④ 跑 _verify_neuron_registered.js 确认台账与调用点一致。
+// ============================================================================
 // 【为什么需要它】
 //   docs/19 §3.1 的核心洞察：小规模高生产力入侵低生产力，与狩猎猛犸是同一类事件。
 //   复用层要承载"高生产力 vs 低生产力"的胜负手——骑兵 vs 步兵、地形修正、季节限制、士气。
