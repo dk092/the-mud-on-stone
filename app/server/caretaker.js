@@ -81,6 +81,29 @@
 //   ④ 跑 `_verify/_verify_neuron_registered.js`（dormant ≤ 20% 哨兵）与
 //      `_verify/_verify_hosting_policy.js`（政策档位），确认台账与行为都还绿。
 // ============================================================================
+// 【兜底 · 防"无声饿死/渴死"：认知边界内的主动求生】
+// ============================================================================
+// 【为什么要加】`sustain` 是默认档，但它**不等于不死**：致死门禁在 `life.js:543`
+//   只对 `protect` 放行，`sustain` 下 `hunger<10 → starvation` / `thirst<10 → dehydration`
+//   照常生效（`life.js:757-758`）。而旧实现在 `pickTarget` 挑不到已知目标时，
+//   只记**一次** warning 就不管了 ⇒ 族人可能真的无声死在洞里，回归简报里还好看。
+//
+// 【解法：把"忍着"从"被动等死"改成"主动求生"，但一分认知边界都不放宽】
+//   ① **目标池仍然只来自 `player.marks`**——绝不读全局 `state.resources` 去找最近的
+//      水/果（那是上帝视角，铁律 8 第一类：真实但不被认知）。
+//      兜底只让角色在**它自己记过的地方近旁**再低头找找，不是让它去记过以外的地方。
+//      ⇒ 上面【BE-5】§② 的"这条差异是保护"依然成立，**勿动**。
+//   ② 挑不到已知目标 ⇒ 先在**记忆坐标的近旁**小范围游走搜寻（`SCOUT_*` 三个上限：
+//      徘徊半径 / 落脚点数 / 总里程，**不许无限游荡**），每到一个点重跑一次 `pickTarget`。
+//   ③ **这条兜底确实救得回来**，不是安慰：远足上限（`MAX_SEEK_*`）是按**角色当前坐标**
+//      算的——同一个泉眼，站在洞里够不着（超限），往外挪几十步就够得着了。
+//      顺带兜住"记错半步""浆果刚好熟透""泉水重新涌出"这三类失效。
+//   ④ 渴/饿压到 `DESPERATE_TRIGGER` 极值 ⇒ 立刻收手**归洞熬着**：`inShelter` 减缓消耗、
+//      体温恒定，把死亡窗口尽量拉长。⛔ **本模块不碰 `life.js` 的致死判定**——
+//      生死仍归 life 那侧判；本模块只负责"决策 + 移动"（见文件头职责边界）。
+//   ⑤ 告警**分级 + 节流**（`WARN_REPEAT_MS` / `WARN_TEXT` 三档）：首次 warning，
+//      持续恶化按节奏再记 ⇒ 回归简报看得出"族人快撑不住了"的递进，而不是每分钟刷屏。
+// ============================================================================
 
 const explore = require('./explore');
 const life = require('./life');
@@ -109,6 +132,29 @@ const THIRST_TRIGGER = 35;
 const HUNGER_TRIGGER = 35;
 const EAT_UNTIL = 70;          // ⚠️ 死常量：实际进食判定在 worldHostingTick.caretakerEat（和到 70）
 const CHECK_INTERVAL_MS = 60 * 1000;   // 洞内阈值检查频率（1 分钟）
+
+// ---------------------------------------------------------------------------
+// 【兜底 · 记忆范围搜寻】挑不到已记录目标时的"主动求生"参数（详见文件头兜底块）
+// ---------------------------------------------------------------------------
+// 徘徊半径：记忆坐标近旁转悠的圈大小。刻意很小——只在"去过的地方"附近兜，
+//   绝不越界到"没去过的地方"（那会踩铁律 8）。
+const SCOUT_RADIUS_PX = 60;
+// 单次搜寻最多踩几个"记忆落脚点"。有上限 ⇒ 不许无限游荡。
+const SCOUT_MAX_STOPS = 3;
+// 单次搜寻的总步行预算（px）。约等于 4~5 分钟真实步速，够在记忆近旁兜一圈。
+const SCOUT_MAX_TRAVEL_PX = 260;
+// 极值线：渴/饿低于此值 ⇒ 腿已经软了，不许再出门搜，立刻归洞熬着（把消耗压到最低）。
+const DESPERATE_TRIGGER = 15;
+// 落脚点偏移的方位序列（弧度）。刻意**固定**而非随机：同一条托管轨迹可复现、可回归。
+const SCOUT_SPREAD = [0, 2.1, 4.2];
+// 告警节流：两次"忍着"告警之间的最小间隔（ms）。洞内每分钟查一次，不节流就是每分钟刷屏。
+const WARN_REPEAT_MS = 30 * 60 * 1000;
+// 分级告警文案（三档，按 c.warnLevel 递进；⛔ 全是汉字，禁阿拉伯数字——铁律 1）
+const WARN_TEXT = [
+  '族群记忆里翻不出能去的水源或食物，族人只得出洞在自己记过的地方附近低头找。',
+  '一趟趟在记忆里来回找不着水源，族人的脚步开始发虚。',
+  '族人的嘴唇干裂、脚下打晃——记忆里能去的地方都快走遍了，还是没水。',
+];
 
 function inCave(x, y) {
   for (const sh of SHELTERS) {
@@ -180,7 +226,12 @@ function start(player) {
     seekType: null,     // 'water' | 'food'
     targetId: null,
     lastCheck: 0,
-    warned: false
+    warned: false,
+    // —— 兜底字段（详见文件头【兜底 · 主动求生】块）——
+    warnLevel: 0,       // 已记到第几档"忍着"告警（分级递进用）
+    lastWarnAt: 0,      // 上次告警的真实时刻（节流用）
+    scout: null,        // 记忆范围搜寻的进行中状态
+    scoutTravelPx: 0    // 本次搜寻已走的步数（预算用）
   };
   log(player, 'event', modeText(player.caretaker.mode));
   return player.caretaker;
@@ -192,6 +243,7 @@ function modeText(mode) {
     case 'returning':   return '族人闭眼睡去，凭着刻在心里的方位，独自往岩洞走。';
     case 'resting':     return '族人回到岩洞，蜷进火塘边休息。';
     case 'seek':        return '族人动身寻找补给。';
+    case 'scout':       return '族人在记忆里来回摸索。';
     default:            return '族人开始独自生活。';
   }
 }
@@ -235,6 +287,171 @@ function pickTarget(player, ctx, type, opts = {}) {
 }
 
 /**
+ * 列出"记忆里的落脚点"——**只来自 `player.marks`**，即角色自己记录过的坐标。
+ *
+ * 【兜底 · 认知边界，勿动】这里刻意**不**遍历 `ctx.resources` 找"最近的水"，
+ *   也不看 `state.resources` 全局最近点——那是上帝视角（铁律 8 第一类）。
+ *   本函数只把**它自己记过的坐标**列出来供下游"在其近旁兜一兜"。
+ *   ⚠️ 与 `pickTarget` 的差别：那条要"资源此刻仍合格"，这条只问"我去过这里"。
+ *      两者叠加 = "我去过的地方附近，此刻是否恰好有能用的水/果"。
+ *
+ * @param {object} player
+ * @param {number} maxDist  离角色多远算"还回得来"（复用 seek 的远足上限口径）
+ * @returns {Array<{x:number,y:number,id:string,name:string}>} 由近及远
+ */
+function memoryStops(player, maxDist) {
+  const marks = [
+    ...(player.marks.confirmed || []),
+    ...(player.marks.suspected || [])
+  ];
+  const out = [];
+  for (const m of marks) {
+    if (!m || typeof m.x !== 'number' || typeof m.y !== 'number') continue;
+    // 远到回不来的记忆点不去（去了就是送死，不是求生）
+    if (explore.distancePx(player.x, player.y, m.x, m.y) > maxDist) continue;
+    out.push({ x: m.x, y: m.y, id: m.id, name: m.name || '' });
+  }
+  out.sort((a, b) =>
+    explore.distancePx(player.x, player.y, a.x, a.y) -
+    explore.distancePx(player.x, player.y, b.x, b.y));
+  return out;
+}
+
+/**
+ * 启动一次"记忆范围搜寻"（兜底第一步）。
+ * 目标：在**记忆坐标的近旁**（`SCOUT_RADIUS_PX` 圈里）挑一个落脚点走过去，
+ *      到了就地重跑 `pickTarget`——位置一变，原来超限的目标可能就够得着了。
+ *
+ * 【为什么这样救得回来】`MAX_SEEK_*` 是按**当前坐标**算的：同一个泉眼，
+ *   站在洞里判定为"太远"而挑不到，往外挪几十步再判就合格了。
+ *   这不是"放宽认知边界"，是"在自己的认知范围内多试几个位置"。
+ *
+ * @returns {boolean} 是否成功启动（false = 记忆里连一个够得着的落脚点都没有）
+ */
+function startScout(player, type, opts = {}) {
+  const hasRations = opts.hasRations || false;
+  const maxDist = hasRations ? MAX_SEEK_WITH_RATIONS_PX : MAX_SEEK_NO_RATIONS_PX;
+  const stops = memoryStops(player, maxDist).slice(0, SCOUT_MAX_STOPS);
+  if (!stops.length) return false;
+  const c = player.caretaker;
+  c.mode = 'scout';
+  c.seekType = type;
+  c.targetId = null;
+  const p0 = scoutPoint(stops[0], 0);
+  c.scout = {
+    stops, leg: 0,
+    legLen: Math.hypot(p0.x - player.x, p0.y - player.y),
+    x: p0.x, y: p0.y
+  };
+  c.scoutTravelPx = 0;
+  return true;
+}
+
+/** 第 n 个记忆落脚点的实际坐标 = 记忆坐标 + 一个固定的小偏移（刻意 < SCOUT_RADIUS_PX）。
+ *  固定偏移而非随机 ⇒ 同一条托管轨迹可复现、可回归；按序号错开 ⇒ 几个点彼此岔开，
+ *  像"在这一片摸索"，而不是在一个点上原地打转。 */
+function scoutPoint(stop, n) {
+  const r = SCOUT_RADIUS_PX * (0.6 + 0.4 * (n % SCOUT_SPREAD.length));
+  const dir = SCOUT_SPREAD[n % SCOUT_SPREAD.length];
+  return { x: stop.x + Math.cos(dir) * r, y: stop.y + Math.sin(dir) * r };
+}
+
+/**
+ * 推进"记忆范围搜寻"的一步。
+ * 到达落脚点 → 就地重跑 `pickTarget`（可能捡回"记忆里那点资源"）；
+ * 捡不到 → 换下一个记忆落脚点；步数用尽 / 步行预算用尽 / 状态极差 → 归洞熬着。
+ *
+ * 【上限怎么保证不无限游荡】两道闸：
+ *   ① `SCOUT_MAX_STOPS` 落脚点个数——**每一段都必定走完**（走到落点才算一段），
+ *      所以不会出现"预算在半路掐断、哪也没去成"的空走；
+ *   ② `SCOUT_MAX_TRAVEL_PX` 总步行预算——**在换下一个落点之前**判，
+ *      超了就收手回洞。刻意不在半路掐：那样只会白走一趟再原路回来。
+ *   单段本身也有界（落点必在 `MAX_SEEK_*` 之内），故总行程天然有上界。
+ *
+ * @returns {boolean} true = 本 tick 已处理完（调用方不必再往下走）
+ */
+function stepScout(player, ctx, opts, moveToward) {
+  const c = player.caretaker;
+  const s = c.scout;
+  const needType = c.seekType;
+
+  // 状态极差 ⇒ 腿软了还出门是白送命。收手，回洞把消耗压到最低（inShelter 减缓 + 体温恒定）。
+  if (player.life.thirst < DESPERATE_TRIGGER || player.life.hunger < DESPERATE_TRIGGER) {
+    endScout(player, WARN_TEXT.length);
+    return true;
+  }
+
+  if (moveToward(s.x, s.y)) {
+    // 到了落脚点：就地重判——位置变了，原来超限的目标可能就合格了
+    c.scoutTravelPx = (c.scoutTravelPx || 0) + s.legLen;
+    const t = pickTarget(player, ctx, needType, opts);
+    if (t) {
+      c.mode = 'seek'; c.seekType = needType; c.targetId = t.id;
+      c.warned = false; c.warnLevel = 0; c.scout = null; c.scoutTravelPx = 0;
+      log(player, 'event', `在记忆里摸到了「${t.name}」，族人顾不得多想，先取了再说。`);
+      return true;
+    }
+    // 这个点没有 → 看预算还够不够再走一段
+    if (c.scoutTravelPx > SCOUT_MAX_TRAVEL_PX) {
+      endScout(player, 2);
+      return true;
+    }
+    s.leg++;
+    if (s.leg < s.stops.length) {
+      const p = scoutPoint(s.stops[s.leg], s.leg);
+      s.legLen = Math.hypot(p.x - player.x, p.y - player.y);
+      Object.assign(s, p);
+      return false;
+    }
+    // 记忆里的落脚点都走遍了 → 回洞熬着（洞内消耗最低，把死亡窗口拉长）
+    endScout(player, 2);
+    return true;
+  }
+  return false;
+}
+
+/**
+ * 【兜底 · 分级告警】把"忍着"从一次性 log 变成有节奏的递进告警。
+ *
+ * 为什么要分级：旧实现 `!c.warned` 一次性就再也不响 ⇒ 回归简报里只有一条平铺的
+ *   "只能忍着"，看不出"从饿到快饿死"的恶化过程。加了 `warnLevel` 后按 `WARN_REPEAT_MS`
+ *   逐档升，让简报读得出"族人快撑不住了"。
+ * 为什么要节流：**只看 `lastWarnAt` 的时间差**、不看 `c.warned`。
+ *   洞内每 `CHECK_INTERVAL_MS` 查一次，且归洞会清 `warned`——若拿 `warned` 当闸门，
+ *   每"出洞搜一趟→回洞"就重置一次，等于每 20 分钟刷一条。改用纯时间闸门后，
+ *   无论来回几趟，`WARN_REPEAT_MS` 内最多一条。
+ *
+ * @param {object} player
+ * @param {object} c       player.caretaker
+ * @param {number} [now]   可注入，便于测试
+ * @param {number} [toLevel] 指定升到第几档（不传则逐档 +1）
+ */
+function escalateWarn(player, c, now = Date.now(), toLevel = null) {
+  if (c.warned && now - (c.lastWarnAt || 0) < WARN_REPEAT_MS) return false;
+  c.warned = true;
+  c.lastWarnAt = now;
+  c.warnLevel = toLevel != null
+    ? toLevel
+    : Math.min((c.warnLevel || 0) + 1, WARN_TEXT.length);
+  log(player, 'warning', WARN_TEXT[c.warnLevel - 1]);
+  return true;
+}
+
+/**
+ * 结束搜寻、回洞熬着（`returning` → 洞内 `inShelter` 减缓消耗 + 体温恒定）。
+ * ⛔ **不改生死判定**——这里只把"在外消耗"换成"在洞消耗"，把窗口尽量拉长。
+ * @param {number} toLevel 告警升到第几档（走同一道时间闸门，不额外刷屏）
+ */
+function endScout(player, toLevel) {
+  const c = player.caretaker;
+  c.mode = 'returning';
+  c.scout = null;
+  c.scoutTravelPx = 0;
+  c.lastCheck = 0;
+  escalateWarn(player, c, Date.now(), toLevel);
+}
+
+/**
  * 推进一个离线角色（world 每 5 秒调用一次；dtMs 可加大步长用于测试快进）
  * @param {object} player 离线角色（online=false）
  * @param {number} dtMs   距上次推进的真实毫秒
@@ -275,7 +492,7 @@ function step(player, dtMs, ctx) {
     if (player.life.thirst < THIRST_TRIGGER) {
       const t = pickTarget(player, ctx, 'water', { hasRations });
       if (t) {
-        c.mode = 'seek'; c.seekType = 'water'; c.targetId = t.id; c.warned = false;
+        c.mode = 'seek'; c.seekType = 'water'; c.targetId = t.id; c.warned = false; c.warnLevel = 0;
         log(player, 'event', `渴意难忍${hasRations ? '，腰间挂着肉干敢走远' : ''}，独自出洞，前往${hasRations && (player.marks.suspected || []).some(m => m.id === t.id) ? '传闻中的' : '记忆中的'}「${t.name}」饮水。`);
         return;
       }
@@ -283,16 +500,41 @@ function step(player, dtMs, ctx) {
     if (player.life.hunger < HUNGER_TRIGGER) {
       const t = pickTarget(player, ctx, 'food', { hasRations });
       if (t) {
-        c.mode = 'seek'; c.seekType = 'food'; c.targetId = t.id; c.warned = false;
+        c.mode = 'seek'; c.seekType = 'food'; c.targetId = t.id; c.warned = false; c.warnLevel = 0;
         log(player, 'event', `饥肠辘辘${hasRations ? '，腰间挂着肉干敢走远' : ''}，独自出洞，前往${hasRations && (player.marks.suspected || []).some(m => m.id === t.id) ? '传闻中的' : '记忆中的'}「${t.name}」采食。`);
         return;
       }
     }
-    // 没记录过任何水源/食物：只能忍着（非致死，状态描述会变差）
-    if ((player.life.thirst < THIRST_TRIGGER || player.life.hunger < HUNGER_TRIGGER) && !c.warned) {
-      c.warned = true;
-      log(player, 'warning', '族群记忆里找不到能去的水源或食物，族人只能咬牙忍着。');
+
+    // ======================================================================
+    // 【兜底 · 主动求生】上面两条都没挑到 ⇒ 不再"记一次 warning 就不管了"
+    //   行为序列（认知边界**不放宽**：全程只在 player.marks 里打转）：
+    //     ① 先分级记一次"忍着"告警（首档；此后按 WARN_REPEAT_MS 节流递进）；
+    //     ② 再出洞去"自己记过的坐标近旁"小范围游走搜寻（startScout）；
+    //        —— 到了就地重判，可能捡回记忆里那点资源（位置一变，距离口径也变）；
+    //     ③ 游走无果 / 步数用尽 / 状态极差 ⇒ 归洞熬着（把消耗压到最低、拉长窗口）。
+    //   ⛔ 生命判定仍在 life 那侧（`dehydration`/`starvation` 原样不动），本模块只管决策+移动。
+    // ======================================================================
+    const needWater = player.life.thirst < THIRST_TRIGGER;
+    const needFood = player.life.hunger < HUNGER_TRIGGER;
+    if (needWater || needFood) {
+      // ② 出洞去"自己记过的坐标近旁"游走搜寻（认知边界内），边走边记首档告警
+      if (startScout(player, needWater ? 'water' : 'food', { hasRations })) {
+        escalateWarn(player, c);
+        return;
+      }
+      // ③ 记忆里连一个"还回得来的落脚点"都没有 ⇒ 出门也是白出去。
+      //   留在洞里熬着（inShelter 减缓消耗），告警直接顶档，让简报一眼看出"撑到头了"。
+      escalateWarn(player, c, Date.now(), WARN_TEXT.length);
     }
+    return;
+  }
+
+  // ===== 兜底：记忆范围搜寻（认知边界内的小范围游走）=====
+  if (c.mode === 'scout') {
+    const inv = player.inventory || [];
+    const hasRations = inv.some(i => i && i.type === 'food' && MEAT_KIND_RATIONS.has(i.kind) && (i.portions || 0) > 0);
+    if (stepScout(player, ctx, { hasRations }, moveToward)) return;
     return;
   }
 
