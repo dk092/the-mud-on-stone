@@ -312,6 +312,8 @@ TheMudOnStone/
 │   │       repair defense elder learn research scavenge detail landmark enhance haul export plaster
 │   ├── life.js         # 24h 仿真生命体系 + 食物规则表（FOODS）+ 季节气温（config.body 标定）
 │   ├── caretaker.js    # 离线角色托管（归洞/补给/休息，育婴日志）
+│   ├── villager.js     # 虚拟族人：系统操控的"另一个原始人"——全技能 / 低消耗 / 自己找吃喝，
+│   │                   #   并把他认下的半成品洞修成家（演示倍速 VILLAGER_BOOST，默认 60）
 │   ├── fauna.js / faunaPosture.js / faunaSpear.js / faunaTrapped.js  # 共享兽群：游荡/惊逃/迁徙/
 │   │                   #   危险记忆/姿态阶梯/刺杀/被困个体（fauna.js 2124 行 · 3 分片）
 │   ├── ecology.js      # 生态状态：狩猎压力→情绪→惊扰难度 + 承载量动态

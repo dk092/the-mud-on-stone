@@ -9,6 +9,7 @@ const { Server: SocketIOServer } = require('socket.io');
 const chronicle = require('./chronicle');
 const ecology = require('./ecology');
 const world = require('./world');
+const villager = require('./villager');   // 虚拟族人：系统操控的那名原始人（自己找吃喝 / 修自己的家）
 const fauna = require('./fauna');
 const life = require('./life');
 const explore = require('./explore');
@@ -85,6 +86,10 @@ const HOST = '0.0.0.0'; // 必须 0.0.0.0，满足 Trae 预览与容器外访问
 
 // ============ 世界与编年史初始化 ============
 world.init();
+// 虚拟族人（server/villager.js）：世界里那个"自己过日子"的人——全技能、低消耗、
+//   自己找吃喝，并把他认下的半成品洞修成家。建档只做一次（之后按普通角色生活）。
+villager.attach(world);
+villager.ensureSpawned();
 // 玩家层 · 记事簿：**刻意在 world.init() 之外载入**。
 //   世界层不认识它（也永远不该认识）——它属于玩家层，只有本文件这个"装配处"同时看得见两边。
 notebook.load();
@@ -828,6 +833,7 @@ function roster() {
     claimedName: (p.naming && p.naming.claimedName) || null,
     x: Math.round(p.x), y: Math.round(p.y),
     online: !!p.online,
+    virtual: !!p.virtual,          // 系统操控的虚拟族人（无真人对应）——前端可据此换一种呈现
     caretakerMode: p.online ? null : (p.caretaker?.mode || null),
     huntRole: p.huntRole || null
   }));
@@ -870,6 +876,8 @@ tickDispatcher.start('5s:tasks+caretaker', 5000, () => {
   }
   // 离线角色托管推进（归洞/补给/休息，1:1 真实时间）
   world.tickCaretaker(5000);
+  // 虚拟族人：自己找吃喝、把活接下来、太累了把活放下歇一歇（施工推进仍归 tickConstruction）
+  villager.tick(5000);
   // 长期跟踪象群：按真实时间推进阶段观测，推给在线跟踪者
   for (const ev of world.tickTracking([...world.state.players.values()])) {
     world.applyTrackingEvent(ev);

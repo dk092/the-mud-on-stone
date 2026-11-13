@@ -554,6 +554,10 @@ function tickLife(life, deltaMs, opts = {}) {
   if (typeof opts.inShelter === 'boolean') life.inShelter = opts.inShelter;
   const shelterMul = life.inShelter ? 0.5 : 1;
   const fatigueRecoverMul = life.inShelter ? 3 : 1;
+  // 【角色级代谢乘数】默认 1（对真实玩家零影响）。目前唯一的用法是虚拟族人
+  //   （server/villager.js）——"低消耗"是那名角色的设定，不是一个全局调参。
+  //   口径与 shelterMul 相乘：洞内 × 本乘数 = 更省；乘数只管"饿/渴"两行，不碰睡眠/健康。
+  const metaMul = (typeof life.metabolismMul === 'number' && life.metabolismMul > 0) ? life.metabolismMul : 1;
 
   // —— 年龄推进（1:1 真实时间）——
   life.ageMs += dt;
@@ -573,8 +577,8 @@ function tickLife(life, deltaMs, opts = {}) {
     const season = seasonOf(seasonNow);
     const hunSeasonMul = (SEASONAL_HUNGER_MUL[season] != null ? SEASONAL_HUNGER_MUL[season] : 1.0);
     const thiSeasonMul = (SEASONAL_THIRST_MUL[season] != null ? SEASONAL_THIRST_MUL[season] : 1.0);
-    life.hunger = Math.max(0, life.hunger - (HUNGER_PER_MIN / sat) * minutes * shelterMul * hunSeasonMul);
-    life.thirst = Math.max(0, life.thirst - THIRST_PER_MIN * minutes * shelterMul * thiSeasonMul);
+    life.hunger = Math.max(0, life.hunger - (HUNGER_PER_MIN / sat) * minutes * shelterMul * hunSeasonMul * metaMul);
+    life.thirst = Math.max(0, life.thirst - THIRST_PER_MIN * minutes * shelterMul * thiSeasonMul * metaMul);
     // 饱腹惯性随时间回落（吃了高蛋白/肉类后"耐饿"一阵，随后恢复常态）
     life.satiety = Math.max(SATIETY_MIN, sat - SATIETY_DECAY_PER_MIN * minutes);
   }

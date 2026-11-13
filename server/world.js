@@ -1198,7 +1198,7 @@ function globalDedupeName(name) {
 //   【命名系统】线上玩家不输入名字（player:enter 只给 avatar/gender）；新角色 name=null，由族人称呼。
 //   但 enterWorld 仍可选接 `name`——给种子/老档/验证器手搓角色用：显式给名即视为"已有称呼"，
 //   跳过社会命名流程。线上真实玩家不传 name，行为与命名系统定案一致（name=null）。
-function enterWorld(socket, { playerId, avatar, gender, token, name } = {}) {
+function enterWorld(socket, { playerId, avatar, gender, token, name, silent } = {}) {
   // 1) 世界中已有该角色：在线重连（顶替旧连接）或离线托管中（回归）
   if (playerId && state.players.has(playerId)) {
     const exist = state.players.get(playerId);
@@ -1480,7 +1480,10 @@ function enterWorld(socket, { playerId, avatar, gender, token, name } = {}) {
     // —— Level D-1: 新族人降临入史（type:'world'）——
     // 只记"首次创建角色"这一遭；老角色回归不记账。
     // 显式给名者（种子/老档/测试）入史提名；线上无名新角色还没有称呼，故用泛称。
-    try {
+    // ⚠️ `silent:true`（server/villager.js 的虚拟族人）：系统造的人不是"远方来客"，
+    //    不该往编年史里添一条世界事件——否则每起一次服务就多一条"新族人降临"。
+    //    判据只看这个显式开关；真人建号一律照旧入史。
+    if (!silent) try {
       chronicle.recordWorldEvent({
         type: 'world',
         text: player.name
@@ -1490,6 +1493,9 @@ function enterWorld(socket, { playerId, avatar, gender, token, name } = {}) {
         meta: { event: 'new_player', playerId: player.id },
       });
     } catch (err) { console.warn(`[world] 新族人入史失败：${err.message}`); }
+    // 系统造的族人（虚拟族人，见 server/villager.js）：他的足迹不是"族里的足迹"，
+    //   地标/区域一律不进编年史（下面两处入史都读这个标记）。
+    if (silent) player.systemActor = true;
   }
 
   const obs = observe(player.id);
@@ -1725,8 +1731,8 @@ function observe(playerId) {
       const recognized = confirmSuspected(player, lm.id);
       report.tactical.push(`${bearing.relativeBearingText(player.facing, player.x, player.y, lm.x + 8, lm.y + 8, { now: Date.now() })}：你来到了「${lm.name}」。${lm.desc || ''}`);
       if (recognized) report.survival.push(recognized);
-      // —— 探索里程碑入史（T1）：首次亲到命名地标 ——
-      try {
+      // —— 探索里程碑入史（T1）：首次亲到命名地标（系统角色不入史）——
+      if (!player.systemActor) try {
         chronicle.recordWorldEvent({
           type: 'exploration_landmark',
           text: `族里的人亲眼走到了「${lm.name}」跟前——传说里的地方，原来真在这儿。`,
@@ -1751,7 +1757,7 @@ function observe(playerId) {
         '南境河谷林地': '族里的足迹第一次踏进南境河谷林地——溪水声从低处传来，阔叶树遮出一片阴凉，空气里有湿泥和野果的味道。'
       };
       const text = REGION_ARRIVAL_TEXT[region] || `族里的足迹第一次踏进了${region}。`;
-      chronicle.recordWorldEvent({
+      if (!player.systemActor) chronicle.recordWorldEvent({
         type: 'exploration_region',
         text,
         ts: Date.now(),
