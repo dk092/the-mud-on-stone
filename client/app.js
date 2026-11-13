@@ -1118,8 +1118,12 @@ function closeReportGate() {
     const panelsDone = c.comic ? c.comic.panels.filter(p => p.status === 'ready' || p.status === 'placeholder').length : 0;
     if (c.comic && c.comic.status === 'generating') {
       termAdd(`荒原刻痕生成中……第 ${panelsDone}/4 格岩画已落壁。`, 'notice');
-    } else {
+    } else if (typeof c.expeditionNo === 'number') {
       termAdd(`新的编年史记已刻入世界史册（第 ${c.expeditionNo} 次远征）。`, 'notice');
+    } else {
+      // 世界大事（季节 / 部落 / 生态）走同一条广播，但没有远征编号
+      // —— 以前直接把字段插进句子，于是屏幕上出现"第 undefined 次远征"。
+      termAdd('新的编年史记已刻入世界史册。', 'notice');
     }
   });
 }
@@ -1704,14 +1708,19 @@ function setupLayout() {
 
   // 三档布局（device.js 判定：粗指针 + 视口宽 + UA 交叉，iPad 不会被误判成桌面）
   function applyDeviceLayout() {
-    const d = window.MUDDevice ? window.MUDDevice.apply() : { isPhone: isMobile };
-    if (d.isPhone()) {
+    // ⚠️ device.js 的 apply() 返回的是**数据**（isPhone/isTablet 是布尔），不是函数。
+    //    这里曾写成 d.isPhone() ⇒ TypeError ⇒ 整段启动流程中断 ⇒ socket 没连上、进不去世界
+    //    （表面上只是"停在睁眼页，点按钮没反应"）。两种形状都兼容，别再改回调用式。
+    const d = window.MUDDevice ? window.MUDDevice.apply() : { isPhone: isMobile(), isTablet: false };
+    const phoneView = typeof d.isPhone === 'function' ? d.isPhone() : !!d.isPhone;
+    const tabletView = typeof d.isTablet === 'function' ? d.isTablet() : !!d.isTablet;
+    if (phoneView) {
       // 手机：单栏 + 底部 tab + 抽屉，指令折进抽屉
       sloganToggle.hidden = false;
       tabBar.hidden = false;
       els.sidePanel.hidden = true;
       separateQuickCmds();
-    } else if (d.isTablet()) {
+    } else if (tabletView) {
       // 平板：触摸优先（保留 tab bar），但空间够，指令不必折叠
       sloganToggle.hidden = false;
       tabBar.hidden = false;
