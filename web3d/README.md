@@ -18,6 +18,18 @@
 
 **一句话判据**：如果某件事三维层自己「算」出了一个服务端没给的结果，那它就是错的。
 
+### 三十秒看到它
+
+```powershell
+cd E:\code\TheMUDOnStone\web3d
+node tools\units-selftest.js     # 先验换算口径：应为 PASS 23/23
+node tools\serve-preview.js      # 起静态服务（零依赖）
+# 浏览器打开 http://127.0.0.1:8099/preview/
+```
+
+预览页只吃假数据（`preview/scene.js` 里的 `CAVE` 常量），**故意不接服务端**：
+它存在的唯一理由是让人能用肉眼判断「尺度对不对、光对不对」，而不是判断「数据对不对」。
+
 ---
 
 ## 二、遵守的既有约束（先读再动手）
@@ -95,6 +107,15 @@ GET /api/render/shelter/:id   →  { ok, id, hearth{ lit, hasFire, warmRadiusM }
 ⛔ 三条红线：只读、不触发任何 tick、不把「玩家看不到的运营数值」下发。
 若拿不到这些状态，洞内场景就只渲染**静态骨架 + 火塘的有/无两态**，不许自己编。
 
+### 4.3 本地依赖（不进仓库的服务端）
+
+两个本地文件/工具，与数据源无关，但决定「能不能打开看」：
+
+| 项 | 说明 |
+|---|---|
+| `vendor/three/three.{module,core}.min.js` | Three r0.180.0 的**两个**分片（MIT，未压缩约 719 KB）。⚠️ r0.180 起 `three.module.min.js` 内部会 import `./three.core.min.js`，**少一个就 404、整页黑屏**——两个必须一起放进 `vendor/three/` |
+| `tools/serve-preview.js` | 零依赖静态服务器（默认 `127.0.0.1:8099`）。浏览器不允许 `file://` 下 import ES 模块，所以预览必须走 http。只读本地文件，0 依赖、不带缓存、有目录穿越防线 |
+
 ---
 
 ## 五、目录结构（文件放哪儿）
@@ -132,9 +153,17 @@ web3d/
 ├── assets/                    ← 程序化优先；只有非它不可的模型/音效才进
 │   ├── models/                ← 低模 GLTF（单个 ≤ 2 MB，总量设上限）
 │   └── audio/                 ← 环境音与事件音（≤ 200 KB/条，优先压缩）
-├── preview/                   ← 不接服务端的离线预览页（mock 快照，验收设计用）
-│   └── index.html
-└── tools/                     ← 只读小工具（几何/模型体检、体积统计）
+├── preview/                   ← 不接服务端的离线预览页（假数据，只验尺度/光/气质）
+│   ├── index.html             ← 页面骨架 + 现场错误捕获层（任何 JS 报错直接打屏，省得开 devtools）
+│   └── scene.js               ← 洞景骨架（M0 已落地）：地面/岩壁/洞口/岩画/火塘/睡铺/粮架/石器区/人形标尺
+├── vendor/                    ← 第三方运行时（只放必需的两个分片）
+│   └── three/
+│       ├── three.module.min.js
+│       └── three.core.min.js  ← ⚠️ 两者必须同时存在，缺一个整页黑屏
+└── tools/                     ← 只读小工具（不参与运行时）
+    ├── units-selftest.js       ← 换算自测：node tools/units-selftest.js
+    ├── select-home-site.js     ← 选址评分：node tools/select-home-site.js --top 8 --at "584,824"
+    └── serve-preview.js        ← 零依赖静态服务器：node tools/serve-preview.js [端口]
 ```
 
 **命名与组织规范**（与 `docs/27` §2 一致）：
@@ -174,7 +203,7 @@ main.js
 
 | 阶段 | 交付 | 验收标准 |
 |---|---|---|
-| M0 地基 | `core/units.js` + renderer + camera-rig + `preview/index.html` | 离线预览页能跑出空地面与坐标网格；px↔m 换算有单元自测（`tools/units-selftest.js`） |
+| M0 地基 | `core/units.js` + `core/index.js` + `preview/`（洞景骨架）+ `tools/{units-selftest,serve-preview}.js` | ✅ 已达成：`node tools/units-selftest.js` → `PASS 23/23`；`npm run preview` 后能看到一间 16×19 m 的洞厅，火塘石圈（约 1.9 m）与人形标尺（1.70 m）比例正确，入夜后仅火塘与洞口有亮 |
 | M1 世界骨架 | `bridge/map-meta-source.js` + 地形带/洞/地标程序化生成 | 全景镜头下四个地形带、7 洞、6 地标位置与 `/api/map-meta` 逐一吻合 |
 | M2 活人 | `bridge/socket-source.js` + `player:you` / `world:roster` | 自己与同族人的位置变化能在 1 次事件内反映，不轮询 |
 | M3 第一个家 | `scene-01-cave-home`（见 `docs/01-原始人的家-场景规划.md`） | 进洞切 Site 尺度、出洞回 World 尺度；洞内零刷新、HUD 只给档位词 |
@@ -196,11 +225,12 @@ main.js
 
 ---
 
-## 九、待定项（需要作者拍板）
+## 九、已定与默认（作者随时可改，改了请同步这里）
 
-1. **「原始人的家」指哪一处**：主洞（南境主洞·族群之家，`isPrimary`）作为母版场景，
-   还是新角色出生锚点的那处**半成品洞**（施工态的家）？两者镜头与内容差别很大，见
-   `docs/01-原始人的家-场景规划.md` §二。
-2. 三维入口的默认开关：默认关（纯文字，稳）还是默认开（新玩家第一眼就有画面）？
-3. 是否允许在三维层暴露「洞内堆放的份数」这类存量视觉（如粮堆高矮）——它是否算
-   「泄了运营数值」的边界。
+1. **「原始人的家」= 一处全新的家**，不是现成 7 洞之一。选址已定在 `(584, 824) px`
+   ≈ `(2920, 4120) m`（中南地形带，距泉 251 m）。判据、评分、备选取舍与落表条件见
+   `docs/01-原始人的家-场景规划.md` §二；复跑：`node tools/select-home-site.js --top 8 --at "584,824"`。
+   该址的短板是柴约 1630 m——取「水与食物是每日刚需、柴可用拖架批量囤」的取舍。
+2. **三维入口默认关**（纯文字为主，三维是可选背景层），M5 挂入口时再定最终默认值。
+3. **离线托管者照画**，但画成蜷在火塘边的**静止暗影**，与在线者姿态、光强明显不同。
+4. **洞内堆放的份数不画**：粮堆只给「空/半/满」三档轮廓，不给任何数字。

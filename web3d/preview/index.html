@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>原始人的家 · 离线预览（M0）</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #0f0d0b; overflow: hidden; }
+  canvas { display: block; }
+  #hint {
+    position: fixed; left: 12px; top: 10px; z-index: 2;
+    font: 12px/1.7 "Noto Sans SC", "Microsoft YaHei", sans-serif;
+    color: #8d8579; letter-spacing: .02em; pointer-events: none;
+    text-shadow: 0 1px 0 #000;
+  }
+  #hint b { color: #cfc3ad; font-weight: 600; }
+  #hint i { color: #6d6559; font-style: normal; }
+</style>
+</head>
+<body>
+<div id="hint">
+  <b>原始人的家 · 离线预览（M0 骨架）</b><br />
+  尺度：1 世界单位 = 1 米 · 洞厅约 16 × 18 米 · 火塘在中心偏南<br />
+  <i>人形标尺 1.7 米（站在火塘西侧）· 此页不接服务端，只验尺度与光</i>
+</div>
+<script>
+// 离线预览的现场诊断：任何错误直接打在页面上，省得开 devtools 才知道为什么是黑屏
+(function () {
+  function show(tag, msg, extra) {
+    var d = document.createElement('pre');
+    d.style.cssText = 'position:fixed;left:12px;bottom:12px;z-index:9;color:#ff9a9a;'
+      + 'font:12px/1.6 monospace;max-width:86vw;white-space:pre-wrap;background:#000c;padding:10px;border:1px solid #522';
+    d.textContent = '[' + tag + '] ' + msg + (extra ? '\n' + extra : '');
+    document.body.appendChild(d);
+  }
+  window.addEventListener('error', function (e) {
+    show('JS 错误', e.message, (e.filename || '') + ':' + (e.lineno || '') + ':' + (e.colno || ''));
+  });
+  window.addEventListener('unhandledrejection', function (e) {
+    show('Promise 拒绝', (e.reason && e.reason.message) || String(e.reason), (e.reason && e.reason.stack) || '');
+  });
+})();
+</script>
+<script type="module" src="./scene.js"></script>
+</body>
+</html>

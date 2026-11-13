@@ -1,0 +1,10 @@
+{
+  "name": "the-mud-on-stone-web3d",
+  "private": true,
+  "type": "module",
+  "description": "渲染层（Three.js 可视化）。只读消费服务端状态；不写玩法判定。见 README.md",
+  "scripts": {
+    "selftest": "node tools/units-selftest.js",
+    "preview": "node tools/serve-preview.js"
+  }
+}
