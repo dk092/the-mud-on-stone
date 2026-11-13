@@ -38,6 +38,7 @@ const tutorial = require('./tutorial');
 const skills = require('./skills');   // 观察类技能 + 工艺"被教"知识（独立于 learn.js 的 madeCount 红线）
 const elder = require('./elder');     // 族中长者（**布景**，不是角色：有位置、不可杀、不动、不落盘）
 const elderSchool = require('./elderSchool');  // 他的课表：一轮三日、每日四节（「听课」的判据在这）
+const demoCast = require('./demoCast');        // 演示族人：洞里那一排"活的状态标本"（听课 / 试做 / 会了 / 学全）
 const detailCards = require('./detailCards'); // F1 状态机详情卡注册表（docs/06：key → 文本块，不弹数字）
 const physics = require('./physics'); // H8 落石/石矛物理对应（纯函数无环：抛体积分 + 滚石能量积分 + 初速/动能/伤害）
 const naming = require('./naming');     // 命名系统：观察—称呼—认领（创建角色不输入名字，由族人称呼）
@@ -1004,6 +1005,12 @@ function savePlayer(player) {
     //   漏了 = 发版重启人头清零，正在进行的协作散伙（写法沿 selectiveKillAt 的教训）
     lastDriveBearAt: player.lastDriveBearAt || 0,
     tutorial: player.tutorial || null,
+    // ⚠️ 系统操控角色标记（2026-11-13）：`virtual`/`demo` 必须落盘。
+    //   漏了它们的后果不会报错：重启后 `virtual` 变成 undefined ⇒ 演示族人的"按 virtual+同名"兜底认不回来
+    //   ⇒ 又建一批同名的（世界里冒出 `石_2 / 炎_2 / 禾_2 / 溪_2`，已经真发生过一次）。
+    //   顺带：名册也据此区分"这是系统操控的人"。
+    virtual: !!player.virtual,
+    demo: player.demo || null,
     // 【这一趟 · 交代】上一次主动歇下时留下的那张卡片（「报告」靠它回看）。
     //   它是**角色**的记录（来源就是本文件的日志），不是玩家层的薄子——别混。
     //   ⚠️ 这里连"玩家层那个模块"的名字都不要写出来：有一条防线断言本文件**一个字都不提它**
@@ -1878,6 +1885,13 @@ function observe(playerId) {
       }
     }
   }
+  // 身边这些族人在干什么（演示族人 + 真人都有）：一进洞就看得见"有人在过这些日子"。
+  //   ⚠️ 与上面 classmatesLine 分工不同：那句只报"谁陪着听课"，这句报"各自在忙什么"。
+  //   独立成块（不挂在"看得见长者"下面）：离火塘远一点、但同在洞里，照样该看见人。
+  {
+    const fellows = fellowsLine(player);
+    if (fellows) report.tactical.push(fellows);
+  }
 
   // 濒死预兆：member 直白警告 / scout 原始伤口观测（不暴露数值）
   if (player.life.wounded && !player.life.dead) {
@@ -2191,6 +2205,54 @@ function classmatesLine(self) {
   const shown = others.slice(0, 3);
   const more = others.length > shown.length ? '，还有几个' : '';
   return `火塘边还坐着${shown.join('、')}${more}——都是来听这一节的。`;
+}
+
+/**
+ * 身边这些族人**各自在忙什么**（2026-11-13 · 演示族人的可见面）。
+ *
+ * 为什么需要它：`classmatesLine` 只报"谁陪着听课"，而演示族人要让人看见的是**阶段差异**
+ *   ——有人在听课 / 有人正试着做手艺 / 有人已经做成过一次 / 有人整套都学全了。
+ *   这些差异在数据里都是真的（引导进度 / learning / teaching / craft / madeCount），
+ *   这里只负责把它们翻成一句人话。
+ *
+ * 判据：同一个地方（`FELLOWS_PX`，与 `learn.sameSpotPx` 同档）、还活着、在线。
+ * ⚠️ 不点人数、不带数字（铁律 1）；名字照旧由命名系统给，没名字的就叫"族人"。
+ */
+const FELLOWS_PX = 60;   // 比 `sameSpotPx`(40) 宽一档：同一个岩洞里，隔开几步也该看得见人
+
+function whatHeIsDoing(p) {
+  // ① 演示族人自带一句（它由 `demoCast.labelOf` 按课表/会话实时算出来）
+  const demo = demoCast.describe(p);
+  if (demo) return demo;
+  // ② 真人：按身上现有的真实状态说一句
+  if (p.teaching && p.teaching.craftKey) {
+    const label = (CRAFTS[p.teaching.craftKey] && CRAFTS[p.teaching.craftKey].label) || '活计';
+    return `手上做着${label}的示范，教旁边的人看门道`;
+  }
+  if (p.learning && p.learning.craftKey) {
+    const label = (CRAFTS[p.learning.craftKey] && CRAFTS[p.learning.craftKey].label) || '活计';
+    return p.learning.observed ? `正跟着人学${label}——看过一遍，自己动手了` : `凑在旁边看人做${label}`;
+  }
+  if (p.craft && (p.craft.type || p.craft.craftKey)) {
+    const key = p.craft.craftKey || p.craft.type;
+    const label = (CRAFTS[key] && CRAFTS[key].label) || '活计';
+    return `手里正做着${label}`;
+  }
+  if (p.building) return '在洞边接着那道工序往下做';
+  return null;
+}
+
+function fellowsLine(self) {
+  if (!self) return null;
+  const out = [];
+  for (const p of state.players.values()) {
+    if (!p || p.id === self.id || (p.life && p.life.dead) || !p.online) continue;
+    if (explore.distancePx(self.x, self.y, p.x, p.y) > FELLOWS_PX) continue;
+    const what = whatHeIsDoing(p);
+    if (what) out.push(`${p.name || '族人'}${what}`);
+  }
+  if (!out.length) return null;
+  return `${out.join('；')}。`;
 }
 
 /**
@@ -6781,6 +6843,8 @@ module.exports = {
   askElder, elderTeachables, elder,
   // 族长课表（2026-11-13）：课堂入口 + 课表（验证器断言"一轮十二节""错时被拒"）
   attendClass, elderSchool,
+  // 演示族人（2026-11-13）：洞里那排"活的状态标本"（听课 / 试做 / 初步学会 / 学全）
+  demoCast,
   // state/inventory group handlers（供 commands/state.js lazy require 委托）
   viewLifeStatus, markResource, queryCraftProgress, querySceneEnv, queryHideStatus, listCraftCommands,
   viewInventory, listDeceasedCmd, conflictCmd,

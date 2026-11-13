@@ -10,6 +10,7 @@ const chronicle = require('./chronicle');
 const ecology = require('./ecology');
 const world = require('./world');
 const villager = require('./villager');   // 虚拟族人：系统操控的那名原始人（自己找吃喝 / 修自己的家）
+const demoCast = require('./demoCast');   // 演示族人：主洞火塘边那一排"活的状态标本"（只为演示新手流程）
 const fauna = require('./fauna');
 const life = require('./life');
 const explore = require('./explore');
@@ -90,6 +91,11 @@ world.init();
 //   自己找吃喝，并把他认下的半成品洞修成家。建档只做一次（之后按普通角色生活）。
 villager.attach(world);
 villager.ensureSpawned();
+// 演示族人（server/demoCast.js）：主洞火塘边那排"活的状态标本"——
+//   有人跟着听课、有人正试着做手艺、有人已经做成过一次、有人整套都学全了。
+//   只为让新手一眼看见"这条流程有哪些阶段"；他们的吃喝走**虚拟量**，不吃世界库存。
+demoCast.attach(world);
+demoCast.ensureSpawned();
 // 玩家层 · 记事簿：**刻意在 world.init() 之外载入**。
 //   世界层不认识它（也永远不该认识）——它属于玩家层，只有本文件这个"装配处"同时看得见两边。
 notebook.load();
@@ -892,6 +898,8 @@ tickDispatcher.start('5s:tasks+caretaker', 5000, () => {
   world.tickCaretaker(5000);
   // 虚拟族人：自己找吃喝、把活接下来、太累了把活放下歇一歇（施工推进仍归 tickConstruction）
   villager.tick(5000);
+  // 演示族人：钉住站位、维持"教 / 学"那场会话、按虚拟口粮补饿渴、刷新"他在干什么"这句话
+  demoCast.tick(5000);
   // 长期跟踪象群：按真实时间推进阶段观测，推给在线跟踪者
   for (const ev of world.tickTracking([...world.state.players.values()])) {
     world.applyTrackingEvent(ev);
