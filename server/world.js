@@ -37,6 +37,7 @@ const bearing = require('./bearing');     // 相对方位系统（P2：身位/�
 const tutorial = require('./tutorial');
 const skills = require('./skills');   // 观察类技能 + 工艺"被教"知识（独立于 learn.js 的 madeCount 红线）
 const elder = require('./elder');     // 族中长者（**布景**，不是角色：有位置、不可杀、不动、不落盘）
+const elderSchool = require('./elderSchool');  // 他的课表：一轮三日、每日四节（「听课」的判据在这）
 const detailCards = require('./detailCards'); // F1 状态机详情卡注册表（docs/06：key → 文本块，不弹数字）
 const physics = require('./physics'); // H8 落石/石矛物理对应（纯函数无环：抛体积分 + 滚石能量积分 + 初速/动能/伤害）
 const naming = require('./naming');     // 命名系统：观察—称呼—认领（创建角色不输入名字，由族人称呼）
@@ -1862,7 +1863,20 @@ function observe(playerId) {
   //      拿荒原的可视距离去量洞内的火塘边，入夜就会把"同在一洞里的人"判成看不见。
   {
     const elderLine = elder.describeNear(player.x, player.y, state.shelter, shelter);
-    if (elderLine) report.tactical.push(elderLine);
+    if (elderLine) {
+      report.tactical.push(elderLine);
+      // 课表（2026-11-13）：他此刻在讲哪一节 / 要等到什么时候才讲。
+      //   只在"看得见他"时补（`elderLine` 非空），不往全图播报 —— 课表不是天气预报。
+      if (elder.distanceTo(player.x, player.y, state.shelter) <= elder.SEE_PX) {
+        const classLine = elderSchool.describeNear(Date.now());
+        if (classLine) report.tactical.push(classLine);
+        // 课堂里还有谁（"一起听的人"）：只在课时内才提，散场就散场了。
+        if (elderSchool.lessonAt(Date.now())) {
+          const mates = classmatesLine(player);
+          if (mates) report.tactical.push(mates);
+        }
+      }
+    }
   }
 
   // 濒死预兆：member 直白警告 / scout 原始伤口观测（不暴露数值）
@@ -2004,6 +2018,9 @@ function askElder(playerId, what) {
   if (!ask) {
     const todo = elderTeachables().filter(t => !elderKnows(player, t));
     const lines = [`${elder.NAME}抬眼看你，把手里的石片往膝上一搁。`];
+    // 课表（2026-11-13）：先给"眼下课堂"，再给"还能单教的"。
+    //   课堂是照日头和火塘排的（一轮三日），单教是补救 —— 两条路都在，玩家自己选。
+    lines.push(...elderSchool.scheduleLines(Date.now()));
     if (todo.length) {
       lines.push(`他眼下还能教你的：${todo.map(t => t.name).join('、')}。`);
       lines.push('开口就是——敲「请教 <名目>」。学会一样，这儿就少一样。');
@@ -2085,6 +2102,95 @@ function askElder(playerId, what) {
     ],
     ...observe(playerId)
   };
+}
+
+/**
+ * 「听课」（2026-11-13 · 用户定案"按节奏和时间划分教学任务 + 新手可插班"）。
+ *
+ * 与「请教」的分工：
+ *   · 请教 = **单项补救**：随时都能问，问什么他讲什么（老路，`_verify_elder.js` 钉着）。
+ *   · 听课 = **课堂**：只讲**此刻这一节**，而且要跟前面没听到的课**对得上账**。
+ * 于是新人不必从第一步起 —— 正赶上第九节，坐进去就学到了第九步，
+ * 前面八步记着账，等这一轮（三日）转回来再补。**这就是"插队跟着学"。**
+ *
+ * 判据三条，缺一即拒：
+ *   ① 人在他跟前（`elder.askGate`，与请教同一把尺子：他不是能随身带走的面板）；
+ *   ② 此刻正在上课（`elderSchool.lessonAt` 非空）——错过就等下一轮，不能"随时开课"；
+ *   ③ 这一节还没听过（引导里没记过这一步）。
+ *
+ * ⛔ 课堂只给"被教过"这份知识（`grantSkill` / `setCraftTaught`），**不写 `madeCount`**、
+ *    不产物、不推进工序 —— 与「请教」同一条红线（learn.js 的唯一写入点在 `markMade`）。
+ */
+function attendClass(playerId, nowOverride) {
+  const player = state.players.get(playerId);
+  if (!player) return { ok: false, error: 'not_in_world' };
+  const gate = elder.askGate(player.x, player.y, state.shelter);
+  if (!gate.ok) return { ok: false, error: gate.error };
+
+  // `nowOverride` 只给验证器用（与项目"时间戳必须可注入"的口径一致）；线上永远走 Date.now()。
+  const now = (typeof nowOverride === 'number') ? nowOverride : Date.now();
+  const lesson = elderSchool.lessonAt(now);
+  if (!lesson) {
+    const nx = elderSchool.nextLesson(now);
+    const waitLine = nx
+      ? `——下一节是「${elderSchool.stepTitle(nx.step)}」，${nx.slot.word}才开口。等得起就守在火塘边，等不起先去忙。`
+      : '——这一阵他不讲什么。';
+    return { ok: false, error: `${elder.NAME}这会儿没开讲${waitLine}` };
+  }
+
+  if (!player.tutorial) player.tutorial = tutorial.initTutorial();
+  const step = lesson.step;
+  const done = tutorial.completeStepById(player.tutorial, step.id, 'school');
+
+  if (done.alreadyDone) {
+    return {
+      ok: true, action: 'scout', title: `【听课 · ${step.title}】`,
+      lines: [`${elder.NAME}讲的这一节你已经听过了——别在这儿杵着，去动手。`],
+      ...observe(playerId)
+    };
+  }
+
+  // 落这一步声明的授予（与引导自走那一步同源：`grantForStep`）
+  const g = tutorial.grantForStep(step.id);
+  if (g && g.type === 'skill' && skills.SKILLS[g.key]) {
+    skills.grantSkill(player, g.key, elder.NAME);
+  } else if (g && g.type === 'craft' && CRAFTS[g.key]) {
+    const era = elder.canTeach(CONFIG, CRAFTS[g.key]);
+    if (era.ok) skills.setCraftTaught(player, g.key, elder.NAME);
+  }
+  savePlayer(player);
+
+  const lines = [
+    `火塘边，${elder.NAME}讲到「${elderSchool.stepTitle(step)}」——他没从头讲起，直接接着说下去，你就着这一节听。`,
+    tutorial.rewardTextFor(step, '听课')
+  ];
+  const mates = classmatesLine(player);
+  if (mates) lines.push(mates);
+  if (done.allDone) lines.push('十二节都听全了。往后的路，荒原上自己走。');
+  else if (done.next) lines.push(`下一节等着你还欠着的：${done.next.title}。`);
+  return {
+    ok: true, action: 'tutorial_step', tutorial: player.tutorial,
+    title: `【听课 · ${step.title}】`, lines,
+    ...observe(playerId)
+  };
+}
+
+/**
+ * 课堂里还坐着谁（"新手任务所需要的人"的那一半：教的人是长者，一起听的是族人）。
+ * 判据只有一条：**此刻在主洞里、还活着**。名字照旧由命名系统给 —— 没名字的就是"族人"。
+ * ⚠️ 不点名超过三个人（洞里的场面话不是点名册），也不报人数数字（铁律 1：叙事不出数）。
+ */
+function classmatesLine(self) {
+  if (!self) return null;
+  const others = [];
+  for (const p of state.players.values()) {
+    if (!p || p.id === self.id || (p.life && p.life.dead)) continue;
+    if (inCave(p.x, p.y)) others.push(p.name || '族人');
+  }
+  if (!others.length) return null;
+  const shown = others.slice(0, 3);
+  const more = others.length > shown.length ? '，还有几个' : '';
+  return `火塘边还坐着${shown.join('、')}${more}——都是来听这一节的。`;
 }
 
 /**
@@ -2672,6 +2778,7 @@ const HELP_TEXT = [
   '练 <工序> —— 自己一个人练手（得先前做过一次；没人纠错，手底下更容易走样）',
   '停止教学 —— 收手；学习者敲则退出这一场',
   '【请教 · 族中长者（就在岩洞火塘边，得走到跟前）】',
+  '听课 —— 跟着他眼下这一节听（一轮三日：晨 / 午 / 暮 / 夜各一节；错过就等这一轮转回来）',
   '请教 —— 开口问长者；他会把你还没学会的入门技能与手艺数给你听（也会告诉你哪样已学会）',
   '请教 <名目> —— 跟他学一样入门技能或手艺：他把门道演示一遍，动手做仍是你自己的事',
   '请教 引导 —— 新手引导从头再走一遍（族中长者一直在，这一步什么时候都作数）',
@@ -2836,6 +2943,7 @@ const HELP_MENU = [
     //   对象不同（长者不可杀、不落盘），失败的话也不一样（他会说"这门手艺不在我手上"）。
     group: '🧑🏫 请教 · 族中长者',
     commands: [
+      { keys: ['听课'], desc: '跟着他眼下这一节听——课堂按日头与火塘排（一轮三日，晨 / 午 / 暮 / 夜各一节），错过要等这一轮转回来' },
       { keys: ['请教'], desc: '走到族中长者跟前开口——他会把你还没学会的入门技能与手艺，一样一样数给你听' },
       { keys: ['请教 皮囊'], desc: '跟他学一样手艺（他把门道演示一遍，做还得你自己动手；他从不代做）' },
       { keys: ['请教 引导'], desc: '新手引导从头再走一遍——长者一直在洞里，这一步什么时候都作数' }
@@ -6671,6 +6779,8 @@ module.exports = {
   // 族中长者（v0.7.19）：教学入口 + 名目表 + 实体（`elder` 一并导出，好让验证器直接断言
   //   "他不在 state.players 里""位置随主洞现算"这类布景性质）
   askElder, elderTeachables, elder,
+  // 族长课表（2026-11-13）：课堂入口 + 课表（验证器断言"一轮十二节""错时被拒"）
+  attendClass, elderSchool,
   // state/inventory group handlers（供 commands/state.js lazy require 委托）
   viewLifeStatus, markResource, queryCraftProgress, querySceneEnv, queryHideStatus, listCraftCommands,
   viewInventory, listDeceasedCmd, conflictCmd,

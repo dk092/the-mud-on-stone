@@ -9,6 +9,10 @@
 'use strict';
 
 const HANDLERS = [
+  // 课堂（2026-11-13）：只讲**此刻这一节**；站在他跟前、正开课时才作数。
+  //   与「请教」的分工见 `world.attendClass` 头注 —— 听课是"插班"，请教是"单项补救"。
+  { test: (raw) => /^听课$/.test(raw) || /^听讲$/.test(raw) || /^上课$/.test(raw),
+    run: (w, pid) => w.attendClass(pid) },
   // 不带宾语：列出"长者眼下能教你的还有哪些"（发现入口，不靠猜指令）
   { test: (raw) => raw === '请教',
     run: (w, pid) => w.askElder(pid, '') },

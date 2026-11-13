@@ -336,6 +336,7 @@ TheMudOnStone/
 │   ├── skills.js       # 观察类技能 + 工艺"被教过"状态（独立于 learn.js 的 madeCount 红线）
 │   ├── learn.js / permit.js # 学习系统状态机 / 离线许可（在线启动、未解锁项离线中止）
 │   ├── elder.js        # 族中长者（布景不是角色：不进 state.players；只教不代工）
+│   ├── elderSchool.js  # 他的课表：一轮三日 / 每日四节（晨·午·暮·夜）= 引导十二步，听课可插班
 │   ├── notebook.js     # 玩家层记事簿（★机器永不读文本；只走 canAccess / hasAny）
 │   ├── report.js       # 主动下线「托付族里」+「这一趟·交代」报告
 │   ├── naming.js / identityClaim.js / nameFilter.js / nameSemantics.js

@@ -626,6 +626,20 @@ io.on('connection', (socket) => {
       });
     }
 
+    // 「听课」（2026-11-13）：课堂**插班**完成了一步 —— 可能与前面未完成的步乱序，
+    //   所以当前步由 `tutorial.completeStepById` 重指到"第一个还欠着的步"，这里照它的结果推。
+    if (result.action === 'tutorial_step' && player && player.tutorial) {
+      const step = tutorial.getCurrentStep(player.tutorial);
+      socket.emit('tutorial:update', {
+        finished: !!player.tutorial.finished,
+        currentStep: step ? { id: step.id, step: step.step, title: step.title, hint: step.hint } : null,
+        rewardText: (result.lines || []).slice(1).join('\n') || null,
+        completedSteps: player.tutorial.completedSteps,
+        totalSteps: tutorial.TUTORIAL_STEPS.length,
+        allSteps: tutorial.getAllSteps(),
+      });
+    }
+
     if (result.report) socket.emit('world:report', { ...result.report, life: result.life, marks: result.marks, shelter: world.getShelter() });
     if (result.help) socket.emit('world:help', { text: result.help, menu: result.menu || null });
     if (result.message) { socket.emit('world:message', { text: result.message }); world.appendLog(playerId, 'online', result.message); }

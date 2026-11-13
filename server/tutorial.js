@@ -203,6 +203,7 @@ function initTutorial() {
     completedSteps: [],
     finished: false,
     neuronHintsShown: {},
+    schoolSteps: [],          // 在课堂插班学掉的步（`听课`，可与前面未完成的步**乱序**）
     createdAt: Date.now()
   };
 }
@@ -280,6 +281,40 @@ function completeStep(tutorial, step, viaCommand) {
   };
 }
 
+/**
+ * **插班完成**（族长课堂用 · 2026-11-13）：按 `stepId` 记完成，**不要求**前面的步都做过。
+ * 这是"新手任务可以插队到课表里跟着学、不一定从头"那一条的落点。
+ *
+ * ⚠️ 与 `completeStep` 的区别只有一个：推进方式。
+ *   `completeStep` 是"走到下一步"（`currentStep + 1`），只在**线性自走**时成立；
+ *   这里是"这一节听完了"，可能是第九步而第一步还没做 ⇒ 必须把 `currentStep`
+ *   重指到**第一个还没完成的步**，否则玩家会卡在一个"已完成的当前步"上，点不出下一步。
+ *
+ * @returns {{ok:boolean, alreadyDone:boolean, step:object|null, next:object|null, allDone:boolean}}
+ */
+function completeStepById(tutorial, stepId, via) {
+  if (!tutorial) {
+    return { ok: false, alreadyDone: false, step: null, next: null, allDone: false };
+  }
+  const step = getStepById(stepId);
+  if (!step) {
+    return { ok: false, alreadyDone: false, step: null, next: null, allDone: !!tutorial.finished };
+  }
+  tutorial.completedSteps = Array.isArray(tutorial.completedSteps) ? tutorial.completedSteps : [];
+  if (tutorial.completedSteps.includes(stepId)) {
+    return { ok: true, alreadyDone: true, step, next: getCurrentStep(tutorial), allDone: !!tutorial.finished };
+  }
+  tutorial.completedSteps.push(stepId);
+  tutorial.schoolSteps = Array.isArray(tutorial.schoolSteps) ? tutorial.schoolSteps : [];
+  tutorial.schoolSteps.push(stepId);
+  // 当前步 = 第一个没完成的步（不是"上一步 + 1"）
+  const firstTodo = TUTORIAL_STEPS.findIndex(s => !tutorial.completedSteps.includes(s.id));
+  tutorial.currentStep = firstTodo < 0 ? TUTORIAL_STEPS.length : firstTodo;
+  tutorial.finished = firstTodo < 0;
+  if (via) tutorial.lastVia = via;
+  return { ok: true, alreadyDone: false, step, next: getCurrentStep(tutorial), allDone: !!tutorial.finished };
+}
+
 function getAllSteps() {
   return TUTORIAL_STEPS.map(s => ({ id: s.id, step: s.step, title: s.title }));
 }
@@ -290,6 +325,8 @@ module.exports = {
   initTutorial,
   getCurrentStep,
   getStepById,
+  rewardTextFor,
+  completeStepById,
   onCommand,
   onNeuronFiring,
   getAllSteps
