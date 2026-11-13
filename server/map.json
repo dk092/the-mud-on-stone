@@ -565,6 +565,57 @@
           ]
         },
         {
+          "id": 1008,
+          "name": "中南石坳洞（半成品）",
+          "type": "cave",
+          "x": 564,
+          "y": 799,
+          "width": 40,
+          "height": 50,
+          "properties": [
+            {
+              "name": "element_type",
+              "type": "string",
+              "value": "shelter"
+            },
+            {
+              "name": "fragment",
+              "type": "string",
+              "value": "中南坡上一处塌了口的石坳"
+            },
+            {
+              "name": "desc",
+              "type": "string",
+              "value": "中南坡上一处石坳，洞口半塌，碎石堆到人膝。石壁内侧有旧火燎过的痕，却没人认领。往南走一阵能听见水声，柴要从另一道梁上拖。清开碎石、扩开洞膛、支起顶架、封住挡风墙，就能当个家。"
+            },
+            {
+              "name": "shelter",
+              "type": "bool",
+              "value": true
+            },
+            {
+              "name": "no_wind",
+              "type": "bool",
+              "value": true
+            },
+            {
+              "name": "constant_temp",
+              "type": "bool",
+              "value": true
+            },
+            {
+              "name": "has_hearth",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "name": "half_built",
+              "type": "bool",
+              "value": true
+            }
+          ]
+        },
+        {
           "id": 201,
           "name": "北境冰泉",
           "type": "spring",
