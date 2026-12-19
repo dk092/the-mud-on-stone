@@ -16,7 +16,7 @@
     "building": null,
     "task": null,
     "craftState": "{}",
-    "marksN": 11
+    "marksN": 5
   },
   {
     "step": 2,
@@ -35,7 +35,7 @@
     "building": null,
     "task": null,
     "craftState": "{}",
-    "marksN": 11
+    "marksN": 5
   },
   {
     "step": 3,
@@ -54,7 +54,7 @@
     "building": null,
     "task": null,
     "craftState": "{}",
-    "marksN": 11
+    "marksN": 5
   },
   {
     "step": 4,
@@ -73,7 +73,7 @@
     "building": null,
     "task": null,
     "craftState": "{}",
-    "marksN": 11
+    "marksN": 5
   },
   {
     "step": 5,
@@ -92,7 +92,7 @@
     "building": null,
     "task": null,
     "craftState": "{}",
-    "marksN": 11
+    "marksN": 5
   },
   {
     "step": 6,
@@ -111,7 +111,7 @@
     "building": null,
     "task": null,
     "craftState": "{}",
-    "marksN": 11
+    "marksN": 5
   },
   {
     "step": 7,
@@ -130,7 +130,7 @@
     "building": null,
     "task": null,
     "craftState": "{}",
-    "marksN": 11
+    "marksN": 5
   },
   {
     "step": 8,
@@ -149,7 +149,7 @@
     "building": null,
     "task": null,
     "craftState": "{}",
-    "marksN": 11
+    "marksN": 5
   },
   {
     "step": 9,
@@ -168,7 +168,7 @@
     "building": null,
     "task": null,
     "craftState": "{}",
-    "marksN": 11
+    "marksN": 5
   },
   {
     "step": 10,
@@ -187,7 +187,7 @@
     "building": null,
     "task": null,
     "craftState": "{}",
-    "marksN": 11
+    "marksN": 5
   },
   {
     "step": 11,
@@ -206,7 +206,7 @@
     "building": null,
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 11
+    "marksN": 5
   },
   {
     "step": 12,
@@ -225,7 +225,7 @@
     "building": null,
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 11
+    "marksN": 5
   },
   {
     "step": 13,
@@ -244,7 +244,7 @@
     "building": null,
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 11
+    "marksN": 5
   },
   {
     "step": 14,
@@ -263,7 +263,7 @@
     "building": null,
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 11
+    "marksN": 5
   },
   {
     "step": 15,
@@ -282,7 +282,7 @@
     "building": null,
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 11
+    "marksN": 5
   },
   {
     "step": 16,
@@ -301,7 +301,7 @@
     "building": null,
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 11
+    "marksN": 5
   },
   {
     "step": 17,
@@ -320,7 +320,7 @@
     "building": null,
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 11
+    "marksN": 5
   },
   {
     "step": 18,
@@ -339,7 +339,7 @@
     "building": null,
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 11
+    "marksN": 5
   },
   {
     "step": 19,
@@ -358,7 +358,7 @@
     "building": null,
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 11
+    "marksN": 5
   },
   {
     "step": 20,
@@ -377,7 +377,7 @@
     "building": null,
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 11
+    "marksN": 5
   },
   {
     "step": 21,
@@ -396,7 +396,7 @@
     "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 11
+    "marksN": 5
   },
   {
     "step": 22,
@@ -415,7 +415,7 @@
     "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 11
+    "marksN": 5
   },
   {
     "step": 23,
@@ -434,7 +434,7 @@
     "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 11
+    "marksN": 5
   },
   {
     "step": 24,
@@ -453,7 +453,7 @@
     "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 11
+    "marksN": 5
   },
   {
     "step": 25,
@@ -472,7 +472,7 @@
     "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 11
+    "marksN": 5
   },
   {
     "step": 26,
@@ -491,7 +491,7 @@
     "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 11
+    "marksN": 5
   },
   {
     "step": 27,
@@ -510,7 +510,7 @@
     "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 11
+    "marksN": 5
   },
   {
     "step": 28,
@@ -529,7 +529,7 @@
     "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 11
+    "marksN": 5
   },
   {
     "step": 29,
@@ -548,7 +548,7 @@
     "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 11
+    "marksN": 5
   },
   {
     "step": 30,
@@ -567,7 +567,7 @@
     "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 11
+    "marksN": 5
   },
   {
     "step": 31,
@@ -586,7 +586,7 @@
     "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 11
+    "marksN": 5
   },
   {
     "step": 32,
@@ -605,7 +605,7 @@
     "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 11
+    "marksN": 5
   },
   {
     "step": 33,
@@ -624,7 +624,7 @@
     "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 11
+    "marksN": 5
   },
   {
     "step": 34,
@@ -643,7 +643,7 @@
     "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 11
+    "marksN": 5
   },
   {
     "step": 35,
@@ -662,7 +662,7 @@
     "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 11
+    "marksN": 5
   },
   {
     "step": 36,
@@ -681,7 +681,7 @@
     "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 11
+    "marksN": 5
   },
   {
     "step": 37,
@@ -700,7 +700,7 @@
     "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 11
+    "marksN": 5
   },
   {
     "step": 38,
@@ -719,7 +719,7 @@
     "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 11
+    "marksN": 5
   },
   {
     "step": 39,
@@ -738,7 +738,7 @@
     "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 11
+    "marksN": 5
   },
   {
     "step": 40,
@@ -757,7 +757,7 @@
     "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 11
+    "marksN": 5
   },
   {
     "step": 41,
@@ -776,7 +776,7 @@
     "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 11
+    "marksN": 5
   },
   {
     "step": 42,
@@ -795,7 +795,7 @@
     "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 11
+    "marksN": 5
   },
   {
     "step": 43,
@@ -814,7 +814,7 @@
     "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 11
+    "marksN": 5
   },
   {
     "step": 44,
@@ -833,7 +833,7 @@
     "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 11
+    "marksN": 5
   },
   {
     "step": 45,
@@ -852,7 +852,7 @@
     "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 11
+    "marksN": 5
   },
   {
     "step": 46,
@@ -871,7 +871,7 @@
     "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 11
+    "marksN": 5
   },
   {
     "step": 47,
@@ -890,7 +890,7 @@
     "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 11
+    "marksN": 5
   },
   {
     "step": 48,
@@ -909,7 +909,7 @@
     "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 11
+    "marksN": 5
   },
   {
     "step": 49,
@@ -928,7 +928,7 @@
     "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 11
+    "marksN": 5
   },
   {
     "step": 50,
@@ -947,7 +947,7 @@
     "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 11
+    "marksN": 5
   },
   {
     "step": 51,
@@ -966,7 +966,7 @@
     "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 11
+    "marksN": 5
   },
   {
     "step": 52,
@@ -985,7 +985,7 @@
     "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 11
+    "marksN": 5
   },
   {
     "step": 53,
@@ -1004,7 +1004,7 @@
     "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 11
+    "marksN": 5
   },
   {
     "step": 54,
@@ -1023,6 +1023,6 @@
     "building": "big_pit s=1",
     "task": null,
     "craftState": "{\"stone_flake\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"stone_ball\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null},\"bark_fiber\":{\"madeCount\":1,\"lastMadeAt\":0,\"lastTaughtAt\":0,\"taughtBy\":null}}",
-    "marksN": 11
+    "marksN": 5
   }
 ]
